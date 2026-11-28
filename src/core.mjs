@@ -1,0 +1,418 @@
+// 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
+export const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
+export const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', 'time': '只記秒數' };
+export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', added: '額外負重', bodyweight: '徒手' };
+export const STATUS_LABELS = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'unknown-weight': '重量未填，無法判定', 'no-target': '無目標' };
+export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公尺', 'time': '秒' };
+const clone = value => structuredClone(value);
+const filled = value => value !== null && value !== undefined && value !== '';
+const emptyValues = () => ({ value: null, weight: null, rpe: null });
+
+export function id(prefix, existingIds = []) {
+  const used = new Set(existingIds);
+  let sequence = 1;
+  while (used.has(`${prefix}-${sequence}`)) sequence++;
+  return `${prefix}-${sequence}`;
+}
+
+export function assertDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式必須是 YYYY-MM-DD');
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new Error('日期不存在');
+  return date;
+}
+
+export function addDays(date, count) {
+  assertDate(date);
+  const parsed = new Date(`${date}T00:00:00Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + count);
+  return parsed.toISOString().slice(0, 10);
+}
+
+export function weekStart(date) {
+  assertDate(date);
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return addDays(date, -((day + 6) % 7));
+}
+
+function validateValues(values) {
+  const result = { ...emptyValues(), ...values };
+  for (const key of ['value', 'weight', 'rpe']) {
+    if (result[key] === '' || result[key] === undefined) result[key] = null;
+    if (result[key] !== null && (typeof result[key] !== 'number' || !Number.isFinite(result[key]) || result[key] < 0)) {
+      throw new Error('數值必須為非負數，未填請留白');
+    }
+  }
+  if (result.rpe !== null && (result.rpe < 6 || result.rpe > 10 || result.rpe * 2 % 1 !== 0)) throw new Error('RPE 請填 6–10，間隔 0.5，或留白');
+  return result;
+}
+
+function validateExercise(exercise) {
+  if (!exercise.id || typeof exercise.name !== 'string' || !exercise.name.trim()) throw new Error('請填動作名稱');
+  if (!MUSCLES.includes(exercise.muscle) || !Object.hasOwn(MODES, exercise.mode) || !Object.hasOwn(WEIGHT_BASES, exercise.weightBasis) || typeof exercise.unilateral !== 'boolean') throw new Error('動作設定不完整');
+  return { ...exercise, name: exercise.name.trim() };
+}
+
+export function createState(date) {
+  assertDate(date);
+  const specs = [
+    ['低背槓深蹲', '股四頭', 'reps', 'barbell'],
+    ['安德森前蹲', '股四頭', 'reps', 'barbell'],
+    ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
+    ['懸吊', '握力／前臂', 'seconds', 'added'],
+    ['槓鈴臥推', '胸', 'reps', 'barbell'],
+    ['引體向上', '背', 'reps', 'bodyweight'],
+    ['坐姿啞鈴上胸臥推', '胸', 'reps', 'dumbbell'],
+    ['水平拉背', '背', 'reps', 'barbell'],
+    ['二頭', '二頭', 'reps', 'dumbbell'],
+    ['三頭', '三頭', 'reps', 'dumbbell'],
+    ['硬舉', '膕繩', 'reps', 'barbell'],
+    ['澤奇深蹲', '股四頭', 'reps', 'barbell'],
+    ['單側農夫走路', '握力／前臂', 'steps', 'dumbbell', true],
+  ];
+  const exercises = specs.map(([name, muscle, mode, weightBasis, unilateral = false], index) => ({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral }));
+  const schedule = [[0, 1, 2, 3], [4, 5, 6, 7, 8, 9], [10, 11, 2, 12], [4, 5, 6, 7, 8, 9]];
+  const program = { id: 'program-1', effectiveDate: date, days: schedule.map((indices, index) => ({
+    day: index + 1, items: indices.map((exerciseIndex, item) => ({ id: `item-${index + 1}-${item + 1}`, exerciseId: exercises[exerciseIndex].id, sets: [] })),
+  })) };
+  return {
+    schemaVersion: 1,
+    profile: { background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
+    exercises, programs: [program], currentProgramId: program.id, sessions: [],
+    progress: { lastDay: null, lastSessionId: null },
+    meta: { cloudRevision: null, syncStatus: 'local', updatedAt: date },
+  };
+}
+
+export function currentProgram(state) {
+  const program = state.programs.find(entry => entry.id === state.currentProgramId);
+  if (!program) throw new Error('找不到目前課表版本');
+  return program;
+}
+
+export function addExercise(state, data) {
+  const exercise = validateExercise({ mode: 'reps', muscle: '胸', weightBasis: 'barbell', unilateral: false, ...data, id: data.id || id('exercise', state.exercises.map(entry => entry.id)) });
+  if (state.exercises.some(entry => entry.id === exercise.id)) throw new Error('動作 ID 重複');
+  return { ...state, exercises: [...state.exercises, exercise] };
+}
+
+export function updateExercise(state, exerciseId, patch) {
+  const existing = state.exercises.find(entry => entry.id === exerciseId);
+  if (!existing) throw new Error('找不到動作');
+  const updated = validateExercise({ ...existing, ...patch, id: existing.id });
+  return { ...state, exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
+}
+
+export function reviseProgram(state, days, date) {
+  assertDate(date);
+  if (!Array.isArray(days) || days.length === 0) throw new Error('課表至少需要一天');
+  const itemIds = new Set();
+  const setIds = new Set();
+  const normalizedDays = days.map((day, index) => ({
+    day: index + 1,
+    items: day.items.map(item => {
+      if (!state.exercises.some(exercise => exercise.id === item.exerciseId)) throw new Error('課表動作不存在');
+      const itemId = item.id || id('item', [...itemIds]);
+      if (itemIds.has(itemId)) throw new Error('課表項目 ID 重複');
+      itemIds.add(itemId);
+      return { id: itemId, exerciseId: item.exerciseId, sets: item.sets.map(set => {
+        const setId = set.id || id('set', [...setIds]);
+        if (setIds.has(setId)) throw new Error('課表組 ID 重複');
+        setIds.add(setId);
+        return { id: setId, ...validateValues({ value: set.value, weight: set.weight, rpe: set.rpe }), warmup: Boolean(set.warmup) };
+      }) };
+    }),
+  }));
+  const program = { id: id('program', state.programs.map(entry => entry.id)), effectiveDate: date, days: normalizedDays };
+  return { ...state, programs: [...state.programs, program], currentProgramId: program.id };
+}
+
+export function nextDay(state) {
+  const last = state.progress.lastDay;
+  const count = currentProgram(state).days.length;
+  return last === null || last >= count ? 1 : last + 1;
+}
+
+export function weightInterpretation(exercise, actual) {
+  if (exercise.weightBasis === 'bodyweight' || exercise.mode === 'time') return { loadKind: 'bodyweight', effectiveWeight: 0 };
+  if (exercise.weightBasis === 'added' && !filled(actual.weight)) return { loadKind: 'bodyweight', effectiveWeight: 0 };
+  if (!filled(actual.weight)) return { loadKind: 'unknown', effectiveWeight: null };
+  return { loadKind: 'weighted', effectiveWeight: actual.weight };
+}
+
+export function updateRow(row, actual, confirmed = row.confirmed) {
+  const values = validateValues({ ...row.actual, ...actual });
+  return { ...row, actual: values, confirmed: Boolean(confirmed), weightInterpretation: weightInterpretation(row.exercise, values) };
+}
+
+function makeRows(exercise, itemId, set, added, existingIds = []) {
+  return (exercise.unilateral ? ['left', 'right'] : [null]).map(side => {
+    const rowId = id(`row-${set.id}-${side || 'both'}`, existingIds);
+    const target = added ? emptyValues() : validateValues({ value: set.value, weight: set.weight, rpe: set.rpe });
+    const row = { id: rowId, itemId, setId: set.id, exercise: clone(exercise), side, target, actual: { ...clone(target), rpe: null }, confirmed: false, warmup: Boolean(set.warmup), plannedWarmup: Boolean(set.warmup), added };
+    return updateRow(row, row.actual, false);
+  });
+}
+
+export function startSession(state, day, date, sessionId) {
+  assertDate(date);
+  const program = currentProgram(state);
+  const planDay = program.days.find(entry => entry.day === day);
+  if (!planDay) throw new Error('課表沒有這一天');
+  const plannedItems = planDay.items.map(item => ({
+    id: item.id,
+    exercise: clone(state.exercises.find(entry => entry.id === item.exerciseId)),
+    sets: clone(item.sets),
+  }));
+  const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false)));
+  return { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, plannedItems, rows, bodyweight: null, notes: '', counted: false, ended: false };
+}
+
+export function addExtraRows(session, exercise, count = 1) {
+  if (!Number.isInteger(count) || count < 1) throw new Error('加做組數需為正整數');
+  const rows = [...session.rows];
+  const itemId = id('extra-item', rows.map(row => row.itemId));
+  for (let index = 0; index < count; index++) {
+    const set = { id: id('extra-set', rows.map(row => row.setId)), ...emptyValues(), warmup: false };
+    rows.push(...makeRows(exercise, itemId, set, true, rows.map(row => row.id)));
+  }
+  return { ...session, rows };
+}
+
+export function rowStatus(row) {
+  if (!row.confirmed || !filled(row.actual.value)) return { done: false, status: 'not-done' };
+  const target = row.target || emptyValues();
+  if (!filled(target.value) && !filled(target.weight)) return { done: true, status: 'no-target' };
+  const interpretation = weightInterpretation(row.exercise, row.actual);
+  if (filled(target.weight) && interpretation.effectiveWeight === null) return { done: true, status: 'unknown-weight' };
+  const metValue = !filled(target.value) || row.actual.value >= target.value;
+  const metWeight = !filled(target.weight) || interpretation.effectiveWeight >= target.weight;
+  return { done: true, status: metValue && metWeight ? 'met' : 'unmet' };
+}
+
+export function saveSession(state, session) {
+  const index = state.sessions.findIndex(entry => entry.id === session.id);
+  const wasCounted = index >= 0 && state.sessions[index].counted;
+  if (!wasCounted && !session.rows.some(row => rowStatus(row).done)) return state;
+  const saved = { ...clone(session), counted: true };
+  const sessions = [...state.sessions];
+  if (index < 0) sessions.push(saved);
+  else sessions[index] = saved;
+  return { ...state, sessions, progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
+}
+
+export function formatRow(row, planned = false) {
+  const values = planned ? row.target : row.actual;
+  const value = filled(values.value) ? `${values.value} ${UNITS[row.exercise.mode]}` : planned ? '主要數值未設' : '未填';
+  const interpretation = weightInterpretation(row.exercise, values);
+  const load = planned && !filled(values.weight) ? '重量未設' : interpretation.loadKind === 'bodyweight' ? '徒手' : filled(values.weight) ? `${values.weight} kg` : '重量未填';
+  const rpe = filled(values.rpe) ? values.rpe : '';
+  const showWeight = row.exercise.mode !== 'time' && !(planned && row.exercise.weightBasis === 'bodyweight' && !filled(values.weight));
+  return `${showWeight ? `${load} × ` : ''}${value}＠${rpe}`;
+}
+
+const fraction = row => row.exercise.unilateral ? 0.5 : 1;
+const plannedWarmup = row => row.plannedWarmup ?? row.warmup;
+
+export function sessionSummary(session) {
+  return session.rows.reduce((summary, row) => {
+    const amount = fraction(row);
+    const status = rowStatus(row);
+    if (!row.added && !plannedWarmup(row)) {
+      summary.planned += amount;
+      if (!status.done || row.warmup) summary.incomplete += amount;
+    }
+    if (status.done && !row.warmup) {
+      summary.actual += amount;
+      if (row.added) summary.added += amount;
+      if (status.status === 'unmet') summary.unmet += amount;
+    }
+    return summary;
+  }, { planned: 0, actual: 0, incomplete: 0, unmet: 0, added: 0 });
+}
+
+function rpeSummary(rows) {
+  const values = rows.filter(row => rowStatus(row).done && !row.warmup && filled(row.actual.rpe)).map(row => row.actual.rpe);
+  return { average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
+}
+
+function bestResults(rows) {
+  const best = new Map();
+  for (const row of rows) {
+    if (row.warmup || !rowStatus(row).done) continue;
+    const interpretation = weightInterpretation(row.exercise, row.actual);
+    if (interpretation.loadKind === 'unknown') continue;
+    const { id: exerciseId, name, mode, weightBasis } = row.exercise;
+    const key = JSON.stringify([exerciseId, mode, weightBasis, row.side, interpretation.loadKind]);
+    const existing = best.get(key);
+    const weight = interpretation.effectiveWeight;
+    const previousWeight = existing ? weightInterpretation(existing.row.exercise, existing.row.actual).effectiveWeight : null;
+    if (!existing || (mode !== 'time' && weight > previousWeight) || ((mode === 'time' || weight === previousWeight) && row.actual.value > existing.row.actual.value)) {
+      best.set(key, { exerciseId, name, mode, weightBasis, side: row.side, loadKind: interpretation.loadKind, row: clone(row) });
+    }
+  }
+  return [...best.values()];
+}
+
+export function statistics(sessions) {
+  const rows = sessions.flatMap(session => session.rows).filter(row => !row.warmup || (!row.added && !plannedWarmup(row)));
+  const done = rows.filter(row => !row.warmup && rowStatus(row).done);
+  const muscleGroups = new Map();
+  const sideGroups = new Map();
+  for (const row of rows) {
+    if (!muscleGroups.has(row.exercise.muscle)) muscleGroups.set(row.exercise.muscle, []);
+    muscleGroups.get(row.exercise.muscle).push(row);
+    if (row.exercise.unilateral) {
+      // 每個曾出現的單側動作都預留左右列，避免把未確認的一側藏起來。
+      for (const side of ['left', 'right']) {
+        const key = JSON.stringify([row.exercise.id, row.exercise.mode, row.exercise.weightBasis, side]);
+        if (!sideGroups.has(key)) sideGroups.set(key, { exercise: row.exercise, side, rows: [] });
+        if (row.side === side) sideGroups.get(key).rows.push(row);
+      }
+    }
+  }
+  return {
+    sets: done.reduce((sum, row) => sum + fraction(row), 0),
+    rpe: rpeSummary(rows),
+    muscles: [...muscleGroups].map(([muscle, group]) => ({
+      muscle,
+      planned: group.filter(row => !row.added && !plannedWarmup(row)).reduce((sum, row) => sum + fraction(row), 0),
+      sets: group.filter(row => !row.warmup && rowStatus(row).done).reduce((sum, row) => sum + fraction(row), 0),
+      rpe: rpeSummary(group),
+    })),
+    sides: [...sideGroups.values()].map(({ exercise, side, rows: group }) => ({
+      exerciseId: exercise.id, name: exercise.name, mode: exercise.mode, weightBasis: exercise.weightBasis, side,
+      sets: group.filter(row => !row.warmup && rowStatus(row).done).length, rpe: rpeSummary(group), best: bestResults(group),
+    })),
+    best: bestResults(rows),
+  };
+}
+
+export function muscleIntervals(sessions) {
+  const dates = new Map();
+  for (const session of sessions) {
+    for (const row of session.rows) {
+      if (row.warmup || !rowStatus(row).done) continue;
+      const key = JSON.stringify([session.date, row.exercise.muscle]);
+      dates.set(key, { date: session.date, muscle: row.exercise.muscle });
+    }
+  }
+  const last = new Map();
+  return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date) || MUSCLES.indexOf(a.muscle) - MUSCLES.indexOf(b.muscle)).map(entry => {
+    const previous = last.get(entry.muscle);
+    const days = previous ? (new Date(`${entry.date}T00:00:00Z`) - new Date(`${previous}T00:00:00Z`)) / 86400000 : null;
+    last.set(entry.muscle, entry.date);
+    return { ...entry, days };
+  });
+}
+
+export function weeklySummary(state, date, asOf) {
+  assertDate(asOf);
+  const start = weekStart(date);
+  const end = addDays(start, 6);
+  const program = currentProgram(state);
+  const sessions = state.sessions.filter(session => session.counted && session.date >= start && session.date <= end && session.date <= asOf)
+    .map((session, index) => ({ session, index }))
+    .sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
+    .map(({ session }) => session);
+  const doneDays = new Set(sessions.map(session => session.day));
+  const missingDays = program.days.filter(day => !doneDays.has(day.day)).map(day => day.day);
+  const missingSessions = missingDays.map(day => startSession(state, day, start, `missing-day-${day}`));
+  const totals = [...sessions, ...missingSessions].map(sessionSummary).reduce((total, entry) => {
+    for (const key of ['planned', 'actual', 'incomplete', 'unmet', 'added']) total[key] += entry[key];
+    return total;
+  }, { planned: 0, actual: 0, incomplete: 0, unmet: 0, added: 0 });
+  return {
+    ...totals, start, end, asOf, actualCount: sessions.length, expectedCount: program.days.length,
+    missingDays, nextDay: nextDay(state), missingLabel: asOf > end ? '本週沒做' : '本週尚未做',
+    sessions, missingSessions,
+    changes: state.programs.filter((entry, index) => index > 0 && entry.effectiveDate >= start && entry.effectiveDate <= end && entry.effectiveDate <= asOf),
+    stats: statistics([...sessions, ...missingSessions]),
+    intervals: muscleIntervals(state.sessions).filter(entry => entry.date >= start && entry.date <= end && entry.date <= asOf),
+  };
+}
+
+function markdownText(value) {
+  return String(value ?? '').replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r\n', '\n').replaceAll('\n', '<br>');
+}
+
+const sideLabel = side => side === 'left' ? '左' : side === 'right' ? '右' : '雙側';
+function numberText(value) { return value === null ? '—' : Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))); }
+function rpeText(rpe) { return `${numberText(rpe.average)}（${rpe.count} 筆）`; }
+
+function rowTable(rows, plannedOnly = false) {
+  if (!rows.length) return ['無。'];
+  const lines = [
+    '| 動作／組 | 肌群 | 記錄方式／重量口徑 | 側別 | 計畫（含目標 RPE） | 實際（含 RPE） | 結果 |',
+    '|---|---|---|---|---|---|---|',
+  ];
+  const itemNumbers = new Map();
+  const setNumbers = new Map();
+  for (const row of rows) {
+    if (!itemNumbers.has(row.itemId)) itemNumbers.set(row.itemId, itemNumbers.size + 1);
+    const key = `${row.itemId}\u0000${row.setId}`;
+    if (!setNumbers.has(key)) setNumbers.set(key, [...setNumbers.keys()].filter(value => value.startsWith(`${row.itemId}\u0000`)).length + 1);
+    const status = rowStatus(row);
+    const actual = plannedOnly ? '—' : `${formatRow(row)}${!row.confirmed ? '（預填／未確認）' : ''}`;
+    const name = `${row.exercise.name}・項目 ${itemNumbers.get(row.itemId)} 第 ${setNumbers.get(key)} 組${row.added ? '（加做）' : ''}${!row.added && !plannedWarmup(row) && row.warmup ? '（原計畫正式組未完成）' : ''}${!row.added && plannedWarmup(row) && !row.warmup ? '（原計畫熱身組）' : ''}`;
+    lines.push(`| ${markdownText(name)} | ${markdownText(row.exercise.muscle)} | ${MODES[row.exercise.mode]}／${WEIGHT_BASES[row.exercise.weightBasis]} | ${sideLabel(row.side)} | ${markdownText(formatRow(row, true))} | ${markdownText(actual)} | ${plannedOnly ? '未完成' : STATUS_LABELS[status.status]} |`);
+  }
+  return lines;
+}
+
+function emptyPlannedItems(session) {
+  return (session.plannedItems || []).filter(item => !item.sets.length).map(item =>
+    `- ${markdownText(item.exercise.name)}（${markdownText(item.exercise.muscle)}／${MODES[item.exercise.mode]}／${WEIGHT_BASES[item.exercise.weightBasis]}${item.exercise.unilateral ? '／單側' : ''}）：尚未設定組數。`);
+}
+
+export function exportWeekly(state, date, asOf) {
+  const summary = weeklySummary(state, date, asOf);
+  const lines = [
+    '# 每週訓練記錄', '', '## 訓練背景', '', state.profile.background, '', `重量單位：${state.profile.unit}`, '',
+    `## 本週 ${summary.start}～${summary.end}`, '',
+    ...(asOf <= summary.end ? [`截至 ${asOf}。`, ''] : []),
+    `預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。`,
+    `依序訓練：${summary.sessions.length ? summary.sessions.map(session => `${session.date} 第 ${session.day} 天${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`).join('、') : '無'}。`,
+    `${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(day => `第 ${day} 天`).join('、') : '無'}。`,
+    `下一個預設：第 ${summary.nextDay} 天。`,
+    `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
+    '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
+  ];
+  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate))].join('、')}。已做訓練保留當時目標，沒做日使用匯出當下課表。`, '');
+  lines.push('## 每次訓練：計畫與實際', '');
+  if (!summary.sessions.length) lines.push('本週沒有已計次訓練。', '');
+  for (const session of summary.sessions) {
+    const totals = sessionSummary(session);
+    lines.push(`### ${session.date} 第 ${session.day} 天${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
+      `計畫 ${totals.planned} 組；實際 ${totals.actual} 組；未完成 ${totals.incomplete} 組；未達標 ${totals.unmet} 組；加做 ${totals.added} 組。`, '',
+      ...rowTable(session.rows.filter(row => !row.warmup)), '', ...emptyPlannedItems(session), '');
+    const warmups = session.rows.filter(row => row.warmup);
+    if (warmups.length) lines.push('熱身組（另列，不納入正式合計）：', '', ...rowTable(warmups), '');
+  }
+  for (const missing of summary.missingSessions) {
+    lines.push(`### 第 ${missing.day} 天：${summary.missingLabel}`, '', ...rowTable(missing.rows.filter(row => !row.warmup), true), '', ...emptyPlannedItems(missing), '');
+    const warmups = missing.rows.filter(row => row.warmup);
+    if (warmups.length) lines.push('計畫熱身組（另列）：', '', ...rowTable(warmups, true), '');
+  }
+  lines.push('## 體重與備註', '');
+  if (!summary.sessions.length) lines.push('無訓練記錄。', '');
+  for (const session of summary.sessions) lines.push(`- ${session.date} 第 ${session.day} 天：體重 ${filled(session.bodyweight) ? `${session.bodyweight} kg` : '未填'}；備註：${markdownText(session.notes) || '未填'}。`);
+  lines.push('', '## 統計', '', `正式組平均 RPE：${rpeText(summary.stats.rpe)}。`, '',
+    '| 主要肌群 | 計畫組數 | 實際組數 | 平均 RPE（筆數） |', '|---|---:|---:|---|');
+  for (const muscle of summary.stats.muscles) lines.push(`| ${markdownText(muscle.muscle)} | ${muscle.planned} | ${muscle.sets} | ${rpeText(muscle.rpe)} |`);
+  if (!summary.stats.muscles.length) lines.push('| 無 | 0 | 0 | —（0 筆） |');
+  lines.push('', '### 單側左右對照', '');
+  if (!summary.stats.sides.length) lines.push('無單側動作。');
+  for (const side of summary.stats.sides) {
+    const best = side.best.map(result => `${result.loadKind === 'bodyweight' ? '徒手' : '加重'}：${formatRow(result.row)}`).join('；') || '無可比較記錄';
+    lines.push(`- ${markdownText(side.name)}（${MODES[side.mode]}／${WEIGHT_BASES[side.weightBasis]}）：${sideLabel(side.side)}組數 ${side.sets}；平均 RPE ${rpeText(side.rpe)}；最佳 ${markdownText(best)}。`);
+  }
+  lines.push('', '### 最佳結果', '');
+  if (!summary.stats.best.length) lines.push('無可比較的有做正式組。');
+  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${WEIGHT_BASES[result.weightBasis]}／${sideLabel(result.side)}／${result.loadKind === 'bodyweight' ? '徒手' : '加重'}）：${markdownText(formatRow(result.row))}。`);
+  lines.push('', '### 同肌群相隔天數', '');
+  if (!summary.intervals.length) lines.push('資料不足：本週沒有有做正式組的肌群訓練日。');
+  for (const interval of summary.intervals) lines.push(`- ${interval.date} ${markdownText(interval.muscle)}：${interval.days === null ? '資料不足' : `相隔 ${interval.days} 天`}。`);
+  lines.push('', '## 結尾提問', '', state.profile.question, '');
+  return lines.join('\n');
+}

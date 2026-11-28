@@ -1,0 +1,79 @@
+import { createState, startSession, updateRow, saveSession } from '../src/core.mjs';
+
+export const WEEK = '2026-11-23';
+export const AFTER_WEEK = '2026-11-30';
+
+export function fixtureState() {
+  const state = createState(WEEK);
+  state.exercises = [{
+    id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
+    unilateral: false, weightBasis: 'barbell',
+  }];
+  state.programs = [{
+    id: 'program-fixture', effectiveDate: WEEK,
+    days: [4, 5, 4, 5].map((count, index) => ({
+      day: index + 1,
+      items: [{
+        id: `item-${index + 1}`, exerciseId: 'squat',
+        sets: Array.from({ length: count }, (_, set) => ({
+          id: `set-${index + 1}-${set + 1}`, value: 5, weight: 100, rpe: null, warmup: false,
+        })),
+      }],
+    })),
+  }];
+  state.currentProgramId = 'program-fixture';
+  state.sessions = [];
+  state.progress = { lastDay: null, lastSessionId: null };
+  return state;
+}
+
+export function completeDay(state, day, date = WEEK, count = Infinity) {
+  let session = startSession(state, day, date);
+  session.rows = session.rows.map((row, index) => index < count
+    ? updateRow(row, { ...row.actual }, true) : row);
+  return saveSession(state, session);
+}
+
+export function completeDays(days, state = fixtureState(), dates = []) {
+  return days.reduce((current, day, index) => completeDay(
+    current, day, dates[index] || `${WEEK.slice(0, 8)}${23 + index}`,
+  ), state);
+}
+
+let rowSequence = 0;
+export function makeRow(options = {}) {
+  const id = `row-${++rowSequence}`;
+  const { exercise = {}, target = {}, actual = {}, ...rest } = options;
+  const row = {
+    id, itemId: 'item', setId: id,
+    exercise: {
+      id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
+      unilateral: false, weightBasis: 'barbell', ...exercise,
+    },
+    side: null,
+    target: { value: null, weight: null, rpe: null, ...target },
+    actual: { value: null, weight: null, rpe: null, ...actual },
+    confirmed: false, warmup: false, added: false, ...rest,
+  };
+  return updateRow(row, row.actual, row.confirmed);
+}
+
+export function rowSession(rows, date = WEEK) {
+  return {
+    id: 'session-rows', date, day: 1, programId: 'program-fixture', rows,
+    bodyweight: null, notes: '', counted: true, ended: false,
+  };
+}
+
+export function farmerRows(confirmedRight = true) {
+  const exercise = {
+    id: 'farmer', name: '單側農夫走路', muscle: '握力／前臂',
+    mode: 'steps', unilateral: true, weightBasis: 'dumbbell',
+  };
+  return ['left', 'right'].map((side, index) => makeRow({
+    exercise, side, setId: 'paired-set',
+    target: { value: 30, weight: 24 },
+    actual: { value: 30, weight: 24, rpe: 8 + index },
+    confirmed: side === 'left' || confirmedRight,
+  }));
+}

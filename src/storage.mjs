@@ -1,0 +1,212 @@
+// 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
+const DB_NAME = 'personal-strength';
+const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
+const BASES = ['barbell', 'dumbbell', 'added', 'bodyweight'];
+const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
+const fail = message => { throw new Error(`備份格式不正確：${message}`); };
+const object = (value, label) => { if (!value || typeof value !== 'object' || Array.isArray(value)) fail(label); };
+const string = (value, label, empty = false) => { if (typeof value !== 'string' || (!empty && !value.trim())) fail(label); };
+const bool = (value, label) => { if (typeof value !== 'boolean') fail(label); };
+const array = (value, label) => { if (!Array.isArray(value)) fail(label); };
+function number(value, label, rpe = false) {
+  if (value === null) return;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) fail(label);
+  if (rpe && (value < 6 || value > 10 || !Number.isInteger(value * 2))) fail(`${label} 必須是 6–10，間隔 0.5`);
+}
+function date(value, label) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(label);
+  const parsed = new Date(`${value}T12:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) fail(label);
+}
+function unique(items, label) {
+  array(items, label);
+  const ids = new Set();
+  for (const item of items) {
+    object(item, label); string(item.id, `${label} id`);
+    if (ids.has(item.id)) fail(`${label} id 重複`);
+    ids.add(item.id);
+  }
+  return ids;
+}
+function exercise(value) {
+  object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
+  if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !BASES.includes(value.weightBasis)) fail('動作設定');
+  bool(value.unilateral, '動作單側設定');
+}
+function values(value, label) {
+  object(value, label);
+  number(value.value, `${label}主要數值`);
+  number(value.weight, `${label}重量`);
+  number(value.rpe, `${label} RPE`, true);
+}
+
+export function validateState(state) {
+  object(state, '整份資料');
+  if (state.schemaVersion !== 1) fail('不支援的資料格式版本');
+  object(state.profile, '我的資料');
+  string(state.profile.background, '訓練背景', true);
+  string(state.profile.question, '結尾提問', true);
+  if (state.profile.unit !== 'kg') fail('重量單位');
+  const exerciseIds = unique(state.exercises, '動作清單');
+  state.exercises.forEach(exercise);
+  const programIds = unique(state.programs, '課表版本');
+  if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
+  for (const program of state.programs) {
+    date(program.effectiveDate, '課表日期'); array(program.days, '課表天數');
+    if (!program.days.length) fail('課表至少一天');
+    const itemIds = new Set();
+    const setIds = new Set();
+    for (const [index, day] of program.days.entries()) {
+      object(day, '課表日');
+      if (day.day !== index + 1) fail('課表日必須依序為第 1～N 天');
+      unique(day.items, '課表項目');
+      for (const item of day.items) {
+        if (itemIds.has(item.id)) fail('不同課表日的項目 id 重複');
+        itemIds.add(item.id);
+        if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
+        unique(item.sets, '計畫組');
+        for (const set of item.sets) {
+          if (setIds.has(set.id)) fail('課表組 id 重複');
+          setIds.add(set.id);
+          values(set, '計畫組'); bool(set.warmup, '計畫組熱身設定');
+        }
+      }
+    }
+  }
+  const sessionIds = unique(state.sessions, '訓練記錄');
+  for (const session of state.sessions) {
+    date(session.date, '訓練日期');
+    const program = state.programs.find(p => p.id === session.programId);
+    if (!program) fail('訓練引用不存在的課表版本');
+    if (!Number.isInteger(session.day) || !program.days.some(d => d.day === session.day)) fail('訓練課表日');
+    if (session.counted !== true) fail('保存的訓練必須已計次');
+    bool(session.ended, '訓練結束狀態');
+    number(session.bodyweight, '體重'); string(session.notes, '備註', true);
+    unique(session.plannedItems, '計畫項目快照');
+    const originalItems = program.days[session.day - 1].items;
+    if (session.plannedItems.length !== originalItems.length) fail('計畫項目快照不完整');
+    for (const [index, item] of session.plannedItems.entries()) {
+      exercise(item.exercise); unique(item.sets, '計畫組快照');
+      const original = originalItems[index];
+      if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
+      for (const [setIndex, set] of item.sets.entries()) {
+        values(set, '計畫組快照'); bool(set.warmup, '計畫組快照熱身');
+        if (['id', 'value', 'weight', 'rpe', 'warmup'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
+      }
+    }
+    unique(session.rows, '訓練組');
+    const pairs = new Map();
+    for (const row of session.rows) {
+      string(row.itemId, '訓練項目 id'); string(row.setId, '訓練組 id');
+      exercise(row.exercise);
+      if (!exerciseIds.has(row.exercise.id)) fail('訓練引用不存在的動作');
+      if (row.exercise.unilateral ? !['left', 'right'].includes(row.side) : row.side !== null) fail('單側資料');
+      values(row.target, '組目標'); values(row.actual, '組實際');
+      bool(row.confirmed, '確認狀態'); bool(row.warmup, '熱身設定'); bool(row.added, '加做設定');
+      bool(row.plannedWarmup, '計畫熱身快照');
+      object(row.weightInterpretation, '重量口徑判讀');
+      const basis = row.exercise.weightBasis;
+      const bodyweight = row.exercise.mode === 'time' || basis === 'bodyweight' || (basis === 'added' && row.actual.weight === null);
+      const expectedWeight = bodyweight ? 0 : row.actual.weight;
+      const expectedKind = bodyweight ? 'bodyweight' : expectedWeight === null ? 'unknown' : 'weighted';
+      if (row.weightInterpretation.loadKind !== expectedKind || row.weightInterpretation.effectiveWeight !== expectedWeight) fail('重量口徑判讀與原值不符');
+      if (!row.added) {
+        const item = program.days[session.day - 1].items.find(i => i.id === row.itemId);
+        const set = item?.sets.find(s => s.id === row.setId);
+        if (!set || item.exerciseId !== row.exercise.id) fail('訓練組引用不存在的計畫');
+        if (['value', 'weight', 'rpe'].some(key => row.target[key] !== set[key])) fail('歷史目標與引用版本不符');
+        if (row.plannedWarmup !== set.warmup) fail('計畫熱身快照與引用版本不符');
+        const snapshot = session.plannedItems.find(i => i.id === row.itemId).exercise;
+        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');
+      }
+      const pairKey = `${row.itemId}\u0000${row.setId}`;
+      if (!pairs.has(pairKey)) pairs.set(pairKey, []);
+      pairs.get(pairKey).push(row);
+    }
+    for (const rows of pairs.values()) {
+      const first = rows[0];
+      if (first.exercise.unilateral) {
+        if (rows.length !== 2 || new Set(rows.map(r => r.side)).size !== 2 || rows.some(r => !r.exercise.unilateral || r.added !== first.added || ['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral'].some(key => r.exercise[key] !== first.exercise[key]))) fail('單側組必須保留一致的左右動作快照');
+      } else if (rows.length !== 1) fail('雙側組重複');
+    }
+    const day = program.days[session.day - 1];
+    for (const item of day.items) for (const set of item.sets) {
+      if (!session.rows.some(r => !r.added && r.itemId === item.id && r.setId === set.id)) fail('訓練缺少原計畫組');
+    }
+  }
+  object(state.progress, '排程進度');
+  if (state.progress.lastSessionId === null) {
+    if (state.progress.lastDay !== null || state.sessions.length) fail('排程缺少最後計次記錄');
+  } else {
+    if (!sessionIds.has(state.progress.lastSessionId)) fail('排程引用不存在的訓練');
+    if (state.sessions.find(s => s.id === state.progress.lastSessionId).day !== state.progress.lastDay) fail('排程天數與訓練不符');
+  }
+  object(state.meta, '保存資訊');
+  if (state.meta.cloudRevision !== null && (!Number.isInteger(state.meta.cloudRevision) || state.meta.cloudRevision < 0)) fail('雲端修訂號');
+  if (!['local', 'pending', 'failed', 'conflict', 'synced'].includes(state.meta.syncStatus)) fail('同步狀態');
+  string(state.meta.updatedAt, '修改時間');
+  return state;
+}
+
+export function parseBackup(text) {
+  let value;
+  try { value = JSON.parse(text); } catch { fail('不是有效的 JSON'); }
+  return validateState(value);
+}
+export function exportJSON(state) { return JSON.stringify(validateState(state), null, 2); }
+
+export async function openStore(name = DB_NAME) {
+  if (!globalThis.indexedDB) throw new Error('這個瀏覽器無法使用 IndexedDB，資料尚未保存。');
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains('documents')) database.createObjectStore('documents', { keyPath: 'key' });
+      if (!database.objectStoreNames.contains('backups')) database.createObjectStore('backups', { keyPath: 'id', autoIncrement: true });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('資料庫更新被其他分頁阻擋，請關閉其他 App 分頁後重開。'));
+  });
+  db.onversionchange = () => db.close();
+  function read(storeName, key) {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeName, 'readonly');
+      const request = key === undefined ? transaction.objectStore(storeName).getAll() : transaction.objectStore(storeName).get(key);
+      let result;
+      request.onsuccess = () => { result = request.result; };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(transaction.error || new Error('讀取本機資料失敗。'));
+      transaction.onerror = () => {};
+    });
+  }
+  function write(state, backup) {
+    const snapshot = structuredClone(validateState(state));
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(backup ? ['documents', 'backups'] : ['documents'], 'readwrite');
+      const documents = transaction.objectStore('documents');
+      if (backup) {
+        const current = documents.get('current');
+        current.onsuccess = () => {
+          if (current.result) transaction.objectStore('backups').add({ createdAt: new Date().toISOString(), state: current.result.state });
+          documents.put({ key: 'current', state: snapshot });
+        };
+      } else documents.put({ key: 'current', state: snapshot });
+      transaction.oncomplete = () => resolve(structuredClone(snapshot));
+      transaction.onabort = () => reject(transaction.error || new Error('本機保存失敗，原有資料未被取代。'));
+      transaction.onerror = () => {};
+    });
+  }
+  return {
+    async load() { const result = await read('documents', 'current'); return result ? validateState(result.state) : null; },
+    save(state) { return write(state, false); },
+    importJSON(text) { return write(parseBackup(text), true); },
+    async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },
+    async restoreBackup(id) {
+      const backup = await read('backups', id);
+      if (!backup) throw new Error('找不到這份恢復副本。');
+      return write(backup.state, true);
+    },
+    close() { db.close(); },
+  };
+}

@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createState, startSession, updateRow, saveSession, sessionSummary, statistics, exportWeekly, reviseProgram, updateExercise } from '../src/core.mjs';
+import { WEEK, AFTER_WEEK, fixtureState } from './fixtures.mjs';
+
+test('原計畫正式組改標實際熱身，仍保留計畫正式組與未完成；熱身不進實際統計', () => {
+  let state = fixtureState();
+  const session = startSession(state, 1, WEEK);
+  const row = updateRow(session.rows[0], { value: 5, weight: 60, rpe: 8 }, true);
+  assert.equal(row.plannedWarmup, false);
+  session.rows[0] = { ...row, warmup: true };
+  state = saveSession(state, session);
+  assert.deepEqual(sessionSummary(session), { planned: 4, actual: 0, incomplete: 4, unmet: 0, added: 0 });
+  const stats = statistics([session]);
+  assert.equal(stats.muscles[0].planned, 4);
+  assert.equal(stats.sets, 0);
+  assert.equal(stats.rpe.count, 0);
+  assert.equal(stats.best.length, 0);
+  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /原計畫正式組未完成/);
+  assert.equal(state.programs[0].days[0].items[0].sets[0].warmup, false);
+});
+
+test('開始訓練預填主要值與重量，實際 RPE 保持空白且不納入平均', () => {
+  const state = fixtureState();
+  state.programs[0].days[0].items[0].sets[0].rpe = 8;
+  const session = startSession(state, 1, WEEK);
+  assert.deepEqual(session.rows[0].target, { value: 5, weight: 100, rpe: 8 });
+  assert.deepEqual(session.rows[0].actual, { value: 5, weight: 100, rpe: null });
+  session.rows[0] = updateRow(session.rows[0], session.rows[0].actual, true);
+  assert.deepEqual(statistics([session]).rpe, { average: null, count: 0 });
+});
+
+test('初始課表沒有組數時，每週匯出仍列出全部動作與尚未設定組數', () => {
+  const state = createState(WEEK);
+  const markdown = exportWeekly(state, WEEK, AFTER_WEEK);
+  for (const exercise of state.exercises) assert.ok(markdown.includes(exercise.name), exercise.name);
+  assert.equal((markdown.match(/尚未設定組數/g) || []).length, 20);
+  assert.equal((markdown.match(/槓鈴臥推/g) || []).length, 2);
+});
+
+test('已做訓練保留零組項目的當時名稱與設定，不受後續改動影響', () => {
+  let state = createState(WEEK);
+  const days = structuredClone(state.programs[0].days);
+  days[0].items[0].sets = [{ id: 'one-formal-set', value: 5, weight: 100, rpe: 8, warmup: false }];
+  state = reviseProgram(state, days, WEEK);
+  const session = startSession(state, 1, WEEK);
+  session.rows[0] = updateRow(session.rows[0], session.rows[0].actual, true);
+  state = saveSession(state, session);
+  const item = state.sessions[0].plannedItems[1];
+  assert.equal(item.exercise.name, '安德森前蹲');
+  assert.equal(item.sets.length, 0);
+  state = updateExercise(state, item.exercise.id, { name: '新名稱', muscle: '核心', mode: 'time', weightBasis: 'bodyweight', unilateral: true });
+  assert.equal(state.sessions[0].plannedItems[1].exercise.name, '安德森前蹲');
+  assert.equal(state.sessions[0].plannedItems[1].exercise.mode, 'reps');
+  const markdown = exportWeekly(state, WEEK, AFTER_WEEK);
+  assert.match(markdown, /安德森前蹲（股四頭／重量×次數／槓鈴總重）：尚未設定組數/);
+});
