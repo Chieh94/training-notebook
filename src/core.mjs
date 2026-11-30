@@ -61,23 +61,35 @@ export function createState(date) {
   assertDate(date);
   const specs = [
     ['低背槓深蹲', '股四頭', 'reps', 'barbell'],
-    ['安德森前蹲', '股四頭', 'reps', 'barbell'],
-    ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
-    ['懸吊', '握力／前臂', 'seconds', 'added'],
+    ['羅馬尼亞硬舉', '膕繩', 'reps', 'barbell'],
+    ['啞鈴保加利亞分腿蹲', '臀', 'reps', 'dumbbell', true],
+    ['懸垂屈膝抬腿', '核心', 'reps', 'added'],
     ['槓鈴臥推', '胸', 'reps', 'barbell'],
-    ['引體向上', '背', 'reps', 'bodyweight'],
-    ['坐姿啞鈴上胸臥推', '胸', 'reps', 'dumbbell'],
-    ['水平拉背', '背', 'reps', 'barbell'],
-    ['二頭', '二頭', 'reps', 'dumbbell'],
-    ['三頭', '三頭', 'reps', 'dumbbell'],
-    ['硬舉', '膕繩', 'reps', 'barbell'],
-    ['澤奇深蹲', '股四頭', 'reps', 'barbell'],
+    ['引體向上', '背', 'reps', 'added'],
+    ['上斜啞鈴臥推', '胸', 'reps', 'dumbbell'],
+    ['胸靠划船', '背', 'reps', 'dumbbell'],
+    ['硬舉', '臀', 'reps', 'barbell'],
+    ['安德森前蹲', '股四頭', 'reps', 'barbell'],
+    ['腿彎舉', '膕繩', 'reps', 'barbell'],
     ['單側農夫走路', '握力／前臂', 'steps', 'dumbbell', true],
+    ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
+    ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true],
   ];
   const exercises = specs.map(([name, muscle, mode, weightBasis, unilateral = false], index) => ({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral }));
-  const schedule = [[0, 1, 2, 3], [4, 5, 6, 7, 8, 9], [10, 11, 2, 12], [4, 5, 6, 7, 8, 9]];
-  const program = { id: 'program-1', effectiveDate: date, days: schedule.map((indices, index) => ({
-    day: index + 1, items: indices.map((exerciseIndex, item) => ({ id: `item-${index + 1}-${item + 1}`, exerciseId: exercises[exerciseIndex].id, sets: [] })),
+  // 討論 10 第三部分：動作索引、組數、主要數值、目標 RPE；重量一律留白。
+  const schedule = [
+    [[0, 4, 4, 8], [1, 2, 6, 7], [2, 2, 8, 8], [3, 3, 8, 8]],
+    [[4, 4, 4, 8], [5, 3, 5, 8], [6, 2, 6, 8], [7, 3, 6, 8]],
+    [[8, 3, 3, 8], [9, 3, 4, 7], [10, 2, 8, 8], [11, 2, null, 7]],
+    [[4, 3, 6, 8], [12, 3, 5, 7], [5, 3, 6, 8], [7, 2, 8, 8], [13, 2, null, 7]],
+  ];
+  const program = { id: 'program-1', effectiveDate: date, days: schedule.map((entries, index) => ({
+    day: index + 1, items: entries.map(([exerciseIndex, count, value, rpe], item) => ({
+      id: `item-${index + 1}-${item + 1}`, exerciseId: exercises[exerciseIndex].id,
+      sets: Array.from({ length: count }, (_, set) => ({
+        id: `set-${index + 1}-${item + 1}-${set + 1}`, value, weight: null, rpe, warmup: false,
+      })),
+    })),
   })) };
   return {
     schemaVersion: 1,

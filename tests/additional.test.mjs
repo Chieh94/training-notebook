@@ -14,14 +14,17 @@ test('預設第 2、4 天各有獨立項目與內容，可各自編輯', () => {
   const program = state.programs.find(p => p.id === state.currentProgramId);
   const day2 = program.days[1];
   const day4 = program.days[3];
-  assert.deepEqual(day2.items.map(item => item.exerciseId), day4.items.map(item => item.exerciseId));
   assert.notStrictEqual(day2.items, day4.items);
-  for (let index = 0; index < day2.items.length; index++) {
-    assert.notEqual(day2.items[index].id, day4.items[index].id);
-    assert.notStrictEqual(day2.items[index], day4.items[index]);
-    assert.notStrictEqual(day2.items[index].sets, day4.items[index].sets);
+  for (const item of day2.items) {
+    const shared = day4.items.find(other => other.exerciseId === item.exerciseId);
+    if (!shared) continue;
+    assert.notEqual(item.id, shared.id);
+    assert.notStrictEqual(item, shared);
+    assert.notStrictEqual(item.sets, shared.sets);
+    assert.notStrictEqual(item.sets[0], shared.sets[0]);
   }
   const fourthBefore = structuredClone(day4);
+  day2.items[0].sets[0].value = 12;
   day2.items[0].sets.push({ id: 'new-set', value: 5, weight: 80, rpe: null, warmup: false });
   assert.deepEqual(day4, fourthBefore);
 });

@@ -159,6 +159,15 @@ try {
     assert.deepEqual(outcome, { versions: 2, sessions: 1, lastDay: 1 });
   });
   await check('手機編輯課表、空白確認不計次、有效確認即保存', async () => {
+    // 此操作案例從空組數開始；首頁檢查仍使用實際內建課表。
+    await evaluate(`(async () => {
+      const core = await import('./src/core.mjs');
+      const store = await (await import('./src/storage.mjs')).openStore();
+      const state = await store.load();
+      for (const day of core.currentProgram(state).days) for (const item of day.items) item.sets = [];
+      await store.save(state); store.close();
+    })()`);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="plan"]');
     await click('[data-action="add-set"]');
     await assertSimplifiedPage();
@@ -330,6 +339,10 @@ try {
       const core = await import('./src/core.mjs');
       const store = await (await import('./src/storage.mjs')).openStore();
       let state = core.createState('2026-11-23');
+      for (const day of core.currentProgram(state).days) for (const item of day.items) item.sets = [];
+      // 固定舊版圖表樣例，不要求新版預設仍包含懸吊或徒手口徑引體。
+      state.exercises.find(exercise => exercise.name === '引體向上').weightBasis = 'bodyweight';
+      state = core.addExercise(state, {name:'懸吊',muscle:'握力／前臂',mode:'seconds',weightBasis:'added',unilateral:false});
       for (let index = 0; index < 3; index++) {
         let session = core.startSession(state, 1, '2026-11-' + (23 + index));
         const add = (name, weight, value, options = {}) => {
@@ -445,6 +458,7 @@ try {
       const core = await import('./src/core.mjs');
       const storage = await import('./src/storage.mjs');
       let state = core.createState('2026-11-23');
+      for (const day of core.currentProgram(state).days) for (const item of day.items) item.sets = [];
       const farmer = state.exercises.find(exercise => exercise.name === '單側農夫走路');
       for (let index = 0; index < 3; index++) {
         let session = core.addExtraRows(core.startSession(state, 1, '2026-11-23'), farmer);

@@ -24,8 +24,9 @@ test('預設資料也可備份；第 2、4 天互相獨立', () => {
   const state = createState('2026-11-23');
   assert.deepEqual(parseBackup(exportJSON(state)), state);
   const days = state.programs[0].days;
+  const fourthBefore = structuredClone(days[3]);
   days[1].items[0].sets.push({ id: 'only-day2', value: 5, weight: null, rpe: null, warmup: false });
-  assert.equal(days[3].items[0].sets.length, 0);
+  assert.deepEqual(days[3], fourthBefore);
 });
 
 test('拒絕無效 JSON、未知版本與不完整備份', () => {
@@ -76,11 +77,11 @@ test('拒絕跨課表項目重複的組 ID，避免開訓練後無法保存', ()
 
 test('單側左右可分開填值，但動作快照必須一致', () => {
   let state = recordedState();
-  const farmer = state.exercises.find(e => e.unilateral);
+  const farmer = state.exercises.find(e => e.name === '單側農夫走路');
   const session = addExtraRows(state.sessions[0], farmer);
   state = saveSession(state, session);
   assert.deepEqual(parseBackup(exportJSON(state)), state);
-  const right = state.sessions[0].rows.find(r => r.side === 'right');
+  const right = state.sessions[0].rows.find(r => r.added && r.side === 'right');
   right.exercise.muscle = '胸';
   right.exercise.mode = 'reps';
   assert.throws(() => parseBackup(JSON.stringify(state)), /左右動作快照/);
