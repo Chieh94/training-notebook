@@ -1,6 +1,6 @@
 # 健身紀錄
 
-依 `docs/規格總表_v5.md` 實作的本機版，含 v1.1 介面精簡與歷史圖表。正體中文、kg、IndexedDB 保存，無第三方套件與建置流程。
+依 `docs/規格總表_v6.md` 實作，含 v1.2 預設課表與階段二雲端同步。正體中文、kg、IndexedDB 優先保存，無第三方套件與建置流程。
 
 ## 本機使用
 
@@ -36,9 +36,14 @@ node tools/browser-check.mjs
 - `src/core.mjs`：純函式資料模型、排程、統計、Markdown。
 - `src/history.mjs`：沿用最佳組規則產生歷史圖表資料。
 - `src/storage.mjs`：格式版本檢查、IndexedDB、JSON 與恢復副本。
+- `src/supabase.mjs`、`src/sync.mjs`：Email 驗證碼登入、修訂號與同步交錯保護。
+- `src/cloud-ui.mjs`：我的資料中的登入、衝突、帳號切換與雲端歷史。
+- `supabase/schema.sql`：使用者在指定專案 SQL Editor 執行的建表、函式及權限。
 - `src/app.mjs`、`styles.css`：手機與桌面操作。
 - `src/pwa.mjs`、`sw.js`：離線殼與更新檢查；不修改訓練資料。
 - 資料格式版本為 1。未來改格式需新增遷移與測試，不能清空資料庫。
 - 修改離線資源後，執行 `node tools/cache-version.mjs --write`，再跑 `node --test`。快取版本由資源清單與內容雜湊產生；忘記更新版本會讓測試失敗。舊快取保留，不清除 IndexedDB。
 
-階段一已上線，原版 iPhone 實機驗收已由使用者回報通過。v1.1 授權推送指定 repo 的 master，完成後仍需使用者在 iPhone 查看新版；階段二登入與同步尚未授權施工。
+階段二使用指定 Supabase 專案與公開金鑰，直接呼叫 API，不載入外部程式庫。同步資訊留在本機，不放進 JSON；匯入或還原會成為新的本機修改。雲端每個帳號只讀自己的資料，寫入經修訂號檢查的函式；一般歷史與衝突副本各保留 20 份。
+
+上線順序：先讓 iPhone 匯出 JSON；使用者完整執行 `supabase/schema.sql` 後，以 `node tools/check-supabase-permissions.mjs` 驗證未登入權限。部署後先在 iPhone 登入，再到桌機登入；桌機有測試資料時選雲端。更新不需刪除主畫面圖示。跨裝置、飛航模式及第二帳號權限仍須使用者實機驗收；本機假伺服器測試不代表實際 SQL 或登入驗收已通過。

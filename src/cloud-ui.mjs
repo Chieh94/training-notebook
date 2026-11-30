@@ -1,0 +1,100 @@
+// 同步區獨立更新，網路回應不重新繪製正在輸入的課表或訓練。
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const dateText = value => value ? new Date(value).toLocaleString('zh-TW', { hour12: false }) : '—';
+
+export function createCloudUI({ getController, beforeAction, onError }) {
+  let snapshot = { status: '待同步', account: null, lastSyncedAt: null, busy: false, error: null };
+  let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authBusy = false, formError = null;
+  const action = (name, label, disabled = false) => `<button type="button" data-action="cloud-${name}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+
+  function contents() {
+    const busy = snapshot.busy || authBusy;
+    let body = `<h2>雲端同步</h2><p id="cloud-status" role="status">${esc(snapshot.status)}</p>`;
+    const error = formError || (!accountSwitch?.blocked && snapshot.error);
+    if (error) body += `<p class="cloud-error" role="alert">${esc(error)}</p>`;
+    if (!snapshot.account) {
+      body += `<form id="cloud-email-form"><label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required value="${esc(email)}" ${waiting ? 'readonly' : ''}></label><div class="actions"><button type="submit" ${busy ? 'disabled' : ''}>${waiting ? '重新寄送驗證碼' : '寄送驗證碼'}</button>${waiting ? action('change-email', '更換 Email', busy) : ''}</div></form>`;
+      if (waiting) body += `<form id="cloud-code-form" class="space-top"><label class="field"><span>6 位數驗證碼</span><input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><div class="actions"><button type="submit" class="primary" ${busy ? 'disabled' : ''}>登入</button></div></form>`;
+    } else {
+      body += `<p class="cloud-email">${esc(snapshot.account.email)}</p><p>上次同步：<time>${esc(dateText(snapshot.lastSyncedAt))}</time></p><div class="actions">${action('sync', '立即同步', busy)}${action('history', '雲端歷史', busy || !!accountSwitch)}${action('logout', '登出')}</div>`;
+    }
+    if (accountSwitch) {
+      body += '<section id="cloud-account-choice" class="cloud-choice"><h3>切換帳號</h3>';
+      if (accountSwitch.blocked) body += '<p>這台有原帳號還沒上傳的修改，請先用原帳號登入同步。</p>';
+      else body += `<p>${accountSwitch.cloud ? '改用這個帳號的雲端資料？' : '這個帳號的雲端尚無資料，要讓這台從空白開始？'}</p>`;
+      body += `<div class="actions">${accountSwitch.blocked ? '' : action('account-accept', accountSwitch.cloud ? '改用此帳號的資料' : '這台從空白開始', busy)}${action('account-cancel', '取消')}</div></section>`;
+    } else if (conflict) {
+      body += `<section id="cloud-conflict" class="cloud-choice"><h3>選擇保留的資料</h3><div class="cloud-comparison"><div><h3>這台</h3><p>${esc(dateText(conflict.local.modifiedAt))}</p><p>${esc(conflict.local.sessionCount)} 筆訓練</p></div><div><h3>雲端</h3><p>${esc(dateText(conflict.cloud.updated_at))}</p><p>${esc(conflict.cloud.session_count)} 筆訓練</p></div></div><div class="actions">${action('local', '使用這台', busy)}${action('remote', '使用雲端', busy)}${action('cancel', '取消', busy)}</div></section>`;
+    }
+    if (history && snapshot.account && !accountSwitch) {
+      body += `<section id="cloud-history" class="cloud-choice"><h3>雲端歷史</h3>${history.length ? history.map(row => `<div class="backup-item"><div><p>${esc(dateText(row.created_at ?? row.updated_at))}</p><small>${esc(row.session_count)} 筆訓練 · ${row.kind === 'conflict' ? '衝突副本' : '一般'}</small></div><button type="button" data-action="cloud-restore" data-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>還原</button></div>`).join('') : '<p>尚無雲端歷史。</p>'}</section>`;
+    }
+    return body;
+  }
+  function paint() {
+    const panel = document.querySelector('#cloud-panel');
+    if (panel) {
+      const input = panel.querySelector('[name="email"]');
+      if (input) email = input.value;
+      const code = panel.querySelector('[name="code"]')?.value;
+      const focused = panel.contains(document.activeElement) ? document.activeElement.name : null;
+      panel.innerHTML = contents();
+      if (code && panel.querySelector('[name="code"]')) panel.querySelector('[name="code"]').value = code;
+      if (focused) panel.querySelector(`[name="${focused}"]`)?.focus();
+    }
+    const alert = document.querySelector('#sync-alert');
+    if (alert) {
+      alert.hidden = !['失敗', '衝突', '需重新登入', '請更新 App'].includes(snapshot.status);
+      alert.textContent = snapshot.status;
+    }
+  }
+  return {
+    render: () => `<section class="card" id="cloud-panel">${contents()}</section>`,
+    onStatus(value) {
+      if (snapshot.account?.id !== value.account?.id) history = null;
+      snapshot = value;
+      if (value.account) { waiting = false; email = value.account.email || ''; }
+      paint();
+    },
+    onConflict(value) { conflict = value; paint(); },
+    onAccountSwitch(value) { accountSwitch = value; paint(); },
+    async handleClick(button) {
+      const name = button.dataset.action;
+      if (!name?.startsWith('cloud-')) return false;
+      try {
+        await beforeAction();
+        const controller = getController();
+        if (name === 'cloud-sync') await controller.sync();
+        if (name === 'cloud-history') { history = await controller.listHistory(); paint(); }
+        if (name === 'cloud-local') await controller.resolveConflict('local');
+        if (name === 'cloud-remote') await controller.resolveConflict('cloud');
+        if (name === 'cloud-cancel') controller.cancelConflict();
+        if (name === 'cloud-account-accept') await controller.resolveAccountSwitch('accept');
+        if (name === 'cloud-account-cancel') await controller.resolveAccountSwitch('cancel');
+        if (name === 'cloud-change-email') { waiting = false; paint(); }
+        if (name === 'cloud-logout') {
+          const result = await controller.logout();
+          if (result?.needsConfirmation && confirm('還有未上傳的修改，確定登出？')) await controller.logout(true);
+        }
+        if (name === 'cloud-restore' && confirm('還原這份雲端歷史？目前資料會先留成恢復副本。')) {
+          await controller.restoreHistory(button.dataset.id); history = null; paint();
+        }
+      } catch (error) { onError(error.message); }
+      return true;
+    },
+    async handleSubmit(form) {
+      if (!['cloud-email-form', 'cloud-code-form'].includes(form.id)) return false;
+      const values = new FormData(form);
+      authBusy = true; formError = null;
+      if (form.id === 'cloud-email-form') email = String(values.get('email')).trim();
+      paint();
+      try {
+        await beforeAction();
+        if (form.id === 'cloud-email-form') { await getController().requestOTP(email); waiting = true; }
+        else await getController().verifyOTP(email, String(values.get('code')).trim());
+      } catch (error) { formError = error.message; }
+      finally { authBusy = false; paint(); }
+      return true;
+    },
+  };
+}

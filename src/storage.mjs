@@ -151,9 +151,51 @@ export function validateState(state) {
 export function parseBackup(text) {
   let value;
   try { value = JSON.parse(text); } catch { fail('不是有效的 JSON'); }
-  return validateState(value);
+  return cleanState(value);
 }
-export function exportJSON(state) { return JSON.stringify(validateState(state), null, 2); }
+// 雲端修訂、帳號與在途請求只屬於這台裝置，不能隨備份帶到另一台。
+function cleanState(state) {
+  object(state, '整份資料');
+  object(state.meta, '保存資訊');
+  return structuredClone(validateState({
+    schemaVersion: state.schemaVersion,
+    profile: state.profile,
+    exercises: state.exercises,
+    programs: state.programs,
+    currentProgramId: state.currentProgramId,
+    sessions: state.sessions,
+    progress: state.progress,
+    meta: { updatedAt: state.meta.updatedAt, cloudRevision: null, syncStatus: 'local' },
+  }));
+}
+export function exportJSON(state) {
+  const snapshot = cleanState(state);
+  snapshot.meta = { updatedAt: snapshot.meta.updatedAt };
+  return JSON.stringify(snapshot, null, 2);
+}
+
+export function initialSync(state, existing = false) {
+  return {
+    accountId: null, baseRevision: 0, editSeq: existing ? 1 : 0, syncedSeq: 0,
+    inFlight: null, modifiedAt: state.meta.updatedAt, lastSyncedAt: null,
+  };
+}
+
+export function matchesSync(sync, expected = {}) {
+  return Object.entries(expected).every(([key, value]) =>
+    key === 'inFlightUploadId' ? (sync.inFlight?.uploadId ?? null) === value : sync[key] === value);
+}
+
+function validSync(sync) {
+  if (sync.accountId !== null && (typeof sync.accountId !== 'string' || !sync.accountId)) throw new Error('本機同步帳號不正確。');
+  for (const key of ['baseRevision', 'editSeq', 'syncedSeq']) {
+    if (!Number.isSafeInteger(sync[key]) || sync[key] < 0) throw new Error('本機同步序號不正確。');
+  }
+  if (sync.syncedSeq > sync.editSeq) throw new Error('已同步序號超過本機編輯序號。');
+  if (typeof sync.modifiedAt !== 'string' || (sync.lastSyncedAt !== null && typeof sync.lastSyncedAt !== 'string')) throw new Error('本機同步時間不正確。');
+  if (sync.inFlight !== null && (!sync.inFlight || typeof sync.inFlight.uploadId !== 'string' || !sync.inFlight.uploadId || !Number.isSafeInteger(sync.inFlight.editSeq) || sync.inFlight.editSeq < 0 || sync.inFlight.editSeq > sync.editSeq)) throw new Error('在途上傳資訊不正確。');
+  return sync;
+}
 
 export async function openStore(name = DB_NAME) {
   if (!globalThis.indexedDB) throw new Error('這個瀏覽器無法使用 IndexedDB，資料尚未保存。');
@@ -180,25 +222,58 @@ export async function openStore(name = DB_NAME) {
       transaction.onerror = () => {};
     });
   }
-  function write(state, backup) {
-    const snapshot = structuredClone(validateState(state));
+  // 回呼完全同步，所有讀取、比對、恢復副本及替換均留在同一筆交易。
+  function transact(operation, backup = false, guard = () => true) {
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(backup ? ['documents', 'backups'] : ['documents'], 'readwrite');
       const documents = transaction.objectStore('documents');
-      if (backup) {
-        const current = documents.get('current');
-        current.onsuccess = () => {
-          if (current.result) transaction.objectStore('backups').add({ createdAt: new Date().toISOString(), state: current.result.state });
-          documents.put({ key: 'current', state: snapshot });
-        };
-      } else documents.put({ key: 'current', state: snapshot });
-      transaction.oncomplete = () => resolve(structuredClone(snapshot));
-      transaction.onabort = () => reject(transaction.error || new Error('本機保存失敗，原有資料未被取代。'));
+      let result = null, operationError = null, cancelled = false;
+      const current = documents.get('current');
+      current.onsuccess = () => {
+        try {
+          if (!guard()) { cancelled = true; transaction.abort(); return; }
+          const previous = current.result ? {
+            state: cleanState(current.result.state),
+            sync: validSync(structuredClone(current.result.sync ?? initialSync(current.result.state, true))),
+          } : null;
+          const next = operation(previous);
+          if (!next) return;
+          result = { state: cleanState(next.state), sync: validSync(structuredClone(next.sync)) };
+          if (backup && previous) transaction.objectStore('backups').add({ createdAt: new Date().toISOString(), state: previous.state });
+          const put = documents.put({ key: 'current', ...result });
+          put.onsuccess = () => { if (!guard()) { cancelled = true; transaction.abort(); } };
+        } catch (error) { operationError = error; transaction.abort(); }
+      };
+      transaction.oncomplete = () => resolve(guard() ? structuredClone(result) : null);
+      transaction.onabort = () => cancelled ? resolve(null) : reject(operationError || transaction.error || new Error('本機保存失敗，原有資料未被取代。'));
       transaction.onerror = () => {};
     });
   }
+  function write(state, backup) {
+    const snapshot = cleanState(state);
+    return transact(previous => {
+      const sync = previous?.sync ?? initialSync(snapshot);
+      return { state: snapshot, sync: { ...sync, editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() } };
+    }, backup).then(bundle => bundle.state);
+  }
+  function loadBundle() {
+    return transact(previous => previous);
+  }
   return {
-    async load() { const result = await read('documents', 'current'); return result ? validateState(result.state) : null; },
+    async load() { const result = await loadBundle(); return result?.state ?? null; },
+    loadBundle,
+    initialize(defaultState) {
+      const snapshot = cleanState(defaultState);
+      return transact(previous => previous ?? { state: snapshot, sync: initialSync(snapshot) });
+    },
+    atomicSync(expected, change, guard = () => true) {
+      const snapshot = Object.hasOwn(change, 'state') ? cleanState(change.state) : undefined;
+      const syncChange = structuredClone(change.sync ?? {});
+      return transact(previous => {
+        if (!previous || !matchesSync(previous.sync, expected)) return null;
+        return { state: snapshot ?? previous.state, sync: { ...previous.sync, ...syncChange } };
+      }, Boolean(change.backup), guard);
+    },
     save(state) { return write(state, false); },
     importJSON(text) { return write(parseBackup(text), true); },
     async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows } from '../src/core.mjs';
-import { parseBackup, exportJSON } from '../src/storage.mjs';
+import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
 
 function recordedState() {
   let state = createState('2026-11-23');
@@ -85,4 +85,53 @@ test('單側左右可分開填值，但動作快照必須一致', () => {
   right.exercise.muscle = '胸';
   right.exercise.mode = 'reps';
   assert.throws(() => parseBackup(JSON.stringify(state)), /左右動作快照/);
+});
+
+test('JSON 備份不包含裝置同步資訊，匯入也不採用外來帳號與修訂號', () => {
+  const state = recordedState();
+  const foreign = structuredClone(state);
+  foreign.sync = { accountId: 'foreign-account', baseRevision: 999, editSeq: 8, syncedSeq: 8, inFlight: { uploadId: 'old-upload', editSeq: 8 } };
+  foreign.accountId = 'foreign-account';
+  foreign.meta = { ...foreign.meta, ...foreign.sync, cloudRevision: 999, syncStatus: 'synced' };
+  const raw = JSON.parse(exportJSON(foreign));
+  assert.equal(raw.sync, undefined);
+  assert.equal(raw.accountId, undefined);
+  assert.deepEqual(raw.meta, { updatedAt: state.meta.updatedAt });
+  assert.deepEqual(parseBackup(JSON.stringify(foreign)), state);
+  assert.deepEqual(parseBackup(exportJSON(foreign)), state);
+  assert.equal(foreign.meta.cloudRevision, 999, '清理備份不改輸入資料');
+});
+
+test('舊格式備份接受舊同步值但重設成中性值，雲端資料本身仍要通過格式驗證', () => {
+  const state = recordedState();
+  const foreign = structuredClone(state);
+  foreign.meta.cloudRevision = { untrusted: true };
+  foreign.meta.syncStatus = 'untrusted';
+  assert.deepEqual(parseBackup(JSON.stringify(foreign)), state);
+  foreign.sessions[0].rows[0].actual.value = -1;
+  assert.throws(() => parseBackup(JSON.stringify(foreign)), /主要數值/);
+});
+
+test('只有全新安裝編輯序號為 0，舊資料零筆訓練也必須視為非空', () => {
+  const state = createState('2026-11-23');
+  assert.equal(state.sessions.length, 0);
+  assert.deepEqual(initialSync(state), {
+    accountId: null, baseRevision: 0, editSeq: 0, syncedSeq: 0,
+    inFlight: null, modifiedAt: state.meta.updatedAt, lastSyncedAt: null,
+  });
+  const migrated = initialSync(state, true);
+  assert.equal(migrated.editSeq, 1);
+  assert.equal(migrated.syncedSeq, 0);
+  assert.equal(migrated.accountId, null);
+});
+
+test('原子同步比對編輯序號、帳號、修訂與在途編號，任何一項變動都拒絕', () => {
+  const sync = { ...initialSync(createState('2026-11-23')), accountId: 'owner', baseRevision: 7, editSeq: 3, inFlight: { uploadId: 'upload-3', editSeq: 3 } };
+  const expected = { accountId: 'owner', baseRevision: 7, editSeq: 3, inFlightUploadId: 'upload-3' };
+  assert.equal(matchesSync(sync, expected), true);
+  for (const [key, value] of Object.entries({ accountId: 'other', baseRevision: 8, editSeq: 4, inFlightUploadId: 'upload-4' })) {
+    assert.equal(matchesSync(sync, { ...expected, [key]: value }), false, key);
+  }
+  assert.equal(matchesSync({ ...sync, inFlight: null }, { inFlightUploadId: null }), true);
+  assert.equal(matchesSync(sync, {}), true);
 });

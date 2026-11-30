@@ -19,7 +19,7 @@ export function createServer({ transform } = {}) {
         'Content-Type': types[path.extname(name)] || 'application/octet-stream',
         'Cache-Control': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://qdpiguoxuchtuzbdcohz.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       });
       response.end(data);
     } catch (error) {

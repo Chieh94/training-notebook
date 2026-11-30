@@ -1,0 +1,450 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createState } from '../src/core.mjs';
+import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
+import { createSyncController, decideSync } from '../src/sync.mjs';
+import { SyncRequestError } from '../src/supabase.mjs';
+
+const clone = value => structuredClone(value);
+const time = '2026-12-01T00:00:00.000Z';
+const state = label => { const value = createState('2026-12-01'); value.profile.background = label; return value; };
+const clean = value => parseBackup(exportJSON(value));
+const row = (label, revision = 1, uploadId = `upload-${revision}`) => ({ user_id: 'a', data: state(label), schema_version: 1, revision, upload_id: uploadId, updated_at: time, session_count: 0, device: 'test' });
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+function memoryStore(label = 'local', metadata = {}) {
+  let value = { state: state(label), sync: { ...initialSync(state(label)), ...metadata } };
+  const backups = [];
+  return {
+    backups, failBackup: false, beforeAtomic: null,
+    loadBundle: async () => clone(value),
+    async atomicSync(expected, change, guard = () => true) {
+      if (this.beforeAtomic) await this.beforeAtomic(expected, change);
+      if (!guard() || !matchesSync(value.sync, expected)) return null;
+      const next = { state: change.state ? clean(change.state) : clone(value.state), sync: { ...value.sync, ...clone(change.sync) } };
+      if (change.backup) { if (this.failBackup) throw new Error('disk full'); backups.push(clone(value.state)); }
+      value = next; return clone(value);
+    },
+    async save(next) { value = { state: clean(next), sync: { ...value.sync, editSeq: value.sync.editSeq + 1, modifiedAt: time } }; return clone(value.state); },
+    async importJSON(text) { backups.push(clone(value.state)); return this.save(parseBackup(text)); },
+    setSync(patch) { Object.assign(value.sync, patch); },
+  };
+}
+function fakeServer() {
+  const documents = new Map(), histories = new Map();
+  let nextId = 1;
+  const calls = { upload: [], copy: [], read: 0 };
+  const history = (id, document, kind) => {
+    const values = histories.get(id) || [];
+    values.push({ ...clone(document), id: String(nextId++), kind, created_at: time });
+    const selected = values.filter(value => value.kind === kind);
+    const keep = new Set(selected.slice(-20).map(value => value.id));
+    histories.set(id, values.filter(value => value.kind !== kind || keep.has(value.id)));
+  };
+  const server = {
+    documents, histories, calls, beforeRead: null, afterRead: null, beforeUpload: null, afterUpload: null, beforeCopy: null,
+    client(user = 'a') {
+      let session = user ? { user: { id: user, email: `${user}@example.test` } } : null;
+      const api = {
+        getSession: () => clone(session), clearSession: () => { session = null; },
+        async requestOTP() {},
+        async verifyOTP(email, token) { if (token !== '123456') throw new SyncRequestError('驗證碼錯誤或已過期'); session = { user: { id: email[0], email } }; return clone(session); },
+        async signOut() { session = null; },
+        async readCloud() {
+          const id = session?.user.id; if (!id) throw new SyncRequestError('expired', 'AUTH_EXPIRED');
+          calls.read++; if (server.beforeRead) await server.beforeRead(id);
+          const result = clone(documents.get(id) || null);
+          if (server.afterRead) await server.afterRead(id, result);
+          return result;
+        },
+        async upload(base, data, uploadId) {
+          const id = session.user.id;
+          calls.upload.push({ id, base, data: clone(data), uploadId });
+          if (server.beforeUpload) await server.beforeUpload(id);
+          const previous = documents.get(id);
+          if ((previous?.revision || 0) !== base) return { status: 'conflict', ...clone(previous) };
+          if (previous) history(id, previous, 'normal');
+          const next = { user_id: id, data: clean(data), schema_version: 1, revision: base + 1, upload_id: uploadId, updated_at: time, session_count: data.sessions.filter(s => s.counted).length };
+          documents.set(id, next);
+          if (server.afterUpload) await server.afterUpload(id, next);
+          return { ...clone(next), status: 'ok' };
+        },
+        async saveConflict(base, data) {
+          const id = session.user.id;
+          calls.copy.push({ id, base, data: clone(data) });
+          if (server.beforeCopy) await server.beforeCopy(id);
+          const cloud = documents.get(id);
+          if (cloud?.revision !== base) return { status: 'conflict', ...clone(cloud) };
+          history(id, { ...clone(cloud), data: clean(data) }, 'conflict');
+          return { status: 'ok', ...clone(cloud) };
+        },
+        async listHistory() { return clone(histories.get(session.user.id) || []); },
+        async getHistory(id) { return clone((histories.get(session.user.id) || []).find(value => value.id === String(id)) || null); },
+      };
+      return api;
+    },
+    publish(id, label, revision) {
+      const previous = documents.get(id);
+      if (previous) history(id, previous, 'normal');
+      documents.set(id, { ...row(label, revision), user_id: id });
+    },
+  };
+  return server;
+}
+function setup({ store = memoryStore('local', { editSeq: 1 }), server = fakeServer(), user = 'a', ...options } = {}) {
+  let uploads = 0;
+  const events = { conflicts: [], switches: [], data: [], statuses: [] };
+  const timers = { entries: new Map(), sequence: 0, setTimeout(callback) { const id = ++this.sequence; this.entries.set(id, callback); return id; }, clearTimeout(id) { this.entries.delete(id); }, flush() { const callbacks = [...this.entries.values()]; this.entries.clear(); callbacks.forEach(callback => callback()); } };
+  const api = server.client(user);
+  const controller = createSyncController({ store, api, timers, now: () => time, newUploadId: () => `id-${++uploads}`, createDefaultState: () => state('default'), onConflict: value => events.conflicts.push(value), onAccountSwitch: value => events.switches.push(value), onData: value => events.data.push(value), onStatus: value => events.statuses.push(value), ...options });
+  return { controller, store, server, api, events, timers };
+}
+
+test('純判斷表：首次、正常同步、修訂倒退、帳號與在途辨認', () => {
+  const base = { ...initialSync(state('x')), accountId: 'a', baseRevision: 7, editSeq: 4, syncedSeq: 4 };
+  for (const [dirty, newer, expected] of [[false, false, 'idle'], [true, false, 'upload'], [false, true, 'download'], [true, true, 'conflict']]) {
+    assert.equal(decideSync({ ...base, editSeq: dirty ? 5 : 4 }, row('cloud', newer ? 8 : 7), 'a'), expected);
+  }
+  assert.equal(decideSync(initialSync(state('x')), row('cloud'), 'a'), 'download');
+  assert.equal(decideSync(initialSync(state('x')), null, 'a'), 'empty');
+  assert.equal(decideSync({ ...initialSync(state('x')), editSeq: 1 }, row('cloud'), 'a'), 'conflict');
+  assert.equal(decideSync(base, row('cloud', 6), 'a'), 'invalid-revision');
+  assert.equal(decideSync(base, null, 'b'), 'switch-account');
+  assert.equal(decideSync({ ...base, editSeq: 5 }, null, 'b'), 'blocked-account');
+  assert.equal(decideSync({ ...base, inFlight: { uploadId: 'own', editSeq: 4 } }, row('cloud', 8, 'own'), 'a'), 'acknowledge');
+});
+
+test('首次本機有資料：上傳為修訂 1、綁帳號；真正空的兩端不假稱已同步', async () => {
+  const a = setup(); await a.controller.start();
+  assert.equal(a.server.documents.get('a').revision, 1);
+  assert.equal(a.controller.getSnapshot().status, '已同步');
+  assert.equal((await a.store.loadBundle()).sync.accountId, 'a');
+  const b = setup({ store: memoryStore('default') }); await b.controller.start();
+  assert.equal(b.server.calls.upload.length, 0);
+  assert.equal(b.controller.getSnapshot().status, '待同步');
+  assert.equal((await b.store.loadBundle()).sync.editSeq, 0);
+});
+
+test('首次本機空會下載並保存恢復副本；零訓練但有修改則顯示衝突', async () => {
+  const server = fakeServer(); server.publish('a', 'cloud', 3);
+  const empty = setup({ server, store: memoryStore('default') }); await empty.controller.sync();
+  assert.equal((await empty.store.loadBundle()).state.profile.background, 'cloud');
+  assert.equal(empty.store.backups.length, 1);
+  assert.equal(empty.controller.getSnapshot().status, '已同步');
+  const edited = setup({ server }); await edited.controller.sync();
+  assert.equal(edited.controller.getSnapshot().status, '衝突');
+  assert.equal(edited.events.conflicts.at(-1).local.sessionCount, 0);
+  assert.equal(edited.events.conflicts.at(-1).cloud.revision, 3);
+  assert.equal((await edited.store.loadBundle()).state.profile.background, 'local');
+});
+
+test('兩台同時首次上傳：只有一份成功，另一台衝突', async () => {
+  const server = fakeServer();
+  const arrived = deferred(), release = deferred(); let readers = 0;
+  server.afterRead = async () => { if (++readers === 2) arrived.resolve(); if (readers <= 2) await release.promise; };
+  const a = setup({ server, store: memoryStore('A', { editSeq: 1 }) });
+  const b = setup({ server, store: memoryStore('B', { editSeq: 1 }) });
+  const running = Promise.all([a.controller.sync(), b.controller.sync()]);
+  await arrived.promise; release.resolve(); await running;
+  assert.equal(server.documents.get('a').revision, 1);
+  assert.deepEqual([a.controller.getSnapshot().status, b.controller.getSnapshot().status].sort(), ['已同步', '衝突'].sort());
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'A');
+  assert.equal((await b.store.loadBundle()).state.profile.background, 'B');
+});
+
+test('正常上傳保留舊版；已同步且雲端較新會下載', async () => {
+  const server = fakeServer(); server.publish('a', 'old cloud', 7);
+  const a = setup({ server, store: memoryStore('local change', { accountId: 'a', baseRevision: 7, editSeq: 2, syncedSeq: 1 }) });
+  await a.controller.sync();
+  assert.equal(server.documents.get('a').revision, 8);
+  assert.equal(server.histories.get('a')[0].data.profile.background, 'old cloud');
+  server.publish('a', 'another device', 9); await a.controller.sync();
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'another device');
+  assert.equal(a.store.backups[0].profile.background, 'local change');
+});
+
+test('3 秒內多次本機保存只有一次上傳，未登入也可繼續保存', async () => {
+  const a = setup({ user: null });
+  await a.controller.start();
+  for (let n = 1; n <= 3; n++) { await a.store.save(state(`edit ${n}`)); await a.controller.saved(); }
+  assert.equal(a.server.calls.upload.length, 0); assert.equal(a.timers.entries.size, 0);
+  await a.controller.verifyOTP('a@example.test', '123456');
+  assert.equal(a.server.documents.get('a').data.profile.background, 'edit 3');
+  const count = a.server.calls.upload.length;
+  for (let n = 4; n <= 6; n++) { await a.store.save(state(`edit ${n}`)); await a.controller.saved(); }
+  assert.equal(a.timers.entries.size, 1);
+  assert.equal(a.controller.getSnapshot().status, '待同步');
+  a.timers.flush(); await a.controller.sync();
+  assert.equal(a.server.calls.upload.length, count + 1);
+  assert.equal(a.server.documents.get('a').data.profile.background, 'edit 6');
+});
+
+for (const importDuringUpload of [false, true]) test(`S1 上傳途中${importDuringUpload ? '匯入 JSON' : '保存'} S2：不把 S2 標成已同步`, async () => {
+  const a = setup(); let first = true;
+  a.server.afterUpload = async () => {
+    if (!first) return; first = false;
+    if (importDuringUpload) await a.store.importJSON(exportJSON(state('S2'))); else await a.store.save(state('S2'));
+  };
+  await a.controller.sync();
+  assert.equal(a.server.calls.upload.length, 2);
+  assert.equal(a.server.calls.upload[0].data.profile.background, 'local');
+  assert.equal(a.server.calls.upload[1].data.profile.background, 'S2');
+  const states = a.events.statuses.map(value => value.status);
+  assert.ok(states.includes('待同步'));
+  assert.equal(a.server.documents.get('a').revision, 2);
+  assert.equal((await a.store.loadBundle()).sync.syncedSeq, 2);
+});
+
+test('下載途中新增一組等價的新編輯：不取代，重新判斷成衝突', async () => {
+  const server = fakeServer(); server.publish('a', 'r8', 8);
+  const a = setup({ server, store: memoryStore('old local', { accountId: 'a', baseRevision: 7, editSeq: 1, syncedSeq: 1 }) });
+  let once = true;
+  server.afterRead = async () => { if (once) { once = false; await a.store.save(state('new local')); } };
+  await a.controller.sync();
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'new local');
+  assert.equal(a.store.backups.length, 0);
+  assert.equal(a.controller.getSnapshot().status, '衝突');
+});
+
+test('畫面先編輯但尚未進 IndexedDB：beforeReplace guard 阻止下載交易', async () => {
+  const server = fakeServer(); server.publish('a', 'r8', 8);
+  let localVersion = 0, first = true;
+  const a = setup({ server, store: memoryStore('old local', { accountId: 'a', baseRevision: 7, editSeq: 1, syncedSeq: 1 }), beforeReplace: async () => { const version = localVersion; return () => version === localVersion; } });
+  a.store.beforeAtomic = async (expected, change) => {
+    if (change.state && first) {
+      first = false; localVersion++;
+      queueMicrotask(() => { void a.store.save(state('new UI edit')); });
+    }
+  };
+  await a.controller.sync();
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'new UI edit');
+  assert.equal(a.store.backups.length, 0); assert.equal(a.controller.getSnapshot().status, '衝突');
+});
+
+test('未存課表阻擋下載時保留提示，恢復後可再同步', async () => {
+  const server = fakeServer(); server.publish('a', 'r8', 8);
+  let dirty = true;
+  const a = setup({ server, store: memoryStore('old local', { accountId: 'a', baseRevision: 7, editSeq: 1, syncedSeq: 1 }), beforeReplace: async () => { if (dirty) throw new Error('請先儲存目前的課表，再同步。'); } });
+  await a.controller.sync();
+  assert.equal(a.controller.getSnapshot().error, '請先儲存目前的課表，再同步。');
+  assert.equal(a.store.backups.length, 0);
+  dirty = false; await a.controller.sync();
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'r8');
+});
+
+for (const change of ['none', 'remote', 'local-reopen']) test(`回應遺失後：${change}，依在途編號辨認且不重複上傳`, async () => {
+  const server = fakeServer(); server.publish('a', 'r7', 7);
+  const a = setup({ server, store: memoryStore('S1', { accountId: 'a', baseRevision: 7, editSeq: 2, syncedSeq: 1 }) });
+  server.afterUpload = async () => { throw new Error('response lost'); };
+  await a.controller.sync();
+  assert.equal(server.documents.get('a').revision, 8);
+  assert.equal(a.controller.getSnapshot().status, '失敗');
+  assert.ok((await a.store.loadBundle()).sync.inFlight);
+  server.afterUpload = null;
+  let controller = a.controller;
+  if (change === 'remote') server.publish('a', 'r9', 9);
+  if (change === 'local-reopen') { await a.store.save(state('S2')); a.controller.dispose(); controller = setup({ server, store: a.store }).controller; }
+  await controller.sync();
+  if (change === 'remote') {
+    assert.equal(controller.getSnapshot().status, '衝突');
+    assert.equal(server.calls.upload.length, 1);
+    assert.equal((await a.store.loadBundle()).state.profile.background, 'S1');
+  } else {
+    assert.equal(controller.getSnapshot().status, '已同步');
+    assert.equal(server.calls.upload.length, change === 'none' ? 1 : 2);
+    assert.equal(server.documents.get('a').revision, change === 'none' ? 8 : 9);
+  }
+});
+
+function conflicting() {
+  const server = fakeServer(); server.publish('a', 'r8', 8);
+  return setup({ server, store: memoryStore('my changes', { accountId: 'a', baseRevision: 7, editSeq: 2, syncedSeq: 1 }) });
+}
+
+for (const choice of ['local', 'cloud']) test(`衝突選 ${choice} 保留該保留的兩端副本`, async () => {
+  const a = conflicting(); await a.controller.sync(); await a.controller.resolveConflict(choice);
+  const local = await a.store.loadBundle();
+  assert.equal(a.controller.getSnapshot().status, '已同步');
+  if (choice === 'local') {
+    assert.equal(a.server.documents.get('a').revision, 9);
+    assert.equal(a.server.documents.get('a').data.profile.background, 'my changes');
+    assert.equal(a.server.histories.get('a')[0].kind, 'normal');
+  } else {
+    assert.equal(local.state.profile.background, 'r8');
+    assert.equal(a.server.documents.get('a').revision, 8);
+    assert.equal(a.store.backups[0].profile.background, 'my changes');
+    assert.equal(a.server.histories.get('a')[0].kind, 'conflict');
+    assert.equal(a.server.histories.get('a')[0].data.profile.background, 'my changes');
+  }
+});
+
+for (const choice of ['local', 'cloud']) test(`衝突 r8 顯示後變 r9，再選 ${choice} 只更新衝突畫面`, async () => {
+  const a = conflicting(); await a.controller.sync();
+  a.server.publish('a', 'r9', 9); await a.controller.resolveConflict(choice);
+  assert.equal(a.controller.getSnapshot().status, '衝突');
+  assert.equal(a.events.conflicts.at(-1).cloud.revision, 9);
+  assert.equal(a.server.calls.upload.length, 0); assert.equal(a.server.calls.copy.length, 0);
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'my changes');
+});
+
+test('取消衝突不動內容或待同步序號', async () => {
+  const a = conflicting(); await a.controller.sync(); const before = await a.store.loadBundle();
+  a.controller.cancelConflict(); await Promise.resolve();
+  assert.deepEqual(await a.store.loadBundle(), before);
+  assert.equal(a.server.calls.upload.length, 0); assert.equal(a.server.calls.copy.length, 0);
+});
+
+for (const failure of ['copy', 'backup', 'local-edit', 'cloud-edit']) test(`選雲端等待期間 ${failure}：本機不被取代`, async () => {
+  const a = conflicting(); await a.controller.sync();
+  if (failure === 'copy') a.server.beforeCopy = async () => { throw new Error('copy denied'); };
+  if (failure === 'backup') a.store.failBackup = true;
+  if (failure === 'local-edit') a.server.beforeCopy = async () => { await a.store.save(state('new local')); };
+  if (failure === 'cloud-edit') a.server.beforeCopy = async () => { a.server.publish('a', 'r9', 9); };
+  await a.controller.resolveConflict('cloud');
+  assert.equal((await a.store.loadBundle()).state.profile.background, failure === 'local-edit' ? 'new local' : 'my changes');
+  assert.equal(a.store.backups.length, 0);
+  assert.equal(a.controller.getSnapshot().status, ['copy', 'backup'].includes(failure) ? '失敗' : '衝突');
+});
+
+for (const invalid of ['future', 'malformed', 'wrong-version']) test(`雲端 ${invalid}：不下載、不上傳`, async () => {
+  const a = setup(); const document = row('remote');
+  if (invalid === 'future') document.schema_version = 2;
+  if (invalid === 'malformed') document.data.profile = null;
+  if (invalid === 'wrong-version') document.schema_version = 0;
+  a.server.documents.set('a', document); await a.controller.sync();
+  assert.equal(a.controller.getSnapshot().status, invalid === 'future' ? '請更新 App' : '失敗');
+  assert.equal(a.server.calls.upload.length, 0); assert.equal(a.store.backups.length, 0);
+});
+
+test('上傳被拒或離線仍能本機保存，下次觸發重試', async () => {
+  const a = setup(); a.server.beforeUpload = async () => { throw new Error('offline'); };
+  await a.controller.sync(); assert.equal(a.controller.getSnapshot().status, '失敗');
+  await a.store.save(state('offline edit')); await a.controller.saved();
+  assert.equal((await a.store.loadBundle()).state.profile.background, 'offline edit');
+  a.server.beforeUpload = null; await a.controller.sync();
+  assert.equal(a.server.documents.get('a').data.profile.background, 'offline edit');
+  assert.equal(a.controller.getSnapshot().status, '已同步');
+});
+
+test('待同步登出提示可取消；強制登出後舊上傳回應不得改本機 metadata', async () => {
+  const a = setup(); const entered = deferred(), release = deferred();
+  a.server.afterUpload = async () => { entered.resolve(); await release.promise; };
+  const running = a.controller.sync(); await entered.promise;
+  assert.deepEqual(await a.controller.logout(), { needsConfirmation: true });
+  assert.ok(a.api.getSession());
+  const before = await a.store.loadBundle(); await a.controller.logout(true);
+  release.resolve(); await running;
+  assert.deepEqual(await a.store.loadBundle(), before);
+  assert.equal(a.api.getSession(), null);
+  assert.equal(a.controller.getSnapshot().status, '待同步');
+});
+
+test('衝突選這台的回應遺失後新增 S2，重試辨認 S1 並清舊衝突繼續上傳 S2', async () => {
+  const a = conflicting(); await a.controller.sync();
+  a.server.afterUpload = async () => { throw new Error('response lost'); };
+  await a.controller.resolveConflict('local');
+  assert.equal(a.server.documents.get('a').revision, 9);
+  assert.equal(a.controller.getSnapshot().status, '失敗');
+  await a.store.save(state('S2 after conflict'));
+  a.server.afterUpload = null; await a.controller.sync();
+  assert.equal(a.server.documents.get('a').revision, 10);
+  assert.equal(a.server.documents.get('a').data.profile.background, 'S2 after conflict');
+  assert.equal(a.controller.getSnapshot().status, '已同步');
+  assert.equal(a.events.conflicts.at(-1), null);
+});
+
+test('離線觸發不送 API，恢復連線後上傳本機修改', async () => {
+  let online = false;
+  const a = setup({ online: () => online });
+  await a.controller.sync(); await a.store.save(state('offline edit')); await a.controller.saved();
+  assert.equal(a.server.calls.read, 0); assert.equal(a.server.calls.upload.length, 0);
+  online = true; await a.controller.sync();
+  assert.equal(a.server.documents.get('a').data.profile.background, 'offline edit');
+});
+
+test('綁甲且待同步登入乙：不讀寫乙、不寫衝突副本，取消後可回甲同步', async () => {
+  const a = setup({ user: null, store: memoryStore('A private', { accountId: 'a', baseRevision: 1, editSeq: 2, syncedSeq: 1 }) });
+  a.server.publish('a', 'old A', 1);
+  await a.controller.verifyOTP('b@example.test', '123456');
+  assert.equal(a.events.switches.at(-1).blocked, true);
+  assert.equal(a.server.calls.read, 0); assert.equal(a.server.calls.upload.length, 0); assert.equal(a.server.calls.copy.length, 0);
+  const before = await a.store.loadBundle();
+  await a.controller.resolveAccountSwitch('accept');
+  assert.deepEqual(await a.store.loadBundle(), before);
+  await a.controller.resolveAccountSwitch('cancel'); assert.equal(a.api.getSession(), null);
+  await a.controller.verifyOTP('a@example.test', '123456');
+  assert.equal(a.server.documents.get('a').data.profile.background, 'A private');
+  assert.equal(a.server.documents.has('b'), false);
+});
+
+for (const hasCloud of [true, false]) for (const accept of [true, false]) test(`甲已同步登入乙（雲端${hasCloud ? '有' : '空'}、${accept ? '接受' : '取消'}）`, async () => {
+  const store = memoryStore('A private', { accountId: 'a', baseRevision: 7, editSeq: 3, syncedSeq: 3 });
+  const a = setup({ store, user: null }); a.server.publish('a', 'A private', 7);
+  if (hasCloud) a.server.publish('b', 'B private', 4);
+  const before = await store.loadBundle();
+  await a.controller.verifyOTP('b@example.test', '123456');
+  assert.equal(a.events.switches.at(-1).blocked, false);
+  await a.controller.resolveAccountSwitch(accept ? 'accept' : 'cancel');
+  const after = await store.loadBundle();
+  assert.equal(a.server.calls.upload.length, 0); assert.equal(a.server.calls.copy.length, 0);
+  assert.equal(a.server.documents.get('a').data.profile.background, 'A private');
+  assert.equal((a.server.histories.get('b') || []).length, 0);
+  if (accept) {
+    assert.equal(after.state.profile.background, hasCloud ? 'B private' : 'default');
+    assert.equal(after.sync.accountId, 'b');
+    assert.equal(after.sync.baseRevision, hasCloud ? 4 : 0);
+    assert.equal(store.backups[0].profile.background, 'A private');
+    if (!hasCloud) assert.equal(after.sync.editSeq, 0);
+  } else { assert.deepEqual(after, before); assert.equal(a.api.getSession(), null); }
+});
+
+test('登入過期顯示重新登入，驗證碼錯誤不動本機', async () => {
+  const a = setup(); a.api.readCloud = async () => { a.api.clearSession(); throw new SyncRequestError('expired', 'AUTH_EXPIRED'); };
+  const before = await a.store.loadBundle(); await a.controller.sync();
+  assert.equal(a.controller.getSnapshot().status, '需重新登入');
+  await assert.rejects(a.controller.verifyOTP('a@example.test', '000000'));
+  assert.deepEqual(await a.store.loadBundle(), before);
+  await a.store.save(state('still recording')); assert.equal((await a.store.loadBundle()).sync.editSeq, 2);
+});
+
+test('從雲端歷史還原先存本機恢復副本，作新修改上傳，修訂只增', async () => {
+  const a = setup(); await a.controller.sync();
+  await a.store.save(state('S2')); await a.controller.sync();
+  const history = await a.controller.listHistory(); assert.equal(history.length, 1);
+  await a.controller.restoreHistory(history[0].id);
+  assert.equal(a.server.documents.get('a').revision, 3);
+  assert.equal(a.server.documents.get('a').data.profile.background, 'local');
+  assert.equal(a.store.backups[0].profile.background, 'S2');
+  assert.equal((await a.store.loadBundle()).sync.editSeq, 3);
+});
+
+test('當前雲端版本較新時，還原舊歷史也不能改本機或上傳', async () => {
+  const a = setup(); await a.controller.sync(); await a.store.save(state('S2')); await a.controller.sync();
+  const history = await a.controller.listHistory();
+  const before = await a.store.loadBundle(); a.server.documents.get('a').schema_version = 2;
+  await a.controller.restoreHistory(history[0].id);
+  assert.deepEqual(await a.store.loadBundle(), before);
+  assert.equal(a.store.backups.length, 0); assert.equal(a.server.calls.upload.length, 2);
+  assert.equal(a.controller.getSnapshot().status, '請更新 App');
+});
+
+test('已同步匯入舊 JSON 保留綁定與依據，雲端已變則衝突', async () => {
+  const a = setup(); await a.controller.sync();
+  const imported = { ...state('old JSON'), sync: { accountId: 'b', baseRevision: 100 } };
+  imported.meta.cloudRevision = 100; imported.meta.syncStatus = 'synced';
+  await a.store.importJSON(JSON.stringify(imported));
+  a.server.publish('a', 'new remote', 2); await a.controller.sync();
+  const local = await a.store.loadBundle();
+  assert.equal(local.sync.accountId, 'a'); assert.equal(local.sync.baseRevision, 1);
+  assert.equal(local.state.meta.cloudRevision, null); assert.equal(local.state.sync, undefined);
+  assert.equal(a.controller.getSnapshot().status, '衝突');
+});
+
+test('第 21 次上傳後保留 20 版，衝突副本另外保留 20 版（假伺服器契約）', async () => {
+  const a = setup(); await a.controller.sync();
+  for (let n = 2; n <= 22; n++) { await a.store.save(state(`v${n}`)); await a.controller.sync(); }
+  assert.equal(a.server.documents.get('a').revision, 22);
+  assert.equal(a.server.histories.get('a').filter(value => value.kind === 'normal').length, 20);
+  for (let n = 0; n < 21; n++) await a.api.saveConflict(22, state(`conflict${n}`));
+  assert.equal(a.server.histories.get('a').filter(value => value.kind === 'normal').length, 20);
+  assert.equal(a.server.histories.get('a').filter(value => value.kind === 'conflict').length, 20);
+});

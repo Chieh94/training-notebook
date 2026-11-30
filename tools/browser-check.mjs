@@ -5,9 +5,12 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
+import { runStorageChecks } from '../tests/storage-browser-check.mjs';
+import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const output = path.join(root, '.local', `browser-${Date.now()}`);
+// 隔離測試副本路徑較長時可指定短路徑，避免 Windows CacheStorage 路徑上限。
+const output = path.join(process.env.BROWSER_CHECK_OUTPUT_ROOT || path.join(root, '.local'), `browser-${Date.now()}`);
 await mkdir(output, { recursive: true });
 const candidates = [process.env.BROWSER_PATH, 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'].filter(Boolean);
 let executable;
@@ -28,8 +31,10 @@ const browser = spawn(executable, [
 ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let socket;
 const errors = [];
+const workerErrors = [];
 const results = [];
 let sessionId;
+let cloudFixture = null;
 try {
   const endpoint = await new Promise((resolve, reject) => {
     let stderr = '';
@@ -59,8 +64,19 @@ try {
       if (request) { clearTimeout(request.timeout); pending.delete(message.id); message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result); }
     } else if (message.method === 'Runtime.exceptionThrown') {
       errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    } else if (message.method === 'ServiceWorker.workerErrorReported') {
+      workerErrors.push(message.params.errorMessage);
     } else if (message.method === 'Fetch.requestPaused') {
       const { requestId, request } = message.params;
+      if (cloudFixture && new URL(request.url).origin === 'https://qdpiguoxuchtuzbdcohz.supabase.co') {
+        const response = cloudFixture.response(request);
+        send('Fetch.fulfillRequest', {
+          requestId, responseCode: response.status,
+          responseHeaders: Object.entries(response.headers).map(([name, value]) => ({ name, value })),
+          body: Buffer.from(response.status === 204 ? '' : JSON.stringify(response.body)).toString('base64'),
+        }, message.sessionId).catch(error => errors.push(error.message));
+        return;
+      }
       const local = request.url.startsWith(`${origin}/`) || /^(about:|data:|blob:)/.test(request.url);
       if (!local) errors.push(`拒絕非本機請求：${request.url}`);
       send(local ? 'Fetch.continueRequest' : 'Fetch.failRequest', { requestId, ...(!local ? { errorReason: 'BlockedByClient' } : {}) }, message.sessionId).catch(error => errors.push(error.message));
@@ -71,6 +87,7 @@ try {
   const target = await send('Target.createTarget', { url: 'about:blank' }, null);
   ({ sessionId } = await send('Target.attachToTarget', { targetId: target.targetId, flatten: true }, null));
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
+  await send('ServiceWorker.enable');
   await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   const evaluate = async expression => {
     const response = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -89,7 +106,9 @@ try {
     try { await operation(); results.push(name); console.log(`PASS ${name}`); }
     catch (error) {
       await screenshot('failure.png');
-      await writeFile(path.join(output, 'failure.json'), JSON.stringify({ name, error: error.message, results, errors, page: await evaluate('document.body.innerText') }, null, 2));
+      await writeFile(path.join(output, 'failure.json'), JSON.stringify({ name, error: error.message, results, errors, workerErrors,
+        workers: await evaluate("(async()=>{const r=await navigator.serviceWorker.getRegistration();return {installing:r?.installing?.state,waiting:r?.waiting?.state,active:r?.active?.state,controller:!!navigator.serviceWorker.controller,caches:await caches.keys()};})()"),
+        page: await evaluate('document.body.innerText') }, null, 2));
       console.log(`失敗證據：${output}`);
       throw error;
     }
@@ -537,6 +556,141 @@ try {
     assert.equal(warmup.confirmed, false, '舊熱身計畫未被確認');
     assert.equal(latest.rows.filter(row => row.confirmed && !row.warmup).length, 1);
     await click('[data-action="end-session"]'); await saved();
+  });
+  await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
+    assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
+  });
+  cloudFixture = createCloudFixture();
+  const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");
+  const cloudProfile = async () => { await click('[data-tab=profile]'); await waitFor("document.querySelector('#cloud-panel') !== null"); };
+  const synced = () => waitFor("document.querySelector('#cloud-status')?.textContent === '已同步' && !document.querySelector('[data-action=cloud-sync]').disabled");
+  const login = async email => {
+    await fill('#cloud-email-form [name=email]', email);
+    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
+    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
+    await fill('#cloud-code-form [name=code]', '123456');
+    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await cloudIdle();
+  };
+  const saveBackground = async text => {
+    await fill('#profile-form [name=background]', text);
+    await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
+  };
+  const readBundle = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const result=await s.loadBundle();s.close();return result;})()");
+  await check('階段二假 API：等待驗證碼仍可記錄、錯誤碼不登入、首次登入上傳', async () => {
+    await cloudProfile();
+    assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), true);
+    await fill('#cloud-email-form [name=email]', 'a@example.test');
+    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
+    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
+    const before = (await readState()).sessions.length;
+    await click('[data-tab=training]');
+    await fill('#start-form [name=day]', '1');
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await click('[data-action=confirm-row]'); await saved();
+    assert.equal((await readState()).sessions.length, before + 1);
+    await click('[data-action=end-session]'); await saved();
+    await cloudProfile();
+    await fill('#cloud-code-form [name=code]', '000000');
+    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await waitFor("document.querySelector('#cloud-panel .cloud-error')?.textContent.includes('驗證碼錯誤')");
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-logout]') !== null"), false);
+    await fill('#cloud-code-form [name=code]', '123456');
+    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await synced();
+    assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error') === null"), true, '成功登入清除舊驗證錯誤');
+    assert.equal(cloudFixture.uploads.length, 1);
+    assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).session_count, before + 1);
+    const bundle = await readBundle();
+    assert.equal(bundle.sync.editSeq, bundle.sync.syncedSeq);
+    await screenshot('desktop-cloud-synced.png');
+  });
+  await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷我的資料輸入', async () => {
+    const count = cloudFixture.uploads.length;
+    for (const text of ['同步測試一', '同步測試二', '同步測試三']) await saveBackground(text);
+    await waitFor("document.querySelector('#cloud-status').textContent === '待同步'");
+    await synced();
+    assert.equal(cloudFixture.uploads.length, count + 1);
+    assert.equal(cloudFixture.uploads.at(-1).data.profile.background, '同步測試三');
+    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot('mobile-cloud-synced.png');
+  });
+  await check('階段二假 API：衝突修訂變更不取代、選雲端保留兩種副本、歷史還原成新修訂', async () => {
+    const remote = await readState(); remote.profile.background = '另一台 r3';
+    cloudFixture.seed('a', remote);
+    await saveBackground('這台未同步的修改');
+    await click('[data-action=cloud-sync]');
+    await waitFor("document.querySelector('#cloud-conflict') !== null"); await cloudIdle();
+    assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), false);
+    await evaluate("document.querySelector('#cloud-conflict').scrollIntoView({block:'center'})");
+    await screenshot('mobile-cloud-conflict.png');
+    remote.profile.background = '另一台 r4'; cloudFixture.seed('a', remote);
+    await click('[data-action=cloud-remote]'); await cloudIdle();
+    assert.equal((await readState()).profile.background, '這台未同步的修改');
+    assert.equal(await evaluate("document.querySelector('#cloud-conflict') !== null"), true);
+    await click('[data-action=cloud-remote]'); await synced();
+    assert.equal((await readState()).profile.background, '另一台 r4');
+    const copy = cloudFixture.history.find(row => row.kind === 'conflict');
+    assert.equal(copy.data.profile.background, '這台未同步的修改');
+    const recovery = await evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const b=await s.listBackups();s.close();return b;})()");
+    assert.ok(recovery.some(row => row.state.profile.background === copy.data.profile.background));
+    await click('[data-action=cloud-history]');
+    await waitFor("document.querySelector('#cloud-history') !== null");
+    assert.doesNotMatch(await evaluate("document.querySelector('#cloud-history').textContent"), /Invalid Date/);
+    await screenshot('mobile-cloud-history.png');
+    const revision = cloudFixture.rows.get(cloudFixture.accounts.a.id).revision;
+    await click(`[data-action=cloud-restore][data-id="${copy.id}"]`); await synced();
+    assert.equal((await readState()).profile.background, copy.data.profile.background);
+    assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).revision, revision + 1);
+  });
+  await check('階段二假 API：失敗仍存本機、下次立即同步成功', async () => {
+    cloudFixture.failNext('/rest/v1/rpc/upload_training', 503);
+    await saveBackground('失敗時也保留');
+    await click('[data-action=cloud-sync]');
+    await waitFor("document.querySelector('#cloud-status').textContent === '失敗'"); await cloudIdle();
+    assert.equal((await readState()).profile.background, '失敗時也保留');
+    assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), false);
+    await saveBackground('失敗之後仍可繼續修改');
+    await click('[data-action=cloud-sync]'); await synced();
+    assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).data.profile.background, '失敗之後仍可繼續修改');
+  });
+  await check('階段二假 API：待同步不能改帳號、取消保留甲資料、回甲同步後乙從空白開始', async () => {
+    await saveBackground('甲還沒有上傳');
+    await click('[data-action=cloud-logout]');
+    await waitFor("document.querySelector('#cloud-email-form') !== null");
+    await login('b@example.test');
+    await waitFor("document.querySelector('#cloud-account-choice') !== null");
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-account-accept]') !== null"), false);
+    assert.equal(cloudFixture.rows.has(cloudFixture.accounts.b.id), false);
+    assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);
+    assert.equal((await readState()).profile.background, '甲還沒有上傳');
+    await click('[data-action=cloud-account-cancel]');
+    await waitFor("document.querySelector('#cloud-email-form') !== null");
+    await login('a@example.test'); await synced();
+    const ownerA = structuredClone(cloudFixture.rows.get(cloudFixture.accounts.a.id));
+    await click('[data-action=cloud-logout]');
+    await waitFor("document.querySelector('#cloud-email-form') !== null");
+    await login('b@example.test');
+    await waitFor("document.querySelector('[data-action=cloud-account-accept]') !== null");
+    await click('[data-action=cloud-account-accept]'); await cloudIdle();
+    const bundle = await readBundle();
+    assert.equal(bundle.sync.accountId, cloudFixture.accounts.b.id);
+    assert.equal(bundle.sync.editSeq, 0);
+    assert.equal(bundle.state.sessions.length, 0);
+    assert.equal(cloudFixture.rows.has(cloudFixture.accounts.b.id), false);
+    assert.deepEqual(cloudFixture.rows.get(cloudFixture.accounts.a.id), ownerA);
+    assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);
+  });
+  await check('階段二假 API：登入過期仍保留本機，Supabase 回應不進離線快取', async () => {
+    cloudFixture.failNext('/rest/v1/training_documents', 401);
+    await click('[data-action=cloud-sync]');
+    await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
+    assert.equal(await evaluate("document.querySelector('#cloud-email-form') !== null"), true);
+    await saveBackground('登入過期仍可存');
+    assert.equal((await readState()).profile.background, '登入過期仍可存');
+    assert.equal(await evaluate("(async()=>{for(const name of await caches.keys()){const c=await caches.open(name);if((await c.keys()).some(r=>new URL(r.url).origin !== location.origin))return false;}return true;})()"), true);
+    await screenshot('mobile-cloud-expired.png');
   });
   assert.deepEqual(errors, [], '瀏覽器執行錯誤');
   await writeFile(path.join(output, 'results.json'), JSON.stringify({ origin, results, errors }, null, 2));

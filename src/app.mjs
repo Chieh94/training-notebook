@@ -1,6 +1,9 @@
 import * as core from './core.mjs';
 import { historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
+import { createSupabaseClient } from './supabase.mjs';
+import { createSyncController } from './sync.mjs';
+import { createCloudUI } from './cloud-ui.mjs';
 
 const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
 const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
@@ -12,7 +15,14 @@ const dialog = document.querySelector('#exercise-dialog');
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
+let localEditVersion = 0;
 let displayedCharts = [];
+let syncController;
+const cloudUI = createCloudUI({
+  getController: () => syncController,
+  beforeAction: () => saveQueue,
+  onError: message => notify(message, true),
+});
 
 function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -45,12 +55,16 @@ function validPlan() {
   return true;
 }
 function persist(next) {
+  const editVersion = ++localEditVersion;
   state = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
   const snapshot = clone(state);
   document.querySelector('#save-status').textContent = '正在保存…';
   saveQueue = saveQueue.catch(() => {}).then(async () => {
     await store.save(snapshot);
-    const status = document.querySelector('#save-status'); status.textContent = '本機已存'; status.classList.remove('error');
+    syncController?.saved().catch(error => notify(error.message, true));
+    if (editVersion === localEditVersion) {
+      const status = document.querySelector('#save-status'); status.textContent = '本機已存'; status.classList.remove('error');
+    }
   }).catch(error => {
     const status = document.querySelector('#save-status'); status.textContent = '保存失敗'; status.classList.add('error');
     notify(`本機保存失敗，輸入仍保留在畫面。請先匯出 JSON 備份：${error.message}`, true);
@@ -193,7 +207,7 @@ function renderWeek() {
   return heading('這一週的練習') + `<section class="card"><div class="row between"><div><p class="eyebrow">${esc(summary.start)} — ${esc(summary.end)}</p><h2 class="no-bottom">實際 ${summary.actualCount}／${summary.expectedCount} 次</h2></div><label class="field"><span>選擇週內任一天</span><input type="date" id="week-date" value="${esc(weekDate)}" required></label></div><p class="hint">${esc(summary.missingLabel)}：${summary.missingDays.length ? summary.missingDays.map(day => `${core.trainingDayLabel(day)}`).join('、') : '無'} · 下一個預設${core.trainingDayLabel(summary.nextDay)}</p><div class="metric-grid space-top">${metrics.map(([label, value]) => `<div class="metric"><strong>${value}</strong><span>${label}${label === '平均 RPE' ? ` · ${stats.rpe.count} 筆` : ''}</span></div>`).join('')}</div><p class="hint">組數採折算組：雙側一組＝1；單側各一側＝0.5。RPE 左右各算一筆。</p></section><div class="columns"><div><section class="card"><h2>肌群 · 計畫與實際</h2>${stats.muscles.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>主要肌群</th><th>計畫組數</th><th>實際組數</th><th>平均 RPE（筆數）</th></tr></thead><tbody>${stats.muscles.map(item => `<tr><td>${esc(item.muscle)}</td><td>${item.planned}</td><td>${item.sets}</td><td>${rpeText(item.rpe)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">本週還沒有正式組計畫或記錄。</p>'}</section><section class="card"><h2>每次訓練</h2>${summary.sessions.length ? summary.sessions.map(session => { const count = core.sessionSummary(session); return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}</strong><small>計畫 ${count.planned}／實際 ${count.actual} 組 · 未完成 ${count.incomplete} 組</small></span><span aria-hidden="true">›</span></button>`; }).join('') : '<p class="muted">這週沒有已計次的訓練。</p>'}</section><section class="card"><h2>同肌群相隔天數</h2>${summary.intervals.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>肌群</th><th>距前一次</th></tr></thead><tbody>${summary.intervals.map(item => `<tr><td>${esc(item.date)}</td><td>${esc(item.muscle)}</td><td>${item.days == null ? '資料不足' : `${item.days} 天`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">有正式組記錄後，會按本地日期列出間隔；可跨週查前一次。</p>'}</section></div><div>${sideGroups.size ? `<section class="card"><h2>單側 · 左右對照</h2>${[...sideGroups.values()].map(group => `<h3>${esc(group.name)}</h3><p class="hint">${esc(MODES[group.mode])} · ${esc(BASES[group.weightBasis])}</p><table class="data-table"><thead><tr><th></th><th>左側</th><th>右側</th></tr></thead><tbody><tr><td>左組數／右組數</td><td>${group.left?.sets ?? 0}</td><td>${group.right?.sets ?? 0}</td></tr><tr><td>平均 RPE</td><td>${rpeText(group.left?.rpe || { average: null, count: 0 })}</td><td>${rpeText(group.right?.rpe || { average: null, count: 0 })}</td></tr></tbody></table>`).join('<div class="soft-divider"></div>')}</section>` : ''}<section class="card"><h2>本週最佳結果</h2>${stats.best.length ? stats.best.map(best => `<div class="backup-item"><div><p><strong>${esc(best.name)}${best.side ? ` · ${best.side === 'left' ? '左側' : '右側'}` : ''}</strong></p><small>${esc(MODES[best.mode])} · ${esc(BASES[best.weightBasis])} · ${best.loadKind === 'bodyweight' ? '徒手' : '加負重'}</small><p>${esc(core.formatRow(best.row))}</p></div></div>`).join('') : '<p class="muted">本週沒有可比較的正式組結果。</p>'}</section></div></div><section class="card"><div class="row between"><div><h2 class="near-bottom">每週 Markdown</h2><p class="hint">帶上訓練背景、逐組記錄與統計，貼到你的討論中。</p></div><button type="button" class="primary" data-action="copy-week">一鍵複製</button></div><label class="field space-top"><span>可選取的匯出文字</span><textarea id="weekly-markdown" class="export" readonly spellcheck="false">${esc(markdown)}</textarea></label></section>`;
 }
 function renderProfile() {
-  return heading('我的資料') + `<section class="card"><h2>訓練背景</h2><form id="profile-form"><label class="field"><span>每週匯出會帶上這段背景</span><textarea name="background" rows="7">${esc(state.profile.background)}</textarea></label><p class="hint">重量單位：kg</p><label class="field space-top"><span>每週匯出結尾提問</span><textarea name="question" rows="3">${esc(state.profile.question)}</textarea></label><div class="actions"><button type="submit" class="primary">儲存我的資料</button></div></form></section><details id="backup-restore" class="card disclosure"><summary>備份與還原</summary><div class="disclosure-content"><p class="muted">完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。</p><button type="button" data-action="export-json">匯出整份 JSON</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>選擇 JSON 備份檔</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。</p><div class="actions"><button type="submit">匯入並取代（先自動備份）</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">找回被取代的資料</h3><button type="button" class="small" data-action="refresh-backups">重新整理</button></div><div id="backup-list">${renderBackups()}</div></div></details>`;
+  return heading('我的資料') + cloudUI.render() + `<section class="card"><h2>訓練背景</h2><form id="profile-form"><label class="field"><span>每週匯出會帶上這段背景</span><textarea name="background" rows="7">${esc(state.profile.background)}</textarea></label><p class="hint">重量單位：kg</p><label class="field space-top"><span>每週匯出結尾提問</span><textarea name="question" rows="3">${esc(state.profile.question)}</textarea></label><div class="actions"><button type="submit" class="primary">儲存我的資料</button></div></form></section><details id="backup-restore" class="card disclosure"><summary>備份與還原</summary><div class="disclosure-content"><p class="muted">完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。</p><button type="button" data-action="export-json">匯出整份 JSON</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>選擇 JSON 備份檔</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。</p><div class="actions"><button type="submit">匯入並取代（先自動備份）</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">找回被取代的資料</h3><button type="button" class="small" data-action="refresh-backups">重新整理</button></div><div id="backup-list">${renderBackups()}</div></div></details>`;
 }
 function renderBackups() { return backups.length ? backups.map(backup => `<div class="backup-item"><div><p>${esc(backup.createdAt)}</p><small>${backup.state.sessions.length} 次訓練 · ${backup.state.programs.length} 個課表版本</small></div><button type="button" class="small" data-action="restore-backup" data-id="${esc(backup.id)}">還原這份</button></div>`).join('') : '<p class="hint">目前沒有取代前的自動備份。</p>'; }
 function showExerciseDialog(move, context) {
@@ -247,6 +261,7 @@ document.addEventListener('click', async event => {
   if (event.target.closest('.brand') && state) { event.preventDefault(); tab = 'training'; render(); return; }
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
   try {
+    if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (action === 'chart-point') { showChartPoint(button); return; }
@@ -296,7 +311,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'export-json') download(exportJSON(state), `健身紀錄備份-${localDate()}.json`, 'application/json');
     if (action === 'refresh-backups') { backups = await store.listBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
-    if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); backups = await store.listBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
+    if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
   } catch (error) { notify(error.message, true); }
 });
 
@@ -310,6 +325,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('submit', async event => {
   event.preventDefault(); const form = event.target; if (!valid(form)) return;
   try {
+    if (form.id.startsWith('cloud-')) { await cloudUI.handleSubmit(form); return; }
     const values = new FormData(form);
     if (form.id === 'start-form') { activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
     if (form.id === 'add-plan-form') await addByName(String(values.get('exerciseName')), { type: 'plan' });
@@ -322,7 +338,7 @@ document.addEventListener('submit', async event => {
       else { await persist(core.addExercise(state, data)); const added = state.exercises.find(move => move.name === data.name); dialog.close(); if (modalContext.type === 'plan') addPlanItem(added); else await addExtra(added); }
     }
     if (form.id === 'profile-form') { await persist({ ...state, profile: { ...state.profile, background: String(values.get('background')), question: String(values.get('question')) } }); notify('我的資料已儲存。'); }
-    if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); backups = await store.listBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
+    if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
   } catch (error) { notify(error.message, true); }
 });
 
@@ -347,11 +363,49 @@ document.addEventListener('change', async event => {
 
 async function initialize() {
   try {
-    store = await openStore(); state = await store.load();
-    if (!state) { state = core.createState(localDate()); await persist(state); }
+    store = await openStore();
+    ({ state } = await store.initialize(core.createState(localDate())));
+    syncController = createSyncController({
+      store, api: createSupabaseClient(), createDefaultState: () => core.createState(localDate()),
+      beforeReplace: async () => {
+        await saveQueue;
+        const message = pendingInputMessage();
+        if (message) throw new Error(message);
+        const version = localEditVersion;
+        return () => version === localEditVersion && !pendingInputMessage();
+      },
+      onStatus: value => cloudUI.onStatus(value),
+      onConflict: value => cloudUI.onConflict(value),
+      onAccountSwitch: value => cloudUI.onAccountSwitch(value),
+      onData: next => { resetViewAfterImport(next); backups = []; render(); },
+    });
     document.querySelector('#save-status').textContent = '本機已存'; render();
+    syncController.start().catch(error => notify(error.message, true));
   } catch (error) { main.innerHTML = `<section class="card"><h1>暫時無法開啟本機資料</h1><p>${esc(error.message)}</p><p class="muted">請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。</p></section>`; document.querySelector('#save-status').textContent = '讀取失敗'; }
 }
+function pendingInputMessage() {
+  if (dialog.open) return '請先完成動作編輯，再立即同步。';
+  if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return '請先修正訓練中的輸入，再立即同步。';
+  if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) return '請先儲存課表，再立即同步。';
+  const profileForm = document.querySelector('#profile-form');
+  if (profileForm && (profileForm.elements.background.value !== state.profile.background || profileForm.elements.question.value !== state.profile.question)) return '請先儲存我的資料，再立即同步。';
+  if (activeSession && !activeSession.counted) return '請先確認已做的組，或離開這次訓練，再立即同步。';
+  return '';
+}
+document.querySelector('#sync-alert').addEventListener('click', async () => {
+  if (!state) return;
+  tab = 'profile'; backups = await store.listBackups(); render();
+});
+window.addEventListener('online', () => syncController?.sync());
+document.addEventListener('visibilitychange', () => {
+  // 背景只盡力嘗試一次，沒有背景服務或重試迴圈。
+  if (!document.hidden) syncController?.sync();
+  else saveQueue.then(async () => {
+    if (!store) return;
+    const bundle = await store.loadBundle();
+    if (bundle.sync.editSeq > bundle.sync.syncedSeq) return syncController?.sync();
+  }).catch(() => {});
+});
 export async function prepareForUpdate() {
   if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) {
     notify('課表還有未儲存的變更，請先到課表頁儲存，再套用更新。'); return false;

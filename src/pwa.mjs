@@ -3,7 +3,7 @@ import { prepareForUpdate } from './app.mjs';
 const status = document.querySelector('#offline-status');
 const panel = document.querySelector('#update-panel');
 let registration, applying = false;
-function statusText() { status.textContent = navigator.onLine ? '本機版' : '離線 · 可繼續記錄'; }
+function statusText() { status.textContent = navigator.onLine ? '' : '離線 · 可繼續記錄'; }
 function showUpdate() {
   if (!registration?.waiting) return;
   panel.innerHTML = '<div class="notice update-notice"><span>新版本已準備好，資料會保留在本機。</span><button type="button" id="apply-update">套用更新並重新開啟</button></div>';

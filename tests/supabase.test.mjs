@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSupabaseClient, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
+
+const storage = () => {
+  const values = new Map();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values };
+};
+const auth = (id = 'a', expiry = 9999999999) => ({ user: { id, email: `${id}@example.test` }, access_token: `access-${id}`, refresh_token: `refresh-${id}`, expires_at: expiry });
+const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+function setup(handler = () => response({})) {
+  const saved = storage(), calls = [];
+  const client = createSupabaseClient({ storage: saved, now: () => 100000, fetchImpl: async (url, options) => { calls.push({ url, options }); return handler(url, options); } });
+  return { client, saved, calls };
+}
+
+test('Email OTP 只送固定專案，publishable key 不當作 Bearer；未登入不呼叫資料 API', async () => {
+  const a = setup();
+  assert.equal(a.client.getSession(), null); assert.equal(a.calls.length, 0);
+  await a.client.requestOTP(' a@example.test ');
+  const call = a.calls[0];
+  assert.equal(call.url, `${PROJECT_URL}/auth/v1/otp`);
+  assert.deepEqual(JSON.parse(call.options.body), { email: 'a@example.test', create_user: true });
+  assert.equal(call.options.headers.apikey, PUBLISHABLE_KEY);
+  assert.equal(call.options.headers.Authorization, undefined);
+  assert.equal(call.options.redirect, 'error'); assert.equal(call.options.cache, 'no-store');
+  await assert.rejects(a.client.readCloud(), error => error.code === 'AUTH_EXPIRED');
+  assert.equal(a.calls.length, 1);
+});
+
+test('6 位數驗證與 session 持久保存，重新建立 client 可使用已存登入', async () => {
+  const a = setup(() => response(auth()));
+  await assert.rejects(a.client.verifyOTP('a@example.test', '12345'));
+  assert.equal(a.calls.length, 0);
+  await a.client.verifyOTP('a@example.test', '123456');
+  assert.deepEqual(JSON.parse(a.calls[0].options.body), { type: 'email', email: 'a@example.test', token: '123456' });
+  assert.equal(a.client.getSession().user.id, 'a');
+  const reloaded = createSupabaseClient({ storage: a.saved, fetchImpl: () => { throw new Error('should not fetch'); } });
+  assert.equal(reloaded.getSession().user.email, 'a@example.test');
+});
+
+test('驗證碼錯誤/過期回應保留中文可操作訊息、不保存登入', async () => {
+  for (const status of [400, 403]) {
+    const a = setup(() => response({ message: 'Token expired secret internals' }, status));
+    await assert.rejects(a.client.verifyOTP('a@example.test', '123456'), /驗證碼錯誤或已過期/);
+    assert.equal(a.client.getSession(), null); assert.equal(a.saved.values.size, 0);
+  }
+});
+
+test('登入驗證途中登出，舊驗證回應不得恢復登入', async () => {
+  const pending = deferred(), a = setup(() => pending.promise);
+  const request = a.client.verifyOTP('a@example.test', '123456');
+  await a.client.signOut(); pending.resolve(response(auth()));
+  await assert.rejects(request, error => error.code === 'STALE_REQUEST');
+  assert.equal(a.client.getSession(), null); assert.equal(a.saved.values.size, 0);
+});
+
+test('兩個過期權杖請求共用一次 refresh，資料請求使用新 token', async () => {
+  const entered = deferred(), release = deferred();
+  const a = setup(async url => {
+    if (url.endsWith('/verify')) return response(auth('a', 90));
+    if (url.includes('/token?')) { entered.resolve(); await release.promise; return response({ ...auth(), access_token: 'fresh-access' }); }
+    return response([]);
+  });
+  await a.client.verifyOTP('a@example.test', '123456');
+  const read = a.client.readCloud(), history = a.client.listHistory(); await entered.promise;
+  assert.equal(a.calls.filter(call => call.url.includes('/token?')).length, 1);
+  release.resolve(); await Promise.all([read, history]);
+  const dataCalls = a.calls.filter(call => call.url.includes('/rest/'));
+  assert.equal(dataCalls.length, 2);
+  for (const call of dataCalls) assert.equal(call.options.headers.Authorization, 'Bearer fresh-access');
+  assert.equal(a.client.getSession().access_token, 'fresh-access');
+});
+
+test('refresh 途中登出，舊回應不寫 session，也不送資料請求', async () => {
+  const entered = deferred(), release = deferred();
+  const a = setup(async url => {
+    if (url.endsWith('/verify')) return response(auth('a', 90));
+    if (url.includes('/token?')) { entered.resolve(); await release.promise; return response(auth()); }
+    return response(null);
+  });
+  await a.client.verifyOTP('a@example.test', '123456');
+  const reading = a.client.readCloud(); await entered.promise;
+  const signingOut = a.client.signOut(); assert.equal(a.client.getSession(), null);
+  release.resolve(); await signingOut;
+  await assert.rejects(reading, error => error.code === 'STALE_REQUEST');
+  assert.equal(a.calls.filter(call => call.url.includes('/rest/')).length, 0);
+  assert.equal(a.saved.values.size, 0);
+});
+
+test('refresh 被拒需重新登入；離線 refresh 不清除可稍後重試的登入', async () => {
+  const rejected = setup(url => url.endsWith('/verify') ? response(auth('a', 90)) : response({}, 400));
+  await rejected.client.verifyOTP('a@example.test', '123456');
+  await assert.rejects(rejected.client.readCloud(), error => error.code === 'AUTH_EXPIRED');
+  assert.equal(rejected.client.getSession(), null);
+  const offline = setup(url => { if (url.endsWith('/verify')) return response(auth('a', 90)); throw new Error('offline'); });
+  await offline.client.verifyOTP('a@example.test', '123456');
+  await assert.rejects(offline.client.readCloud(), /無法連線/);
+  assert.equal(offline.client.getSession().user.id, 'a');
+});
+
+test('資料請求途中切帳號，舊回應被丟棄', async () => {
+  const entered = deferred(), release = deferred();
+  const a = setup(async (url, options) => {
+    if (url.endsWith('/verify')) return response(auth(JSON.parse(options.body).email[0]));
+    if (url.includes('training_documents')) { entered.resolve(); await release.promise; return response([{ data: 'A private' }]); }
+    return response(null);
+  });
+  await a.client.verifyOTP('a@example.test', '123456');
+  const reading = a.client.readCloud(); await entered.promise;
+  await a.client.signOut(); await a.client.verifyOTP('b@example.test', '123456');
+  release.resolve(); await assert.rejects(reading, error => error.code === 'STALE_REQUEST');
+  assert.equal(a.client.getSession().user.id, 'b');
+});
+
+test('RPC 與歷史路徑只傳資料與依據，絕不傳使用者 id 參數', async () => {
+  const a = setup(url => url.endsWith('/verify') ? response(auth()) : response([]));
+  await a.client.verifyOTP('a@example.test', '123456');
+  await a.client.upload(7, { schemaVersion: 1 }, 'uuid', 'device');
+  await a.client.saveConflict(7, { schemaVersion: 1 });
+  await a.client.getHistory('42');
+  const upload = a.calls.find(call => call.url.endsWith('/rpc/upload_training'));
+  assert.deepEqual(JSON.parse(upload.options.body), { p_base_revision: 7, p_data: { schemaVersion: 1 }, p_upload_id: 'uuid', p_device: 'device' });
+  const copy = a.calls.find(call => call.url.endsWith('/rpc/save_training_conflict'));
+  assert.deepEqual(JSON.parse(copy.options.body), { p_base_revision: 7, p_data: { schemaVersion: 1 } });
+  assert.ok(a.calls.some(call => call.url.endsWith('/training_history?id=eq.42&select=*')));
+  assert.throws(() => a.client.getHistory('42&user_id=eq.other'), /找不到/);
+  assert.ok(a.calls.every(call => call.url.startsWith(`${PROJECT_URL}/`)));
+});
+
+test('登入有效但 REST 401 與網路逾時可以區別', async () => {
+  const denied = setup(url => url.endsWith('/verify') ? response(auth()) : response({}, 401));
+  await denied.client.verifyOTP('a@example.test', '123456');
+  await assert.rejects(denied.client.readCloud(), error => error.code === 'AUTH_EXPIRED');
+  const saved = storage();
+  const slow = createSupabaseClient({ storage: saved, timeoutMs: 1, fetchImpl: async (url, options) => new Promise((resolve, reject) => { options.signal.addEventListener('abort', () => reject(new Error('aborted'))); }) });
+  await assert.rejects(slow.requestOTP('a@example.test'), /連線逾時/);
+});
+
+test('已知離線時不呼叫 fetch', async () => {
+  let requests = 0;
+  const client = createSupabaseClient({ storage: storage(), online: () => false, fetchImpl: () => { requests++; throw new Error('unexpected fetch'); } });
+  await assert.rejects(client.requestOTP('a@example.test'), /目前離線/);
+  assert.equal(requests, 0);
+});
