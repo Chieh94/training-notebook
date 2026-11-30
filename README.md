@@ -35,6 +35,6 @@ node tools/browser-check.mjs
 - `src/app.mjs`、`styles.css`：手機與桌面操作。
 - `src/pwa.mjs`、`sw.js`：離線殼與更新檢查；不修改訓練資料。
 - 資料格式版本為 1。未來改格式需新增遷移與測試，不能清空資料庫。
-- 修改離線資源時，必須更換 `sw.js` 的 `CACHE_NAME`，讓整份資源一起更新；舊快取保留，不清除 IndexedDB。
+- 修改離線資源後，執行 `node tools/cache-version.mjs --write`，再跑 `node --test`。快取版本由資源清單與內容雜湊產生；忘記更新版本會讓測試失敗。舊快取保留，不清除 IndexedDB。
 
 本輪只做本機開發。GitHub Pages 部署與 iPhone 主畫面安裝／實機驗收待另行授權；階段二登入與同步未實作。

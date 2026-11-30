@@ -374,7 +374,7 @@ export function exportWeekly(state, date, asOf) {
     `預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。`,
     `依序訓練：${summary.sessions.length ? summary.sessions.map(session => `${session.date} 第 ${session.day} 天${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`).join('、') : '無'}。`,
     `${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(day => `第 ${day} 天`).join('、') : '無'}。`,
-    `下一個預設：第 ${summary.nextDay} 天。`,
+    `下一個預設（目前）：第 ${summary.nextDay} 天。`,
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];

@@ -15,7 +15,7 @@ for (const candidate of candidates) { try { await access(candidate); executable 
 if (!executable) throw new Error('請設定 BROWSER_PATH 指向已安裝的 Chrome 或 Edge。');
 let updateVersion = false;
 const server = createServer({ transform(name, data) {
-  return name === 'sw.js' && updateVersion ? Buffer.from(data.toString().replace('training-notebook-v1', 'training-notebook-acceptance-update')) : data;
+  return name === 'sw.js' && updateVersion ? Buffer.from(data.toString().replace(/const CACHE_NAME = '[^']+';/, "const CACHE_NAME = 'training-notebook-acceptance-update';")) : data;
 } });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
