@@ -149,7 +149,7 @@ test('S13 做過第 4 天再縮成 2 天：舊日仍列入，計畫 14，未完�
     actualCount: 1, expectedCount: 2, missingDays: [1, 2],
     planned: 14, actual: 5, incomplete: 9, nextDay: 1,
   });
-  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /訓練日四[^\n]*已從課表移除/);
+  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /訓練四[^\n]*已從課表移除/);
 });
 
 test('S14 做完 4 組再加做 1：該次未完成 0，整週未完成 14', () => {

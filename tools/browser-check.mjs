@@ -107,7 +107,7 @@ try {
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`), true);
   };
   const assertSimplifiedPage = async () => {
-    assert.doesNotMatch(await evaluate('document.body.innerText'), /我的練習簿|我的訓練記錄|今天，練一點更好|按下每組確認，記下這一次|我的課表|照第\s*1～N\s*天循環|一週幾練\s*N|第\s*2\s*天與第\s*4\s*天可各自修改|週一到週日，把完成的每一組整理好|訓練背景、匯出提問與本機備份|第\s*[1-7]\s*天/);
+    assert.doesNotMatch(await evaluate('document.body.innerText'), /訓練日[一二三四五六七]|我的練習簿|我的訓練記錄|今天，練一點更好|按下每組確認，記下這一次|我的課表|照第\s*1～N\s*天循環|一週幾練\s*N|第\s*2\s*天與第\s*4\s*天可各自修改|週一到週日，把完成的每一組整理好|訓練背景、匯出提問與本機備份|第\s*[1-7]\s*天/);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
   };
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -121,7 +121,7 @@ try {
     const manifest = await evaluate("fetch(document.querySelector('link[rel=manifest]').href).then(response=>response.json())");
     assert.equal(manifest.name, '健身紀錄'); assert.equal(manifest.short_name, '健身紀錄');
     assert.equal(await evaluate("document.querySelector('.hero .eyebrow')"), null);
-    assert.equal(await evaluate("document.querySelector('.hero h2').textContent"), '訓練日一');
+    assert.equal(await evaluate("document.querySelector('.hero h2').textContent"), '訓練一');
     await assertSimplifiedPage();
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
@@ -223,7 +223,7 @@ try {
     await assertSimplifiedPage();
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.match(markdown, /低背槓深蹲/); assert.match(markdown, /尚未設定組數/);
-    assert.match(markdown, /訓練日一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
+    assert.match(markdown, /訓練一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async()=>{throw new Error('acceptance denied')}}})");
     await click('[data-action="copy-week"]');
     await waitFor("document.querySelector('#notice').textContent.includes('已選取')");
@@ -432,7 +432,7 @@ try {
     await fill('#week-date', '2026-11-23');
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.doesNotMatch(markdown, /熱身|999\s*kg/, '使用者裁定：Markdown 不顯示舊熱身組');
-    assert.match(markdown, /訓練日一/);
+    assert.match(markdown, /訓練一/);
     await click('[data-tab="history"]');
     await openDetails('#history-list');
     assert.equal(await evaluate("document.querySelectorAll('#history-list [data-action=\"open-session\"]').length"), 3);

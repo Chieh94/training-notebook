@@ -9,7 +9,7 @@ const filled = value => value !== null && value !== undefined && value !== '';
 const emptyValues = () => ({ value: null, weight: null, rpe: null });
 
 export function trainingDayLabel(day) {
-  return `訓練日${['', '一', '二', '三', '四', '五', '六', '七'][day] ?? day}`;
+  return `訓練${['', '一', '二', '三', '四', '五', '六', '七'][day] ?? day}`;
 }
 
 export function id(prefix, existingIds = []) {

@@ -13,8 +13,8 @@ test('V11 名稱：已做、未做、已移除訓練日與備註均用中文數�
   state = completeDays([1, 2, 3, 4, 5, 6, 7], state);
   // 零組日不計次，但會以未做日出現在匯出。
   const markdown = exportWeekly(state, WEEK, AFTER_WEEK);
-  for (const digit of '一二三四五六七') assert.match(markdown, new RegExp(`訓練日${digit}`));
-  assert.doesNotMatch(markdown, /第\s*\d+\s*天/);
+  for (const digit of '一二三四五六七') assert.match(markdown, new RegExp(`訓練${digit}`));
+  assert.doesNotMatch(markdown, /第\s*\d+\s*天|訓練日[一二三四五六七]/);
 });
 
 test('V11 舊熱身明細與未做日計畫均不匯出，JSON／統計與原資料不變', () => {
