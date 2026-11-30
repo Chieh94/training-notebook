@@ -5,24 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#214b3b">
   <meta name="description" content="自己的課表、逐組記錄與每週整理。資料保存在這台裝置。">
-  <title>練習簿 · 我的訓練記錄</title>
+  <title>健身紀錄</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="練習簿">
+  <meta name="apple-mobile-web-app-title" content="健身紀錄">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要內容</a>
   <div class="app-shell">
     <header class="app-header">
-      <a class="brand" href="#training" aria-label="練習簿首頁"><span class="brand-mark" aria-hidden="true">練</span><span>練習簿<small>我的訓練記錄</small></span></a>
+      <a class="brand" href="#training" aria-label="健身紀錄首頁"><span class="brand-mark" aria-hidden="true">健</span><span>健身紀錄</span></a>
       <div class="status-area"><span id="save-status" role="status">正在讀取本機資料</span><span id="offline-status"></span></div>
     </header>
     <div id="update-panel"></div>
     <div id="notice" class="notice" role="status" hidden></div>
-    <main id="main" tabindex="-1"><p class="empty">正在開啟你的練習簿…</p></main>
+    <main id="main" tabindex="-1"><p class="empty">正在開啟健身紀錄…</p></main>
     <nav class="bottom-nav" aria-label="主要頁面">
       <button type="button" data-tab="training"><span aria-hidden="true">▦</span>訓練</button>
       <button type="button" data-tab="plan"><span aria-hidden="true">≡</span>課表</button>
@@ -32,6 +32,7 @@
     </nav>
   </div>
   <dialog id="exercise-dialog" aria-labelledby="exercise-dialog-title"></dialog>
+  <dialog id="chart-point-dialog" aria-labelledby="chart-point-title"></dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" src="./src/app.mjs"></script>
   <script type="module" src="./src/pwa.mjs"></script>

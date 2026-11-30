@@ -102,10 +102,27 @@ try {
   const fill = (selector, value) => evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
+  const openDetails = async selector => {
+    if (!await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`)) await click(`${selector} > summary`);
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`), true);
+  };
+  const assertSimplifiedPage = async () => {
+    assert.doesNotMatch(await evaluate('document.body.innerText'), /我的練習簿|我的訓練記錄|今天，練一點更好|按下每組確認，記下這一次|我的課表|照第\s*1～N\s*天循環|一週幾練\s*N|第\s*2\s*天與第\s*4\s*天可各自修改|週一到週日，把完成的每一組整理好|訓練背景、匯出提問與本機備份|第\s*[1-7]\s*天/);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  };
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `${origin}/` });
   await waitFor("document.querySelector('#start-form') !== null");
   await check('手機畫面沒有水平溢出', async () => {
+    assert.equal(await evaluate('document.title'), '健身紀錄');
+    assert.equal(await evaluate("document.querySelector('[name=apple-mobile-web-app-title]').content"), '健身紀錄');
+    assert.equal(await evaluate("document.querySelector('.brand-mark').textContent"), '健');
+    assert.match(await evaluate("document.querySelector('.brand').textContent"), /健身紀錄/);
+    const manifest = await evaluate("fetch(document.querySelector('link[rel=manifest]').href).then(response=>response.json())");
+    assert.equal(manifest.name, '健身紀錄'); assert.equal(manifest.short_name, '健身紀錄');
+    assert.equal(await evaluate("document.querySelector('.hero .eyebrow')"), null);
+    assert.equal(await evaluate("document.querySelector('.hero h2').textContent"), '訓練日一');
+    await assertSimplifiedPage();
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
@@ -144,6 +161,8 @@ try {
   await check('手機編輯課表、空白確認不計次、有效確認即保存', async () => {
     await click('[data-tab="plan"]');
     await click('[data-action="add-set"]');
+    await assertSimplifiedPage();
+    assert.equal(await evaluate("document.querySelectorAll('[data-plan-field=warmup]').length"), 0);
     await fill('[data-plan-field="value"]', '5');
     await fill('[data-plan-field="weight"]', '100');
     await fill('[data-plan-field="rpe"]', '8');
@@ -151,6 +170,8 @@ try {
     assert.equal((await readState()).programs.length, 2);
     await click('[data-tab="training"]');
     await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await assertSimplifiedPage();
+    assert.equal(await evaluate("document.querySelectorAll('[data-row-warmup]').length"), 0);
     assert.equal(await evaluate("document.querySelector('[data-actual=\"rpe\"]').value"), '');
     assert.equal(await evaluate("document.querySelectorAll('.session-heading').length"), 4);
     await fill('[data-actual="value"]', '');
@@ -188,6 +209,8 @@ try {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
     await click('[data-tab="history"]');
+    assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
+    await openDetails('#history-list');
     await click('[data-action="open-session"]');
     await fill('[data-actual="weight"]', '105'); await saved();
     const state = await readState();
@@ -197,8 +220,10 @@ try {
   });
   await check('週報完整且複製失敗時選取純文字', async () => {
     await click('[data-tab="week"]');
+    await assertSimplifiedPage();
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.match(markdown, /低背槓深蹲/); assert.match(markdown, /尚未設定組數/);
+    assert.match(markdown, /訓練日一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async()=>{throw new Error('acceptance denied')}}})");
     await click('[data-action="copy-week"]');
     await waitFor("document.querySelector('#notice').textContent.includes('已選取')");
@@ -207,6 +232,10 @@ try {
   });
   await check('透過畫面 JSON 匯入、錯誤拒絕與找回備份', async () => {
     await click('[data-tab="profile"]'); await waitFor("document.querySelector('#import-form') !== null");
+    await assertSimplifiedPage();
+    assert.equal(await evaluate("document.querySelector('#backup-restore').open"), false);
+    assert.equal(await evaluate("document.querySelector('#backup-restore > summary').textContent.trim()"), '備份與還原');
+    await openDetails('#backup-restore');
     await evaluate("(async()=>{const store=await (await import('./src/storage.mjs')).openStore();window.acceptanceOriginal=await store.load();store.close();})()");
     const importFile = async expression => {
       await evaluate(`(() => { const file=new File([${expression}], 'backup.json', {type:'application/json'}); const transfer=new DataTransfer(); transfer.items.add(file); document.querySelector('#import-form [name=backup]').files=transfer.files; document.querySelector('#import-form').requestSubmit(); })()`);
@@ -217,6 +246,7 @@ try {
     await importFile("JSON.stringify({...window.acceptanceOriginal,profile:{...window.acceptanceOriginal.profile,background:'匯入測試'}})");
     await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
     assert.equal((await readState()).profile.background, '匯入測試');
+    await openDetails('#backup-restore');
     await click('[data-action="restore-backup"]');
     await waitFor("document.querySelector('#notice').textContent.includes('已還原')");
     assert.notEqual((await readState()).profile.background, '匯入測試');
@@ -257,7 +287,7 @@ try {
     await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
     await evaluate("document.querySelector('#exercise-form').requestSubmit()");
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
-    await click('[data-tab="history"]'); await click('[data-action="open-session"]');
+    await click('[data-tab="history"]'); await openDetails('#history-list'); await click('[data-action="open-session"]');
     assert.match(await evaluate("document.querySelector('.session-heading').textContent"), /低背槓深蹲/);
     assert.doesNotMatch(await evaluate("document.querySelector('.session-heading').textContent"), /更名深蹲/);
     await click('[data-action="leave-session"]');
@@ -294,6 +324,205 @@ try {
   await check('桌面畫面沒有水平溢出', async () => {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('desktop.png');
+  });
+  await check('v1.1 七組圖表樣例、極值標記、點擊與鍵盤詳情、舊熱身資料保留', async () => {
+    await evaluate(`(async () => {
+      const core = await import('./src/core.mjs');
+      const store = await (await import('./src/storage.mjs')).openStore();
+      let state = core.createState('2026-11-23');
+      for (let index = 0; index < 3; index++) {
+        let session = core.startSession(state, 1, '2026-11-' + (23 + index));
+        const add = (name, weight, value, options = {}) => {
+          const move = state.exercises.find(exercise => exercise.name === name);
+          const before = session.rows.length;
+          session = core.addExtraRows(session, move);
+          for (let rowIndex = before; rowIndex < session.rows.length; rowIndex++) {
+            let row = session.rows[rowIndex];
+            row = core.updateRow(row, { weight: row.side === 'right' ? (options.rightWeight ?? weight) : weight, value, rpe: options.rpe ?? null }, options.confirmed ?? true);
+            if (options.warmup) row.warmup = true;
+            session.rows[rowIndex] = row;
+          }
+        };
+        add('低背槓深蹲', [100, 105, 102.5][index], [5, 3, 5][index], {rpe: index === 1 ? 8 : null});
+        add('低背槓深蹲', 90, 10); // 當次多組仍只有最佳組的一點。
+        add('引體向上', null, [8, 10, 9][index]);
+        add('硬舉', 140, 5);
+        if (index === 0) {
+          add('槓鈴站姿肩推', 50, 5);
+          add('安德森前蹲', 999, 5, {warmup: true});
+        }
+        if (index < 2) {
+          add('單側農夫走路', index === 0 ? 24 : 26, 30, {rightWeight: 24});
+          add('懸吊', index === 0 ? null : 10, index === 0 ? 40 : 25);
+          add('槓鈴臥推', index === 0 ? null : 80, 5);
+        }
+        session.ended = true;
+        state = core.saveSession(state, session);
+      }
+      await store.importJSON(JSON.stringify(state)); store.close();
+    })()`);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
+    await click('[data-tab="history"]');
+    const charts = await evaluate(String.raw`Array.from(document.querySelectorAll('article.history-chart'), chart => ({
+      name: chart.querySelector('h2').textContent.trim(),
+      series: Array.from(chart.querySelectorAll('g.chart-series'), series => ({
+        unit: series.dataset.unit,
+        labels: Array.from(series.querySelectorAll('text.chart-extreme'), label => Number(label.dataset.value)),
+        points: Array.from(series.querySelectorAll('[data-action="chart-point"]'), point => ({role:point.getAttribute('role'),tabindex:point.getAttribute('tabindex')})),
+        line: (series.querySelector('polyline')?.getAttribute('points') || '').trim().split(/\s+/).filter(Boolean).map(pair => pair.split(',').map(Number)),
+      })),
+    }))`);
+    assert.equal(charts.length, 7, '只有可比較的七個動作；熱身動作不產生圖表');
+    const chart = name => { const value = charts.find(entry => entry.name === name); assert.ok(value, name); return value; };
+    const oneSeries = (name, count, labels, unit) => {
+      const result = chart(name); assert.equal(result.series.length, 1, name);
+      const series = result.series[0];
+      assert.equal(series.points.length, count, name);
+      assert.equal(series.line.length, count, name);
+      assert.deepEqual([...series.labels].sort((a, b) => a - b), labels, name);
+      assert.equal(series.unit, unit, name);
+      return series;
+    };
+    const squat = oneSeries('低背槓深蹲', 3, [100, 105], 'kg');
+    assert.ok(squat.line[1][1] < squat.line[2][1] && squat.line[2][1] < squat.line[0][1], '深蹲三點高度 100、105、102.5');
+    assert.ok(squat.line[0][0] < squat.line[1][0] && squat.line[1][0] < squat.line[2][0], '日期依序向右');
+    oneSeries('引體向上', 3, [8, 10], '下');
+    const deadlift = oneSeries('硬舉', 3, [140], 'kg');
+    assert.equal(new Set(deadlift.line.map(point => point[1])).size, 1, '硬舉平線');
+    oneSeries('槓鈴站姿肩推', 1, [50], 'kg');
+    const farmer = chart('單側農夫走路');
+    assert.equal(farmer.series.length, 2);
+    assert.deepEqual(farmer.series.map(series => [...series.labels].sort((a, b) => a - b)).sort((a, b) => b.length - a.length), [[24, 26], [24]]);
+    farmer.series.forEach(series => { assert.equal(series.points.length, 2); assert.equal(series.unit, 'kg'); });
+    const hang = chart('懸吊');
+    assert.equal(hang.series.length, 2);
+    assert.deepEqual(hang.series.find(series => series.unit === 'kg')?.labels, [10]);
+    assert.deepEqual(hang.series.find(series => series.unit === '秒')?.labels, [40]);
+    oneSeries('槓鈴臥推', 1, [80], 'kg');
+    charts.flatMap(entry => entry.series).flatMap(series => series.points).forEach(point => assert.deepEqual(point, { role:'button', tabindex:'0' }));
+    assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
+    assert.equal(await evaluate("Boolean(document.querySelector('article.history-chart').compareDocumentPosition(document.querySelector('#history-list')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true);
+    const selectSquatPoint = `Array.from(document.querySelectorAll('article.history-chart')).find(chart=>chart.querySelector('h2').textContent.trim()==='低背槓深蹲').querySelectorAll('[data-action="chart-point"]')[1]`;
+    await evaluate(`(() => { const point=${selectSquatPoint}; point.scrollIntoView({block:'center'}); point.dispatchEvent(new MouseEvent('click',{bubbles:true})); })()`);
+    await waitFor("document.querySelector('#chart-point-dialog')?.open");
+    assert.match(await evaluate("document.querySelector('#chart-point-dialog').textContent"), /105\s*kg\s*×\s*3\s*下?\s*＠8/);
+    await evaluate("document.querySelector('#chart-point-dialog').close()");
+    for (const [key, code, virtualKey] of [['Enter', 'Enter', 13], [' ', 'Space', 32]]) {
+      await evaluate(`(${selectSquatPoint}).focus()`);
+      await send('Input.dispatchKeyEvent', { type:'keyDown', key, code, windowsVirtualKeyCode:virtualKey });
+      await send('Input.dispatchKeyEvent', { type:'keyUp', key, code, windowsVirtualKeyCode:virtualKey });
+      await waitFor("document.querySelector('#chart-point-dialog')?.open");
+      await evaluate("document.querySelector('#chart-point-dialog').close()");
+    }
+    for (const [width, height, mobile] of [[390, 844, true], [1365, 950, false]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile });
+      await evaluate('window.scrollTo(0,0)');
+      await assertSimplifiedPage();
+      await screenshot(mobile ? 'mobile-history-charts.png' : 'desktop-history-charts.png');
+      if (mobile) {
+        for (const [name, filename] of [['單側農夫走路', 'mobile-history-farmer.png'], ['懸吊', 'mobile-history-hang.png']]) {
+          await evaluate(`Array.from(document.querySelectorAll('article.history-chart')).find(chart=>chart.querySelector('h2').textContent.trim()===${JSON.stringify(name)}).scrollIntoView({block:'start'})`);
+          await screenshot(filename);
+        }
+      }
+    }
+    const stored = await readState();
+    assert.equal(stored.sessions.flatMap(session => session.rows).filter(row => row.warmup).length, 1, '舊熱身資料仍保存');
+    await click('[data-tab="week"]');
+    await fill('#week-date', '2026-11-23');
+    const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
+    assert.doesNotMatch(markdown, /熱身|999\s*kg/, '使用者裁定：Markdown 不顯示舊熱身組');
+    assert.match(markdown, /訓練日一/);
+    await click('[data-tab="history"]');
+    await openDetails('#history-list');
+    assert.equal(await evaluate("document.querySelectorAll('#history-list [data-action=\"open-session\"]').length"), 3);
+    await click('#history-list [data-action="open-session"]');
+    assert.equal(await evaluate("document.querySelectorAll('[data-row-warmup]').length"), 0);
+    await assertSimplifiedPage();
+  });
+  await check('v1.1 同日左右缺側日期對齊與舊課表熱身快照相容', async () => {
+    const original = await evaluate(`(async () => {
+      const core = await import('./src/core.mjs');
+      const storage = await import('./src/storage.mjs');
+      let state = core.createState('2026-11-23');
+      const farmer = state.exercises.find(exercise => exercise.name === '單側農夫走路');
+      for (let index = 0; index < 3; index++) {
+        let session = core.addExtraRows(core.startSession(state, 1, '2026-11-23'), farmer);
+        session.rows = session.rows.map(row => core.updateRow(row, {value:30,weight:24 + index * 2,rpe:null}, index === 2 || row.side === (index === 0 ? 'left' : 'right')));
+        session.ended = true;
+        state = core.saveSession(state, session);
+      }
+      const days = structuredClone(core.currentProgram(state).days);
+      days[0].items[0].sets = [
+        {id:'legacy-formal',value:5,weight:100,rpe:null,warmup:false},
+        {id:'legacy-warmup',value:5,weight:60,rpe:null,warmup:true},
+      ];
+      state = core.reviseProgram(state, days, '2026-11-24');
+      const legacySession = core.startSession(state, 1, '2026-11-24');
+      legacySession.rows = legacySession.rows.map(row => core.updateRow(row, row.actual, true));
+      legacySession.ended = true;
+      state = core.saveSession(state, legacySession);
+      const store = await storage.openStore();
+      await store.importJSON(storage.exportJSON(state)); store.close();
+      return {sessions:state.sessions,programs:state.programs,legacySessionId:legacySession.id};
+    })()`);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
+    await click('[data-tab="history"]');
+    const positions = await evaluate(String.raw`(() => {
+      const chart = Array.from(document.querySelectorAll('article.history-chart')).find(item => item.querySelector('h2').textContent.trim() === '單側農夫走路');
+      return Array.from(chart.querySelectorAll('.chart-series'), series => ({
+        side: series.querySelector('.chart-unit').textContent.includes('左側') ? 'left' : 'right',
+        x: series.querySelector('polyline').getAttribute('points').trim().split(/\s+/).map(pair => Number(pair.split(',')[0])),
+      }));
+    })()`);
+    assert.equal(positions.length, 2);
+    const left = positions.find(series => series.side === 'left').x;
+    const right = positions.find(series => series.side === 'right').x;
+    assert.equal(left.length, 2); assert.equal(right.length, 2);
+    assert.ok(left[0] < left[1] && right[0] < right[1], '左右各自依同日訓練順序向右');
+    assert.equal(left[1], right[1], 's3 左右共用相同日期位置');
+    assert.ok(left[0] < right[0] && right[0] < left[1], '同日仍維持 s1、s2、s3 原記錄順序');
+    await openDetails('#history-list');
+    await click(`#history-list [data-action="open-session"][data-id="${original.legacySessionId}"]`);
+    assert.equal(await evaluate("document.querySelectorAll('[data-action=confirm-row]').length"), 1, '舊熱身歷史只有唯讀數值');
+    assert.equal(await evaluate("document.querySelectorAll('[data-row-warmup]').length"), 0);
+    assert.match(await evaluate("document.querySelector('#main').textContent"), /60\s*kg/);
+    await click('[data-action="leave-session"]');
+    await click('[data-tab="plan"]');
+    assert.equal(await evaluate("document.querySelectorAll('[data-plan-field=warmup]').length"), 0);
+    assert.equal(await evaluate("document.querySelectorAll('[data-set=legacy-warmup]').length"), 0, '課表舊熱身組不可編輯或新增為熱身');
+    assert.equal(await evaluate("document.querySelectorAll('.set-editor').length"), 1);
+    await click('[data-action="add-set"]');
+    assert.equal(await evaluate("document.querySelectorAll('.set-editor').length"), 2);
+    await click('[data-action="save-plan"]'); await saved();
+    const revised = await readState();
+    const current = revised.programs.find(program => program.id === revised.currentProgramId);
+    const sets = current.days[0].items[0].sets;
+    assert.equal(sets.length, 3);
+    assert.deepEqual(sets.filter(set => set.warmup), original.programs.at(-1).days[0].items[0].sets.filter(set => set.warmup));
+    assert.equal(sets.at(-1).warmup, false, '新組只能是正式組');
+    await click('[data-tab="training"]');
+    await fill('#start-form [name=day]', '1');
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    assert.equal(await evaluate("document.querySelectorAll('[data-row-warmup]').length"), 0);
+    assert.equal(await evaluate("document.querySelectorAll('[data-action=confirm-row]').length"), 2, '新訓練只能確認兩個正式組');
+    await click('[data-action="confirm-row"]'); await saved();
+    const roundtrip = await evaluate(`(async () => {
+      const storage = await import('./src/storage.mjs');
+      const store = await storage.openStore();
+      const state = await store.load(); store.close();
+      return storage.parseBackup(storage.exportJSON(state));
+    })()`);
+    assert.equal(roundtrip.sessions.length, original.sessions.length + 1);
+    assert.deepEqual(roundtrip.sessions.slice(0, original.sessions.length), original.sessions, '原有歷史完整保留');
+    assert.deepEqual(roundtrip.programs.slice(0, original.programs.length), original.programs, '原課表版本完整保留');
+    const latest = roundtrip.sessions.at(-1);
+    assert.deepEqual(latest.plannedItems[0].sets, sets, '新訓練仍保留完整課表快照');
+    const warmup = latest.rows.find(row => row.setId === 'legacy-warmup');
+    assert.ok(warmup.warmup && warmup.plannedWarmup);
+    assert.equal(warmup.confirmed, false, '舊熱身計畫未被確認');
+    assert.equal(latest.rows.filter(row => row.confirmed && !row.warmup).length, 1);
+    await click('[data-action="end-session"]'); await saved();
   });
   assert.deepEqual(errors, [], '瀏覽器執行錯誤');
   await writeFile(path.join(output, 'results.json'), JSON.stringify({ origin, results, errors }, null, 2));

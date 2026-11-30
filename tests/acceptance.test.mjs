@@ -1,4 +1,4 @@
-// 規格總表 v4 §12：每一測試對應一列，S02 單獨建立並接續第 1 週。
+// 規格總表 v5 §12：每一測試對應一列，S02 單獨建立並接續第 1 週。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -149,7 +149,7 @@ test('S13 做過第 4 天再縮成 2 天：舊日仍列入，計畫 14，未完�
     actualCount: 1, expectedCount: 2, missingDays: [1, 2],
     planned: 14, actual: 5, incomplete: 9, nextDay: 1,
   });
-  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /第\s*4\s*天[^\n]*已從課表移除/);
+  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /訓練日四[^\n]*已從課表移除/);
 });
 
 test('S14 做完 4 組再加做 1：該次未完成 0，整週未完成 14', () => {
@@ -225,7 +225,7 @@ test('R08 單側只確認左邊：0.5 組、未完成 0.5，右組數 0', () => 
   assert.equal(stats.sides.find(side => side.side === 'right').sets, 0);
 });
 
-test('R09 熱身組有確認仍排除所有正式合計與最佳，匯出另列', () => {
+test('R09 舊熱身組排除合計與最佳，依 2026-11-30 裁定不出現在週報', () => {
   const row = makeRow({ warmup: true, actual: { weight: 60, value: 5, rpe: 8 }, confirmed: true });
   const session = rowSession([row]);
   check(sessionSummary(session), { planned: 0, actual: 0, incomplete: 0, unmet: 0, added: 0 });
@@ -235,7 +235,8 @@ test('R09 熱身組有確認仍排除所有正式合計與最佳，匯出另列'
   assert.equal(stats.best.length, 0);
   const state = fixtureState();
   state.sessions = [session];
-  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /熱身/);
+  assert.doesNotMatch(exportWeekly(state, WEEK, AFTER_WEEK), /熱身|60 kg/);
+  assert.deepEqual(state.sessions[0], session);
 });
 
 test('R10 兩正式組 RPE 為 8 與留白：平均 8，1 筆', () => {

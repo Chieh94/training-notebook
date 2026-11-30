@@ -8,6 +8,10 @@ const clone = value => structuredClone(value);
 const filled = value => value !== null && value !== undefined && value !== '';
 const emptyValues = () => ({ value: null, weight: null, rpe: null });
 
+export function trainingDayLabel(day) {
+  return `訓練日${['', '一', '二', '三', '四', '五', '六', '七'][day] ?? day}`;
+}
+
 export function id(prefix, existingIds = []) {
   const used = new Set(existingIds);
   let sequence = 1;
@@ -372,9 +376,9 @@ export function exportWeekly(state, date, asOf) {
     `## 本週 ${summary.start}～${summary.end}`, '',
     ...(asOf <= summary.end ? [`截至 ${asOf}。`, ''] : []),
     `預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。`,
-    `依序訓練：${summary.sessions.length ? summary.sessions.map(session => `${session.date} 第 ${session.day} 天${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`).join('、') : '無'}。`,
-    `${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(day => `第 ${day} 天`).join('、') : '無'}。`,
-    `下一個預設（目前）：第 ${summary.nextDay} 天。`,
+    `依序訓練：${summary.sessions.length ? summary.sessions.map(session => `${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`).join('、') : '無'}。`,
+    `${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(trainingDayLabel).join('、') : '無'}。`,
+    `下一個預設（目前）：${trainingDayLabel(summary.nextDay)}。`,
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];
@@ -383,20 +387,16 @@ export function exportWeekly(state, date, asOf) {
   if (!summary.sessions.length) lines.push('本週沒有已計次訓練。', '');
   for (const session of summary.sessions) {
     const totals = sessionSummary(session);
-    lines.push(`### ${session.date} 第 ${session.day} 天${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
+    lines.push(`### ${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
       `計畫 ${totals.planned} 組；實際 ${totals.actual} 組；未完成 ${totals.incomplete} 組；未達標 ${totals.unmet} 組；加做 ${totals.added} 組。`, '',
       ...rowTable(session.rows.filter(row => !row.warmup)), '', ...emptyPlannedItems(session), '');
-    const warmups = session.rows.filter(row => row.warmup);
-    if (warmups.length) lines.push('熱身組（另列，不納入正式合計）：', '', ...rowTable(warmups), '');
   }
   for (const missing of summary.missingSessions) {
-    lines.push(`### 第 ${missing.day} 天：${summary.missingLabel}`, '', ...rowTable(missing.rows.filter(row => !row.warmup), true), '', ...emptyPlannedItems(missing), '');
-    const warmups = missing.rows.filter(row => row.warmup);
-    if (warmups.length) lines.push('計畫熱身組（另列）：', '', ...rowTable(warmups, true), '');
+    lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing.rows.filter(row => !row.warmup), true), '', ...emptyPlannedItems(missing), '');
   }
   lines.push('## 體重與備註', '');
   if (!summary.sessions.length) lines.push('無訓練記錄。', '');
-  for (const session of summary.sessions) lines.push(`- ${session.date} 第 ${session.day} 天：體重 ${filled(session.bodyweight) ? `${session.bodyweight} kg` : '未填'}；備註：${markdownText(session.notes) || '未填'}。`);
+  for (const session of summary.sessions) lines.push(`- ${session.date} ${trainingDayLabel(session.day)}：體重 ${filled(session.bodyweight) ? `${session.bodyweight} kg` : '未填'}；備註：${markdownText(session.notes) || '未填'}。`);
   lines.push('', '## 統計', '', `正式組平均 RPE：${rpeText(summary.stats.rpe)}。`, '',
     '| 主要肌群 | 計畫組數 | 實際組數 | 平均 RPE（筆數） |', '|---|---:|---:|---|');
   for (const muscle of summary.stats.muscles) lines.push(`| ${markdownText(muscle.muscle)} | ${muscle.planned} | ${muscle.sets} | ${rpeText(muscle.rpe)} |`);

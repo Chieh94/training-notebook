@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "練習簿 · 我的訓練記錄",
-  "short_name": "練習簿",
+  "name": "健身紀錄",
+  "short_name": "健身紀錄",
   "description": "課表、逐組訓練記錄與每週整理，資料保存在本機。",
   "lang": "zh-Hant",
   "start_url": "./",

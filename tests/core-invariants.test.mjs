@@ -16,7 +16,9 @@ test('原計畫正式組改標實際熱身，仍保留計畫正式組與未完�
   assert.equal(stats.sets, 0);
   assert.equal(stats.rpe.count, 0);
   assert.equal(stats.best.length, 0);
-  assert.match(exportWeekly(state, WEEK, AFTER_WEEK), /原計畫正式組未完成/);
+  const markdown = exportWeekly(state, WEEK, AFTER_WEEK);
+  assert.doesNotMatch(markdown, /熱身|60 kg/);
+  assert.match(markdown, /計畫 4 組；實際 0 組；未完成 4 組/);
   assert.equal(state.programs[0].days[0].items[0].sets[0].warmup, false);
 });
 
