@@ -592,6 +592,35 @@ try {
     await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
   };
   const readBundle = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const result=await s.loadBundle();s.close();return result;})()");
+  const attentionColors = async selector => {
+    const colors = await evaluate(`(() => {
+      const card = document.querySelector(${JSON.stringify(selector)});
+      const style = getComputedStyle(card), ordinary = getComputedStyle(document.querySelector('.card:not(.cloud-attention)'));
+      return { attention: card.classList.contains('cloud-attention'), background: style.backgroundColor,
+        border: style.borderTopColor, borderWidth: parseFloat(style.borderTopWidth), text: style.color,
+        ordinaryBackground: ordinary.backgroundColor, ordinaryBorder: ordinary.borderTopColor,
+        buttons: Array.from(card.querySelectorAll('button:not(:disabled)'), button => {
+          const buttonStyle = getComputedStyle(button);
+          return { text: buttonStyle.color, background: buttonStyle.backgroundColor };
+        }) };
+    })()`);
+    assert.equal(colors.attention, true);
+    assert.notEqual(colors.background, colors.ordinaryBackground, '選擇卡片與一般卡片底色不同');
+    assert.notEqual(colors.border, colors.ordinaryBorder, '選擇卡片邊框與一般卡片不同');
+    assert.ok(colors.borderWidth >= 1);
+    const luminance = color => {
+      const rgb = color.match(/[\d.]+/g).slice(0, 3).map(value => {
+        const channel = Number(value) / 255;
+        return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+      });
+      return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+    };
+    const contrast = (first, second) => (Math.max(luminance(first), luminance(second)) + .05) / (Math.min(luminance(first), luminance(second)) + .05);
+    assert.ok(contrast(colors.text, colors.background) >= 4.5, '提醒卡文字對比至少 4.5:1');
+    assert.ok(contrast(colors.border, colors.background) >= 2, '提醒卡邊框清楚');
+    for (const button of colors.buttons) assert.ok(contrast(button.text, button.background) >= 4.5, '選擇按鈕文字清楚');
+    return colors;
+  };
   await check('階段二假 API：等待驗證碼仍可記錄、錯誤碼不登入、首次登入上傳', async () => {
     await cloudProfile();
     assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), true);
@@ -707,6 +736,93 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile-cloud-synced.png');
   });
+  await check('P61／S3：目前頁首衝突、捲動與建議、深淺提醒色、儲存按鈕兩秒回饋', async () => {
+    const savedFeedback = async (selector, restoredLabel) => {
+      await waitFor(`document.querySelector(${JSON.stringify(selector)})?.textContent === '已儲存 ✓'`);
+      const start = Date.now();
+      await evaluate('new Promise(resolve => setTimeout(resolve, 1000))');
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`), '已儲存 ✓', '回饋至少持續一秒');
+      await waitFor(`document.querySelector(${JSON.stringify(selector)})?.textContent === ${JSON.stringify(restoredLabel)}`);
+      assert.ok(Date.now() - start >= 1700 && Date.now() - start < 4000, '約兩秒後恢復原按鈕文字');
+    };
+    await click('[data-tab=plan]');
+    const originalWeight = await evaluate("document.querySelector('[data-plan-field=weight]').value");
+    await click('[data-action=save-plan]'); await saved();
+    assert.equal(await evaluate("document.querySelector('.unsaved-note').textContent"), '已儲存');
+    assert.equal(await evaluate("document.querySelector('#notice').textContent"), '已儲存');
+    await savedFeedback('[data-action=save-plan]', '儲存課表');
+    await fill('[data-plan-field=weight]', '-1');
+    assert.equal(await evaluate("document.querySelector('.unsaved-note').textContent"), '編輯後請儲存課表', '無效輸入也不能顯示已儲存');
+    await fill('[data-plan-field=weight]', '123');
+    assert.equal(await evaluate("document.querySelector('.unsaved-note').textContent"), '編輯後請儲存課表');
+    await fill('[data-plan-field=weight]', originalWeight);
+    await cloudProfile();
+    await saveBackground('S3 儲存回饋');
+    await savedFeedback('#profile-form button[type=submit]', '儲存我的資料');
+    await synced();
+
+    const remote = await readState();
+    const counted = remote.sessions.filter(session => session.counted);
+    assert.ok(counted.length > 0, '既有流程已建立可比較訓練');
+    const fewer = structuredClone(remote);
+    fewer.sessions = fewer.sessions.filter(session => session.id !== counted.at(-1).id);
+    const last = fewer.sessions.at(-1);
+    fewer.progress = { ...fewer.progress, lastSessionId: last?.id ?? null, lastDay: last?.day ?? null };
+    cloudFixture.seed('a', fewer);
+    await saveBackground('P61 保留這台修改');
+    const unchanged = await readBundle();
+    const uploadsBefore = cloudFixture.uploads.length;
+    const read = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
+    await click('[data-action=cloud-sync]'); await waitFor(() => read.received);
+    await click('[data-tab=plan]');
+    await fill('[data-plan-field=weight]', '123');
+    await evaluate("window.p61DraftInput = document.querySelector('[data-plan-field=weight]'); window.scrollTo(0, document.body.scrollHeight)");
+    assert.ok(await evaluate('window.scrollY > 100'), '由目前頁面下方觸發');
+    read.release();
+    const conflictReady = () => waitFor("document.querySelector('#cloud-conflict') && !document.querySelector('[data-action=cloud-local]').disabled");
+    const conflictVisible = () => waitFor("(() => { const card=document.querySelector('#cloud-conflict'); if(!card) return false; const box=card.getBoundingClientRect(); return box.top >= -1 && box.top < 80 && box.bottom < innerHeight - 60; })()");
+    await conflictReady(); await conflictVisible();
+    assert.equal(await evaluate("document.querySelector('#main').firstElementChild.id"), 'cloud-conflict');
+    assert.equal(await evaluate("document.querySelector('#cloud-conflict > h2, #cloud-conflict > h3').textContent"), '兩台資料不同，請選一份');
+    assert.equal(await evaluate("document.querySelector('[data-tab=plan]').classList.contains('active')"), true);
+    assert.equal(await evaluate("window.p61DraftInput === document.querySelector('[data-plan-field=weight]') && window.p61DraftInput.value === '123'"), true, '衝突只更新卡片，不重畫課表輸入');
+    const recommendations = () => evaluate("Array.from(document.querySelectorAll('#cloud-conflict .cloud-comparison > div'), side => side.querySelector('.cloud-recommendation')?.textContent || '')");
+    assert.deepEqual(await recommendations(), ['建議', '']);
+    await evaluate('window.scrollTo(0, document.body.scrollHeight)');
+    await click('#sync-alert'); await conflictVisible();
+    assert.equal(await evaluate("document.querySelector('[data-tab=plan]').classList.contains('active')"), true, '頁首提示留在目前頁面');
+    assert.equal(await evaluate("window.p61DraftInput === document.querySelector('[data-plan-field=weight]')"), true);
+    const backgrounds = [];
+    for (const scheme of ['light', 'dark']) {
+      await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:scheme }] });
+      await evaluate('new Promise(resolve => setTimeout(resolve, 180))'); // 等既有按鈕背景轉場完成再檢查與截圖。
+      backgrounds.push((await attentionColors('#cloud-conflict')).background);
+      await screenshot(`mobile-cloud-conflict-${scheme}.png`);
+    }
+    assert.notEqual(backgrounds[0], backgrounds[1], '深色模式有獨立提醒色');
+    await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:'light' }] });
+    assert.deepEqual(await readBundle(), unchanged, '只顯示建議不改本機資料與同步序號');
+    assert.equal(cloudFixture.uploads.length, uploadsBefore, '建議不自動上傳');
+    await click('[data-action=cloud-cancel]');
+    await waitFor("document.querySelector('#cloud-conflict') === null");
+    assert.deepEqual(await readBundle(), unchanged, '取消保留本機資料與待同步狀態');
+
+    for (const more of [false, true]) {
+      const next = structuredClone(remote);
+      if (more) next.sessions.push({ ...structuredClone(counted[0]), id:'p61-remote-extra-session' });
+      cloudFixture.seed('a', next);
+      await evaluate("window.dispatchEvent(new Event('online'))"); await conflictReady(); await conflictVisible();
+      assert.deepEqual(await recommendations(), more ? ['', '建議'] : ['', ''], more ? '雲端較多才標建議' : '筆數相同不標建議');
+      assert.deepEqual(await readBundle(), unchanged);
+      assert.equal(await evaluate("document.querySelector('[data-plan-field=weight]').value"), '123');
+      if (!more) { await click('[data-action=cloud-cancel]'); await waitFor("document.querySelector('#cloud-conflict') === null"); }
+    }
+    await fill('[data-plan-field=weight]', originalWeight);
+    await click('[data-action=cloud-local]');
+    await cloudProfile(); await synced();
+    assert.deepEqual((await readState()).sessions, unchanged.state.sessions, '仍可手動採用筆數較少的這台');
+    assert.equal(await evaluate("document.querySelector('#cloud-conflict')"), null);
+  });
   await check('階段二假 API：衝突修訂變更不取代、選雲端保留兩種副本、歷史還原成新修訂', async () => {
     const remote = await readState(); remote.profile.background = '另一台 r3';
     cloudFixture.seed('a', remote);
@@ -752,6 +868,14 @@ try {
     await waitFor("document.querySelector('#cloud-email-form') !== null");
     await login('b@example.test');
     await waitFor("document.querySelector('#cloud-account-choice') !== null");
+    for (const scheme of ['light', 'dark']) {
+      await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:scheme }] });
+      await evaluate('new Promise(resolve => setTimeout(resolve, 180))');
+      await attentionColors('#cloud-account-choice');
+      await evaluate("document.querySelector('#cloud-account-choice').scrollIntoView({block:'center'})");
+      await screenshot(`mobile-cloud-account-${scheme}.png`);
+    }
+    await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:'light' }] });
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-account-accept]') !== null"), false);
     assert.equal(cloudFixture.rows.has(cloudFixture.accounts.b.id), false);
     assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);

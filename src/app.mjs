@@ -17,6 +17,8 @@ let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate 
 let saveQueue = Promise.resolve();
 let localEditVersion = 0;
 let displayedCharts = [];
+let savedPlan = null;
+const saveFeedback = new WeakMap();
 let syncController;
 const cloudUI = createCloudUI({
   getController: () => syncController,
@@ -43,6 +45,22 @@ function notify(message, error = false) {
   const element = document.querySelector('#notice');
   element.hidden = false; element.textContent = message; element.classList.toggle('error', error);
   if (!error) noticeTimer = setTimeout(() => { element.hidden = true; }, 6500);
+}
+function showSaved(button) {
+  if (!button) return;
+  const previous = saveFeedback.get(button);
+  clearTimeout(previous?.timer);
+  const label = previous?.label ?? button.textContent;
+  button.textContent = '已儲存 ✓';
+  const timer = setTimeout(() => { button.textContent = label; saveFeedback.delete(button); }, 2000);
+  saveFeedback.set(button, { label, timer });
+}
+function updatePlanSaveNote() {
+  const note = main.querySelector('.unsaved-note');
+  if (!note) return;
+  const validInputs = !main.querySelector('.set-editor input:invalid, #day-count:invalid');
+  const sameDayCount = Number(main.querySelector('#day-count').value) === planDraft.length;
+  note.textContent = validInputs && sameDayCount && JSON.stringify(planDraft) === savedPlan ? '已儲存' : '編輯後請儲存課表';
 }
 function valid(element) {
   const invalid = element.querySelector('input:invalid, textarea:invalid, select:invalid');
@@ -79,7 +97,8 @@ function render() {
     button.classList.toggle('active', selected); button.setAttribute('aria-current', selected ? 'page' : 'false');
   });
   const views = { training: renderTraining, plan: renderPlan, history: renderHistory, week: renderWeek, profile: renderProfile };
-  main.innerHTML = views[tab]();
+  main.innerHTML = cloudUI.renderConflict() + views[tab]();
+  updatePlanSaveNote();
 }
 function rpeGuide() { return `<details class="rpe-guide"><summary>RPE 對照說明</summary><p>10：無法再做　9：還能做 1 下　8：還能做 2 下　7：還能做 3 下　6：還能做 4 下。可用 0.5 表達兩級之間的感受；也可留白。步數、秒數與距離型動作，填寫主觀吃力程度。</p></details>`; }
 function actualText(row) {
@@ -255,7 +274,7 @@ function download(text, filename, type) {
   const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function resetViewAfterImport(next) { state = next; activeSession = null; planDraft = null; selectedPlanDay = 1; document.querySelector('#save-status').textContent = '本機已存'; }
+function resetViewAfterImport(next) { state = next; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; document.querySelector('#save-status').textContent = '本機已存'; }
 
 document.addEventListener('click', async event => {
   if (event.target.closest('.brand') && state) { event.preventDefault(); tab = 'training'; render(); return; }
@@ -285,7 +304,7 @@ document.addEventListener('click', async event => {
     if (action === 'remove-set') { const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === button.dataset.itemId); item.sets = item.sets.filter(set => set.id !== id); render(); }
     if (action === 'remove-item') { const day = planDraft.find(day => day.day === selectedPlanDay); day.items = day.items.filter(item => item.id !== id); render(); }
     if (action === 'move-item') { const items = planDraft.find(day => day.day === selectedPlanDay).items; const from = items.findIndex(item => item.id === id), to = from + Number(button.dataset.direction); if (to >= 0 && to < items.length) { [items[from], items[to]] = [items[to], items[from]]; render(); } }
-    if (action === 'save-plan') { if (!validPlan()) return; await persist(core.reviseProgram(state, planDraft, localDate())); planDraft = clone(program().days); notify('課表已儲存。過去訓練保留當時的目標。'); render(); }
+    if (action === 'save-plan') { if (!validPlan()) return; await persist(core.reviseProgram(state, planDraft, localDate())); planDraft = clone(program().days); savedPlan = JSON.stringify(planDraft); notify('已儲存'); render(); showSaved(main.querySelector('[data-action="save-plan"]')); }
     if (action === 'edit-exercise') showExerciseDialog(exercise(id), { type: 'edit', id });
     if (action === 'close-dialog') dialog.close();
     if (action === 'open-session') { activeSession = clone(state.sessions.find(session => session.id === id)); tab = 'training'; render(); window.scrollTo({ top: 0 }); }
@@ -337,17 +356,19 @@ document.addEventListener('submit', async event => {
       if (modalContext.type === 'edit') { await persist(core.updateExercise(state, modalContext.id, data)); dialog.close(); render(); }
       else { await persist(core.addExercise(state, data)); const added = state.exercises.find(move => move.name === data.name); dialog.close(); if (modalContext.type === 'plan') addPlanItem(added); else await addExtra(added); }
     }
-    if (form.id === 'profile-form') { await persist({ ...state, profile: { ...state.profile, background: String(values.get('background')), question: String(values.get('question')) } }); notify('我的資料已儲存。'); }
+    if (form.id === 'profile-form') { await persist({ ...state, profile: { ...state.profile, background: String(values.get('background')), question: String(values.get('question')) } }); showSaved(form.querySelector('[type="submit"]')); notify('我的資料已儲存。'); }
     if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
   } catch (error) { notify(error.message, true); }
 });
 
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input.id === 'day-count') updatePlanSaveNote();
   if (input.dataset.planField && input.type !== 'checkbox') {
-    if (!input.validity.valid) return;
+    if (!input.validity.valid) { updatePlanSaveNote(); return; }
     const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === input.closest('[data-item]').dataset.item);
     item.sets.find(set => set.id === input.closest('[data-set]').dataset.set)[input.dataset.planField] = number(input.value);
+    updatePlanSaveNote();
   }
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
   if (input.dataset.sessionField === 'notes' && activeSession) { activeSession.notes = input.value; saveActive().catch(() => {}); }
@@ -394,6 +415,7 @@ function pendingInputMessage() {
 }
 document.querySelector('#sync-alert').addEventListener('click', async () => {
   if (!state) return;
+  if (cloudUI.scrollToConflict()) return;
   tab = 'profile'; backups = await store.listBackups(); render();
 });
 window.addEventListener('online', () => syncController?.sync());

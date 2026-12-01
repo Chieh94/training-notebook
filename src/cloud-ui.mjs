@@ -9,6 +9,19 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   // 驗證成功後，首次同步完成前可能仍帶著上次的狀態文字；以這次錯誤與選擇判斷。
   const loginSyncPending = () => authAction === 'login' && snapshot.account && !snapshot.error && !conflict && !accountSwitch;
 
+  function renderConflict() {
+    if (!conflict || accountSwitch) return '';
+    const busy = snapshot.busy || !!authAction;
+    const localCount = conflict.local.sessionCount, cloudCount = conflict.cloud.session_count;
+    const recommended = '<span class="cloud-recommendation">建議</span>';
+    return `<section id="cloud-conflict" class="card cloud-attention" tabindex="-1" aria-labelledby="cloud-conflict-title"><h2 id="cloud-conflict-title">兩台資料不同，請選一份</h2><div class="cloud-comparison"><div><h3>這台 ${localCount > cloudCount ? recommended : ''}</h3><p>${esc(dateText(conflict.local.modifiedAt))}</p><p>${esc(localCount)} 筆訓練</p></div><div><h3>雲端 ${cloudCount > localCount ? recommended : ''}</h3><p>${esc(dateText(conflict.cloud.updated_at))}</p><p>${esc(cloudCount)} 筆訓練</p></div></div><div class="actions">${action('local', '使用這台', busy)}${action('remote', '使用雲端', busy)}${action('cancel', '取消', busy)}</div></section>`;
+  }
+  function scrollToConflict() {
+    const card = document.querySelector('#cloud-conflict');
+    if (!card) return false;
+    card.scrollIntoView({ block: 'start', behavior: 'instant' });
+    return true;
+  }
   function contents() {
     const busy = snapshot.busy || !!authAction;
     const loggingIn = loginSyncPending();
@@ -23,12 +36,10 @@ export function createCloudUI({ getController, beforeAction, onError }) {
       body += `<p class="cloud-email">${esc(snapshot.account.email)}</p><p>上次同步：<time>${esc(dateText(snapshot.lastSyncedAt))}</time></p><div class="actions">${action('sync', snapshot.busy || loggingIn ? '同步中…' : '立即同步', busy)}${action('history', '雲端歷史', busy || !!accountSwitch)}${action('logout', '登出')}</div>`;
     }
     if (accountSwitch) {
-      body += '<section id="cloud-account-choice" class="cloud-choice"><h3>切換帳號</h3>';
+      body += '<section id="cloud-account-choice" class="cloud-choice cloud-attention"><h3>切換帳號</h3>';
       if (accountSwitch.blocked) body += '<p>這台有原帳號還沒上傳的修改，請先用原帳號登入同步。</p>';
       else body += `<p>${accountSwitch.cloud ? '改用這個帳號的雲端資料？' : '這個帳號的雲端尚無資料，要讓這台從空白開始？'}</p>`;
       body += `<div class="actions">${accountSwitch.blocked ? '' : action('account-accept', accountSwitch.cloud ? '改用此帳號的資料' : '這台從空白開始', busy)}${action('account-cancel', '取消')}</div></section>`;
-    } else if (conflict) {
-      body += `<section id="cloud-conflict" class="cloud-choice"><h3>選擇保留的資料</h3><div class="cloud-comparison"><div><h3>這台</h3><p>${esc(dateText(conflict.local.modifiedAt))}</p><p>${esc(conflict.local.sessionCount)} 筆訓練</p></div><div><h3>雲端</h3><p>${esc(dateText(conflict.cloud.updated_at))}</p><p>${esc(conflict.cloud.session_count)} 筆訓練</p></div></div><div class="actions">${action('local', '使用這台', busy)}${action('remote', '使用雲端', busy)}${action('cancel', '取消', busy)}</div></section>`;
     }
     if (history && snapshot.account && !accountSwitch) {
       body += `<section id="cloud-history" class="cloud-choice"><h3>雲端歷史</h3>${history.length ? history.map(row => `<div class="backup-item"><div><p>${esc(dateText(row.created_at ?? row.updated_at))}</p><small>${esc(row.session_count)} 筆訓練 · ${row.kind === 'conflict' ? '衝突副本' : '一般'}</small></div><button type="button" data-action="cloud-restore" data-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>還原</button></div>`).join('') : '<p>尚無雲端歷史。</p>'}</section>`;
@@ -36,6 +47,11 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     return body;
   }
   function paint() {
+    // 只更新選擇卡片，不重畫目前頁面的輸入與草稿。
+    const card = document.querySelector('#cloud-conflict');
+    const markup = renderConflict();
+    if (card) card.outerHTML = markup;
+    else if (markup) document.querySelector('#main')?.insertAdjacentHTML('afterbegin', markup);
     const panel = document.querySelector('#cloud-panel');
     if (panel) {
       const input = panel.querySelector('[name="email"]');
@@ -54,13 +70,15 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   }
   return {
     render: () => `<section class="card" id="cloud-panel">${contents()}</section>`,
+    renderConflict,
+    scrollToConflict,
     onStatus(value) {
       if (snapshot.account?.id !== value.account?.id) history = null;
       snapshot = value;
       if (value.account) { waiting = false; email = value.account.email || ''; }
       paint();
     },
-    onConflict(value) { conflict = value; paint(); },
+    onConflict(value) { conflict = value; paint(); if (value) scrollToConflict(); },
     onAccountSwitch(value) { accountSwitch = value; paint(); },
     async handleClick(button) {
       const name = button.dataset.action;
