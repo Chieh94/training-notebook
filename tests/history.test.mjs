@@ -1,7 +1,7 @@
 // 規格總表 v5 §12 v1.1：H01–H07 對應七列歷史圖表樣例。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { historyCharts } from '../src/history.mjs';
+import { featuredHistoryCharts, historyCharts } from '../src/history.mjs';
 import { saveSession, startSession, statistics, updateRow } from '../src/core.mjs';
 import { parseBackup } from '../src/storage.mjs';
 import { fixtureState, makeRow, rowSession } from './fixtures.mjs';
@@ -233,4 +233,15 @@ test('沿用 E9 同重取主要值較大者，點選保留該組 RPE；只記秒
   assert.equal(charts.length, 2);
   assert.deepEqual(charts[0].series[0].points[0].row.actual, { weight: 140, value: 5, rpe: 8 });
   assert.deepEqual([values(charts[1].series[0]), charts[1].series[0].unit], [[50], '秒']);
+});
+
+test('指定主項依現名和清單順序分卡，同名不同 id 分開、空圖與改名不顯示', () => {
+  const names = [['a','槓鈴臥推'], ['b','硬舉'], ['c','槓鈴臥推'], ['d','上斜啞鈴臥推'], ['z','低背槓深蹲']];
+  const exercises = names.map(([id,name]) => ({id,name}));
+  const sessions = [session(exercises.slice(0,4).reverse().map(move => record(80,5,move)))];
+  const state = {exercises, sessions};
+  assert.deepEqual(featuredHistoryCharts(state).map(chart=>chart.exerciseId), ['a','c','b']);
+  exercises[0].name = '臥推';
+  assert.deepEqual(featuredHistoryCharts(state).map(chart=>chart.exerciseId), ['c','b']);
+  assert.equal(sessions[0].rows.length, 4);
 });

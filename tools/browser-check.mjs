@@ -306,6 +306,7 @@ try {
     await click('[data-action="copy-week"]');
     await waitFor("document.querySelector('#notice').textContent.includes('已選取')");
     assert.equal(await evaluate("document.querySelector('#weekly-markdown').selectionEnd"), markdown.length);
+    assert.equal(await evaluate("document.querySelector('#week-export').open"), true);
     await screenshot('mobile-week.png');
   });
   await check('透過畫面 JSON 匯入、錯誤拒絕與找回備份', async () => {
@@ -432,7 +433,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('desktop.png');
   });
-  await check('v1.1 七組圖表樣例、極值標記、點擊與鍵盤詳情、舊熱身資料保留', async () => {
+  await check('歷史五個主項依序顯示、極值標記、點擊與鍵盤詳情、舊熱身資料保留', async () => {
     await evaluate(`(async () => {
       const core = await import('./src/core.mjs');
       const store = await (await import('./src/storage.mjs')).openStore();
@@ -473,6 +474,9 @@ try {
     })()`);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="history"]');
+    await fill('#week-date', '2026-11-25');
+    assert.equal(await evaluate("document.querySelectorAll('#week-muscles th').length"), 3);
+    assert.equal(await evaluate("document.querySelector('#week-export').open || document.querySelector('#week-muscles').open"), false);
     const charts = await evaluate(String.raw`Array.from(document.querySelectorAll('article.history-chart'), chart => ({
       name: chart.querySelector('h2').textContent.trim(),
       series: Array.from(chart.querySelectorAll('g.chart-series'), series => ({
@@ -482,7 +486,7 @@ try {
         line: (series.querySelector('polyline')?.getAttribute('points') || '').trim().split(/\s+/).filter(Boolean).map(pair => pair.split(',').map(Number)),
       })),
     }))`);
-    assert.equal(charts.length, 7, '只有可比較的七個動作；熱身動作不產生圖表');
+    assert.deepEqual(charts.map(chart=>chart.name), ['槓鈴臥推','低背槓深蹲','硬舉','槓鈴站姿肩推','引體向上']);
     const chart = name => { const value = charts.find(entry => entry.name === name); assert.ok(value, name); return value; };
     const oneSeries = (name, count, labels, unit) => {
       const result = chart(name); assert.equal(result.series.length, 1, name);
@@ -500,11 +504,6 @@ try {
     const deadlift = oneSeries('硬舉', 3, [140], 'kg');
     assert.equal(new Set(deadlift.line.map(point => point[1])).size, 1, '硬舉平線');
     oneSeries('槓鈴站姿肩推', 1, [50], 'kg');
-    const farmer = chart('單側農夫走路');
-    assert.equal(farmer.series.length, 2);
-    assert.deepEqual(farmer.series.map(series => [...series.labels].sort((a, b) => a - b)).sort((a, b) => b.length - a.length), [[24, 26], [24]]);
-    farmer.series.forEach(series => { assert.equal(series.points.length, 2); assert.equal(series.unit, 'kg'); });
-    oneSeries('懸吊', 2, [0, 10], 'kg');
     oneSeries('槓鈴臥推', 1, [80], 'kg');
     charts.flatMap(entry => entry.series).flatMap(series => series.points).forEach(point => assert.deepEqual(point, { role:'button', tabindex:'0' }));
     assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
@@ -526,12 +525,7 @@ try {
       await evaluate('window.scrollTo(0,0)');
       await assertSimplifiedPage();
       await screenshot(mobile ? 'mobile-history-charts.png' : 'desktop-history-charts.png');
-      if (mobile) {
-        for (const [name, filename] of [['單側農夫走路', 'mobile-history-farmer.png'], ['懸吊', 'mobile-history-hang.png']]) {
-          await evaluate(`Array.from(document.querySelectorAll('article.history-chart')).find(chart=>chart.querySelector('h2').textContent.trim()===${JSON.stringify(name)}).scrollIntoView({block:'start'})`);
-          await screenshot(filename);
-        }
-      }
+
     }
     const stored = await readState();
     assert.equal(stored.sessions.flatMap(session => session.rows).filter(row => row.warmup).length, 1, '舊熱身資料仍保存');
@@ -554,6 +548,7 @@ try {
       let state = core.createState('2026-11-23');
       for (const day of core.currentProgram(state).days) for (const item of day.items) item.sets = [];
       const farmer = state.exercises.find(exercise => exercise.name === '單側農夫走路');
+      farmer.name = '引體向上';
       for (let index = 0; index < 3; index++) {
         let session = core.addExtraRows(core.startSession(state, 1, '2026-11-23'), farmer);
         session.rows = session.rows.map(row => core.updateRow(row, {value:30,weight:24 + index * 2,rpe:null}, index === 2 || row.side === (index === 0 ? 'left' : 'right')));
@@ -577,7 +572,7 @@ try {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="history"]');
     const positions = await evaluate(String.raw`(() => {
-      const chart = Array.from(document.querySelectorAll('article.history-chart')).find(item => item.querySelector('h2').textContent.trim() === '單側農夫走路');
+      const chart = Array.from(document.querySelectorAll('article.history-chart')).find(item => item.querySelector('h2').textContent.trim() === '引體向上');
       return Array.from(chart.querySelectorAll('.chart-series'), series => ({
         side: series.querySelector('.chart-unit').textContent.includes('左側') ? 'left' : 'right',
         x: series.querySelector('polyline').getAttribute('points').trim().split(/\s+/).map(pair => Number(pair.split(',')[0])),

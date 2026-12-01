@@ -107,6 +107,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
 
   await check('補改同日較早場次或本組，PR 標章即時重算', async () => {
     let state = fixtureState();
+    state.exercises[0].name = '低背槓深蹲';
     for (const weight of [100, 105]) {
       const session = startSession(state, 1, WEEK);
       session.rows[0] = updateRow(session.rows[0], {weight, value:weight === 100 ? 5 : 3}, true);
@@ -213,7 +214,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('歷史第一張圖顯示兩筆體重、極值與點選日期', async () => {
+  await check('設定的體重圖顯示兩筆體重、極值與點選日期', async () => {
     let state = fixtureState();
     for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
       const session = startSession(state, 1, date);
@@ -224,7 +225,10 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await writeState(evaluate, state);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
-    const first = 'article.history-chart:first-of-type';
+    assert.equal(await evaluate("document.querySelector('#bodyweight-chart')"), null);
+    await click('[data-tab=profile]');
+    const first = '#bodyweight-chart';
+    await waitFor("document.querySelector('#bodyweight-chart h2')");
     assert.match(await evaluate(`document.querySelector('${first} h2').textContent`), /體重/);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${first} .chart-extreme'), e=>Number(e.textContent)).sort((a,b)=>a-b)`), [77.5,78]);
     const points = first + ' [data-action=chart-point]';

@@ -59,3 +59,12 @@ export function historyCharts(sessions) {
   }
   return result;
 }
+
+const featuredNames = ['槓鈴臥推', '低背槓深蹲', '硬舉', '槓鈴站姿肩推', '引體向上'];
+
+export function featuredHistoryCharts(state) {
+  const byId = new Map(historyCharts(state.sessions).map(chart => [chart.exerciseId, chart]));
+  return featuredNames.flatMap(name => state.exercises
+    .filter(move => move.name === name && byId.has(move.id))
+    .map(move => ({ ...byId.get(move.id), name: move.name })));
+}

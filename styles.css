@@ -337,3 +337,10 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .resume-card { border-color: var(--green); }
 .resume-card small { grid-column: 1; }
 .resume-card span { grid-column: 2; grid-row: 1 / 3; font-size: 20px; color: var(--green); }
+.week-card > .primary { width: 100%; margin: 8px 0; }
+.week-card > details { border-top: 1px solid var(--line); }
+.week-card > details > summary { padding: 12px 0; cursor: pointer; }
+.dialog-help-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-right: 32px; }
+.inline-help > summary { list-style: none; cursor: pointer; text-align: center; width: 28px; height: 28px; line-height: 26px; border-radius: 50%; border: 1px solid var(--line); }
+.inline-help > summary::-webkit-details-marker { display: none; }
+.screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
