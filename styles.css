@@ -11,3 +11,83 @@
 .cloud-attention{background:#fff2d6;border:2px solid #a66b18;color:#513609;scroll-margin-top:16px}.cloud-choice.cloud-attention{padding:18px;border-radius:14px}.cloud-attention .cloud-comparison>div{background:#fffbf0}.cloud-recommendation{display:inline-block;background:#88530b;color:#fff8e8;border-radius:6px;padding:2px 7px;font-size:.75rem}.cloud-attention .cloud-comparison h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 @media(prefers-color-scheme:dark){.cloud-attention{background:#3c2d16;border-color:#d5a049;color:#ffe6b4}.cloud-attention .cloud-comparison>div{background:#4c391e}.cloud-recommendation{background:#f0bc63;color:#33230b}.cloud-attention button{background:#513c1e;border-color:#c49648;color:#fff0d1}.cloud-attention button:hover{background:#654b27}}
 #plate-inventory [data-plate]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:10px}
+
+.session-toolbar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 790px;
+  margin: 0 auto 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 3px 12px #1536250c;
+}
+.session-toolbar h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0; }
+#session-totals { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-right: auto; font-size: .83rem; font-variant-numeric: tabular-nums; }
+#session-totals span, .session-toolbar button { white-space: nowrap; }
+.session-toolbar button { padding: 5px 10px; }
+.session-card .session-heading { margin: 0 0 24px; }
+.session-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.session-title h2 { margin: 0; }
+.session-title .options { min-width: 44px; padding: 2px; font-size: 1.35rem; }
+.session-heading .exercise-note { margin: 0 0 6px; }
+.set-grid {
+  display: grid;
+  grid-template-columns: minmax(34px,.55fr) minmax(60px,1.3fr) minmax(62px,1.3fr) minmax(40px,.8fr) minmax(42px,.8fr) 44px;
+  grid-template-areas: "set prev weight value rpe confirm" "status status status status status status";
+  gap: 0 5px;
+  align-items: center;
+}
+.no-weight .set-grid {
+  grid-template-columns: minmax(34px,.6fr) minmax(62px,1.5fr) minmax(46px,1fr) minmax(46px,1fr) 44px;
+  grid-template-areas: "set prev value rpe confirm" "status status status status status";
+}
+.col-set { grid-area: set; }
+.col-previous { grid-area: prev; }
+.col-weight { grid-area: weight; }
+.col-value { grid-area: value; }
+.col-rpe { grid-area: rpe; }
+.col-confirm { grid-area: confirm; }
+.set-columns { padding: 5px 4px; color: var(--muted); font-size: .75rem; font-weight: 650; text-align: center; }
+.session-card .session-row {
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.session-card .session-row.done { background: #edf4e8; }
+.set-grid > * { min-width: 0; }
+.session-row .field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.session-row .field input { padding: 4px 2px; min-height: 38px; text-align: center; font-size: 16px; appearance: textfield; }
+.session-row input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.session-row input::placeholder { color: #768378; opacity: 1; font-size: .78rem; }
+.session-row .set-number, .session-row button.confirm, .col-previous button { min-width: 0; min-height: 44px; padding: 2px; border: 0; background: transparent; color: var(--green); }
+.session-row button.confirm { font-size: 1.25rem; }
+.set-number small { display: block; color: var(--danger); font-size: .66rem; }
+.col-previous { text-align: center; }
+.col-previous button { width: 100%; font-size: .8rem; font-weight: 600; text-decoration: underline; text-decoration-color: #c0cebd; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.session-row .row-status { grid-area: status; text-align: right; color: var(--muted); font-size: .68rem; line-height: 1.25; }
+@media (max-width: 680px) {
+  .session-card { padding: 10px 8px 18px; }
+  .session-toolbar { gap: 3px; padding: 3px 6px; }
+  .session-toolbar h1 { font-size: 1rem; white-space: nowrap; }
+  .session-toolbar button { padding: 4px 7px; }
+  #session-totals { gap: 0 6px; padding-left: 4px; font-size: .75rem; }
+}
+@media (max-width: 379px) {
+  .with-weight .set-grid {
+    grid-template-columns: 34px minmax(54px,1.4fr) minmax(38px,1fr) minmax(40px,1fr) 44px;
+    grid-template-areas: "set weight value rpe confirm" "prev prev prev status status";
+  }
+  .with-weight .set-columns .col-previous { display: none; }
+  .with-weight .session-row .col-previous { text-align: left; padding-left: 4px; color: var(--muted); font-size: .75rem; }
+  .with-weight .session-row .col-previous::before { content: "上次 "; }
+  .with-weight .col-previous button { width: auto; min-height: 28px; }
+}

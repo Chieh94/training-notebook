@@ -237,6 +237,34 @@ export function saveSession(state, session) {
   return { ...state, sessions, progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
 
+export function previousExercise(sessions, current, exercise) {
+  const boundary = sessions.findIndex(session => session.id === current.id);
+  const earlier = sessions.filter((session, index) => session.counted &&
+    (session.date < current.date || (session.date === current.date && (boundary < 0 || index < boundary))));
+  // 穩定排序讓同日場次維持原始建立順序，回補舊日期也能找到當時的上次。
+  earlier.sort((a, b) => a.date.localeCompare(b.date));
+  const matches = row => !row.warmup && row.exercise.id === exercise.id &&
+    row.exercise.mode === exercise.mode && row.exercise.weightBasis === exercise.weightBasis;
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    const session = earlier[i];
+    const formalRows = session.rows.filter(matches);
+    const rows = formalRows.filter(row => rowStatus(row).done);
+    if (!rows.length) continue;
+    const byRowId = new Map();
+    // 每一側按正式列的原順序對應，保留中間沒做的空位，亦涵蓋重複動作與加做列。
+    const currentRows = current.rows.filter(matches);
+    for (const side of new Set(currentRows.map(row => row.side))) {
+      const previous = formalRows.filter(row => row.side === side);
+      currentRows.filter(row => row.side === side).forEach((row, index) => {
+        const source = previous[index];
+        if (source && rowStatus(source).done) byRowId.set(row.id, source);
+      });
+    }
+    return { date: session.date, session, formalRows, rows, byRowId };
+  }
+  return null;
+}
+
 export function formatRow(row, planned = false) {
   const values = planned ? row.target : row.actual;
   const value = filled(values.value) ? `${values.value} ${UNITS[row.exercise.mode]}` : planned ? '主要數值未設' : '未填';
