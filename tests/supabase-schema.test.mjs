@@ -5,6 +5,14 @@ import { checkPermissions, permissionCases, PROJECT_URL } from '../tools/check-s
 
 const sql = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 
+test('SQL：兩表 user_id 外鍵以可重貼的交易改成 ON DELETE CASCADE', () => {
+  for (const table of ['training_documents', 'training_history']) {
+    assert.match(sql, new RegExp(`create table if not exists public\\.${table} \\([\\s\\S]*?user_id uuid[^\\n]*references auth\\.users\\(id\\) on delete cascade`, 'i'));
+    const migration = `alter table public\\.${table}\\s+drop constraint if exists ${table}_user_id_fkey,\\s+add constraint ${table}_user_id_fkey foreign key \\(user_id\\) references auth\\.users\\(id\\) on delete cascade;`;
+    assert.match(sql, new RegExp(`begin;[\\s\\S]*${migration}[\\s\\S]*commit;`, 'i'));
+  }
+});
+
 test('SQL：兩表 RLS 僅本人 SELECT，App 角色沒有直接寫表權限', () => {
   for (const table of ['training_documents', 'training_history']) {
     assert.match(sql, new RegExp(`alter table public\\.${table} enable row level security`, 'i'));

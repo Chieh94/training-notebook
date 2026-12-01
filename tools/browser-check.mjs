@@ -35,6 +35,15 @@ const workerErrors = [];
 const results = [];
 let sessionId;
 let cloudFixture = null;
+const heldCloudRequests = [];
+// 指定回覆由測試手動放行，穩定檢查寄碼／登入／同步的中間畫面。
+const holdNextCloudRequest = (pathname, method = 'POST') => {
+  let release;
+  const hold = { pathname, method, received: false, resume: new Promise(resolve => { release = resolve; }) };
+  hold.release = release;
+  heldCloudRequests.push(hold);
+  return hold;
+};
 try {
   const endpoint = await new Promise((resolve, reject) => {
     let stderr = '';
@@ -69,12 +78,18 @@ try {
     } else if (message.method === 'Fetch.requestPaused') {
       const { requestId, request } = message.params;
       if (cloudFixture && new URL(request.url).origin === 'https://qdpiguoxuchtuzbdcohz.supabase.co') {
-        const response = cloudFixture.response(request);
-        send('Fetch.fulfillRequest', {
-          requestId, responseCode: response.status,
-          responseHeaders: Object.entries(response.headers).map(([name, value]) => ({ name, value })),
-          body: Buffer.from(response.status === 204 ? '' : JSON.stringify(response.body)).toString('base64'),
-        }, message.sessionId).catch(error => errors.push(error.message));
+        const index = heldCloudRequests.findIndex(hold => hold.pathname === new URL(request.url).pathname && hold.method === request.method);
+        const hold = index < 0 ? null : heldCloudRequests.splice(index, 1)[0];
+        if (hold) hold.received = true;
+        (async () => {
+          if (hold) await hold.resume;
+          const response = cloudFixture.response(request);
+          await send('Fetch.fulfillRequest', {
+            requestId, responseCode: response.status,
+            responseHeaders: Object.entries(response.headers).map(([name, value]) => ({ name, value })),
+            body: Buffer.from(response.status === 204 ? '' : JSON.stringify(response.body)).toString('base64'),
+          }, message.sessionId);
+        })().catch(error => errors.push(error.message));
         return;
       }
       const local = request.url.startsWith(`${origin}/`) || /^(about:|data:|blob:)/.test(request.url);
@@ -97,7 +112,7 @@ try {
   const waitFor = async expression => {
     const until = Date.now() + 15000;
     while (Date.now() < until) {
-      if (await evaluate(expression)) return;
+      if (await (typeof expression === 'function' ? expression() : evaluate(expression))) return;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     throw new Error(`等待畫面逾時：${expression}`);
@@ -604,6 +619,62 @@ try {
     const bundle = await readBundle();
     assert.equal(bundle.sync.editSeq, bundle.sync.syncedSeq);
     await screenshot('desktop-cloud-synced.png');
+  });
+  await check('階段二假 API：寄碼、登入與同步進度及寄出回饋只在我的資料', async () => {
+    await click('[data-action=cloud-logout]');
+    await waitFor("document.querySelector('#cloud-email-form') !== null");
+    const otp = holdNextCloudRequest('/auth/v1/otp');
+    await fill('#cloud-email-form [name=email]', 'a@example.test');
+    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
+    await waitFor(() => otp.received);
+    assert.equal(await evaluate("document.querySelector('#cloud-email-form button').textContent"), '寄送中…');
+    assert.equal(await evaluate("document.querySelector('#cloud-email-form button').disabled"), true);
+    assert.equal(await evaluate("document.querySelector('#cloud-auth-message')"), null, '尚未寄出不顯示成功');
+    const noProgressOutsideProfile = async () => {
+      assert.equal(await evaluate("document.querySelector('#cloud-panel')"), null);
+      assert.doesNotMatch(await evaluate('document.body.innerText'), /寄送中…|登入中…|同步中…|驗證碼已寄到/);
+      assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), true);
+    };
+    await click('[data-tab=training]'); await noProgressOutsideProfile();
+    otp.release();
+    await cloudProfile();
+    await waitFor("document.querySelector('#cloud-auth-message')?.textContent === '驗證碼已寄到 a@example.test'");
+    assert.equal(await evaluate("document.querySelector('#cloud-email-form button').textContent"), '重新寄送驗證碼');
+    await click('[data-action=cloud-change-email]');
+    assert.equal(await evaluate("document.querySelector('#cloud-auth-message')"), null, '更換 Email 清除已寄出訊息');
+    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
+    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
+    await fill('#cloud-code-form [name=code]', '000000');
+    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await waitFor("document.querySelector('#cloud-panel .cloud-error')?.textContent.includes('驗證碼錯誤')");
+    assert.equal(await evaluate("document.querySelector('#cloud-code-form button').textContent"), '登入');
+    assert.equal(await evaluate("document.querySelector('#cloud-code-form button').disabled"), false, '登入失敗後可重試');
+    const verify = holdNextCloudRequest('/auth/v1/verify');
+    const firstSync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
+    await fill('#cloud-code-form [name=code]', '123456');
+    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await waitFor(() => verify.received);
+    assert.equal(await evaluate("document.querySelector('#cloud-code-form button').textContent"), '登入中…');
+    assert.equal(await evaluate("document.querySelector('#cloud-code-form button').disabled"), true);
+    await click('[data-tab=plan]'); await noProgressOutsideProfile();
+    await cloudProfile();
+    verify.release();
+    await waitFor(() => firstSync.received);
+    assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已登入，同步中…');
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '同步中…');
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').disabled"), true);
+    await click('[data-tab=history]'); await noProgressOutsideProfile();
+    await cloudProfile();
+    firstSync.release(); await synced();
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '立即同步');
+    const manualSync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
+    await click('[data-action=cloud-sync]');
+    await waitFor(() => manualSync.received);
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '同步中…');
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').disabled"), true);
+    await click('[data-tab=week]'); await noProgressOutsideProfile();
+    await cloudProfile();
+    manualSync.release(); await synced();
   });
   await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷我的資料輸入', async () => {
     const count = cloudFixture.uploads.length;

@@ -4,7 +4,7 @@
 begin;
 
 create table if not exists public.training_documents (
-  user_id uuid primary key references auth.users(id),
+  user_id uuid primary key references auth.users(id) on delete cascade,
   data jsonb not null check (jsonb_typeof(data) = 'object'),
   schema_version integer not null check (schema_version > 0),
   revision bigint not null check (revision > 0),
@@ -16,7 +16,7 @@ create table if not exists public.training_documents (
 
 create table if not exists public.training_history (
   id bigint generated always as identity primary key,
-  user_id uuid not null references auth.users(id),
+  user_id uuid not null references auth.users(id) on delete cascade,
   data jsonb not null check (jsonb_typeof(data) = 'object'),
   schema_version integer not null check (schema_version > 0),
   revision bigint not null check (revision > 0),
@@ -24,6 +24,14 @@ create table if not exists public.training_history (
   session_count integer not null check (session_count >= 0),
   kind text not null check (kind in ('normal', 'conflict'))
 );
+
+-- 既有安裝也更新外鍵；整份 SQL 可重貼，失敗時由外層交易回滾。
+alter table public.training_documents
+  drop constraint if exists training_documents_user_id_fkey,
+  add constraint training_documents_user_id_fkey foreign key (user_id) references auth.users(id) on delete cascade;
+alter table public.training_history
+  drop constraint if exists training_history_user_id_fkey,
+  add constraint training_history_user_id_fkey foreign key (user_id) references auth.users(id) on delete cascade;
 
 create index if not exists training_history_user_kind_id
   on public.training_history (user_id, kind, id desc);
