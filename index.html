@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="健身紀錄">
 </head>
 <body>
-  <a class="skip-link" href="#main">跳到主要內容</a>
+  <a class="skip-link" href="#main" data-i18n="跳到主要內容">跳到主要內容</a>
   <div class="app-shell">
     <header class="app-header">
       <div><button id="settings-back" type="button" data-action="close-setting" hidden>‹ 設定</button><h1 id="page-title">訓練</h1></div>
@@ -28,11 +28,11 @@
     <div id="update-panel"></div>
     <button id="sync-alert" class="notice sync-alert" type="button" hidden></button>
     <div id="notice" class="notice" role="status" hidden></div>
-    <main id="main" tabindex="-1"><p class="empty">正在開啟健身紀錄…</p></main>
-    <aside id="rest-bar" aria-label="休息計時" hidden>
+    <main id="main" tabindex="-1"><p class="empty" data-i18n="正在開啟健身紀錄…">正在開啟健身紀錄…</p></main>
+    <aside id="rest-bar" data-i18n-aria="休息計時" aria-label="休息計時" hidden>
       <strong><span id="rest-label">休息</span> <span id="rest-time" role="timer"></span></strong>
-      <button type="button" data-action="extend-rest">+30 秒</button>
-      <button type="button" data-action="skip-rest">略過</button>
+      <button type="button" data-action="extend-rest" data-i18n="+30 秒">+30 秒</button>
+      <button type="button" data-action="skip-rest" data-i18n="略過">略過</button>
     </aside>
     <a id="rest-shortcut" hidden></a>
     <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -41,29 +41,29 @@
       <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 20h18M3 16l6-7 5 3 7-9"/></symbol>
       <symbol id="icon-settings" viewBox="0 0 24 24"><path d="m9.8 3 .6-1h3.2l.6 2.4 1.3.7 2.4-.7 1.6 2.8-1.7 1.8.1 1.6 2.1 1.5-.6 3.1-2.5.6-.9 1.3.1 2.5-3.1 1.1-1.5-2-1.6-.2-2.2 1.1-2.2-2.3 1-2.2-.3-1.6-2-1.4 1-3.1 2.5-.1 1.2-1-.1-2.5Z"/><circle cx="12" cy="11.5" r="3.5"/></symbol>
     </svg>
-    <nav class="bottom-nav" aria-label="主要頁面">
-      <button type="button" data-tab="training"><svg aria-hidden="true"><use href="#icon-training"/></svg>訓練</button>
-      <button type="button" data-tab="plan"><svg aria-hidden="true"><use href="#icon-plan"/></svg>課表</button>
-      <button type="button" data-tab="history"><svg aria-hidden="true"><use href="#icon-history"/></svg>歷史</button>
-      <button type="button" data-tab="profile"><svg aria-hidden="true"><use href="#icon-settings"/></svg>設定</button>
+    <nav class="bottom-nav" data-i18n-aria="主要頁面" aria-label="主要頁面">
+      <button type="button" data-tab="training"><svg aria-hidden="true"><use href="#icon-training"/></svg><span data-i18n="訓練">訓練</span></button>
+      <button type="button" data-tab="plan"><svg aria-hidden="true"><use href="#icon-plan"/></svg><span data-i18n="課表">課表</span></button>
+      <button type="button" data-tab="history"><svg aria-hidden="true"><use href="#icon-history"/></svg><span data-i18n="歷史">歷史</span></button>
+      <button type="button" data-tab="profile"><svg aria-hidden="true"><use href="#icon-settings"/></svg><span data-i18n="設定">設定</span></button>
     </nav>
   </div>
   <dialog id="exercise-dialog" aria-labelledby="exercise-dialog-title"></dialog>
   <dialog id="bodyweight-dialog" aria-labelledby="bodyweight-dialog-title">
-    <h2 id="bodyweight-dialog-title">記一筆體重</h2>
+    <h2 id="bodyweight-dialog-title" data-i18n="記一筆體重">記一筆體重</h2>
     <form id="bodyweight-form" class="stack">
-      <label class="field"><span>日期</span><input type="date" name="date" required></label>
-      <label class="field"><span>體重 kg</span><input type="number" inputmode="decimal" name="weight" min="20" max="300" step="0.1" required></label>
-      <div class="actions end"><button type="button" data-action="close-bodyweight">取消</button><button class="primary" type="submit">儲存</button></div>
+      <label class="field"><span data-i18n="日期">日期</span><input type="date" name="date" required></label>
+      <label class="field"><span data-i18n="體重 kg">體重 kg</span><input type="number" inputmode="decimal" name="weight" min="20" max="300" step="0.1" required></label>
+      <div class="actions end"><button type="button" data-action="close-bodyweight" data-i18n="取消">取消</button><button class="primary" type="submit" data-i18n="儲存">儲存</button></div>
     </form>
   </dialog>
   <dialog id="chart-point-dialog" aria-labelledby="chart-point-title"></dialog>
   <dialog id="session-summary" aria-labelledby="summary-title"></dialog>
   <dialog id="plate-calculator" aria-labelledby="plate-title">
-    <h2 id="plate-title">槓片計算機</h2>
-    <label class="field"><span>試算總重 kg</span><input type="number" name="plateTarget" inputmode="decimal" min="0" step="any"></label>
+    <h2 id="plate-title" data-i18n="槓片計算機">槓片計算機</h2>
+    <label class="field"><span data-i18n="試算總重 kg">試算總重 kg</span><input type="number" name="plateTarget" inputmode="decimal" min="0" step="any"></label>
     <div id="plate-result" aria-live="polite"></div>
-    <div class="actions end"><button type="button" data-action="close-plates">關閉</button></div>
+    <div class="actions end"><button type="button" data-action="close-plates" data-i18n="關閉">關閉</button></div>
   </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" src="./src/app.mjs"></script>

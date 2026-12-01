@@ -1,10 +1,17 @@
+import { t } from './i18n.mjs';
+
 // 公開設定；登入權杖只保存於這個瀏覽器，不放進訓練資料或 JSON 備份。
 export const PROJECT_URL = 'https://qdpiguoxuchtuzbdcohz.supabase.co';
 export const PUBLISHABLE_KEY = 'sb_publishable_5UqCDK-nu-to9oKW6qkPNA_FX8Jpusq';
 const SESSION_KEY = 'training-notebook-auth-v1';
 
 export class SyncRequestError extends Error {
-  constructor(message, code = 'REQUEST_FAILED', status = 0) { super(message); this.code = code; this.status = status; }
+  constructor(messageKey, code = 'REQUEST_FAILED', status = 0) {
+    super(t(messageKey));
+    this.messageKey = messageKey;
+    this.code = code;
+    this.status = status;
+  }
 }
 export class StaleRequestError extends SyncRequestError {
   constructor() { super('帳號已變更，這次回應不再使用。', 'STALE_REQUEST'); }

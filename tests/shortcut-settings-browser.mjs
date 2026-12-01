@@ -1,5 +1,19 @@
 import assert from 'node:assert/strict';
 
+export function abortNextDocumentWrite(evaluate) {
+  return evaluate(`(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = original.apply(this, args);
+      if (this.name === 'documents') {
+        IDBObjectStore.prototype.put = original;
+        this.transaction.abort();
+      }
+      return request;
+    };
+  })()`);
+}
+
 export async function checkShortcutSettings({ check, evaluate, waitFor, click, fill, saved, readBundle, screenshot, openShortcutSettings, shortcutShareUrl }) {
   const toggle = '[name=shortcutEnabled]';
   const name = '[name=shortcutName]';
@@ -66,17 +80,7 @@ export async function checkShortcutSettings({ check, evaluate, waitFor, click, f
   });
 
   await check('捷徑存檔失敗後，儲存槓片仍保留原捷徑設定，成功關閉才恢復加入連結', async () => {
-    await evaluate(`(() => {
-      const original = IDBObjectStore.prototype.put;
-      IDBObjectStore.prototype.put = function (...args) {
-        const request = original.apply(this, args);
-        if (this.name === 'documents') {
-          IDBObjectStore.prototype.put = original;
-          this.transaction.abort();
-        }
-        return request;
-      };
-    })()`);
+    await abortNextDocumentWrite(evaluate);
     await click(submit);
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
     await click('[data-tab=training]');

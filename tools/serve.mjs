@@ -10,7 +10,7 @@ export function createServer({ transform } = {}) {
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
       const name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
-      if (!/^(index\.html|styles\.css|sw\.js|manifest\.webmanifest|src\/[a-z-]+\.mjs|icons\/[a-z0-9-]+\.(svg|png))$/.test(name)) {
+      if (!/^(index\.html|styles\.css|sw\.js|manifest\.webmanifest|src\/[a-z0-9-]+\.mjs|icons\/[a-z0-9-]+\.(svg|png))$/.test(name)) {
         response.writeHead(404).end('Not found'); return;
       }
       let data = await readFile(path.join(root, name));

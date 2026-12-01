@@ -1,3 +1,4 @@
+import { t } from './i18n.mjs';
 import { rowStatus } from './core.mjs';
 
 const storageKey = 'fitness.active-rest';
@@ -45,7 +46,7 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
   }
 
   function start(seconds, confirmedAtMs = now()) {
-    if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isFinite(confirmedAtMs)) throw new Error('請填有效的休息秒數與確認時間');
+    if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isFinite(confirmedAtMs)) throw new Error(t('請填有效的休息秒數與確認時間'));
     active = { endsAt: confirmedAtMs + seconds * 1000, notified: false };
     persist();
     return read();

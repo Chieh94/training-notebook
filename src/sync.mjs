@@ -16,15 +16,15 @@ export function decideSync(sync, cloud, accountId) {
   if (revision > sync.baseRevision) return pendingChanges(sync) ? 'conflict' : 'download';
   return pendingChanges(sync) ? 'upload' : 'idle';
 }
-function readCloudData(row, label, supportedVersion) {
+function readCloudData(row, formatError, supportedVersion) {
   if (row.schema_version > supportedVersion || row.data?.schemaVersion > supportedVersion) throw new SyncRequestError('請重新開啟 App 以更新。', 'APP_UPDATE');
-  if (row.schema_version !== row.data?.schemaVersion) throw new SyncRequestError(`${label}格式不正確，本機資料未被取代。`);
+  if (row.schema_version !== row.data?.schemaVersion) throw new SyncRequestError(formatError);
   try { return parseBackup(JSON.stringify(row.data)); }
-  catch { throw new SyncRequestError(`${label}格式不正確，本機資料未被取代。`); }
+  catch { throw new SyncRequestError(formatError); }
 }
 function checkedCloud(row, supportedVersion) {
   if (!row) return null;
-  const data = readCloudData(row, '雲端資料', supportedVersion);
+  const data = readCloudData(row, '雲端資料格式不正確，本機資料未被取代。', supportedVersion);
   if (!Number.isSafeInteger(row.revision) || row.revision < 1
       || typeof row.updated_at !== 'string' || typeof row.upload_id !== 'string'
       || !Number.isInteger(row.session_count) || row.session_count < 0) throw new SyncRequestError('雲端資料格式不正確，本機資料未被取代。');
@@ -57,7 +57,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (error.code === 'AUTH_EXPIRED') {
       epoch++; api.clearSession(); clearConflict(); clearSwitch();
       emit({ status: '需重新登入', error: '登入已過期，請重新登入。', busy: false });
-    } else if (current(token)) emit({ status: error.code === 'APP_UPDATE' ? '請更新 App' : '失敗', error: error instanceof SyncRequestError ? error.message : '同步失敗，本機資料仍保留，請稍後再試。' });
+    } else if (current(token)) emit({ status: error.code === 'APP_UPDATE' ? '請更新 App' : '失敗', error: error instanceof SyncRequestError ? error.messageKey : '同步失敗，本機資料仍保留，請稍後再試。' });
   }
   function exclusive(operation) {
     const token = capture();
@@ -274,7 +274,7 @@ export function createSyncController({ store, api, createDefaultState, supported
         const row = await api.getHistory(id);
         if (!current(token)) return;
         if (!row) throw new SyncRequestError('找不到這份雲端歷史。');
-        const data = readCloudData(row, '雲端歷史', supportedVersion);
+        const data = readCloudData(row, '雲端歷史格式不正確，本機資料未被取代。', supportedVersion);
         const canReplace = await replacementGuard(token);
         if (!current(token)) return;
         const result = await store.atomicSync({ editSeq: bundle.sync.editSeq, accountId: token.accountId }, { state: data, backup: true, sync: { editSeq: bundle.sync.editSeq + 1, modifiedAt: now() } }, canReplace);

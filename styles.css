@@ -219,6 +219,12 @@ details.exercise-group {
   .session-title h2 { font-size: 1.08rem; }
   .session-tools button { min-width: 36px; padding-inline: 8px; }
 }
+@media (max-width: 360px) {
+  :lang(ja) .session-toolbar { padding-inline: 3px; gap: 2px; }
+  :lang(ja) .session-toolbar button { padding-inline: 3px; }
+  :lang(ja) .session-progress { gap: 3px; }
+  :lang(ja) .session-progress h1 { font-size: 14px; }
+}
 
 #plate-calculator { position: fixed; inset: auto 0 0; margin: 0 auto; border-radius: 18px 18px 0 0; padding-bottom: max(20px,env(safe-area-inset-bottom)); }
 #plate-result { margin: 18px 0 0; }
@@ -283,6 +289,7 @@ body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-to
   gap: 3px; line-height: 1.25; font-size: var(--secondary-size);
 }
 .bottom-nav button.active { background: transparent; color: var(--green); font-weight: 750; }
+.bottom-nav button span { height: auto; font-size: inherit; line-height: inherit; }
 .bottom-nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #main:not(:has(.session-toolbar)) { font-size: var(--body-size); }
 #main:not(:has(.session-toolbar)) .card {
@@ -322,6 +329,7 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .picker-pill input[type=date]::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
 .picker-pill:focus-within .pill-face { outline: 3px solid #9f6a24; outline-offset: 2px; }
 .home-hero .pill-face { border-color: transparent; background: #ffffff1c; color: white; }
+:lang(ja) .home-choices :is(.pill-face, .edit-day-pill span) { gap: 4px; padding-inline: 7px; }
 .edit-day-pill, .edit-day-pill:hover { margin-inline-start: auto; padding: 0; border: 0; background: transparent; }
 .edit-day-pill span { color: var(--green); }
 .start-training { width: 100%; margin-top: 7px; }
@@ -428,3 +436,11 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 }
 .plan-save button { width: 100%; }
 .plan-item { scroll-margin: 12px 0 145px; }
+.setting-row > span { min-width: 0; overflow-wrap: anywhere; }
+.app-header > div:has(> #page-title) { flex: 1; min-width: 0; }
+.setting-row[data-action=set-language] { grid-template-columns: 1fr auto; }
+.setting-row[data-action=set-language][aria-pressed=true] { color: var(--green); }
+.setting-row .setting-detail { text-align: right; }
+body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
+  bottom: calc(var(--nav-height, 70px) + var(--rest-height, 52px) + var(--viewport-bottom, 0px) + 8px);
+}

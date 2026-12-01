@@ -1,3 +1,4 @@
+import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
 import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings } from './core.mjs';
 import { appendLibraryExercises } from './library.mjs';
@@ -6,15 +7,20 @@ const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
 const FORMAT_2_BASES = ['barbell', 'dumbbell', 'added', 'bodyweight'];
 const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
-const fail = message => { throw new Error(`備份格式不正確：${message}`); };
+const fail = (message, params) => { throw new Error(t('備份格式不正確：{message}', { message: t(message, params) })); };
 const object = (value, label) => { if (!value || typeof value !== 'object' || Array.isArray(value)) fail(label); };
 const string = (value, label, empty = false) => { if (typeof value !== 'string' || (!empty && !value.trim())) fail(label); };
 const bool = (value, label) => { if (typeof value !== 'boolean') fail(label); };
 const array = (value, label) => { if (!Array.isArray(value)) fail(label); };
-function number(value, label, rpe = false, signed = false) {
+function number(value, label, rpe = false, signed = false, field = null) {
   if (value === null) return;
-  if (typeof value !== 'number' || !Number.isFinite(value) || (!signed && value < 0)) fail(label);
-  if (rpe && (value < 6 || value > 10 || !Number.isInteger(value * 2))) fail(`${label} 必須是 6–10，間隔 0.5`);
+  if (typeof value !== 'number' || !Number.isFinite(value) || (!signed && value < 0)) {
+    if (field) fail(field, { label: t(label) });
+    fail(label);
+  }
+  if (rpe && (value < 6 || value > 10 || !Number.isInteger(value * 2))) {
+    fail('{label} 必須是 6–10，間隔 0.5', { label: field ? t(field, { label: t(label) }) : t(label) });
+  }
 }
 function date(value, label) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(label);
@@ -25,8 +31,9 @@ function unique(items, label) {
   array(items, label);
   const ids = new Set();
   for (const item of items) {
-    object(item, label); string(item.id, `${label} id`);
-    if (ids.has(item.id)) fail(`${label} id 重複`);
+    object(item, label);
+    if (typeof item.id !== 'string' || !item.id.trim()) fail('{label} id', { label: t(label) });
+    if (ids.has(item.id)) fail('{label} id 重複', { label: t(label) });
     ids.add(item.id);
   }
   return ids;
@@ -41,15 +48,15 @@ function exercise(value, bases) {
 }
 function values(value, label, signedWeight) {
   object(value, label);
-  number(value.value, `${label}主要數值`);
-  number(value.weight, `${label}重量`, false, signedWeight);
-  number(value.rpe, `${label} RPE`, true);
+  number(value.value, label, false, false, '{label}主要數值');
+  number(value.weight, label, false, signedWeight, '{label}重量');
+  number(value.rpe, label, true, false, '{label} RPE');
 }
 const canAssist = move => move.weightBasis === 'added' && move.mode !== 'time';
 
 function measurement(value, min, max, label) {
   if (!Number.isFinite(value) || value < min || value > max || !Number.isInteger(value * 10)) {
-    fail(`${label}須介於 ${min}–${max}，最多一位小數`);
+    fail('{label}須介於 {min}–{max}，最多一位小數', { label: t(label), min, max });
   }
 }
 
@@ -285,18 +292,18 @@ export function matchesSync(sync, expected = {}) {
 }
 
 function validSync(sync) {
-  if (sync.accountId !== null && (typeof sync.accountId !== 'string' || !sync.accountId)) throw new Error('本機同步帳號不正確。');
+  if (sync.accountId !== null && (typeof sync.accountId !== 'string' || !sync.accountId)) throw new Error(t('本機同步帳號不正確。'));
   for (const key of ['baseRevision', 'editSeq', 'syncedSeq']) {
-    if (!Number.isSafeInteger(sync[key]) || sync[key] < 0) throw new Error('本機同步序號不正確。');
+    if (!Number.isSafeInteger(sync[key]) || sync[key] < 0) throw new Error(t('本機同步序號不正確。'));
   }
-  if (sync.syncedSeq > sync.editSeq) throw new Error('已同步序號超過本機編輯序號。');
-  if (typeof sync.modifiedAt !== 'string' || (sync.lastSyncedAt !== null && typeof sync.lastSyncedAt !== 'string')) throw new Error('本機同步時間不正確。');
-  if (sync.inFlight !== null && (!sync.inFlight || typeof sync.inFlight.uploadId !== 'string' || !sync.inFlight.uploadId || !Number.isSafeInteger(sync.inFlight.editSeq) || sync.inFlight.editSeq < 0 || sync.inFlight.editSeq > sync.editSeq)) throw new Error('在途上傳資訊不正確。');
+  if (sync.syncedSeq > sync.editSeq) throw new Error(t('已同步序號超過本機編輯序號。'));
+  if (typeof sync.modifiedAt !== 'string' || (sync.lastSyncedAt !== null && typeof sync.lastSyncedAt !== 'string')) throw new Error(t('本機同步時間不正確。'));
+  if (sync.inFlight !== null && (!sync.inFlight || typeof sync.inFlight.uploadId !== 'string' || !sync.inFlight.uploadId || !Number.isSafeInteger(sync.inFlight.editSeq) || sync.inFlight.editSeq < 0 || sync.inFlight.editSeq > sync.editSeq)) throw new Error(t('在途上傳資訊不正確。'));
   return sync;
 }
 
 export async function openStore(name = DB_NAME) {
-  if (!globalThis.indexedDB) throw new Error('這個瀏覽器無法使用 IndexedDB，資料尚未保存。');
+  if (!globalThis.indexedDB) throw new Error(t('這個瀏覽器無法使用 IndexedDB，資料尚未保存。'));
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => {
@@ -306,7 +313,7 @@ export async function openStore(name = DB_NAME) {
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('資料庫更新被其他分頁阻擋，請關閉其他 App 分頁後重開。'));
+    request.onblocked = () => reject(new Error(t('資料庫更新被其他分頁阻擋，請關閉其他 App 分頁後重開。')));
   });
   db.onversionchange = () => db.close();
   function read(storeName, key) {
@@ -316,7 +323,7 @@ export async function openStore(name = DB_NAME) {
       let result;
       request.onsuccess = () => { result = request.result; };
       transaction.oncomplete = () => resolve(result);
-      transaction.onabort = () => reject(transaction.error || new Error('讀取本機資料失敗。'));
+      transaction.onabort = () => reject(transaction.error || new Error(t('讀取本機資料失敗。')));
       transaction.onerror = () => {};
     });
   }
@@ -343,7 +350,7 @@ export async function openStore(name = DB_NAME) {
         } catch (error) { operationError = error; transaction.abort(); }
       };
       transaction.oncomplete = () => resolve(guard() ? structuredClone(result) : null);
-      transaction.onabort = () => cancelled ? resolve(null) : reject(operationError || transaction.error || new Error('本機保存失敗，原有資料未被取代。'));
+      transaction.onabort = () => cancelled ? resolve(null) : reject(operationError || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。')));
       transaction.onerror = () => {};
     });
   }
@@ -377,7 +384,7 @@ export async function openStore(name = DB_NAME) {
     async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },
     async restoreBackup(id) {
       const backup = await read('backups', id);
-      if (!backup) throw new Error('找不到這份恢復副本。');
+      if (!backup) throw new Error(t('找不到這份恢復副本。'));
       return write(backup.state, true);
     },
     close() { db.close(); },

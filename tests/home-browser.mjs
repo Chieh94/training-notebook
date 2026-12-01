@@ -23,7 +23,8 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await reload(state);
     const order = () => evaluate(`Array.from(document.querySelectorAll('${other}'), el => Number(el.dataset.day))`);
     assert.deepEqual(await order(), [4,1,2]);
-    assert.match(await evaluate("document.querySelector('[data-action=start-day][data-day=\"2\"]').innerText"), /上次\s*11\/30/);
+    const lastDay = await evaluate("new Date().getFullYear() === 2026 ? '11/30' : '2026/11/30'");
+    assert.ok((await evaluate("document.querySelector('[data-action=start-day][data-day=\"2\"]').innerText")).includes('上次 ' + lastDay));
     assert.match(await evaluate("document.querySelector('[data-action=start-day][data-day=\"4\"]').innerText"), /還沒做過/);
     assert.equal(await evaluate("document.querySelector('.unfinished-sessions')"), null);
     for (const width of [320,390]) {
@@ -47,6 +48,14 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await click('[data-action=leave-session]');
     assert.deepEqual((await readState()).sessions, state.sessions);
     assert.deepEqual((await readState()).progress, state.progress);
+    await fill('#start-form [name=date]', '2026-11-30');
+    await click('[data-action=start-day][data-day="4"]');
+    await click('[data-action=confirm-row]');
+    await waitFor("document.querySelector('[data-row].done') && document.querySelector('#save-status').dataset.saved === 'true'");
+    const started = (await readState()).sessions.at(-1);
+    assert.deepEqual([started.day, started.date], [4, '2026-11-30']);
+    await click('[data-action=leave-session]');
+    if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
     state = record(state, 1, '2026-11-29', 2, false);
     state = record(state, 2, '2026-12-01', 8, false);
     await reload(state);

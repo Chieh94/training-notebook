@@ -1,3 +1,4 @@
+import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises } from './library.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
@@ -31,9 +32,9 @@ export function id(prefix, existingIds = []) {
 }
 
 export function assertDate(date) {
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式必須是 YYYY-MM-DD');
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(t('日期格式必須是 YYYY-MM-DD'));
   const parsed = new Date(`${date}T00:00:00Z`);
-  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new Error('日期不存在');
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new Error(t('日期不存在'));
   return date;
 }
 
@@ -56,19 +57,19 @@ function validateValues(values, exercise) {
     if (result[key] === '' || result[key] === undefined) result[key] = null;
     const signedWeight = key === 'weight' && exercise.weightBasis === 'added' && exercise.mode !== 'time';
     if (result[key] !== null && (!Number.isFinite(result[key]) || (!signedWeight && result[key] < 0))) {
-      throw new Error('請填有效數值，只有額外負重可填負數');
+      throw new Error(t('請填有效數值，只有額外負重可填負數'));
     }
   }
-  if (result.rpe !== null && (result.rpe < 6 || result.rpe > 10 || result.rpe * 2 % 1 !== 0)) throw new Error('RPE 請填 6–10，間隔 0.5，或留白');
+  if (result.rpe !== null && (result.rpe < 6 || result.rpe > 10 || result.rpe * 2 % 1 !== 0)) throw new Error(t('RPE 請填 6–10，間隔 0.5，或留白'));
   return result;
 }
 
 function validateExercise(exercise) {
-  if (!exercise.id || typeof exercise.name !== 'string' || !exercise.name.trim()) throw new Error('請填動作名稱');
-  if (!MUSCLES.includes(exercise.muscle) || !Object.hasOwn(MODES, exercise.mode) || !Object.hasOwn(WEIGHT_BASES, exercise.weightBasis) || typeof exercise.unilateral !== 'boolean') throw new Error('動作設定不完整');
+  if (!exercise.id || typeof exercise.name !== 'string' || !exercise.name.trim()) throw new Error(t('請填動作名稱'));
+  if (!MUSCLES.includes(exercise.muscle) || !Object.hasOwn(MODES, exercise.mode) || !Object.hasOwn(WEIGHT_BASES, exercise.weightBasis) || typeof exercise.unilateral !== 'boolean') throw new Error(t('動作設定不完整'));
   const { note = '', restSeconds = DEFAULT_REST_SECONDS } = exercise;
-  if (typeof note !== 'string' || /[\r\n]/.test(note)) throw new Error('動作備註限一行');
-  if (!Number.isSafeInteger(restSeconds) || restSeconds < 0) throw new Error('休息秒數請填非負整數');
+  if (typeof note !== 'string' || /[\r\n]/.test(note)) throw new Error(t('動作備註限一行'));
+  if (!Number.isSafeInteger(restSeconds) || restSeconds < 0) throw new Error(t('休息秒數請填非負整數'));
   return { ...exercise, name: exercise.name.trim(), note, restSeconds };
 }
 
@@ -118,23 +119,23 @@ export function createState(date) {
 
 export function currentProgram(state) {
   const program = state.programs.find(entry => entry.id === state.currentProgramId);
-  if (!program) throw new Error('找不到目前課表版本');
+  if (!program) throw new Error(t('找不到目前課表版本'));
   return program;
 }
 
 export function addExercise(state, data) {
   const exercise = validateExercise({ mode: 'reps', muscle: '胸', weightBasis: 'barbell', unilateral: false, ...data, id: data.id || id('exercise', state.exercises.map(entry => entry.id)) });
-  if (state.exercises.some(entry => entry.id === exercise.id)) throw new Error('動作 ID 重複');
+  if (state.exercises.some(entry => entry.id === exercise.id)) throw new Error(t('動作 ID 重複'));
   return { ...state, exercises: [...state.exercises, exercise] };
 }
 
 export function updateExercise(state, exerciseId, patch) {
   const existing = state.exercises.find(entry => entry.id === exerciseId);
-  if (!existing) throw new Error('找不到動作');
+  if (!existing) throw new Error(t('找不到動作'));
   const updated = validateExercise({ ...existing, ...patch, id: existing.id });
   if ((updated.weightBasis !== 'added' || updated.mode === 'time') && currentProgram(state).days.some(day =>
     day.items.some(item => item.exerciseId === exerciseId && item.sets.some(set => set.weight < 0)))) {
-    throw new Error('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑');
+    throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
   }
   return { ...state, exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
 }
@@ -148,26 +149,26 @@ export function exerciseInUse(state, exerciseId, { planDraft, activeSession } = 
 }
 
 export function deleteExercise(state, exerciseId, drafts) {
-  if (exerciseInUse(state, exerciseId, drafts)) throw new Error('已用於課表或紀錄');
+  if (exerciseInUse(state, exerciseId, drafts)) throw new Error(t('已用於課表或紀錄'));
   return { ...state, exercises: state.exercises.filter(move => move.id !== exerciseId) };
 }
 
 export function reviseProgram(state, days, date) {
   assertDate(date);
-  if (!Array.isArray(days) || days.length === 0) throw new Error('課表至少需要一天');
+  if (!Array.isArray(days) || days.length === 0) throw new Error(t('課表至少需要一天'));
   const itemIds = new Set();
   const setIds = new Set();
   const normalizedDays = days.map((day, index) => ({
     day: index + 1,
     items: day.items.map(item => {
       const exercise = state.exercises.find(entry => entry.id === item.exerciseId);
-      if (!exercise) throw new Error('課表動作不存在');
+      if (!exercise) throw new Error(t('課表動作不存在'));
       const itemId = item.id || id('item', [...itemIds]);
-      if (itemIds.has(itemId)) throw new Error('課表項目 ID 重複');
+      if (itemIds.has(itemId)) throw new Error(t('課表項目 ID 重複'));
       itemIds.add(itemId);
       return { id: itemId, exerciseId: item.exerciseId, sets: item.sets.map(set => {
         const setId = set.id || id('set', [...setIds]);
-        if (setIds.has(setId)) throw new Error('課表組 ID 重複');
+        if (setIds.has(setId)) throw new Error(t('課表組 ID 重複'));
         setIds.add(setId);
         return { id: setId, ...validateValues({ value: set.value, weight: set.weight, rpe: set.rpe }, exercise), warmup: Boolean(set.warmup) };
       }) };
@@ -214,7 +215,7 @@ export function startSession(state, day, date, sessionId) {
   assertDate(date);
   const program = currentProgram(state);
   const planDay = program.days.find(entry => entry.day === day);
-  if (!planDay) throw new Error('課表沒有這一天');
+  if (!planDay) throw new Error(t('課表沒有這一天'));
   const plannedItems = planDay.items.map(item => ({
     id: item.id,
     exercise: clone(state.exercises.find(entry => entry.id === item.exerciseId)),
@@ -235,7 +236,7 @@ export function addSetToItem(session, itemId) {
   const itemIndex = plannedItems.findIndex(item => item.id === itemId);
   const lastRow = rows.map(row => row.itemId).lastIndexOf(itemId);
   const exercise = plannedItems[itemIndex]?.exercise ?? rows[lastRow]?.exercise;
-  if (!exercise) throw new Error('找不到這次訓練的動作項目');
+  if (!exercise) throw new Error(t('找不到這次訓練的動作項目'));
 
   let insertAt = lastRow + 1;
   if (lastRow < 0) {
@@ -249,7 +250,7 @@ export function addSetToItem(session, itemId) {
 }
 
 export function addExtraRows(session, exercise, count = 1) {
-  if (!Number.isInteger(count) || count < 1) throw new Error('加做組數需為正整數');
+  if (!Number.isInteger(count) || count < 1) throw new Error(t('加做組數需為正整數'));
   const rows = [...session.rows];
   const itemId = id('extra-item', [...(session.plannedItems ?? []).map(item => item.id), ...rows.map(row => row.itemId)]);
   for (let index = 0; index < count; index++) {
@@ -308,18 +309,22 @@ export function previousExercise(sessions, current, exercise) {
   return null;
 }
 
-export function formatRow(row, planned = false) {
+export function formatRow(row, planned = false, translate = sourceText) {
   const values = planned ? row.target : row.actual;
   const failed = !planned && row.failed && rowStatus(row).done;
-  let value = filled(values.value) ? `${values.value} ${UNITS[row.exercise.mode]}` : planned ? '主要數值未設' : '未填';
-  if (failed) value = row.exercise.mode === 'reps' ? `${values.value}（第 ${values.value + 1} 下失敗）` : `${value}（失敗）`;
+  let value = filled(values.value)
+    ? translate('{value} {unit}', { value: values.value, unit: translate(UNITS[row.exercise.mode]) })
+    : translate(planned ? '主要數值未設' : '未填');
+  if (failed) value = row.exercise.mode === 'reps'
+    ? translate('{value}（第 {rep} 下失敗）', { value: values.value, rep: values.value + 1 })
+    : translate('{value}（失敗）', { value });
   const interpretation = weightInterpretation(row.exercise, values);
   const weight = values.weight < 0 ? `−${Math.abs(values.weight)}` : values.weight;
-  const weightLabel = row.exercise.weightBasis === 'machine' ? `器械 ${weight} kg` : `${weight} kg`;
-  const load = planned && !filled(weight) ? '重量未設' : interpretation.loadKind === 'bodyweight' ? '徒手' : filled(weight) ? weightLabel : '重量未填';
+  const weightLabel = translate(row.exercise.weightBasis === 'machine' ? '器械 {weight} kg' : '{weight} kg', { weight });
+  const load = planned && !filled(weight) ? translate('重量未設') : interpretation.loadKind === 'bodyweight' ? translate('徒手') : filled(weight) ? weightLabel : translate('重量未填');
   const rpe = filled(values.rpe) ? values.rpe : '';
   const showWeight = row.exercise.mode !== 'time' && !(planned && row.exercise.weightBasis === 'bodyweight' && !filled(values.weight));
-  return `${showWeight ? `${load} × ` : ''}${value}＠${rpe}`;
+  return translate('{result}＠{rpe}', { result: showWeight ? `${load} × ${value}` : value, rpe });
 }
 
 const fraction = row => row.exercise.unilateral ? 0.5 : 1;
@@ -405,13 +410,14 @@ export function personalRecords(sessions) {
   return records;
 }
 
-export function recordSetLabel(session, row) {
+export function recordSetLabel(session, row, translate = sourceText) {
   const rows = session.rows.filter(entry => !entry.warmup && entry.exercise.id === row.exercise.id);
   const items = [...new Set(rows.map(entry => entry.itemId))];
   const sets = [...new Set(rows.filter(entry => entry.itemId === row.itemId).map(entry => entry.setId))];
-  const item = items.length > 1 ? ` · 項目 ${items.indexOf(row.itemId) + 1}` : '';
-  const side = row.side === 'left' ? '左' : row.side === 'right' ? '右' : '';
-  return `${row.exercise.name}${item} · 第 ${sets.indexOf(row.setId) + 1} 組${side}${row.added ? '（加做）' : ''}`;
+  const item = items.length > 1 ? ` · ${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })}` : '';
+  const setKey = row.side === 'left' ? '第 {number} 組左' : row.side === 'right' ? '第 {number} 組右' : '第 {number} 組';
+  const set = translate(setKey, { number: sets.indexOf(row.setId) + 1 });
+  return `${row.exercise.name}${item} · ${set}${row.added ? translate('（加做）') : ''}`;
 }
 
 export function statistics(sessions) {

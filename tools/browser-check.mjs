@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
+import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
-import { checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
+import { checkSettingsLanguages } from '../tests/settings-language-browser.mjs';
+import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
 import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
@@ -186,6 +188,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
+  await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
@@ -708,6 +711,7 @@ try {
     assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), draftName);
     assert.deepEqual(await readBundle(), before);
   });
+  await checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle });
   await checkShortcutSettings({ check, evaluate, waitFor, click, fill, saved, readBundle, screenshot, openShortcutSettings, shortcutShareUrl });
   shortcutShareFixture = null;
   await send('Network.setBypassServiceWorker', { bypass: false });
@@ -845,6 +849,31 @@ try {
     await waitFor("document.querySelector('#cloud-status').textContent === '失敗'"); await cloudIdle();
     assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error') !== null"), true, '登入成功後的同步失敗仍照實顯示');
     await click('[data-action=cloud-sync]'); await synced();
+  });
+  await check('設定保存失敗後丟棄草稿，可直接同步已存資料並匯入備份', async () => {
+    const original = await readState();
+    await openSetting('background');
+    await fill('[name=background]', '不應存入的設定');
+    await abortNextDocumentWrite(evaluate);
+    await click('#profile-form [type=submit]');
+    await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
+    await click('#settings-back');
+    await cloudProfile();
+    const read = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
+    await click('[data-action=cloud-sync]'); await waitFor(() => read.received);
+    read.release(); await synced();
+    assert.deepEqual(await readState(), original);
+
+    await openSetting('backups');
+    await evaluate(`(() => {
+      const file = new File([${JSON.stringify(JSON.stringify(original))}], 'saved.json', { type: 'application/json' });
+      const transfer = new DataTransfer(); transfer.items.add(file);
+      const form = document.querySelector('#import-form');
+      form.elements.backup.files = transfer.files; form.requestSubmit();
+    })()`);
+    await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
+    assert.deepEqual((await readState()).profile, original.profile);
+    await cloudProfile(); await click('[data-action=cloud-sync]'); await synced();
   });
   await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷設定輸入', async () => {
     const count = cloudFixture.uploads.length;

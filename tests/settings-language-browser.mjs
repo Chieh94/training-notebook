@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+
+export async function checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle }) {
+  const pages = [
+    ['cloud', 'Cloud sync', 'クラウド同期'],
+    ['body', 'Body measurements', '身体データ'],
+    ['background', 'Training background', 'トレーニング背景'],
+    ['question', 'Export closing question', 'エクスポート時の質問'],
+    ['equipment', 'Barbell and plates', 'バーベルとプレート'],
+    ['shortcut', 'Rest timer and shortcut', '休憩タイマーとショートカット'],
+    ['backups', 'Backup and restore', 'バックアップと復元'],
+    ['language', 'Language', '言語'],
+  ];
+  await check('設定各子頁英日切換與重新開啟、讀屏名稱、320 與 390 寬、本機資料隔離', async () => {
+    const original = await readBundle();
+    const { profile } = original.state;
+    for (const lang of ['en', 'ja']) {
+      const index = lang === 'en' ? 1 : 2;
+      await openSetting('language');
+      await click(`[data-action=set-language][data-lang="${lang}"]`);
+      await waitFor(`document.documentElement.lang === '${lang}'`);
+      assert.equal(await evaluate("document.querySelector('[data-action=set-language][aria-pressed=true]').dataset.lang"), lang);
+      await send('Page.reload');
+      await waitFor("document.querySelector('#start-form')");
+      assert.equal(await evaluate('document.documentElement.lang'), lang);
+      if (lang === 'en') {
+        const { browserContextId } = await send('Target.createBrowserContext', {}, null);
+        try {
+          const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, null);
+          const other = (await send('Target.attachToTarget', { targetId, flatten: true }, null)).sessionId;
+          await send('Page.enable', {}, other);
+          await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, other);
+          await send('Page.navigate', { url: await evaluate('location.href') }, other);
+          await waitFor(async () => (await send('Runtime.evaluate', { expression: "Boolean(document.querySelector('#start-form'))" }, other)).result?.value);
+          assert.equal((await send('Runtime.evaluate', { expression: 'document.documentElement.lang' }, other)).result.value, 'zh-Hant');
+        } finally { await send('Target.disposeBrowserContext', { browserContextId }, null); }
+      }
+      for (const width of [320, 390]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+        await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
+        assert.equal(await evaluate("document.querySelector('[data-section=language] .setting-detail').textContent"), lang === 'en' ? 'English' : '日本語');
+        for (const page of pages) {
+          await openSetting(page[0]);
+          assert.equal(await evaluate("document.querySelector('#page-title').textContent"), page[index]);
+          assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, `${lang} / ${width} / ${page[0]}`);
+          const fixedText = await evaluate(`(() => {
+            const view = document.querySelector('main').cloneNode(true);
+            view.querySelectorAll('textarea, [data-action=set-language] [lang]').forEach(node => node.remove());
+            return view.textContent + Array.from(view.querySelectorAll('[aria-label]'), node => node.getAttribute('aria-label')).join(' ');
+          })()`);
+          if (lang === 'en') assert.doesNotMatch(fixedText, /\p{Script=Han}/u, page[0]);
+          else assert.doesNotMatch(fixedText, /匯出|檢查更新|捷徑名稱|對數|槓片|刪除這筆|儲存|訓練背景/, page[0]);
+          if (['background', 'question'].includes(page[0])) {
+            const fieldLabel = page[0] === 'background'
+              ? (lang === 'en' ? 'Training background included in weekly exports' : '週間エクスポートに含めるトレーニング背景') : page[index];
+            assert.equal(await evaluate("document.querySelector('textarea').getAttribute('aria-label')"), fieldLabel);
+            assert.equal(await evaluate("document.querySelector('#profile-form textarea').value"), profile[page[0]]);
+          }
+          if (page[0] === 'shortcut') {
+            assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), profile.shortcutName);
+            assert.equal(await evaluate("document.querySelector('[name=shortcutName]').labels[0].querySelector('span').textContent"), lang === 'en' ? 'Shortcut name' : 'ショートカット名');
+          }
+          if (page[0] === 'body') {
+            await click('[data-action=add-bodyweight]');
+            assert.equal(await evaluate("document.querySelector('#bodyweight-dialog-title').textContent"), lang === 'en' ? 'Log body weight' : '体重を記録');
+            await click('[data-action=close-bodyweight]');
+          }
+          if (page[0] === 'equipment') {
+            assert.equal(await evaluate("document.querySelector('[data-action=remove-plate]').getAttribute('aria-label')"), lang === 'en' ? 'Remove this plate size' : 'このプレートを削除');
+          }
+        }
+      }
+    }
+    await click('[data-action=set-language][data-lang="zh-Hant"]');
+    assert.equal(await evaluate('document.documentElement.lang'), 'zh-Hant');
+    assert.deepEqual(await readBundle(), original);
+    await click('[data-tab=training]');
+  });
+}

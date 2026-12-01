@@ -1,7 +1,7 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-fedc150fe47cafc62c8378fd20b84203f4ddea02a9e5469edaf51e1678aa105e';
+const CACHE_NAME = 'training-notebook-d61d9fca084975f07e34986cdfadfa4c34e346292da7695057a9a16c54d32720';
 const ASSETS = [
-  './', './index.html', './styles.css', './src/app.mjs', './src/core.mjs', './src/library.mjs',
+  './', './index.html', './styles.css', './src/app.mjs', './src/i18n.mjs', './src/i18n-app.mjs', './src/i18n-plan.mjs', './src/i18n-settings.mjs', './src/i18n-cloud.mjs', './src/core.mjs', './src/library.mjs',
   './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];

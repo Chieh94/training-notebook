@@ -31,6 +31,10 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.plan-item'), c => c.querySelectorAll('.set-editor').length)"), [4,2,2,3]);
     assert.equal(await evaluate("document.querySelector('[data-plan-field=value]').labels[0].textContent"), '低背槓深蹲 第 1 組 目標次數');
     assert.equal(await evaluate("document.querySelectorAll('.set-editor').length"), 11);
+    if (await evaluate("!document.querySelector('#rest-bar').hidden")) {
+      assert.equal(await evaluate("document.querySelector('.plan-save').getBoundingClientRect().bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top"), true);
+      await click('[data-action=skip-rest]');
+    }
     const height = await evaluate('document.documentElement.scrollHeight');
     assert.ok(height <= 3337 / 2, `完整頁面高 ${height}px；v7.2 在同一份預設課表為 3337px`);
     assert.equal(await evaluate("Math.abs(document.querySelector('.plan-save').getBoundingClientRect().bottom - document.querySelector('.bottom-nav').getBoundingClientRect().top) < 2"), true);
