@@ -1,4 +1,5 @@
 import * as core from './core.mjs';
+import { calculatePlates } from './plates.mjs';
 import { historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
 import { createSupabaseClient } from './supabase.mjs';
@@ -13,6 +14,7 @@ const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', '
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#exercise-dialog');
 const summaryDialog = document.querySelector('#session-summary');
+const plateDialog = document.querySelector('#plate-calculator');
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
@@ -193,8 +195,10 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord) {
   const previousCell = previous
     ? `<button type="button" data-action="use-previous" data-id="${id}" aria-label="第 ${setLabel} 組帶入上次 ${esc(previousSetText(previous))}">${esc(previousSetText(previous))}</button>`
     : '—';
+  const plateButton = row.exercise.weightBasis === 'barbell'
+    ? `<button type="button" class="plate-toggle" data-action="open-plates" aria-label="第 ${setLabel} 組槓片計算機" aria-haspopup="dialog">槓</button>` : '';
   const weight = weightLabel ? `<div class="col-weight">${weightField(weightLabel, row.actual.weight, row.exercise,
-    `data-actual="weight" placeholder="${row.exercise.weightBasis === 'added' ? '徒手' : '重量未填'}"`)}</div>` : '';
+    `data-actual="weight" placeholder="${row.exercise.weightBasis === 'added' ? '徒手' : '重量未填'}"`)}${plateButton}</div>` : '';
   return `<div class="set-grid session-row ${result.done ? 'done' : ''}" data-row="${id}">
     <button type="button" class="col-set set-number" aria-pressed="${row.failed}" aria-label="第 ${setLabel} 組失敗" data-action="toggle-failed" data-id="${id}">${setLabel}${row.failed ? '<small>✗失敗</small>' : ''}</button>
     <div class="col-previous">${previousCell}</div>${weight}
@@ -231,6 +235,25 @@ function renderHistory() {
 
 function chartPointText(chart, point) {
   return chart.kind === 'bodyweight' ? `${point.value} kg` : core.formatRow(point.row);
+}
+function renderPlateResult() {
+  const input = plateDialog.querySelector('[name=plateTarget]');
+  const output = plateDialog.querySelector('#plate-result');
+  if (!input.validity.valid || !input.value) {
+    output.textContent = input.validity.valid ? '請填試算總重。' : '試算總重須為非負數。';
+    return;
+  }
+  const { barWeight, plates } = state.profile;
+  const { total, exact, perSide } = calculatePlates(Number(input.value), barWeight, plates);
+  if (total === null) {
+    output.textContent = `低於空槓 ${barWeight} kg，沒有可配重量。`;
+    return;
+  }
+  const portions = perSide.map(({ weight, count }) => count === 1 ? String(weight) : `${weight} × ${count}`);
+  const load = portions.join(' ＋ ') || '不用加片';
+  const text = exact ? `每邊：${load}（槓 ${barWeight} kg）` : `可配 ${total} kg，每邊 ${load}（槓 ${barWeight} kg）`;
+  const diagram = perSide.map(({ weight, count }) => `<span class="plate-block" data-weight="${weight}">${weight}${count > 1 ? ` × ${count}` : ''}</span>`).join('');
+  output.innerHTML = `<p>${esc(text)}</p>${diagram ? `<div class="plate-diagram" aria-hidden="true">${diagram}</div>` : ''}`;
 }
 function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
@@ -437,6 +460,12 @@ document.addEventListener('click', async event => {
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
+    if (action === 'open-plates') {
+      const input = button.closest('.col-weight').querySelector('[data-actual=weight]');
+      plateDialog.querySelector('[name=plateTarget]').value = input.value;
+      renderPlateResult(); plateDialog.showModal(); return;
+    }
+    if (action === 'close-plates') { plateDialog.close(); return; }
     if (action === 'add-plate') {
       const inventory = main.querySelector('#plate-inventory');
       inventory.insertAdjacentHTML('beforeend', plateFields({ weight: null, pairs: 1 }));
@@ -569,6 +598,7 @@ document.addEventListener('submit', async event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input.name === 'plateTarget') { renderPlateResult(); return; }
   if (input.name === 'manualDuration' && summaryDialog.contains(input) && input.validity.valid && activeSession) {
     activeSession.manualDuration = number(input.value);
     summaryDialog.querySelector('#summary-duration').textContent = durationText(core.sessionDuration(activeSession));

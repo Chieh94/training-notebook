@@ -175,6 +175,7 @@ try {
       return weight.validity.valid;
     })`);
     assert.deepEqual(acceptsNegative, [false, false, false, true]);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.session-heading'), group => Boolean(group.querySelector('[data-action=open-plates]')))"), [true, true, false, false]);
     await click('[data-action="leave-session"]');
     assert.equal((await readState()).sessions.length, 0);
   });

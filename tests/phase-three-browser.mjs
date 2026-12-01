@@ -189,4 +189,25 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=close-chart]');
     await click('[data-tab=training]');
   });
+
+  await check('槓片面板使用該列目標與個人庫存，試算保留原重量', async () => {
+    const state = fixtureState();
+    state.profile.plates = [{weight:5,pairs:2}];
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await fill('[data-actual=weight]',43);
+    await click('[data-action=open-plates]');
+    await waitFor("document.querySelector('#plate-calculator').open");
+    assert.equal(await evaluate("document.querySelector('[name=plateTarget]').value"), '43');
+    const result = "document.querySelector('#plate-result').textContent";
+    assert.match(await evaluate(result), /可配\s*40\s*kg/);
+    assert.match(await evaluate(result), /5\s*×\s*2/);
+    assert.ok(await evaluate("document.querySelectorAll('#plate-calculator .plate-block').length > 0"));
+    await fill('[name=plateTarget]',30);
+    assert.match(await evaluate(result), /每邊.*5/s);
+    await click('[data-action=close-plates]');
+    assert.equal(await evaluate("document.querySelector('[data-actual=weight]').value"), '43');
+    await click('[data-action=leave-session]');
+  });
 }

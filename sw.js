@@ -1,8 +1,8 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-afab14c4c6f6cbd57ea2d2f67e958e4f4e28ffb04a366f9de8f647bc27925b40';
+const CACHE_NAME = 'training-notebook-5213524f295d7986d7c083882fd6269c80d9e72a6a543ed7c9e56ba81bf1e70f';
 const ASSETS = [
   './', './index.html', './styles.css', './src/app.mjs', './src/core.mjs',
-  './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './manifest.webmanifest',
+  './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 self.addEventListener('install', event => {

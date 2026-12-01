@@ -35,6 +35,12 @@
   <dialog id="exercise-dialog" aria-labelledby="exercise-dialog-title"></dialog>
   <dialog id="chart-point-dialog" aria-labelledby="chart-point-title"></dialog>
   <dialog id="session-summary" aria-labelledby="summary-title"></dialog>
+  <dialog id="plate-calculator" aria-labelledby="plate-title">
+    <h2 id="plate-title">槓片計算機</h2>
+    <label class="field"><span>試算總重 kg</span><input type="number" name="plateTarget" inputmode="decimal" min="0" step="any"></label>
+    <div id="plate-result" aria-live="polite"></div>
+    <div class="actions end"><button type="button" data-action="close-plates">關閉</button></div>
+  </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" src="./src/app.mjs"></script>
   <script type="module" src="./src/pwa.mjs"></script>
