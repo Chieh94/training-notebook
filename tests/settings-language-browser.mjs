@@ -42,6 +42,14 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
         for (const page of pages) {
           await openSetting(page[0]);
           assert.equal(await evaluate("document.querySelector('#page-title').textContent"), page[index]);
+          const alignedHeader = await evaluate(`(() => {
+            const back = document.querySelector('#settings-back').getBoundingClientRect();
+            const status = document.querySelector('.status-area').getBoundingClientRect();
+            const title = document.querySelector('#page-title').getBoundingClientRect();
+            return back.right <= status.left && Math.abs((back.top + back.bottom) - (status.top + status.bottom)) < 2
+              && title.top >= Math.max(back.bottom, status.bottom) && title.left === back.left;
+          })()`);
+          assert.ok(alignedHeader, `設定子頁兩行頁首 / ${lang} / ${width} / ${page[0]}`);
           assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, `${lang} / ${width} / ${page[0]}`);
           const fixedText = await evaluate(`(() => {
             const view = document.querySelector('main').cloneNode(true);
