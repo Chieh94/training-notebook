@@ -1,14 +1,25 @@
-import { statistics, UNITS } from './core.mjs';
+import { personalRecords, statistics, UNITS } from './core.mjs';
+
+function pointRange(points) {
+  let min = Infinity, max = -Infinity;
+  for (const { value } of points) {
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  return { min, max };
+}
 
 // 每次訓練沿用 E9／G6 的最佳組，只轉換成圖表資料，不更動統計或原始記錄。
 export function historyCharts(sessions) {
   const charts = new Map();
-  const ordered = sessions
-    .map((session, index) => ({ session, index }))
-    .filter(({ session }) => session.counted)
-    .sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index);
+  const bodyweights = [];
+  const records = personalRecords(sessions);
+  const ordered = sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
 
-  for (const { session } of ordered) {
+  for (const session of ordered) {
+    if (session.bodyweight != null) {
+      bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
+    }
     for (const best of statistics([session]).best) {
       const { exerciseId, name, mode, weightBasis, side, loadKind, row } = best;
       if (!charts.has(exerciseId)) charts.set(exerciseId, { exerciseId, name, series: new Map() });
@@ -17,11 +28,13 @@ export function historyCharts(sessions) {
       if (!chart.series.has(key)) {
         chart.series.set(key, { key, mode, weightBasis, side, loadKind, points: [] });
       }
-      chart.series.get(key).points.push({ sessionId: session.id, date: session.date, row });
+      chart.series.get(key).points.push({
+        sessionId: session.id, date: session.date, row, isPR: records.get(session.id).has(row.id),
+      });
     }
   }
 
-  return [...charts.values()].map(chart => {
+  const result = [...charts.values()].map(chart => {
     const series = [...chart.series.values()];
     // 各側共用座標單位。額外負重全部為零才畫主要值，有輔助或加重就畫 kg。
     const addedWeightModes = new Set(series
@@ -32,14 +45,17 @@ export function historyCharts(sessions) {
       if (line.weightBasis === 'added') line.loadKind = addedWeightModes.has(line.mode) ? 'weighted' : 'bodyweight';
       const weighted = line.loadKind === 'weighted';
       line.unit = weighted ? 'kg' : UNITS[line.mode];
-      line.min = Infinity;
-      line.max = -Infinity;
       for (const point of line.points) {
         point.value = weighted ? (point.row.actual.weight ?? 0) : point.row.actual.value;
-        line.min = Math.min(line.min, point.value);
-        line.max = Math.max(line.max, point.value);
       }
+      Object.assign(line, pointRange(line.points));
     }
     return { ...chart, series };
   });
+  if (bodyweights.length) {
+    result.unshift({ kind: 'bodyweight', name: '體重', series: [
+      { unit: 'kg', points: bodyweights, ...pointRange(bodyweights) },
+    ] });
+  }
+  return result;
 }

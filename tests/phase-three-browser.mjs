@@ -76,6 +76,10 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       await waitFor("document.querySelector('[data-row]')");
     };
     const badgeCount = "document.querySelectorAll('[data-row] .pr-badge').length";
+    const expectHistoryStar = async expected => {
+      await click('[data-tab=history]');
+      assert.equal(await evaluate("document.querySelectorAll('.history-chart .pr-star').length"), expected);
+    };
     const expectSummaryAndReport = async expected => {
       await click('[data-action=end-session]');
       await waitFor("document.querySelector('#session-summary')?.open");
@@ -94,11 +98,13 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await fill('[data-actual=weight]', 105); await saved();
     await waitFor(badgeCount + ' === 1');
     await expectSummaryAndReport(1);
+    await expectHistoryStar(1);
     await open(first.id);
     await fill('[data-actual=weight]', 110); await saved();
     await open(second.id);
     assert.equal(await evaluate(badgeCount), 0);
     await expectSummaryAndReport(0);
+    await expectHistoryStar(0);
     await click('[data-tab=training]');
   });
 
@@ -156,6 +162,31 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal((await readState()).sessions.length, 3);
     await click('[data-tab=week]'); await fill('#week-date', WEEK);
     assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /時長\s*100\s*分/);
+    await click('[data-tab=training]');
+  });
+
+  await check('歷史第一張圖顯示兩筆體重、極值與點選日期', async () => {
+    let state = fixtureState();
+    for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
+      const session = startSession(state, 1, date);
+      session.rows[0] = updateRow(session.rows[0], {}, true);
+      session.bodyweight = weight;
+      state = saveSession(state, session);
+    }
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=history]');
+    const first = 'article.history-chart:first-of-type';
+    assert.match(await evaluate(`document.querySelector('${first} h2').textContent`), /體重/);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${first} .chart-extreme'), e=>Number(e.textContent)).sort((a,b)=>a-b)`), [77.5,78]);
+    const points = first + ' [data-action=chart-point]';
+    assert.equal(await evaluate(`document.querySelectorAll('${points}').length`), 2);
+    await evaluate(`document.querySelectorAll('${points}')[1].dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))`);
+    await waitFor("document.querySelector('#chart-point-dialog').open");
+    const detail = await evaluate("document.querySelector('#chart-point-dialog').innerText");
+    assert.match(detail, /2026-11-25/);
+    assert.match(detail, /77.5\s*kg/);
+    await click('[data-action=close-chart]');
     await click('[data-tab=training]');
   });
 }

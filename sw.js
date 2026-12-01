@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-413ba151412f92285a4b3a57843b6cbcf8b43c9e72b77018d40117f7260a3da0';
+const CACHE_NAME = 'training-notebook-afab14c4c6f6cbd57ea2d2f67e958e4f4e28ffb04a366f9de8f647bc27925b40';
 const ASSETS = [
   './', './index.html', './styles.css', './src/app.mjs', './src/core.mjs',
   './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './manifest.webmanifest',

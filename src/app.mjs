@@ -229,6 +229,9 @@ function renderHistory() {
   }).join('') || '<p class="empty">第一筆有效確認後，訓練會出現在這裡。</p>'}</div></details>`;
 }
 
+function chartPointText(chart, point) {
+  return chart.kind === 'bodyweight' ? `${point.value} kg` : core.formatRow(point.row);
+}
 function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
   const panels = new Map();
@@ -259,13 +262,21 @@ function renderHistoryChart(chart, chartIndex) {
           const point = series.points.find(point => point.value === value);
           return `<text class="chart-extreme" data-value="${value}" x="${x(point.sessionId)}" y="${y(value) + (value === series.max ? -17 : 24)}" text-anchor="middle">${value}</text>`;
         }).join('')}
-        ${series.points.map((point, pointIndex) => `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(`${point.date} ${label} ${core.formatRow(point.row)}`)}"><circle class="chart-hit" cx="${x(point.sessionId)}" cy="${y(point.value)}" r="18"/><circle class="chart-dot" cx="${x(point.sessionId)}" cy="${y(point.value)}" r="5"/></g>`).join('')}
+        ${series.points.map((point, pointIndex) => {
+          const cx = x(point.sessionId), cy = y(point.value);
+          const marker = point.isPR
+            ? `<path class="pr-star" transform="translate(${cx} ${cy})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
+            : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="5"/>`;
+          const detail = `${point.date} ${chart.name} ${label} ${chartPointText(chart, point)}${point.isPR ? ' PR' : ''}`;
+          return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(detail)}"><circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>${marker}</g>`;
+        }).join('')}
         ${dates.map(([id, date]) => `<text class="chart-date" x="${x(id)}" y="${top + 180}" text-anchor="middle">${esc(date.slice(5))}</text>`).join('')}
       </g>`;
     }).join('');
-    return `<section class="chart-panel"><p class="hint">${esc(MODES[sample.mode])} · ${esc(BASES[sample.weightBasis])}</p><div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(chart.name)}訓練日期圖表"><svg viewBox="0 0 ${width} ${height}" style="min-width:${width}px" aria-label="${esc(chart.name)}歷史折線圖">${lines}</svg></div><p class="chart-period">${esc(dates[0][1])}${dates.length > 1 ? ` — ${esc(dates.at(-1)[1])}` : ''}</p></section>`;
+    const caption = chart.kind === 'bodyweight' ? '' : `<p class="hint">${esc(MODES[sample.mode])} · ${esc(BASES[sample.weightBasis])}</p>`;
+    return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(chart.name)}訓練日期圖表"><svg viewBox="0 0 ${width} ${height}" style="min-width:${width}px" aria-label="${esc(chart.name)}歷史折線圖">${lines}</svg></div><p class="chart-period">${esc(dates[0][1])}${dates.length > 1 ? ` — ${esc(dates.at(-1)[1])}` : ''}</p></section>`;
   }).join('');
-  return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${content}</article>`;
+  return `<article class="card history-chart"${chart.kind === 'bodyweight' ? ' id="bodyweight-chart"' : ''}><h2>${esc(chart.name)}</h2>${content}</article>`;
 }
 
 function showChartPoint(element) {
@@ -273,7 +284,8 @@ function showChartPoint(element) {
   const series = chart.series[Number(element.dataset.series)];
   const point = series.points[Number(element.dataset.point)];
   const popup = document.querySelector('#chart-point-dialog');
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row.exercise.name)}</h2><p class="muted">${esc(point.date)}${series.side ? ` · ${series.side === 'left' ? '左側' : '右側'}` : ''}</p><p>${esc(MODES[series.mode])} · ${esc(BASES[series.weightBasis])}</p><p class="chart-result">${esc(core.formatRow(point.row))}</p><div class="actions end"><button type="button" data-action="close-chart">關閉</button></div>`;
+  const detail = chart.kind === 'bodyweight' ? '' : `<p>${esc(MODES[series.mode])} · ${esc(BASES[series.weightBasis])}${point.isPR ? ' · PR' : ''}</p>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row?.exercise.name ?? chart.name)}</h2><p class="muted">${esc(point.date)}${series.side ? ` · ${series.side === 'left' ? '左側' : '右側'}` : ''}</p>${detail}<p class="chart-result">${esc(chartPointText(chart, point))}</p><div class="actions end"><button type="button" data-action="close-chart">關閉</button></div>`;
   popup.showModal();
 }
 function displayNumber(value) { return value == null ? '—' : Number(value.toFixed(2)); }

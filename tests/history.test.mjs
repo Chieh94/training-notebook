@@ -18,6 +18,56 @@ function sequence(values, exercise = {}) {
 const chartSeries = sessions => historyCharts(sessions)[0].series;
 const values = series => series.points.map(point => point.value);
 
+test('體重圖排第一，只收 78、77.5 兩個有填體重的場次並標極值', () => {
+  const sessions = [78, null, 77.5].map((bodyweight, index) => ({
+    ...session([record(100, 5)], index), bodyweight,
+  }));
+  const [body, exercise] = historyCharts(sessions);
+  assert.equal(body.kind, 'bodyweight');
+  assert.equal(exercise.exerciseId, 'squat');
+  const [line] = body.series;
+  assert.deepEqual(line.points, [
+    { sessionId: sessions[0].id, date: '2026-11-23', value: 78 },
+    { sessionId: sessions[2].id, date: '2026-11-25', value: 77.5 },
+  ]);
+  assert.deepEqual([line.unit, line.min, line.max], ['kg', 77.5, 78]);
+});
+
+test('體重圖保留同日建立順序、數字 0，未計次或未填都不畫點', () => {
+  const weight = (index, date, bodyweight) => ({ ...session([], index, date), bodyweight });
+  const sessions = [
+    weight(0, '2026-11-25', 80), weight(1, '2026-11-23', 78),
+    weight(2, '2026-11-23', 0), { ...weight(3, '2026-11-23', 81), counted: false },
+  ];
+  const [chart] = historyCharts(sessions);
+  assert.deepEqual(values(chart.series[0]), [78, 0, 80]);
+  assert.deepEqual([chart.series[0].min, chart.series[0].max], [0, 80]);
+  assert.deepEqual(historyCharts([weight(0, '2026-11-25', null)]), []);
+});
+
+test('深蹲同日兩場：首次無星、第二場最佳組有星；補改第一場後撤星，平手亦無星', () => {
+  const day = '2026-11-25';
+  const sessions = [
+    session([record(100, 5)], 0, day),
+    session([record(90, 8), record(105, 3), record(105, 3)], 1, day),
+    session([record(105, 3)], 2, day),
+  ];
+  const points = () => chartSeries(sessions)[0].points;
+  assert.deepEqual(points().map(point => point.isPR), [false, true, false]);
+  assert.equal(points()[1].row.id, sessions[1].rows[1].id);
+  const first = sessions[0].rows[0];
+  sessions[0].rows[0] = updateRow(first, { weight: 110 });
+  assert.deepEqual(points().map(point => point.isPR), [false, false, false]);
+});
+
+test('單側只有左邊當次最佳組破紀錄，右邊同場最佳點維持無星', () => {
+  const exercise = { id: 'farmer', mode: 'steps', weightBasis: 'dumbbell', unilateral: true };
+  const lines = chartSeries([24, 26].map((weight, index) => session([
+    record(weight, 30, exercise, { side: 'left' }), record(24, 30, exercise, { side: 'right' }),
+  ], index)));
+  assert.deepEqual(lines.map(line => line.points.map(point => point.isPR)), [[false, true], [false, false]]);
+});
+
 test('H01 深蹲每次最佳 100×5、105×3、102.5×5：重量三點與最高最低，保留點選完整原始值', () => {
   const sessions = sequence([[100, 5], [105, 3], [102.5, 5]]);
   sessions[1].rows.push(record(100, 8));

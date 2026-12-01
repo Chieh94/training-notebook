@@ -105,3 +105,4 @@
   .with-weight .session-row .col-previous::before { content: "上次 "; }
   .with-weight .col-previous button { width: auto; min-height: 28px; }
 }
+.pr-star{fill:var(--green)}.chart-right .pr-star{fill:#976033}
