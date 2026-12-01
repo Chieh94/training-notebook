@@ -12,6 +12,20 @@
 @media(prefers-color-scheme:dark){.cloud-attention{background:#3c2d16;border-color:#d5a049;color:#ffe6b4}.cloud-attention .cloud-comparison>div{background:#4c391e}.cloud-recommendation{background:#f0bc63;color:#33230b}.cloud-attention button{background:#513c1e;border-color:#c49648;color:#fff0d1}.cloud-attention button:hover{background:#654b27}}
 #plate-inventory [data-plate]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:10px}
 
+.shortcut-share {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 15px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  color: var(--green);
+  font-weight: 650;
+  text-decoration: none;
+}
+.shortcut-share:hover { background: var(--pale); }
+
 .exercise-search { margin-bottom: 16px; }
 details.exercise-group {
   margin: 0 0 8px;

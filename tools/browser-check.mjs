@@ -20,7 +20,11 @@ let executable;
 for (const candidate of candidates) { try { await access(candidate); executable = candidate; break; } catch {} }
 if (!executable) throw new Error('請設定 BROWSER_PATH 指向已安裝的 Chrome 或 Edge。');
 let updateVersion = false;
+let shortcutShareFixture = null;
 const server = createServer({ transform(name, data) {
+  if (name === 'src/app.mjs' && shortcutShareFixture !== null) {
+    return data.toString().replace(/^const SHORTCUT_SHARE_URL = .*;$/m, `const SHORTCUT_SHARE_URL = ${JSON.stringify(shortcutShareFixture)};`);
+  }
   return name === 'sw.js' && updateVersion ? Buffer.from(data.toString().replace(/const CACHE_NAME = '[^']+';/, "const CACHE_NAME = 'training-notebook-acceptance-update';")) : data;
 } });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -645,6 +649,53 @@ try {
     await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
   };
   const readBundle = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const result=await s.loadBundle();s.close();return result;})()");
+  const openShortcutSettings = async url => {
+    shortcutShareFixture = url;
+    // 離線殼維持原版，兩種連結設定只由本機測試伺服器提供。
+    await send('Network.setBypassServiceWorker', { bypass: true });
+    await evaluate('window.beforeShortcutReload = true');
+    await send('Page.reload', { ignoreCache: true });
+    await waitFor("!window.beforeShortcutReload && document.querySelector('#start-form')");
+    await click('[data-tab=profile]');
+    await waitFor("document.querySelector('#profile-form [name=shortcutEnabled]')");
+    await evaluate("document.querySelector('[name=shortcutEnabled]').scrollIntoView({block:'center',behavior:'instant'})");
+  };
+  await check('捷徑分享連結留空時保留休息設定並隱藏加入按鈕', async () => {
+    await openShortcutSettings('');
+    assert.doesNotMatch(await evaluate("document.querySelector('#profile-form').innerText"), /加入「健身休息」捷徑/);
+    assert.ok(await evaluate("document.querySelector('[name=shortcutEnabled]').labels[0].textContent.includes('確認一組後同時開 iPhone 計時器')"));
+    assert.ok(await evaluate("document.querySelector('[name=shortcutName]').value"));
+    await screenshot('mobile-shortcut-share-empty.png');
+  });
+  await check('加入捷徑在開關上方並開新分頁，保留開關、未儲存名稱與本機資料', async () => {
+    const url = `${origin}/icons/icon.svg?fixture=shortcut&step=add`;
+    await openShortcutSettings(url);
+    const link = `#profile-form a[href="${url}"]`;
+    assert.deepEqual(await evaluate(`(() => {
+      const link = document.querySelector('${link}');
+      const heading = [...document.querySelectorAll('#profile-form h2')].find(h => h.textContent === '休息計時');
+      const toggle = document.querySelector('[name=shortcutEnabled]');
+      const bounds = link.getBoundingClientRect();
+      return [link.textContent.trim(), link.href, link.target, link.relList.contains('noopener'),
+        bounds.height > 0 && bounds.top >= heading.getBoundingClientRect().bottom && bounds.bottom <= toggle.labels[0].getBoundingClientRect().top];
+    })()`), ['加入「健身休息」捷徑', url, '_blank', true, true]);
+    await screenshot('mobile-shortcut-share-configured.png');
+    const before = await readBundle();
+    const draftName = '自訂休息秒數';
+    await fill('[name=shortcutName]', draftName);
+    assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
+    await send('Runtime.evaluate', { expression: `document.querySelector('${link}').click()`, userGesture: true });
+    const findTab = async () => (await send('Target.getTargets', {}, null)).targetInfos.find(tab => tab.type === 'page' && tab.url === url);
+    await waitFor(findTab);
+    await send('Target.closeTarget', { targetId: (await findTab()).targetId }, null);
+    assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
+    assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), draftName);
+    assert.deepEqual(await readBundle(), before);
+    shortcutShareFixture = null;
+    await send('Network.setBypassServiceWorker', { bypass: false });
+    await send('Page.reload');
+    await waitFor("document.querySelector('#start-form')");
+  });
   const attentionColors = async selector => {
     const colors = await evaluate(`(() => {
       const card = document.querySelector(${JSON.stringify(selector)});

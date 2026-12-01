@@ -11,6 +11,8 @@ const MUSCLES = core.MUSCLES;
 const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
 const UNITS = { reps: '次數', steps: '步數', seconds: '秒數', distance: '公尺', time: '秒數' };
 const BASES = core.WEIGHT_BASES;
+// 填入使用者分享的 iCloud 捷徑網址後，「我的資料」才會顯示加入按鈕。
+const SHORTCUT_SHARE_URL = '';
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#exercise-dialog');
@@ -417,6 +419,7 @@ function profileEquipment(profile) {
     <h3 class="space-top">可用槓片</h3><div class="stack" id="plate-inventory">${profile.plates.map(plateFields).join('')}</div>
     <button type="button" class="small space-top" data-action="add-plate">新增槓片重量</button>
     <div class="soft-divider"></div><h2>休息計時</h2>
+    ${SHORTCUT_SHARE_URL ? `<a class="shortcut-share" href="${esc(SHORTCUT_SHARE_URL)}" target="_blank" rel="noopener">加入「健身休息」捷徑</a>` : ''}
     <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>確認一組後同時開 iPhone 計時器</label>
     ${field('捷徑名稱', 'shortcutName', profile.shortcutName, 'required')}`;
 }
