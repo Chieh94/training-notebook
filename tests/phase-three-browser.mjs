@@ -76,6 +76,16 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       await waitFor("document.querySelector('[data-row]')");
     };
     const badgeCount = "document.querySelectorAll('[data-row] .pr-badge').length";
+    const expectSummaryAndReport = async expected => {
+      await click('[data-action=end-session]');
+      await waitFor("document.querySelector('#session-summary')?.open");
+      assert.equal(await evaluate("document.querySelectorAll('#session-summary li').length"), expected);
+      await click('[data-action=close-summary]');
+      await click('[data-tab=week]'); await fill('#week-date', WEEK);
+      const report = await evaluate("document.querySelector('#weekly-markdown').value");
+      const pr = report.slice(report.indexOf('本週 PR')).split(/\n(?=#)/)[0];
+      assert.match(pr, expected ? /105 kg/ : /無/);
+    };
     await open(second.id);
     assert.equal(await evaluate(badgeCount), 1);
     assert.match(await evaluate("document.querySelector('[data-action=use-previous]').textContent"), /100×5/);
@@ -83,11 +93,13 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await waitFor(badgeCount + ' === 0');
     await fill('[data-actual=weight]', 105); await saved();
     await waitFor(badgeCount + ' === 1');
+    await expectSummaryAndReport(1);
     await open(first.id);
     await fill('[data-actual=weight]', 110); await saved();
     await open(second.id);
     assert.equal(await evaluate(badgeCount), 0);
-    await click('[data-action=leave-session]');
+    await expectSummaryAndReport(0);
+    await click('[data-tab=training]');
   });
 
   await check('訓練時長、部分完成與零組的結束摘要', async () => {
@@ -142,5 +154,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await waitFor("document.querySelector('#start-form')");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
     assert.equal((await readState()).sessions.length, 3);
+    await click('[data-tab=week]'); await fill('#week-date', WEEK);
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /時長\s*100\s*分/);
+    await click('[data-tab=training]');
   });
 }

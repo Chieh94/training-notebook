@@ -267,9 +267,12 @@ export function previousExercise(sessions, current, exercise) {
 
 export function formatRow(row, planned = false) {
   const values = planned ? row.target : row.actual;
-  const value = filled(values.value) ? `${values.value} ${UNITS[row.exercise.mode]}` : planned ? '主要數值未設' : '未填';
+  const failed = !planned && row.failed && rowStatus(row).done;
+  let value = filled(values.value) ? `${values.value} ${UNITS[row.exercise.mode]}` : planned ? '主要數值未設' : '未填';
+  if (failed) value = row.exercise.mode === 'reps' ? `${values.value}（第 ${values.value + 1} 下失敗）` : `${value}（失敗）`;
   const interpretation = weightInterpretation(row.exercise, values);
-  const load = planned && !filled(values.weight) ? '重量未設' : interpretation.loadKind === 'bodyweight' ? '徒手' : filled(values.weight) ? `${values.weight} kg` : '重量未填';
+  const weight = values.weight < 0 ? `−${Math.abs(values.weight)}` : values.weight;
+  const load = planned && !filled(weight) ? '重量未設' : interpretation.loadKind === 'bodyweight' ? '徒手' : filled(weight) ? `${weight} kg` : '重量未填';
   const rpe = filled(values.rpe) ? values.rpe : '';
   const showWeight = row.exercise.mode !== 'time' && !(planned && row.exercise.weightBasis === 'bodyweight' && !filled(values.weight));
   return `${showWeight ? `${load} × ` : ''}${value}＠${rpe}`;
@@ -452,6 +455,10 @@ function markdownText(value) {
 const sideLabel = side => side === 'left' ? '左' : side === 'right' ? '右' : '雙側';
 function numberText(value) { return value === null ? '—' : Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))); }
 function rpeText(rpe) { return `${numberText(rpe.average)}（${rpe.count} 筆）`; }
+function bestLoadLabel(result) {
+  if (result.row.actual.weight < 0) return '輔助';
+  return result.loadKind === 'bodyweight' ? '徒手' : '加重';
+}
 
 function rowTable(rows, plannedOnly = false) {
   if (!rows.length) return ['無。'];
@@ -496,7 +503,9 @@ export function exportWeekly(state, date, asOf) {
   if (!summary.sessions.length) lines.push('本週沒有已計次訓練。', '');
   for (const session of summary.sessions) {
     const totals = sessionSummary(session);
+    const duration = sessionDuration(session);
     lines.push(`### ${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
+      `時長 ${duration === null ? '—' : `${duration} 分`}`, '',
       `計畫 ${totals.planned} 組；實際 ${totals.actual} 組；未完成 ${totals.incomplete} 組；未達標 ${totals.unmet} 組；加做 ${totals.added} 組。`, '',
       ...rowTable(session.rows.filter(row => !row.warmup)), '', ...emptyPlannedItems(session), '');
   }
@@ -513,15 +522,28 @@ export function exportWeekly(state, date, asOf) {
   lines.push('', '### 單側左右對照', '');
   if (!summary.stats.sides.length) lines.push('無單側動作。');
   for (const side of summary.stats.sides) {
-    const best = side.best.map(result => `${result.loadKind === 'bodyweight' ? '徒手' : '加重'}：${formatRow(result.row)}`).join('；') || '無可比較記錄';
+    const best = side.best.map(result => `${bestLoadLabel(result)}：${formatRow(result.row)}`).join('；') || '無可比較記錄';
     lines.push(`- ${markdownText(side.name)}（${MODES[side.mode]}／${WEIGHT_BASES[side.weightBasis]}）：${sideLabel(side.side)}組數 ${side.sets}；平均 RPE ${rpeText(side.rpe)}；最佳 ${markdownText(best)}。`);
   }
   lines.push('', '### 最佳結果', '');
   if (!summary.stats.best.length) lines.push('無可比較的有做正式組。');
-  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${WEIGHT_BASES[result.weightBasis]}／${sideLabel(result.side)}／${result.loadKind === 'bodyweight' ? '徒手' : '加重'}）：${markdownText(formatRow(result.row))}。`);
+  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${WEIGHT_BASES[result.weightBasis]}／${sideLabel(result.side)}／${bestLoadLabel(result)}）：${markdownText(formatRow(result.row))}。`);
   lines.push('', '### 同肌群相隔天數', '');
   if (!summary.intervals.length) lines.push('資料不足：本週沒有有做正式組的肌群訓練日。');
   for (const interval of summary.intervals) lines.push(`- ${interval.date} ${markdownText(interval.muscle)}：${interval.days === null ? '資料不足' : `相隔 ${interval.days} 天`}。`);
+  const records = personalRecords(state.sessions);
+  const weeklyPRs = [];
+  for (const session of summary.sessions) {
+    const marked = records.get(session.id);
+    if (!marked?.size) continue;
+    const sameDay = summary.sessions.filter(other => other.date === session.date);
+    const order = sameDay.length > 1 ? `（同日第 ${sameDay.indexOf(session) + 1} 場）` : '';
+    for (const row of session.rows) {
+      if (marked.has(row.id)) weeklyPRs.push(`- ${session.date} ${trainingDayLabel(session.day)}${order} · ${markdownText(recordSetLabel(session, row))}：${formatRow(row)}`);
+    }
+  }
+  if (weeklyPRs.length) lines.push('', '### 本週 PR', '', ...weeklyPRs);
+  else lines.push('', '本週 PR：無');
   lines.push('', '## 結尾提問', '', state.profile.question, '');
   return lines.join('\n');
 }
