@@ -6,6 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
+import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 
@@ -342,6 +343,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1365, height: 950, deviceScaleFactor: 1, mobile: false });
   await check('桌面動作清單、新名建動作、重複項目、快速組數、記錄與歷史快照', async () => {
     await click('[data-tab="plan"]'); await click('[data-action="exercise-list"]');
+    await openDetails('.exercise-group[data-muscle="股四頭"]');
     await click('[data-action="edit-exercise"][data-id="exercise-1"]');
     assert.equal(await evaluate("document.querySelector('#exercise-form [name=weightBasis] option[value=machine]').textContent"), '器械');
     await fill('#exercise-form [name="name"]', '更名深蹲');
@@ -618,6 +620,7 @@ try {
   await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
   });
+  await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture();
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");

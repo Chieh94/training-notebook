@@ -137,6 +137,19 @@ export function updateExercise(state, exerciseId, patch) {
   return { ...state, exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
 }
 
+export function exerciseInUse(state, exerciseId, { planDraft, activeSession } = {}) {
+  const inDays = days => days.some(day => day.items.some(item => item.exerciseId === exerciseId));
+  const inSession = session => session.rows.some(row => row.exercise.id === exerciseId)
+    || session.plannedItems?.some(item => item.exercise.id === exerciseId);
+  return state.programs.some(program => inDays(program.days)) || state.sessions.some(inSession)
+    || Boolean((planDraft && inDays(planDraft)) || (activeSession && inSession(activeSession)));
+}
+
+export function deleteExercise(state, exerciseId, drafts) {
+  if (exerciseInUse(state, exerciseId, drafts)) throw new Error('已用於課表或紀錄');
+  return { ...state, exercises: state.exercises.filter(move => move.id !== exerciseId) };
+}
+
 export function reviseProgram(state, days, date) {
   assertDate(date);
   if (!Array.isArray(days) || days.length === 0) throw new Error('課表至少需要一天');

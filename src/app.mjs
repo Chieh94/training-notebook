@@ -7,7 +7,7 @@ import { createSupabaseClient } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
 
-const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
+const MUSCLES = core.MUSCLES;
 const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
 const UNITS = { reps: '次數', steps: '步數', seconds: '秒數', distance: '公尺', time: '秒數' };
 const BASES = core.WEIGHT_BASES;
@@ -81,6 +81,8 @@ window.addEventListener('pageshow', refreshRest);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
+let exerciseSearch = '';
+const openMuscles = new Set();
 let localEditVersion = 0;
 let displayedCharts = [];
 let savedPlan = null;
@@ -281,11 +283,20 @@ function renderPlanItem(item, index) {
   const move = exercise(item.exerciseId);
   return `<section class="plan-item" data-item="${esc(item.id)}"><div class="row between plan-item-heading"><div><h3>${index + 1}. ${esc(move.name)}</h3><p class="hint">${esc(MODES[move.mode])} · ${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 左右分開記錄' : ''}</p></div><div class="row compact"><button type="button" class="small quiet" data-action="move-item" data-direction="-1" data-id="${esc(item.id)}" aria-label="將${esc(move.name)}往上移">↑</button><button type="button" class="small quiet" data-action="move-item" data-direction="1" data-id="${esc(item.id)}" aria-label="將${esc(move.name)}往下移">↓</button><button type="button" class="small quiet" data-action="remove-item" data-id="${esc(item.id)}">移除</button></div></div>${(move.mode === 'time' || move.weightBasis === 'bodyweight') && item.sets.some(set => set.weight != null) ? '<p class="hint">這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。</p>' : ''}${item.sets.map((set, setIndex) => set.warmup ? `<p class="hint">原有熱身組（不計入合計）：${esc(core.formatRow({ exercise: move, target: set }, true))}</p>` : `<div class="set-editor" data-set="${esc(set.id)}"><div class="set-top"><span class="set-name">第 ${setIndex + 1} 組${move.unilateral ? '（左右各一筆）' : ''}</span><button type="button" class="small quiet" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="移除${esc(move.name)}第${setIndex + 1}組">移除此組</button></div><div class="set-fields">${numeric(`目標${UNITS[move.mode]}`, 'value', set.value, 'data-plan-field="value"')}${(move.mode === 'time' || move.weightBasis === 'bodyweight') && set.weight == null ? '' : weightField('目標重量 kg', set.weight, move, 'data-plan-field="weight"')}${rpeField('rpe', set.rpe, 'data-plan-field="rpe"')}</div></div>`).join('') || '<p class="hint">尚未設定組數；次數、重量與目標 RPE 可自行填寫。</p>'}<button type="button" class="small" data-action="add-set" data-id="${esc(item.id)}">＋ 新增一組</button>${move.mode === 'reps' ? `<div class="quick-buttons"><span class="hint">快速新增：</span>${[[3,5],[4,4],[5,3]].map(([count,value]) => `<button type="button" data-action="quick-sets" data-id="${esc(item.id)}" data-count="${count}" data-value="${value}">${count}×${value}</button>`).join('')}</div>` : ''}</section>`;
 }
-function renderExercises() {
-  return heading('動作清單', '<button type="button" data-action="close-exercises">回課表</button>') + MUSCLES.map(muscle => {
-    const moves = state.exercises.filter(item => item.muscle === muscle);
-    return moves.length ? `<section class="exercise-group"><h2>${esc(muscle)} · ${moves.length} 個動作</h2>${moves.map(move => `<button type="button" class="exercise-button" data-action="edit-exercise" data-id="${esc(move.id)}"><span><strong>${esc(move.name)}</strong><small>${esc(MODES[move.mode])} · ${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 單側' : ''}</small><small>最近：${esc(recentText(move.id))}</small></span><span aria-hidden="true">›</span></button>`).join('')}</section>` : '';
+function exerciseGroups() {
+  const query = exerciseSearch.trim().toLowerCase();
+  const groups = MUSCLES.map(muscle => {
+    const moves = state.exercises.filter(move => move.muscle === muscle && move.name.toLowerCase().includes(query));
+    if (!moves.length) return '';
+    const buttons = moves.map(move => `<button type="button" class="exercise-button" data-action="edit-exercise" data-id="${esc(move.id)}"><span><strong>${esc(move.name)}</strong><small>${esc(MODES[move.mode])} · ${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 單側' : ''}</small><small>最近：${esc(recentText(move.id))}</small></span><span aria-hidden="true">›</span></button>`).join('');
+    return `<details class="exercise-group" data-muscle="${esc(muscle)}" ${query || openMuscles.has(muscle) ? 'open' : ''}>
+      <summary>${esc(muscle)} <small>${moves.length} 個動作</small></summary>${buttons}</details>`;
   }).join('');
+  return groups || `<p class="empty">${query ? '找不到符合的動作。' : '動作清單目前是空的。'}</p>`;
+}
+function renderExercises() {
+  return heading('動作清單', '<button type="button" data-action="close-exercises">回課表</button>') +
+    `<label class="field exercise-search"><span>搜尋動作</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="輸入動作名稱" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups()}</div>`;
 }
 function renderHistory() {
   const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
@@ -414,6 +425,13 @@ function renderBackups() { return backups.length ? backups.map(backup => `<div c
 function showExerciseDialog(move, context) {
   modalContext = context;
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="關閉動作設定">✕</button><h2 id="exercise-dialog-title">${move.id ? '編輯動作' : '第一次使用這個動作'}</h2><form id="exercise-form"><div class="form-grid"><div class="wide">${field('動作名稱', 'name', move.name, 'required')}</div><label class="field"><span>主要肌群</span><select name="muscle">${MUSCLES.map(value => `<option ${move.muscle === value ? 'selected' : ''}>${esc(value)}</option>`).join('')}</select></label><label class="field"><span>記錄方式</span><select name="mode">${options(MODES, move.mode)}</select></label><label class="field"><span>重量口徑</span><select name="weightBasis">${options(BASES, move.weightBasis)}</select></label><div class="wide">${field('動作備註', 'note', move.note)}</div>${field('休息秒數', 'restSeconds', move.restSeconds ?? core.DEFAULT_REST_SECONDS, 'type="number" inputmode="numeric" min="0" step="1" required')}<label class="check"><input type="checkbox" name="unilateral" ${move.unilateral ? 'checked' : ''}>單側，左右各一筆</label></div><p class="hint">額外負重留白代表徒手；槓鈴、啞鈴與器械留白代表重量未填。器械填機器或滑輪顯示的公斤數。修改設定只影響之後的新訓練。</p>${move.id ? `<p class="hint">最近：${esc(recentText(move.id))}</p>` : ''}<div class="actions end"><button type="button" data-action="close-dialog">取消</button><button type="submit" class="primary">${move.id ? '儲存動作' : '建立並加入'}</button></div></form>`;
+  if (context.type === 'edit') {
+    const inUse = core.exerciseInUse(state, move.id, { planDraft, activeSession });
+    dialog.insertAdjacentHTML('beforeend', `<div class="actions">
+      <button type="button" class="danger" data-action="delete-exercise" data-id="${esc(move.id)}"
+        ${inUse ? 'disabled aria-describedby="exercise-in-use"' : ''}>刪除這個動作</button>
+      ${inUse ? '<small id="exercise-in-use">已用於課表或紀錄</small>' : ''}</div>`);
+  }
   dialog.showModal();
 }
 function showSessionOptions(itemId) {
@@ -447,7 +465,7 @@ function addPlanItem(move) { ensureDraft(); planDraft.find(day => day.day === se
 async function addExtra(move) { activeSession = core.addExtraRows(activeSession, move, 1); await saveActive(); render(); }
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
-  const found = state.exercises.find(move => move.name === clean);
+  const found = state.exercises.find(move => move.name.trim() === clean);
   if (found) { if (context.type === 'plan') addPlanItem(found); else await addExtra(found); return; }
   showExerciseDialog({ name: clean, muscle: '胸', mode: 'reps', weightBasis: 'barbell', unilateral: false }, context);
 }
@@ -540,7 +558,7 @@ document.addEventListener('click', async event => {
     if (action === 'chart-point') { showChartPoint(button); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
     if (action === 'go-plan') { tab = 'plan'; render(); }
-    if (action === 'exercise-list') { exerciseList = true; render(); }
+    if (action === 'exercise-list') { exerciseList = true; exerciseSearch = ''; openMuscles.clear(); render(); }
     if (action === 'close-exercises') { exerciseList = false; render(); }
     if (action === 'select-plan-day') { selectedPlanDay = Number(button.dataset.day); render(); }
     if (action === 'resize-plan') {
@@ -560,6 +578,19 @@ document.addEventListener('click', async event => {
     if (action === 'move-item') { const items = planDraft.find(day => day.day === selectedPlanDay).items; const from = items.findIndex(item => item.id === id), to = from + Number(button.dataset.direction); if (to >= 0 && to < items.length) { [items[from], items[to]] = [items[to], items[from]]; render(); } }
     if (action === 'save-plan') { if (!validPlan()) return; await persist(core.reviseProgram(state, planDraft, localDate())); planDraft = clone(program().days); savedPlan = JSON.stringify(planDraft); notify('已儲存'); render(); showSaved(main.querySelector('[data-action="save-plan"]')); }
     if (action === 'edit-exercise') showExerciseDialog(exercise(id), { type: 'edit', id });
+    if (action === 'delete-exercise') {
+      const previous = state;
+      const next = core.deleteExercise(state, id, { planDraft, activeSession });
+      button.disabled = true;
+      const saving = persist(next), version = localEditVersion;
+      try { await saving; }
+      catch (error) {
+        if (version === localEditVersion) state = previous;
+        button.disabled = false;
+        throw error;
+      }
+      dialog.close(); render();
+    }
     if (action === 'session-options') showSessionOptions(id);
     if (action === 'close-dialog') dialog.close();
     if (action === 'open-session') { activeSession = clone(state.sessions.find(session => session.id === id)); tab = 'training'; render(); window.scrollTo({ top: 0 }); }
@@ -674,8 +705,20 @@ document.addEventListener('submit', async event => {
   } catch (error) { notify(error.message, true); }
 });
 
+main.addEventListener('toggle', event => {
+  const group = event.target;
+  if (!group.matches('details.exercise-group') || !group.isConnected || exerciseSearch.trim()) return;
+  if (group.open) openMuscles.add(group.dataset.muscle);
+  else openMuscles.delete(group.dataset.muscle);
+}, true);
+
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input.id === 'exercise-search') {
+    exerciseSearch = input.value;
+    document.querySelector('#exercise-groups').innerHTML = exerciseGroups();
+    return;
+  }
   if (input.name === 'plateTarget') { renderPlateResult(); return; }
   if (input.name === 'manualDuration' && summaryDialog.contains(input) && input.validity.valid && activeSession) {
     activeSession.manualDuration = number(input.value);
