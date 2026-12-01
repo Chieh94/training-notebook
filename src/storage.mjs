@@ -1,4 +1,6 @@
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
+import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, defaultProfileSettings } from './core.mjs';
+
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
 const BASES = ['barbell', 'dumbbell', 'added', 'bodyweight'];
@@ -8,9 +10,9 @@ const object = (value, label) => { if (!value || typeof value !== 'object' || Ar
 const string = (value, label, empty = false) => { if (typeof value !== 'string' || (!empty && !value.trim())) fail(label); };
 const bool = (value, label) => { if (typeof value !== 'boolean') fail(label); };
 const array = (value, label) => { if (!Array.isArray(value)) fail(label); };
-function number(value, label, rpe = false) {
+function number(value, label, rpe = false, signed = false) {
   if (value === null) return;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) fail(label);
+  if (typeof value !== 'number' || !Number.isFinite(value) || (!signed && value < 0)) fail(label);
   if (rpe && (value < 6 || value > 10 || !Number.isInteger(value * 2))) fail(`${label} 必須是 6–10，間隔 0.5`);
 }
 function date(value, label) {
@@ -32,23 +34,41 @@ function exercise(value) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
   if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !BASES.includes(value.weightBasis)) fail('動作設定');
   bool(value.unilateral, '動作單側設定');
+  string(value.note, '動作備註', true);
+  if (/[\r\n]/.test(value.note)) fail('動作備註限一行');
+  if (!Number.isSafeInteger(value.restSeconds) || value.restSeconds < 0) fail('休息秒數');
 }
-function values(value, label) {
+function values(value, label, signedWeight) {
   object(value, label);
   number(value.value, `${label}主要數值`);
-  number(value.weight, `${label}重量`);
+  number(value.weight, `${label}重量`, false, signedWeight);
   number(value.rpe, `${label} RPE`, true);
 }
+const canAssist = move => move.weightBasis === 'added' && move.mode !== 'time';
 
 export function validateState(state) {
   object(state, '整份資料');
-  if (state.schemaVersion !== 1) fail('不支援的資料格式版本');
+  if (state.schemaVersion !== SCHEMA_VERSION) fail('不支援的資料格式版本');
   object(state.profile, '我的資料');
   string(state.profile.background, '訓練背景', true);
   string(state.profile.question, '結尾提問', true);
   if (state.profile.unit !== 'kg') fail('重量單位');
+  number(state.profile.barWeight, '槓重');
+  if (state.profile.barWeight === null) fail('槓重');
+  bool(state.profile.shortcutEnabled, '捷徑開關');
+  string(state.profile.shortcutName, '捷徑名稱');
+  array(state.profile.plates, '槓片庫存');
+  const weights = new Set();
+  for (const plate of state.profile.plates) {
+    object(plate, '槓片');
+    number(plate.weight, '槓片重量');
+    if (!(plate.weight > 0) || weights.has(plate.weight)) fail('槓片重量必須是相異的正數');
+    if (!Number.isSafeInteger(plate.pairs) || plate.pairs < 0) fail('槓片對數');
+    weights.add(plate.weight);
+  }
   const exerciseIds = unique(state.exercises, '動作清單');
   state.exercises.forEach(exercise);
+  const moves = new Map(state.exercises.map(move => [move.id, move]));
   const programIds = unique(state.programs, '課表版本');
   if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
   for (const program of state.programs) {
@@ -68,7 +88,9 @@ export function validateState(state) {
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
           setIds.add(set.id);
-          values(set, '計畫組'); bool(set.warmup, '計畫組熱身設定');
+          // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
+          const signed = program.id !== state.currentProgramId || canAssist(moves.get(item.exerciseId));
+          values(set, '計畫組', signed); bool(set.warmup, '計畫組熱身設定');
         }
       }
     }
@@ -82,6 +104,7 @@ export function validateState(state) {
     if (session.counted !== true) fail('保存的訓練必須已計次');
     bool(session.ended, '訓練結束狀態');
     number(session.bodyweight, '體重'); string(session.notes, '備註', true);
+    number(session.manualDuration, '手動時長');
     unique(session.plannedItems, '計畫項目快照');
     const originalItems = program.days[session.day - 1].items;
     if (session.plannedItems.length !== originalItems.length) fail('計畫項目快照不完整');
@@ -90,7 +113,7 @@ export function validateState(state) {
       const original = originalItems[index];
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
-        values(set, '計畫組快照'); bool(set.warmup, '計畫組快照熱身');
+        values(set, '計畫組快照', canAssist(item.exercise)); bool(set.warmup, '計畫組快照熱身');
         if (['id', 'value', 'weight', 'rpe', 'warmup'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
       }
     }
@@ -101,7 +124,10 @@ export function validateState(state) {
       exercise(row.exercise);
       if (!exerciseIds.has(row.exercise.id)) fail('訓練引用不存在的動作');
       if (row.exercise.unilateral ? !['left', 'right'].includes(row.side) : row.side !== null) fail('單側資料');
-      values(row.target, '組目標'); values(row.actual, '組實際');
+      values(row.target, '組目標', canAssist(row.exercise));
+      values(row.actual, '組實際', canAssist(row.exercise));
+      bool(row.failed, '失敗標記');
+      if (row.confirmedAt !== null && (typeof row.confirmedAt !== 'string' || !Number.isFinite(Date.parse(row.confirmedAt)))) fail('首次確認時間');
       bool(row.confirmed, '確認狀態'); bool(row.warmup, '熱身設定'); bool(row.added, '加做設定');
       bool(row.plannedWarmup, '計畫熱身快照');
       object(row.weightInterpretation, '重量口徑判讀');
@@ -157,7 +183,7 @@ export function parseBackup(text) {
 function cleanState(state) {
   object(state, '整份資料');
   object(state.meta, '保存資訊');
-  return structuredClone(validateState({
+  const snapshot = structuredClone({
     schemaVersion: state.schemaVersion,
     profile: state.profile,
     exercises: state.exercises,
@@ -166,7 +192,32 @@ function cleanState(state) {
     sessions: state.sessions,
     progress: state.progress,
     meta: { updatedAt: state.meta.updatedAt, cloudRevision: null, syncStatus: 'local' },
-  }));
+  });
+  if (snapshot.schemaVersion === 1) {
+    // v6 的規格使用資料格式 1。所有入口共用遷移，舊組不推算確認時間。
+    object(snapshot.profile, '我的資料');
+    Object.assign(snapshot.profile, defaultProfileSettings());
+    const upgradeExercise = move => {
+      object(move, '動作');
+      Object.assign(move, { note: '', restSeconds: DEFAULT_REST_SECONDS });
+    };
+    array(snapshot.exercises, '動作清單');
+    snapshot.exercises.forEach(upgradeExercise);
+    array(snapshot.sessions, '訓練記錄');
+    for (const session of snapshot.sessions) {
+      object(session, '訓練記錄');
+      session.manualDuration = null;
+      array(session.plannedItems, '計畫項目快照');
+      for (const item of session.plannedItems) upgradeExercise(item?.exercise);
+      array(session.rows, '訓練組');
+      for (const row of session.rows) {
+        upgradeExercise(row?.exercise);
+        Object.assign(row, { failed: false, confirmedAt: null });
+      }
+    }
+    snapshot.schemaVersion = SCHEMA_VERSION;
+  }
+  return validateState(snapshot);
 }
 export function exportJSON(state) {
   const snapshot = cleanState(state);

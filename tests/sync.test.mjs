@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState } from '../src/core.mjs';
+import { createState, startSession, updateRow, saveSession, SCHEMA_VERSION } from '../src/core.mjs';
+import { asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
@@ -9,7 +10,7 @@ const clone = value => structuredClone(value);
 const time = '2026-12-01T00:00:00.000Z';
 const state = label => { const value = createState('2026-12-01'); value.profile.background = label; return value; };
 const clean = value => parseBackup(exportJSON(value));
-const row = (label, revision = 1, uploadId = `upload-${revision}`) => ({ user_id: 'a', data: state(label), schema_version: 1, revision, upload_id: uploadId, updated_at: time, session_count: 0, device: 'test' });
+const row = (label, revision = 1, uploadId = `upload-${revision}`) => ({ user_id: 'a', data: state(label), schema_version: SCHEMA_VERSION, revision, upload_id: uploadId, updated_at: time, session_count: 0, device: 'test' });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 function memoryStore(label = 'local', metadata = {}) {
   let value = { state: state(label), sync: { ...initialSync(state(label)), ...metadata } };
@@ -63,7 +64,7 @@ function fakeServer() {
           const previous = documents.get(id);
           if ((previous?.revision || 0) !== base) return { status: 'conflict', ...clone(previous) };
           if (previous) history(id, previous, 'normal');
-          const next = { user_id: id, data: clean(data), schema_version: 1, revision: base + 1, upload_id: uploadId, updated_at: time, session_count: data.sessions.filter(s => s.counted).length };
+          const next = { user_id: id, data: clone(data), schema_version: data.schemaVersion, revision: base + 1, upload_id: uploadId, updated_at: time, session_count: data.sessions.filter(s => s.counted).length };
           documents.set(id, next);
           if (server.afterUpload) await server.afterUpload(id, next);
           return { ...clone(next), status: 'ok' };
@@ -74,7 +75,7 @@ function fakeServer() {
           if (server.beforeCopy) await server.beforeCopy(id);
           const cloud = documents.get(id);
           if (cloud?.revision !== base) return { status: 'conflict', ...clone(cloud) };
-          history(id, { ...clone(cloud), data: clean(data) }, 'conflict');
+          history(id, { ...clone(cloud), data: clone(data), schema_version: data.schemaVersion }, 'conflict');
           return { status: 'ok', ...clone(cloud) };
         },
         async listHistory() { return clone(histories.get(session.user.id) || []); },
@@ -135,6 +136,53 @@ test('首次本機空會下載並保存恢復副本；零訓練但有修改則�
   assert.equal(edited.events.conflicts.at(-1).local.sessionCount, 0);
   assert.equal(edited.events.conflicts.at(-1).cloud.revision, 3);
   assert.equal((await edited.store.loadBundle()).state.profile.background, 'local');
+});
+
+test('下載 v6 雲端與還原 v6 雲端歷史，各自升版補值並保存原記錄', async () => {
+  const server = fakeServer();
+  let old = state('v6');
+  const session = startSession(old, 1, '2026-12-01');
+  session.rows[0] = updateRow(session.rows[0], { value: 4, weight: 100 }, true);
+  old = asV6Backup(saveSession(old, session));
+  server.documents.set('a', { ...row('v6'), data: old, schema_version: 1, session_count: 1 });
+  const a = setup({ server, store: memoryStore('empty') });
+  const expected = parseBackup(JSON.stringify(old));
+  await a.controller.sync();
+  assert.deepEqual((await a.store.loadBundle()).state, expected);
+  assert.equal(expected.sessions[0].rows[0].confirmedAt, null);
+  assert.equal(expected.sessions[0].rows[0].failed, false);
+  assert.equal(expected.sessions[0].rows[0].actual.weight, 100);
+  await a.store.save(state('新版修改')); await a.controller.sync();
+  const [history] = await a.controller.listHistory();
+  assert.equal(history.schema_version, 1);
+  await a.controller.restoreHistory(history.id);
+  assert.deepEqual((await a.store.loadBundle()).state, expected);
+  assert.equal(server.documents.get('a').schema_version, 2);
+});
+
+test('新版 JSON 與兩台新版同步保留輔助、失敗、首次確認時間及手動時長；舊版遇新版先停止，更新後下載', async () => {
+  const a = setup();
+  const source = state('新版資料');
+  const session = startSession(source, 2, '2026-12-01');
+  const index = session.rows.findIndex(row => row.exercise.name === '引體向上');
+  session.rows[index] = { ...updateRow(session.rows[index], { value: 8, weight: -20 }, true), confirmedAt: time, failed: true };
+  session.manualDuration = 100;
+  const expected = saveSession(source, session);
+  assert.deepEqual(parseBackup(exportJSON(expected)), expected);
+  await a.store.save(expected); await a.controller.sync();
+  assert.equal(a.server.documents.get('a').data.schemaVersion, 2);
+  const store = memoryStore('舊版裝置');
+  const oldClient = setup({ server: a.server, store, supportedVersion: 1 });
+  const before = await store.loadBundle();
+  await oldClient.controller.sync();
+  assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  assert.equal(a.server.calls.upload.length, 1);
+  oldClient.controller.dispose();
+  const updated = setup({ server: a.server, store });
+  await updated.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state, expected);
+  assert.equal(updated.controller.getSnapshot().status, '已同步');
 });
 
 test('兩台同時首次上傳：只有一份成功，另一台衝突', async () => {
@@ -307,7 +355,7 @@ for (const failure of ['copy', 'backup', 'local-edit', 'cloud-edit']) test(`選�
 
 for (const invalid of ['future', 'malformed', 'wrong-version']) test(`雲端 ${invalid}：不下載、不上傳`, async () => {
   const a = setup(); const document = row('remote');
-  if (invalid === 'future') document.schema_version = 2;
+  if (invalid === 'future') document.schema_version = SCHEMA_VERSION + 1;
   if (invalid === 'malformed') document.data.profile = null;
   if (invalid === 'wrong-version') document.schema_version = 0;
   a.server.documents.set('a', document); await a.controller.sync();
@@ -420,7 +468,7 @@ test('從雲端歷史還原先存本機恢復副本，作新修改上傳，修�
 test('當前雲端版本較新時，還原舊歷史也不能改本機或上傳', async () => {
   const a = setup(); await a.controller.sync(); await a.store.save(state('S2')); await a.controller.sync();
   const history = await a.controller.listHistory();
-  const before = await a.store.loadBundle(); a.server.documents.get('a').schema_version = 2;
+  const before = await a.store.loadBundle(); a.server.documents.get('a').schema_version = SCHEMA_VERSION + 1;
   await a.controller.restoreHistory(history[0].id);
   assert.deepEqual(await a.store.loadBundle(), before);
   assert.equal(a.store.backups.length, 0); assert.equal(a.server.calls.upload.length, 2);

@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { historyCharts } from '../src/history.mjs';
-import { makeRow, rowSession } from './fixtures.mjs';
+import { saveSession, startSession, statistics, updateRow } from '../src/core.mjs';
+import { parseBackup } from '../src/storage.mjs';
+import { fixtureState, makeRow, rowSession } from './fixtures.mjs';
 
 function session(rows, index = 0, date = `2026-11-${23 + index}`) {
   return { ...rowSession(rows, date), id: `history-session-${index}` };
@@ -62,16 +64,62 @@ test('H05 單側農夫走路：左 24、26，右 24、24，左右獨立取最佳
   assert.deepEqual([right.min, right.max], [24, 24]);
 });
 
-test('H06 懸吊徒手 40 秒與加重 10×25 秒：分開兩條線、各自單位', () => {
-  const series = chartSeries(sequence([[null, 40], [10, 25]], {
+test('H06／P73 懸吊徒手 40 秒與加重 10×25 秒：一條線畫額外重量，原值仍可點選', () => {
+  const sessions = sequence([[null, 40], [10, 25]], {
     id: 'hang', name: '懸吊', mode: 'seconds', weightBasis: 'added',
-  }));
-  assert.equal(series.length, 2);
-  const bodyweight = series.find(entry => entry.loadKind === 'bodyweight');
-  const weighted = series.find(entry => entry.loadKind === 'weighted');
-  assert.deepEqual([values(bodyweight), bodyweight.unit], [[40], '秒']);
-  assert.deepEqual([values(weighted), weighted.unit], [[10], 'kg']);
-  assert.equal(weighted.points[0].row.actual.value, 25);
+  });
+  const [line, ...others] = chartSeries(sessions);
+  assert.deepEqual(others, []);
+  assert.deepEqual([values(line), line.unit, line.min, line.max], [[0, 10], 'kg', 0, 10]);
+  assert.deepEqual(line.points.map(point => point.row.actual.value), [40, 25]);
+  assert.deepEqual(statistics(sessions).best.map(best => best.row.actual), [{ weight: 10, value: 25, rpe: null }]);
+});
+
+const pullUp = { id: 'pull-up', name: '引體向上', weightBasis: 'added' };
+
+test('v6 懸吊兩場備份匯入後保留原值與兩組，最佳與折線使用 v7 口徑', () => {
+  let state = fixtureState();
+  Object.assign(state.exercises[0], { name: '懸吊', mode: 'seconds', weightBasis: 'added' });
+  const day = state.programs[0].days[0];
+  day.items[0].sets = [{ id: 'hang-set', weight: null, value: 25, rpe: null, warmup: false }];
+  for (const [date, weight, value] of [['2026-11-23', null, 40], ['2026-11-24', 10, 25]]) {
+    const training = startSession(state, 1, date);
+    training.rows[0] = updateRow(training.rows[0], { weight, value }, true);
+    state = saveSession(state, training);
+  }
+  state.schemaVersion = 1;
+  const newFields = new Set(['restSeconds', 'note', 'failed', 'confirmedAt', 'manualDuration',
+    'barWeight', 'plates', 'shortcutName', 'shortcutEnabled']);
+  const { sessions } = parseBackup(JSON.stringify(state, (key, value) => newFields.has(key) ? undefined : value));
+  assert.deepEqual(sessions.map(s => s.rows[0].actual), [
+    { weight: null, value: 40, rpe: null }, { weight: 10, value: 25, rpe: null },
+  ]);
+  const stats = statistics(sessions);
+  assert.equal(stats.sets, 2);
+  assert.deepEqual(stats.best.map(entry => entry.row.actual), [{ weight: 10, value: 25, rpe: null }]);
+  assert.deepEqual(chartSeries(sessions).map(values), [[0, 10]]);
+});
+
+test('P73 引體向上三次 −20×8、−10×8、留白×6：最佳徒手，一條線畫 −20、−10、0 kg', () => {
+  const sessions = sequence([[-20, 8], [-10, 8], [null, 6]], pullUp);
+  const [line, ...others] = chartSeries(sessions);
+  assert.deepEqual(others, []);
+  assert.deepEqual([values(line), line.unit, line.min, line.max], [[-20, -10, 0], 'kg', -20, 0]);
+  assert.deepEqual(statistics(sessions).best.map(best => best.row.actual), [{ weight: null, value: 6, rpe: null }]);
+});
+
+test('P73 額外負重三次皆留白，圖表使用各次的下數 8、10、9', () => {
+  const [line] = chartSeries(sequence([[null, 8], [null, 10], [null, 9]], pullUp));
+  assert.deepEqual([values(line), line.unit, line.min, line.max], [[8, 10, 9], '下', 8, 10]);
+});
+
+test('P73 同動作同口徑的左右側共用 kg，其他記錄方式仍使用自己的單位', () => {
+  const exercise = { ...pullUp, unilateral: true };
+  const lines = chartSeries([
+    session([record(0, 8, exercise, { side: 'left' }), record(-10, 9, exercise, { side: 'right' })]),
+    session([record(null, 30, { ...exercise, mode: 'seconds' }, { side: 'left' })], 1),
+  ]);
+  assert.deepEqual(lines.map(line => [line.unit, values(line)]), [['kg', [0]], ['kg', [-10]], ['秒', [30]]]);
 });
 
 test('H07 槓鈴臥推重量留白：該次不畫點，亦不建立空圖', () => {

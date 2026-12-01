@@ -3,11 +3,31 @@ import { createState, startSession, updateRow, saveSession } from '../src/core.m
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+// 產生 v6 實際保存的資料形狀（資料格式版本 1）。
+export function asV6Backup(state) {
+  const old = structuredClone(state);
+  old.schemaVersion = 1;
+  const { background, question, unit } = old.profile;
+  old.profile = { background, question, unit };
+  const legacyExercise = ({ id, name, muscle, mode, unilateral, weightBasis }) => ({ id, name, muscle, mode, unilateral, weightBasis });
+  old.exercises = old.exercises.map(legacyExercise);
+  for (const session of old.sessions) {
+    delete session.manualDuration;
+    for (const item of session.plannedItems) item.exercise = legacyExercise(item.exercise);
+    for (const row of session.rows) {
+      row.exercise = legacyExercise(row.exercise);
+      delete row.confirmedAt;
+      delete row.failed;
+    }
+  }
+  return old;
+}
+
 export function fixtureState() {
   const state = createState(WEEK);
   state.exercises = [{
     id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
-    unilateral: false, weightBasis: 'barbell',
+    unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180,
   }];
   state.programs = [{
     id: 'program-fixture', effectiveDate: WEEK,
@@ -48,12 +68,12 @@ export function makeRow(options = {}) {
     id, itemId: 'item', setId: id,
     exercise: {
       id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
-      unilateral: false, weightBasis: 'barbell', ...exercise,
+      unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180, ...exercise,
     },
     side: null,
     target: { value: null, weight: null, rpe: null, ...target },
     actual: { value: null, weight: null, rpe: null, ...actual },
-    confirmed: false, warmup: false, added: false, ...rest,
+    confirmed: false, confirmedAt: null, failed: false, warmup: false, added: false, ...rest,
   };
   return updateRow(row, row.actual, row.confirmed);
 }
@@ -61,7 +81,7 @@ export function makeRow(options = {}) {
 export function rowSession(rows, date = WEEK) {
   return {
     id: 'session-rows', date, day: 1, programId: 'program-fixture', rows,
-    bodyweight: null, notes: '', counted: true, ended: false,
+    bodyweight: null, notes: '', manualDuration: null, counted: true, ended: false,
   };
 }
 

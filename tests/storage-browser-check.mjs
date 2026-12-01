@@ -88,6 +88,10 @@ export async function runStorageChecks() {
   const legacyName = `sync-storage-legacy-${crypto.randomUUID()}`;
   const legacy = createState('2026-11-23');
   legacy.profile.background = '升級前既有資料，零筆訓練';
+  const v6 = structuredClone(legacy);
+  v6.schemaVersion = 1;
+  v6.profile = { background: legacy.profile.background, question: legacy.profile.question, unit: 'kg' };
+  for (const move of v6.exercises) { delete move.note; delete move.restSeconds; }
   await new Promise((resolve, reject) => {
     const request = indexedDB.open(legacyName, 1);
     request.onupgradeneeded = () => {
@@ -98,7 +102,7 @@ export async function runStorageChecks() {
     request.onsuccess = () => {
       const db = request.result;
       const transaction = db.transaction('documents', 'readwrite');
-      transaction.objectStore('documents').put({ key: 'current', state: legacy });
+      transaction.objectStore('documents').put({ key: 'current', state: v6 });
       transaction.oncomplete = () => { db.close(); resolve(); };
       transaction.onabort = () => { db.close(); reject(transaction.error); };
     };

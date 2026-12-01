@@ -245,7 +245,7 @@ test('R10 兩正式組 RPE 為 8 與留白：平均 8，1 筆', () => {
   assert.deepEqual(stats.rpe, { average: 8, count: 1 });
 });
 
-test('R11 懸吊留白 40 秒與加重 10×25：徒手和加重最佳分開', () => {
+test('R11 懸吊留白 40 秒與加重 10×25：額外負重合併比較', () => {
   const exercise = { id: 'hang', name: '懸吊', muscle: '握力／前臂', mode: 'seconds', weightBasis: 'added' };
   const rows = [
     makeRow({ exercise, actual: { value: 40 }, confirmed: true }),
@@ -255,12 +255,11 @@ test('R11 懸吊留白 40 秒與加重 10×25：徒手和加重最佳分開', ()
   assert.equal(rows[0].weightInterpretation.effectiveWeight, 0);
   assert.equal(rows[1].weightInterpretation.loadKind, 'weighted');
   const best = statistics([rowSession(rows)]).best;
-  assert.equal(best.length, 2);
-  assert.equal(best.find(result => result.loadKind === 'bodyweight').row.actual.value, 40);
-  check(best.find(result => result.loadKind === 'weighted').row.actual, { weight: 10, value: 25 });
+  assert.equal(best.length, 1);
+  check(best[0].row.actual, { weight: 10, value: 25 });
 });
 
-test('R12 額外負重目標 10×5、實際留白 5：徒手 0、未達標、進徒手最佳', () => {
+test('R12 額外負重目標 10×5、實際留白 5：徒手 0、未達標、以 0 kg 參與比較', () => {
   const row = makeRow({
     exercise: { id: 'pull-up', name: '負重引體向上', muscle: '背', weightBasis: 'added' },
     target: { weight: 10, value: 5 }, actual: { value: 5 }, confirmed: true,

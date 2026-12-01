@@ -160,6 +160,17 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
+  await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const acceptsNegative = await evaluate(`Array.from(document.querySelectorAll('.session-heading'), group => {
+      const weight = group.querySelector('[data-actual="weight"]');
+      weight.value = '-20';
+      return weight.validity.valid;
+    })`);
+    assert.deepEqual(acceptsNegative, [false, false, false, true]);
+    await click('[data-action="leave-session"]');
+    assert.equal((await readState()).sessions.length, 0);
+  });
   await check('IndexedDB 寫入、錯誤匯入不改資料、有效匯入備份與還原', async () => {
     const outcome = await evaluate(`(async () => {
       const {openStore, exportJSON} = await import('./src/storage.mjs');
@@ -441,10 +452,7 @@ try {
     assert.equal(farmer.series.length, 2);
     assert.deepEqual(farmer.series.map(series => [...series.labels].sort((a, b) => a - b)).sort((a, b) => b.length - a.length), [[24, 26], [24]]);
     farmer.series.forEach(series => { assert.equal(series.points.length, 2); assert.equal(series.unit, 'kg'); });
-    const hang = chart('懸吊');
-    assert.equal(hang.series.length, 2);
-    assert.deepEqual(hang.series.find(series => series.unit === 'kg')?.labels, [10]);
-    assert.deepEqual(hang.series.find(series => series.unit === '秒')?.labels, [40]);
+    oneSeries('懸吊', 2, [0, 10], 'kg');
     oneSeries('槓鈴臥推', 1, [80], 'kg');
     charts.flatMap(entry => entry.series).flatMap(series => series.points).forEach(point => assert.deepEqual(point, { role:'button', tabindex:'0' }));
     assert.equal(await evaluate("document.querySelector('#history-list').open"), false);

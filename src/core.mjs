@@ -4,6 +4,14 @@ export const MODES = { reps: '重量×次數', steps: '重量×步數', seconds:
 export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', added: '額外負重', bodyweight: '徒手' };
 export const STATUS_LABELS = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'unknown-weight': '重量未填，無法判定', 'no-target': '無目標' };
 export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公尺', 'time': '秒' };
+export const SCHEMA_VERSION = 2;
+export const DEFAULT_REST_SECONDS = 180;
+export function defaultProfileSettings() {
+  return {
+    barWeight: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25].map(weight => ({ weight, pairs: 20 })),
+    shortcutEnabled: false, shortcutName: '健身休息',
+  };
+}
 const clone = value => structuredClone(value);
 const filled = value => value !== null && value !== undefined && value !== '';
 const emptyValues = () => ({ value: null, weight: null, rpe: null });
@@ -39,12 +47,13 @@ export function weekStart(date) {
   return addDays(date, -((day + 6) % 7));
 }
 
-function validateValues(values) {
+function validateValues(values, exercise) {
   const result = { ...emptyValues(), ...values };
   for (const key of ['value', 'weight', 'rpe']) {
     if (result[key] === '' || result[key] === undefined) result[key] = null;
-    if (result[key] !== null && (typeof result[key] !== 'number' || !Number.isFinite(result[key]) || result[key] < 0)) {
-      throw new Error('數值必須為非負數，未填請留白');
+    const signedWeight = key === 'weight' && exercise.weightBasis === 'added' && exercise.mode !== 'time';
+    if (result[key] !== null && (!Number.isFinite(result[key]) || (!signedWeight && result[key] < 0))) {
+      throw new Error('請填有效數值，只有額外負重可填負數');
     }
   }
   if (result.rpe !== null && (result.rpe < 6 || result.rpe > 10 || result.rpe * 2 % 1 !== 0)) throw new Error('RPE 請填 6–10，間隔 0.5，或留白');
@@ -54,7 +63,10 @@ function validateValues(values) {
 function validateExercise(exercise) {
   if (!exercise.id || typeof exercise.name !== 'string' || !exercise.name.trim()) throw new Error('請填動作名稱');
   if (!MUSCLES.includes(exercise.muscle) || !Object.hasOwn(MODES, exercise.mode) || !Object.hasOwn(WEIGHT_BASES, exercise.weightBasis) || typeof exercise.unilateral !== 'boolean') throw new Error('動作設定不完整');
-  return { ...exercise, name: exercise.name.trim() };
+  const { note = '', restSeconds = DEFAULT_REST_SECONDS } = exercise;
+  if (typeof note !== 'string' || /[\r\n]/.test(note)) throw new Error('動作備註限一行');
+  if (!Number.isSafeInteger(restSeconds) || restSeconds < 0) throw new Error('休息秒數請填非負整數');
+  return { ...exercise, name: exercise.name.trim(), note, restSeconds };
 }
 
 export function createState(date) {
@@ -75,7 +87,7 @@ export function createState(date) {
     ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
     ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true],
   ];
-  const exercises = specs.map(([name, muscle, mode, weightBasis, unilateral = false], index) => ({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral }));
+  const exercises = specs.map(([name, muscle, mode, weightBasis, unilateral = false], index) => validateExercise({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral }));
   // 討論 10 第三部分：動作索引、組數、主要數值、目標 RPE；重量一律留白。
   const schedule = [
     [[0, 4, 4, 8], [1, 2, 6, 7], [2, 2, 8, 8], [3, 3, 8, 8]],
@@ -92,8 +104,8 @@ export function createState(date) {
     })),
   })) };
   return {
-    schemaVersion: 1,
-    profile: { background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
+    schemaVersion: SCHEMA_VERSION,
+    profile: { ...defaultProfileSettings(), background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
     exercises, programs: [program], currentProgramId: program.id, sessions: [],
     progress: { lastDay: null, lastSessionId: null },
     meta: { cloudRevision: null, syncStatus: 'local', updatedAt: date },
@@ -116,6 +128,10 @@ export function updateExercise(state, exerciseId, patch) {
   const existing = state.exercises.find(entry => entry.id === exerciseId);
   if (!existing) throw new Error('找不到動作');
   const updated = validateExercise({ ...existing, ...patch, id: existing.id });
+  if ((updated.weightBasis !== 'added' || updated.mode === 'time') && currentProgram(state).days.some(day =>
+    day.items.some(item => item.exerciseId === exerciseId && item.sets.some(set => set.weight < 0)))) {
+    throw new Error('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑');
+  }
   return { ...state, exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
 }
 
@@ -127,7 +143,8 @@ export function reviseProgram(state, days, date) {
   const normalizedDays = days.map((day, index) => ({
     day: index + 1,
     items: day.items.map(item => {
-      if (!state.exercises.some(exercise => exercise.id === item.exerciseId)) throw new Error('課表動作不存在');
+      const exercise = state.exercises.find(entry => entry.id === item.exerciseId);
+      if (!exercise) throw new Error('課表動作不存在');
       const itemId = item.id || id('item', [...itemIds]);
       if (itemIds.has(itemId)) throw new Error('課表項目 ID 重複');
       itemIds.add(itemId);
@@ -135,7 +152,7 @@ export function reviseProgram(state, days, date) {
         const setId = set.id || id('set', [...setIds]);
         if (setIds.has(setId)) throw new Error('課表組 ID 重複');
         setIds.add(setId);
-        return { id: setId, ...validateValues({ value: set.value, weight: set.weight, rpe: set.rpe }), warmup: Boolean(set.warmup) };
+        return { id: setId, ...validateValues({ value: set.value, weight: set.weight, rpe: set.rpe }, exercise), warmup: Boolean(set.warmup) };
       }) };
     }),
   }));
@@ -156,16 +173,19 @@ export function weightInterpretation(exercise, actual) {
   return { loadKind: 'weighted', effectiveWeight: actual.weight };
 }
 
-export function updateRow(row, actual, confirmed = row.confirmed) {
-  const values = validateValues({ ...row.actual, ...actual });
-  return { ...row, actual: values, confirmed: Boolean(confirmed), weightInterpretation: weightInterpretation(row.exercise, values) };
+export function updateRow(row, actual, confirmed = row.confirmed, at) {
+  const values = validateValues({ ...row.actual, ...actual }, row.exercise);
+  const effectiveConfirmation = Boolean(confirmed && (filled(values.value) || row.confirmed));
+  const firstConfirmation = effectiveConfirmation && !row.confirmed && !row.confirmedAt;
+  const confirmedAt = firstConfirmation ? at ?? new Date().toISOString() : row.confirmedAt ?? null;
+  return { ...row, actual: values, confirmed: effectiveConfirmation, confirmedAt, weightInterpretation: weightInterpretation(row.exercise, values) };
 }
 
 function makeRows(exercise, itemId, set, added, existingIds = []) {
   return (exercise.unilateral ? ['left', 'right'] : [null]).map(side => {
     const rowId = id(`row-${set.id}-${side || 'both'}`, existingIds);
-    const target = added ? emptyValues() : validateValues({ value: set.value, weight: set.weight, rpe: set.rpe });
-    const row = { id: rowId, itemId, setId: set.id, exercise: clone(exercise), side, target, actual: { ...clone(target), rpe: null }, confirmed: false, warmup: Boolean(set.warmup), plannedWarmup: Boolean(set.warmup), added };
+    const target = added ? emptyValues() : validateValues({ value: set.value, weight: set.weight, rpe: set.rpe }, exercise);
+    const row = { id: rowId, itemId, setId: set.id, exercise: clone(exercise), side, target, actual: { ...clone(target), rpe: null }, confirmed: false, confirmedAt: null, failed: false, warmup: Boolean(set.warmup), plannedWarmup: Boolean(set.warmup), added };
     return updateRow(row, row.actual, false);
   });
 }
@@ -181,7 +201,7 @@ export function startSession(state, day, date, sessionId) {
     sets: clone(item.sets),
   }));
   const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false)));
-  return { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, plannedItems, rows, bodyweight: null, notes: '', counted: false, ended: false };
+  return { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, plannedItems, rows, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
 }
 
 export function addExtraRows(session, exercise, count = 1) {
@@ -259,7 +279,7 @@ function bestResults(rows) {
     const interpretation = weightInterpretation(row.exercise, row.actual);
     if (interpretation.loadKind === 'unknown') continue;
     const { id: exerciseId, name, mode, weightBasis } = row.exercise;
-    const key = JSON.stringify([exerciseId, mode, weightBasis, row.side, interpretation.loadKind]);
+    const key = JSON.stringify([exerciseId, mode, weightBasis, row.side]);
     const existing = best.get(key);
     const weight = interpretation.effectiveWeight;
     const previousWeight = existing ? weightInterpretation(existing.row.exercise, existing.row.actual).effectiveWeight : null;

@@ -44,7 +44,7 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
     for (const [itemIndex, item] of day.items.entries()) {
       const [name, muscle, mode, unilateral, weightBasis, count, value, rpe] = expected[dayIndex][itemIndex];
       const exercise = state.exercises.find(entry => entry.id === item.exerciseId);
-      assert.deepEqual(exercise, { id: item.exerciseId, name, muscle, mode, unilateral, weightBasis });
+      assert.deepEqual(exercise, { id: item.exerciseId, name, muscle, mode, unilateral, weightBasis, note: '', restSeconds: 180 });
       if (exerciseIds.has(name)) assert.equal(item.exerciseId, exerciseIds.get(name), `${name} 共用動作 ID`);
       exerciseIds.set(name, item.exerciseId);
       assert.equal(item.sets.length, count, `${day.day}／${name} 組數`);

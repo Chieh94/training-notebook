@@ -13,21 +13,33 @@ export function historyCharts(sessions) {
       const { exerciseId, name, mode, weightBasis, side, loadKind, row } = best;
       if (!charts.has(exerciseId)) charts.set(exerciseId, { exerciseId, name, series: new Map() });
       const chart = charts.get(exerciseId);
-      const key = JSON.stringify([exerciseId, mode, weightBasis, side, loadKind]);
-      const value = loadKind === 'weighted' ? row.actual.weight : row.actual.value;
+      const key = JSON.stringify([exerciseId, mode, weightBasis, side]);
       if (!chart.series.has(key)) {
-        chart.series.set(key, {
-          key, mode, weightBasis, side, loadKind,
-          unit: loadKind === 'weighted' ? 'kg' : UNITS[mode],
-          points: [], min: value, max: value,
-        });
+        chart.series.set(key, { key, mode, weightBasis, side, loadKind, points: [] });
       }
-      const series = chart.series.get(key);
-      series.points.push({ sessionId: session.id, date: session.date, value, row });
-      series.min = Math.min(series.min, value);
-      series.max = Math.max(series.max, value);
+      chart.series.get(key).points.push({ sessionId: session.id, date: session.date, row });
     }
   }
 
-  return [...charts.values()].map(chart => ({ ...chart, series: [...chart.series.values()] }));
+  return [...charts.values()].map(chart => {
+    const series = [...chart.series.values()];
+    // 各側共用座標單位。額外負重全部為零才畫主要值，有輔助或加重就畫 kg。
+    const addedWeightModes = new Set(series
+      .filter(line => line.weightBasis === 'added' && line.mode !== 'time' &&
+        line.points.some(point => (point.row.actual.weight ?? 0) !== 0))
+      .map(line => line.mode));
+    for (const line of series) {
+      if (line.weightBasis === 'added') line.loadKind = addedWeightModes.has(line.mode) ? 'weighted' : 'bodyweight';
+      const weighted = line.loadKind === 'weighted';
+      line.unit = weighted ? 'kg' : UNITS[line.mode];
+      line.min = Infinity;
+      line.max = -Infinity;
+      for (const point of line.points) {
+        point.value = weighted ? (point.row.actual.weight ?? 0) : point.row.actual.value;
+        line.min = Math.min(line.min, point.value);
+        line.max = Math.max(line.max, point.value);
+      }
+    }
+    return { ...chart, series };
+  });
 }

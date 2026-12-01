@@ -133,7 +133,7 @@ test('只記秒數取最長；不同記錄方式、重量口徑、左右側各�
     makeRow({ exercise: { mode: 'seconds', weightBasis: 'dumbbell', unilateral: true }, side: 'right', actual: { value: 30, weight: 10 }, confirmed: true }),
   ];
   const best = statistics([rowSession(rows)]).best;
-  assert.equal(best.length, 6);
+  assert.equal(best.length, 5);
   assert.equal(best.find(b => b.mode === 'time').row.actual.value, 60);
   assert.equal(best.find(b => b.side === 'left').row.actual.value, 20);
   assert.equal(best.find(b => b.side === 'right').row.actual.value, 30);

@@ -1,4 +1,5 @@
 import { parseBackup, exportJSON } from './storage.mjs';
+import { SCHEMA_VERSION } from './core.mjs';
 import { SyncRequestError, StaleRequestError } from './supabase.mjs';
 
 export const pendingChanges = sync => sync.editSeq > sync.syncedSeq;
@@ -15,18 +16,23 @@ export function decideSync(sync, cloud, accountId) {
   if (revision > sync.baseRevision) return pendingChanges(sync) ? 'conflict' : 'download';
   return pendingChanges(sync) ? 'upload' : 'idle';
 }
-function checkedCloud(row) {
+function readCloudData(row, label, supportedVersion) {
+  if (row.schema_version > supportedVersion || row.data?.schemaVersion > supportedVersion) throw new SyncRequestError('請重新開啟 App 以更新。', 'APP_UPDATE');
+  if (row.schema_version !== row.data?.schemaVersion) throw new SyncRequestError(`${label}格式不正確，本機資料未被取代。`);
+  try { return parseBackup(JSON.stringify(row.data)); }
+  catch { throw new SyncRequestError(`${label}格式不正確，本機資料未被取代。`); }
+}
+function checkedCloud(row, supportedVersion) {
   if (!row) return null;
-  if (row.schema_version > 1 || row.data?.schemaVersion > 1) throw new SyncRequestError('請重新開啟 App 以更新。', 'APP_UPDATE');
-  if (row.schema_version !== 1 || !Number.isSafeInteger(row.revision) || row.revision < 1
+  const data = readCloudData(row, '雲端資料', supportedVersion);
+  if (!Number.isSafeInteger(row.revision) || row.revision < 1
       || typeof row.updated_at !== 'string' || typeof row.upload_id !== 'string'
       || !Number.isInteger(row.session_count) || row.session_count < 0) throw new SyncRequestError('雲端資料格式不正確，本機資料未被取代。');
-  try { return { ...row, data: parseBackup(JSON.stringify(row.data)) }; }
-  catch { throw new SyncRequestError('雲端資料格式不正確，本機資料未被取代。'); }
+  return { ...row, data };
 }
 const localStatus = sync => sync.baseRevision > 0 && !pendingChanges(sync) ? '已同步' : '待同步';
 
-export function createSyncController({ store, api, createDefaultState, beforeReplace = async () => {}, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
+export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
   let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false;
   let conflict = null, accountSwitch = null;
   let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
@@ -68,7 +74,7 @@ export function createSyncController({ store, api, createDefaultState, beforeRep
   async function readCloud(token) {
     const cloud = await api.readCloud();
     if (!current(token)) throw new StaleRequestError();
-    return checkedCloud(cloud);
+    return checkedCloud(cloud, supportedVersion);
   }
   function presentConflict(bundle, cloud, token) {
     if (!current(token)) return;
@@ -268,10 +274,7 @@ export function createSyncController({ store, api, createDefaultState, beforeRep
         const row = await api.getHistory(id);
         if (!current(token)) return;
         if (!row) throw new SyncRequestError('找不到這份雲端歷史。');
-        if (row.schema_version > 1 || row.data?.schemaVersion > 1) throw new SyncRequestError('請重新開啟 App 以更新。', 'APP_UPDATE');
-        let data;
-        try { if (row.schema_version !== 1) throw new Error(); data = parseBackup(JSON.stringify(row.data)); }
-        catch { throw new SyncRequestError('雲端歷史格式不正確，本機資料未被取代。'); }
+        const data = readCloudData(row, '雲端歷史', supportedVersion);
         const canReplace = await replacementGuard(token);
         if (!current(token)) return;
         const result = await store.atomicSync({ editSeq: bundle.sync.editSeq, accountId: token.accountId }, { state: data, backup: true, sync: { editSeq: bundle.sync.editSeq + 1, modifiedAt: now() } }, canReplace);

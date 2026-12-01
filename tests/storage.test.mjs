@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows } from '../src/core.mjs';
+import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows, sessionSummary, weeklySummary } from '../src/core.mjs';
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
+import { asV6Backup } from './fixtures.mjs';
 
 function recordedState() {
   let state = createState('2026-11-23');
@@ -18,6 +19,38 @@ test('JSON 完整往返保留課表版本、排程、歷史與快照', () => {
   assert.deepEqual(parseBackup(exportJSON(state)), state);
   assert.equal(state.programs.length, 2);
   assert.equal(state.sessions.length, 1);
+});
+
+test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組數、RPE 與未完成', () => {
+  const state = recordedState();
+  const legacy = asV6Backup(state);
+  const upgraded = parseBackup(JSON.stringify(legacy));
+  assert.equal(upgraded.schemaVersion, 2);
+  for (const exercise of [...upgraded.exercises, ...upgraded.sessions[0].plannedItems.map(item => item.exercise), ...upgraded.sessions[0].rows.map(row => row.exercise)]) {
+    assert.equal(exercise.note, ''); assert.equal(exercise.restSeconds, 180);
+  }
+  for (const row of upgraded.sessions[0].rows) {
+    assert.equal(row.failed, false); assert.equal(row.confirmedAt, null);
+  }
+  assert.equal(upgraded.sessions[0].manualDuration, null);
+  assert.deepEqual(asV6Backup(upgraded), legacy);
+  assert.deepEqual(sessionSummary(upgraded.sessions[0]), sessionSummary(legacy.sessions[0]));
+  assert.deepEqual(weeklySummary(upgraded, '2026-11-23', '2026-11-29').stats.rpe, { average: 8, count: 1 });
+  assert.equal(upgraded.profile.barWeight, 20);
+  assert.deepEqual(upgraded.profile.plates.map(plate => plate.weight), [25, 20, 15, 10, 5, 2.5, 1.25]);
+  assert.equal(upgraded.profile.shortcutEnabled, false); assert.equal(upgraded.profile.shortcutName, '健身休息');
+});
+
+test('格式 2 對新欄位與各口徑執行驗證，損壞資料不當成舊備份', () => {
+  for (const mutate of [
+    s => { delete s.exercises[0].note; }, s => { s.exercises[0].restSeconds = -3; },
+    s => { s.profile.plates[0].pairs = 0.5; }, s => { s.profile.plates[0].weight = 0; },
+    s => { s.sessions[0].rows[0].failed = '否'; }, s => { s.sessions[0].rows[0].confirmedAt = '無效'; },
+    s => { s.sessions[0].manualDuration = -1; }, s => { s.sessions[0].rows[0].actual.weight = -20; },
+  ]) {
+    const state = recordedState(); mutate(state);
+    assert.throws(() => parseBackup(JSON.stringify(state)));
+  }
 });
 
 test('預設資料也可備份；第 2、4 天互相獨立', () => {
