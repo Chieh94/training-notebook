@@ -336,6 +336,8 @@ try {
     await click('[data-tab="plan"]'); await click('[data-action="exercise-list"]');
     await click('[data-action="edit-exercise"][data-id="exercise-1"]');
     await fill('#exercise-form [name="name"]', '更名深蹲');
+    await fill('#exercise-form [name="note"]', '握距 81 cm');
+    await fill('#exercise-form [name="restSeconds"]', 135);
     await fill('#exercise-form [name="muscle"]', '臀');
     await fill('#exercise-form [name="mode"]', 'distance');
     await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
@@ -349,6 +351,7 @@ try {
     await fill('#add-plan-form [name="exerciseName"]', '測試臂屈伸');
     await evaluate("document.querySelector('#add-plan-form').requestSubmit()");
     await waitFor("document.querySelector('#exercise-dialog').open");
+    await fill('#exercise-form [name="note"]', '手肘靠近身體');
     await fill('#exercise-form [name="muscle"]', '三頭');
     await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
     await evaluate("document.querySelector('#exercise-form').requestSubmit()");
@@ -362,11 +365,15 @@ try {
     const state = await readState();
     const move = state.exercises.find(e => e.name === '測試臂屈伸');
     const items = state.programs.find(p => p.id === state.currentProgramId).days[0].items.filter(i => i.exerciseId === move.id);
+    assert.equal(move.note, '手肘靠近身體');
+    assert.equal(move.restSeconds, 180);
+    assert.equal(state.exercises.find(e => e.name === '更名深蹲').restSeconds, 135);
     assert.equal(items.length, 2); assert.notEqual(items[0].id, items[1].id);
     assert.deepEqual(items.map(item => item.sets.length), [3, 0]);
     await screenshot('desktop-plan.png');
     await click('[data-tab="training"]'); await fill('#start-form [name="day"]', '1');
     await evaluate("document.querySelector('#start-form').requestSubmit()");
+    assert.match(await evaluate("document.querySelector('.session-heading').textContent"), /握距 81 cm/);
     await click('[data-action="confirm-row"]'); await saved();
     assert.equal((await readState()).sessions.length, 3);
     await screenshot('desktop-recording.png');
@@ -374,6 +381,26 @@ try {
     await click('[data-tab="history"]');
     assert.equal(await evaluate("document.querySelectorAll('[data-action=\"open-session\"]').length"), 3);
     await click('[data-tab="training"]');
+  });
+  await check('個人槓重、槓片庫存與捷徑設定可儲存並重讀', async () => {
+    await click('[data-tab=profile]');
+    await waitFor("document.querySelector('#profile-form') !== null");
+    await fill('[name=barWeight]', 15);
+    assert.equal(await evaluate("(async () => (await import('./src/app.mjs')).prepareForUpdate())()"), false);
+    await click('[data-action=add-plate]');
+    await fill('[data-plate]:last-of-type [name=plateWeight]', 0.75);
+    await fill('[data-plate]:last-of-type [name=platePairs]', 2);
+    await click('[name=shortcutEnabled]');
+    await fill('[name=shortcutName]', '我的休息');
+    await evaluate("document.querySelector('#profile-form').requestSubmit()");
+    await saved();
+    const {profile} = await readState();
+    assert.equal(profile.barWeight, 15);
+    assert.equal(profile.shortcutEnabled, true);
+    assert.equal(profile.shortcutName, '我的休息');
+    assert.ok(profile.plates.some(plate => plate.weight === 0.75 && plate.pairs === 2));
+    assert.equal(await evaluate("(async () => (await import('./src/app.mjs')).prepareForUpdate())()"), true);
+    await click('[data-tab=training]');
   });
   await check('桌面畫面沒有水平溢出', async () => {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
