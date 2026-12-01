@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkCrossAccount, projectRequester, parseArgs, containsPrivilegedKey, PROJECT_URL } from '../tools/check-cross-account.mjs';
+import { PassThrough } from 'node:stream';
+import { checkCrossAccount, projectRequester, parseArgs, containsPrivilegedKey, hiddenCode, PROJECT_URL } from '../tools/check-cross-account.mjs';
 
 const ownerId = '11111111-1111-4111-8111-111111111111';
 const accountId = '22222222-2222-4222-8222-222222222222';
@@ -72,7 +73,7 @@ test('P60：逐列驗權限、正常乙資料與兩種歷史；報表沒有登�
   const server = fixture();
   const report = await server.run();
   assert.equal(report.passed, true);
-  assert.equal(report.results.length, 39);
+  assert.equal(report.results.length, 40);
   assert.ok(report.results.every(item => item.passed));
   assert.equal(server.history.length, 2);
   assert.equal(validWrites(server.calls).length, 3);
@@ -87,8 +88,123 @@ test('P60：甲乙相同帳號即停止，已取得 session 仍登出', async ()
   const server = fixture();
   const report = await server.run({ ownerId: accountId });
   assert.equal(report.passed, false);
+  assert.equal(report.results.find(item => item.name === '驗證碼登入成功').passed, true);
+  assert.equal(report.results.find(item => item.name === '甲乙為不同帳號').passed, false);
+  assert.match(report.stoppedReason, /同一帳號.*另一個 Email/);
   assert.equal(validWrites(server.calls).length, 0);
   assert.equal(server.calls.at(-1).url.pathname, '/auth/v1/logout');
+});
+
+test('P60：verify 403 otp_expired 明確提示最新驗證碼，不判斷甲乙身份且不洩漏回應', async () => {
+  const server = fixture(call => call.url.pathname.endsWith('/verify')
+    ? response({ code: 'otp_expired', message: `${email} ${code} ${accessToken}` }, 403) : undefined);
+  const report = await server.run();
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.results.at(-1), { name: '驗證碼登入成功', passed: false, status: 403, code: 'otp_expired' });
+  assert.match(report.stoppedReason, /驗證碼錯誤或已過期.*該輪寄出的最新驗證碼/);
+  assert.equal(report.results.some(item => item.name === '甲乙為不同帳號'), false);
+  assert.equal(validWrites(server.calls).length, 0);
+  assert.equal(server.calls.at(-1).url.pathname, '/auth/v1/verify');
+  for (const value of [email, code, accessToken, ownerId, accountId]) assert.equal(JSON.stringify(report).includes(value), false);
+});
+
+test('P60：verify 403 未知 code 不猜成過期，不保存任意代碼或錯誤原文', async () => {
+  const unknownCode = `unrecognized_${email}_${accessToken}`;
+  const server = fixture(call => call.url.pathname.endsWith('/verify')
+    ? response({ code: unknownCode, message: `otp_expired ${code} ${email}` }, 403) : undefined);
+  const report = await server.run();
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.results.at(-1), { name: '驗證碼登入成功', passed: false, status: 403, code: null });
+  assert.match(report.stoppedReason, /驗證碼登入未成功/);
+  assert.doesNotMatch(report.stoppedReason, /過期|同一帳號/);
+  assert.equal(report.results.some(item => item.name === '甲乙為不同帳號'), false);
+  for (const value of [unknownCode, 'otp_expired', email, code, accessToken]) assert.equal(JSON.stringify(report).includes(value), false);
+});
+
+test('P60：GoTrue 數字 code 與 error_code 格式只記白名單錯誤碼', async () => {
+  const server = fixture(call => call.url.pathname.endsWith('/verify')
+    ? response({ code: 403, error_code: 'otp_expired', msg: `${email} ${code} ${accessToken}` }, 403) : undefined);
+  const report = await server.run();
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.results.at(-1), { name: '驗證碼登入成功', passed: false, status: 403, code: 'otp_expired' });
+  assert.match(report.stoppedReason, /驗證碼錯誤或已過期/);
+  for (const value of [email, code, accessToken]) assert.equal(JSON.stringify(report).includes(value), false);
+});
+
+test('P60：未知 error_code 不保存，安全 fallback code 才能判斷過期', async () => {
+  for (const fallback of [403, 'otp_expired']) {
+    const server = fixture(call => call.url.pathname.endsWith('/verify')
+      ? response({ code: fallback, error_code: `${email}_${accessToken}`, msg: 'otp_expired' }, 403) : undefined);
+    const report = await server.run();
+    assert.equal(report.results.at(-1).code, fallback === 'otp_expired' ? fallback : null);
+    assert.equal(report.stoppedReason.includes('過期'), fallback === 'otp_expired');
+    assert.equal(JSON.stringify(report).includes(email), false);
+    assert.equal(JSON.stringify(report).includes(accessToken), false);
+  }
+});
+
+function fakeTerminal() {
+  const input = new PassThrough(), output = [];
+  const rawModes = [];
+  input.setRawMode = enabled => { rawModes.push(enabled); input.isRaw = enabled; };
+  return { input, output, rawModes, read: () => hiddenCode({ input, output: { write: text => output.push(text) } }) };
+}
+
+for (const [name, chunks] of [
+  ['一般手打與退格', ['123450', '\b6\r']],
+  ['完整括號貼上', ['\x1b[200~123456\x1b[201~\r']],
+  ['控制序列跨 chunk 貼上', ['\x1b[2', '00', '~123', '456\x1b[20', '1~', '\r']],
+  ['功能鍵與 meta/control 不混入數字', ['\x1b[15~\x1b7\x01', '123456\r']],
+]) {
+  test(`P60：隱碼輸入使用真 key parser，${name}不回顯`, async () => {
+    const terminal = fakeTerminal();
+    const pending = terminal.read();
+    for (const chunk of chunks) terminal.input.write(chunk);
+    assert.equal(await pending, code);
+    assert.equal(terminal.output.join('').includes(code), false);
+    assert.deepEqual(terminal.rawModes, [true, false]);
+    assert.equal(terminal.input.listenerCount('keypress'), 0);
+    assert.equal(terminal.input.isPaused(), true);
+  });
+}
+
+test('P60：隱碼輸入 Ctrl+C/D 取消會清理 listener、恢復 raw mode 且不回顯', async () => {
+  for (const cancel of ['\x03', '\x04']) {
+    const terminal = fakeTerminal();
+    const pending = terminal.read();
+    terminal.input.write(`${code}${cancel}`);
+    await assert.rejects(pending, /操作中止/);
+    assert.equal(terminal.output.join('').includes(code), false);
+    assert.deepEqual(terminal.rawModes, [true, false]);
+    assert.equal(terminal.input.listenerCount('keypress'), 0);
+    assert.equal(terminal.input.isPaused(), true);
+  }
+});
+
+for (const [name, chunks] of [
+  ['一般輸入', ['12345678\r']],
+  ['括號貼上', ['\x1b[200~1234', '5678\x1b[201~\r']],
+]) {
+  test(`P60：${name}的八位驗證碼完整保留，不靜默截成六位且不回顯`, async () => {
+    const terminal = fakeTerminal();
+    const pending = terminal.read();
+    for (const chunk of chunks) terminal.input.write(chunk);
+    assert.equal(await pending, '12345678');
+    assert.equal(terminal.output.join('').includes('12345678'), false);
+    assert.deepEqual(terminal.rawModes, [true, false]);
+    assert.equal(terminal.input.listenerCount('keypress'), 0);
+  });
+}
+
+test('P60：八位驗證碼在 verify 前停止，說明六位設定，報表不含輸入內容', async () => {
+  const server = fixture();
+  const report = await server.run({ readCode: async () => '12345678' });
+  assert.equal(report.passed, false);
+  assert.match(report.stoppedReason, /需為 6 位數.*8 位.*Email OTP Length 設為 6/);
+  assert.equal(report.results.at(-1).name, '乙驗證碼寄送');
+  assert.equal(server.calls.some(call => call.url.pathname.endsWith('/verify')), false);
+  assert.equal(validWrites(server.calls).length, 0);
+  assert.equal(JSON.stringify(report).includes('12345678'), false);
 });
 
 test('P60：乙已有資料即停止，不覆寫，仍登出', async () => {

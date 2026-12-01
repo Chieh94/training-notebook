@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { emitKeypressEvents } from 'node:readline';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, promisify } from 'node:util';
@@ -18,6 +19,10 @@ const tables = ['training_documents', 'training_history'];
 const reasonText = {
   INPUT: '輸入不符要求，未繼續測試。', NETWORK: '連線失敗或逾時，已停止。',
   CHECK: '檢查未符合預期，已停止；請看最後一項 FAIL。',
+  AUTH: '驗證碼登入未成功；請核對終端所填 Email，重新執行並使用該輪最新驗證碼。',
+  OTP: '驗證碼錯誤或已過期（otp_expired）；請重新執行並輸入該輪寄出的最新驗證碼。',
+  CODE_LENGTH: '驗證碼需為 6 位數；若最新郵件為 8 位，請先將此專案的 Email OTP Length 設為 6，再重新執行取得新驗證碼。',
+  IDENTITY: '甲乙是同一帳號，已停止；請改用另一個 Email 建立專用全新乙帳號。',
   EXISTING: '乙已有主表或歷史資料，已停止；請使用專用全新乙帳號。',
   INTERRUPTED: '操作中止或本機檢查失敗，未繼續測試。',
 };
@@ -78,7 +83,9 @@ export function projectRequester(fetchImpl = globalThis.fetch) {
 
 const ok = response => response.status >= 200 && response.status < 300;
 const denied = response => [401, 403].includes(response.status) && response.data?.code === '42501';
-const safeCode = value => typeof value === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(value) ? value : null;
+const authCodes = new Set(['otp_expired', 'otp_disabled', 'over_email_send_rate_limit', 'email_address_invalid', 'signup_disabled']);
+const safeCode = value => typeof value === 'string' && (/^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(value) || authCodes.has(value)) ? value : null;
+const responseCode = data => safeCode(data?.error_code) ?? safeCode(data?.code);
 
 export async function checkCrossAccount({ ownerId, email, readCode, fetchImpl = globalThis.fetch,
   checkRepo = scanRepositorySecrets, onResult = () => {} } = {}) {
@@ -91,7 +98,7 @@ export async function checkCrossAccount({ ownerId, email, readCode, fetchImpl = 
   const request = projectRequester(fetchImpl);
   let token = null, accountId = null;
   const record = async (name, passed, response = null, reason = 'CHECK') => {
-    const result = { name, passed: !!passed, status: response?.status ?? null, code: safeCode(response?.data?.code) };
+    const result = { name, passed: !!passed, status: response?.status ?? null, code: responseCode(response?.data) };
     report.results.push(result);
     await onResult(result);
     if (!passed) throw new CheckFailure(reason);
@@ -109,14 +116,16 @@ export async function checkCrossAccount({ ownerId, email, readCode, fetchImpl = 
     let response = await request('/auth/v1/otp', { method: 'POST', body: { email, create_user: true } });
     await record('乙驗證碼寄送', ok(response), response);
     let code = await readCode();
-    if (!/^\d{6}$/.test(code)) throw new CheckFailure('INPUT');
+    if (!/^[0-9]{6}$/.test(code)) throw new CheckFailure('CODE_LENGTH');
     response = await request('/auth/v1/verify', { method: 'POST', body: { type: 'email', email, token: code } });
     code = null;
     if (typeof response.data?.access_token === 'string') token = response.data.access_token;
-    accountId = response.data?.user?.id?.toLowerCase();
-    await record('乙登入，且與甲為不同帳號', ok(response) && token && uuid(accountId) && accountId !== ownerId
-      && response.data?.user?.email?.toLowerCase() === email.toLowerCase(), response);
+    accountId = typeof response.data?.user?.id === 'string' ? response.data.user.id.toLowerCase() : null;
+    const authReason = !ok(response) && responseCode(response.data) === 'otp_expired' ? 'OTP' : 'AUTH';
+    await record('驗證碼登入成功', ok(response) && token && uuid(accountId)
+      && typeof response.data?.user?.email === 'string' && response.data.user.email.toLowerCase() === email.toLowerCase(), response, authReason);
     response = null; // 不保留完整登入回應；不用 refresh token。
+    await record('甲乙為不同帳號', accountId !== ownerId, null, 'IDENTITY');
     for (const table of tables) {
       const own = await read(table, accountId, 'user_id');
       await record(`乙開始前 ${table} 為空`, ok(own) && Array.isArray(own.data) && own.data.length === 0, own, 'EXISTING');
@@ -198,24 +207,26 @@ async function question(label) {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try { return (await terminal.question(label)).trim(); } finally { terminal.close(); }
 }
-async function hiddenCode() {
-  process.stdout.write('乙的 6 位數驗證碼（不顯示；Ctrl+C 取消）：');
-  const input = process.stdin;
+export async function hiddenCode({ input = process.stdin, output = process.stdout } = {}) {
+  output.write('乙的 6 位數驗證碼（不顯示；Ctrl+C 取消）：');
   return new Promise((resolve, reject) => {
-    let value = '';
+    let value = '', finished = false;
     const finish = (error) => {
-      input.off('data', receive); input.setRawMode(false); input.pause(); process.stdout.write('\n');
+      if (finished) return;
+      finished = true;
+      input.off('keypress', receive); input.setRawMode(false); input.pause(); output.write('\n');
       const result = value; value = ''; error ? reject(error) : resolve(result);
     };
-    const receive = chunk => {
-      for (const char of chunk.toString()) {
-        if (char === '\u0003' || char === '\u0004') { finish(new CheckFailure('INTERRUPTED')); return; }
-        if (char === '\r' || char === '\n') { finish(); return; }
-        if (char === '\u007f' || char === '\b') value = value.slice(0, -1);
-        else if (/\d/.test(char) && value.length < 6) value += char;
-      }
+    const receive = (char, key = {}) => {
+      if (key.ctrl && ['c', 'd'].includes(key.name)) { finish(new CheckFailure('INTERRUPTED')); return; }
+      if (key.ctrl || key.meta) return;
+      if (['return', 'enter'].includes(key.name)) { finish(); return; }
+      if (key.name === 'backspace') value = value.slice(0, -1);
+      else if (/^\d$/.test(char)) value += char;
     };
-    input.setRawMode(true); input.resume(); input.on('data', receive);
+    // 內建 parser 跨 chunk 辨識 ESC[200~/201~ 等控制序列，不能從 raw bytes 抽數字。
+    emitKeypressEvents(input);
+    input.on('keypress', receive); input.setRawMode(true); input.resume();
   });
 }
 
