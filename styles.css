@@ -69,7 +69,21 @@
 .session-row input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .session-row input::placeholder { color: #768378; opacity: 1; font-size: .78rem; }
 .session-row .set-number, .session-row button.confirm, .col-previous button { min-width: 0; min-height: 44px; padding: 2px; border: 0; background: transparent; color: var(--green); }
-.session-row button.confirm { font-size: 1.25rem; }
+.session-row .col-confirm { position: relative; }
+.session-row button.confirm { width: 100%; font-size: 1.25rem; }
+.pr-badge {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border-radius: 4px;
+  padding: 1px 3px;
+  background: #e8d59c;
+  color: #4e360b;
+  font-size: .63rem;
+  font-weight: 750;
+  line-height: 1;
+  pointer-events: none;
+}
 .set-number small { display: block; color: var(--danger); font-size: .66rem; }
 .col-previous { text-align: center; }
 .col-previous button { width: 100%; font-size: .8rem; font-weight: 600; text-decoration: underline; text-decoration-color: #c0cebd; text-underline-offset: 3px; overflow-wrap: anywhere; }

@@ -300,22 +300,38 @@ function rpeSummary(rows) {
   return { average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
 }
 
+// 回傳本列是否超越既有最佳。第一次可比較的成績只建立基準。
+function recordBestSet(best, row) {
+  if (row.warmup || !rowStatus(row).done) return false;
+  const { loadKind, effectiveWeight } = weightInterpretation(row.exercise, row.actual);
+  if (effectiveWeight === null) return false;
+  const { id: exerciseId, name, mode, weightBasis } = row.exercise;
+  const key = JSON.stringify([exerciseId, mode, weightBasis, row.side]);
+  const previous = best.get(key);
+  if (previous && (effectiveWeight < previous.weight ||
+    (effectiveWeight === previous.weight && row.actual.value <= previous.row.actual.value))) return false;
+  best.set(key, { exerciseId, name, mode, weightBasis, side: row.side, loadKind, row, weight: effectiveWeight });
+  return Boolean(previous);
+}
+
 function bestResults(rows) {
   const best = new Map();
-  for (const row of rows) {
-    if (row.warmup || !rowStatus(row).done) continue;
-    const interpretation = weightInterpretation(row.exercise, row.actual);
-    if (interpretation.loadKind === 'unknown') continue;
-    const { id: exerciseId, name, mode, weightBasis } = row.exercise;
-    const key = JSON.stringify([exerciseId, mode, weightBasis, row.side]);
-    const existing = best.get(key);
-    const weight = interpretation.effectiveWeight;
-    const previousWeight = existing ? weightInterpretation(existing.row.exercise, existing.row.actual).effectiveWeight : null;
-    if (!existing || (mode !== 'time' && weight > previousWeight) || ((mode === 'time' || weight === previousWeight) && row.actual.value > existing.row.actual.value)) {
-      best.set(key, { exerciseId, name, mode, weightBasis, side: row.side, loadKind: interpretation.loadKind, row: clone(row) });
+  for (const row of rows) recordBestSet(best, row);
+  return [...best.values()].map(({ weight, ...result }) => ({ ...result, row: clone(result.row) }));
+}
+
+export function personalRecords(sessions) {
+  const best = new Map();
+  const records = new Map();
+  const ordered = sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
+  for (const session of ordered) {
+    const marked = new Set();
+    for (const row of session.rows) {
+      if (recordBestSet(best, row)) marked.add(row.id);
     }
+    records.set(session.id, marked);
   }
-  return [...best.values()];
+  return records;
 }
 
 export function statistics(sessions) {

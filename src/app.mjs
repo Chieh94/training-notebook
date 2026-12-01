@@ -132,7 +132,9 @@ function previousSetText(row) {
   const load = weight ?? (row.exercise.weightBasis === 'added' ? '徒手' : '重量未填');
   return `${showWeight ? `${load}×` : ''}${value}${rpe == null ? '' : `＠${rpe}`}`;
 }
+const prBadge = '<small class="pr-badge" aria-label="個人紀錄">PR</small>';
 function renderSession() {
+  const records = core.personalRecords(state.sessions).get(activeSession.id);
   const groups = new Map((activeSession.plannedItems || []).map(item => [item.id, []]));
   for (const row of activeSession.rows) {
     if (!groups.has(row.itemId)) groups.set(row.itemId, []);
@@ -155,7 +157,7 @@ function renderSession() {
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
       ${rows.map(row => row.warmup
         ? (row.confirmed ? `<p class="hint">舊熱身紀錄（不計入合計）：${esc(core.formatRow(row))}</p>` : '')
-        : renderSessionRow(row, setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id))).join('')}
+        : renderSessionRow(row, setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id))).join('')}
       ${rows.length ? '' : '<p class="hint">尚未設定組數</p>'}</section>`;
   }).join('');
   return `<header class="session-toolbar">
@@ -175,7 +177,7 @@ function renderSessionTotals() {
   const summary = core.sessionSummary(activeSession);
   return `<span>已記錄 —</span><span>完成 ${summary.planned - summary.incomplete}／${summary.planned}</span>`;
 }
-function renderSessionRow(row, setIndex, weightLabel, previous) {
+function renderSessionRow(row, setIndex, weightLabel, previous, isRecord) {
   const result = core.rowStatus(row);
   const setLabel = `${setIndex}${row.side ? (row.side === 'left' ? '左' : '右') : ''}`;
   const id = esc(row.id);
@@ -189,7 +191,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous) {
     <div class="col-previous">${previousCell}</div>${weight}
     <div class="col-value">${numeric(sessionUnits[row.exercise.mode], 'value', row.actual.value, 'data-actual="value"')}</div>
     <div class="col-rpe">${field('RPE', 'rpe', row.actual.rpe, `type="number" inputmode="decimal" min="6" max="10" step="0.5" placeholder="${esc(row.target.rpe)}" data-actual="rpe"`)}</div>
-    <button type="button" class="col-confirm confirm" aria-label="第 ${setLabel} 組${result.done ? '更新' : '確認'}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : '○'}</button>
+    <div class="col-confirm"><button type="button" class="confirm" aria-label="第 ${setLabel} 組${result.done ? '更新' : '確認'}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : '○'}</button>${isRecord ? prBadge : ''}</div>
     <small class="row-status">${result.done ? STATUSES[result.status] : ''}</small>
   </div>`;
 }
@@ -369,6 +371,17 @@ async function saveActualInput(input) {
   const button = element.querySelector('.confirm');
   button.textContent = status.done ? '✓' : '○';
   button.setAttribute('aria-label', status.done ? '更新這組' : '確認這組');
+  if (row.confirmed && input.dataset.actual !== 'rpe') {
+    const records = core.personalRecords(state.sessions).get(sessionId);
+    for (const visible of main.querySelectorAll('[data-row]')) {
+      const badge = visible.querySelector('.pr-badge');
+      if (records?.has(visible.dataset.row)) {
+        if (!badge) visible.querySelector('.col-confirm').insertAdjacentHTML('beforeend', prBadge);
+      } else {
+        badge?.remove();
+      }
+    }
+  }
   if (document.querySelector('#session-totals')) document.querySelector('#session-totals').innerHTML = renderSessionTotals();
 }
 function download(text, filename, type) {

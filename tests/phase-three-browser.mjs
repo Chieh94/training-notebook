@@ -57,4 +57,36 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.match(await evaluate("document.querySelector('.exercise-note').textContent"), /踩穩再下/);
     await click('[data-action=leave-session]');
   });
+
+  await check('補改同日較早場次或本組，PR 標章即時重算', async () => {
+    let state = fixtureState();
+    for (const weight of [100, 105]) {
+      const session = startSession(state, 1, WEEK);
+      session.rows[0] = updateRow(session.rows[0], {weight, value:weight === 100 ? 5 : 3}, true);
+      session.ended = true;
+      state = saveSession(state, session);
+    }
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    const [first, second] = state.sessions;
+    const open = async id => {
+      await click('[data-tab=history]');
+      await click('#history-list > summary');
+      await click(`[data-action=open-session][data-id="${id}"]`);
+      await waitFor("document.querySelector('[data-row]')");
+    };
+    const badgeCount = "document.querySelectorAll('[data-row] .pr-badge').length";
+    await open(second.id);
+    assert.equal(await evaluate(badgeCount), 1);
+    assert.match(await evaluate("document.querySelector('[data-action=use-previous]').textContent"), /100×5/);
+    await fill('[data-actual=weight]', 90); await saved();
+    await waitFor(badgeCount + ' === 0');
+    await fill('[data-actual=weight]', 105); await saved();
+    await waitFor(badgeCount + ' === 1');
+    await open(first.id);
+    await fill('[data-actual=weight]', 110); await saved();
+    await open(second.id);
+    assert.equal(await evaluate(badgeCount), 0);
+    await click('[data-action=leave-session]');
+  });
 }
