@@ -176,9 +176,12 @@ export function weightInterpretation(exercise, actual) {
 export function updateRow(row, actual, confirmed = row.confirmed, at) {
   const values = validateValues({ ...row.actual, ...actual }, row.exercise);
   const effectiveConfirmation = Boolean(confirmed && (filled(values.value) || row.confirmed));
-  const firstConfirmation = effectiveConfirmation && !row.confirmed && !row.confirmedAt;
+  const firstConfirmation = effectiveConfirmation && !row.confirmed && !row.confirmedAt && !row.confirmedBeforeTracking;
   const confirmedAt = firstConfirmation ? at ?? new Date().toISOString() : row.confirmedAt ?? null;
-  return { ...row, actual: values, confirmed: effectiveConfirmation, confirmedAt, weightInterpretation: weightInterpretation(row.exercise, values) };
+  const updated = { ...row, actual: values, confirmed: effectiveConfirmation, confirmedAt, weightInterpretation: weightInterpretation(row.exercise, values) };
+  // 舊組沒有首次時刻。帶入上次會暫時取消確認，須保留它早已確認過的事實。
+  if (row.confirmed && !effectiveConfirmation && !confirmedAt) updated.confirmedBeforeTracking = true;
+  return updated;
 }
 
 function makeRows(exercise, itemId, set, added, existingIds = []) {

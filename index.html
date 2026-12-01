@@ -24,6 +24,12 @@
     <button id="sync-alert" class="notice sync-alert" type="button" hidden></button>
     <div id="notice" class="notice" role="status" hidden></div>
     <main id="main" tabindex="-1"><p class="empty">正在開啟健身紀錄…</p></main>
+    <aside id="rest-bar" aria-label="休息計時" hidden>
+      <strong><span id="rest-label">休息</span> <span id="rest-time" role="timer"></span></strong>
+      <button type="button" data-action="extend-rest">+30 秒</button>
+      <button type="button" data-action="skip-rest">略過</button>
+    </aside>
+    <a id="rest-shortcut" hidden></a>
     <nav class="bottom-nav" aria-label="主要頁面">
       <button type="button" data-tab="training"><span aria-hidden="true">▦</span>訓練</button>
       <button type="button" data-tab="plan"><span aria-hidden="true">≡</span>課表</button>

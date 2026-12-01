@@ -58,6 +58,31 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=leave-session]');
   });
 
+  await check('單側上次欄對應組號與左右重量，只確認兩筆左側時固定列顯示完成 1／2', async () => {
+    const state = fixtureState();
+    Object.assign(state.exercises[0], { name:'單側農夫走路', mode:'steps', weightBasis:'dumbbell', unilateral:true });
+    const item = currentProgram(state).days[0].items[0];
+    item.sets = item.sets.slice(0, 2).map(set => ({...set, value:30, weight:24}));
+    const previous = startSession(state, 1, WEEK);
+    previous.rows = previous.rows.map(row => updateRow(row, {weight:row.side === 'left' ? 24 : 26}, true));
+    previous.ended = true;
+    await writeState(evaluate, saveSession(state, previous));
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await fill('#start-form [name=day]', 1);
+    await fill('#start-form [name=date]', WEEK);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-row]'), row => [
+      row.querySelector('.set-number').textContent.trim(), row.querySelector('.col-previous').textContent.trim()])`),
+      [['1左','24×30'],['1右','26×30'],['2左','24×30'],['2右','26×30']]);
+    for (const group of ['1左','2左']) {
+      await evaluate(`Array.from(document.querySelectorAll('[data-row]')).find(row =>
+        row.querySelector('.set-number').textContent.trim() === ${JSON.stringify(group)}).querySelector('[data-action=confirm-row]').click()`);
+      await saved();
+    }
+    assert.match(await evaluate("document.querySelector('#session-totals').textContent"), /完成\s*1\s*／\s*2/);
+    await click('[data-action=leave-session]');
+  });
+
   await check('補改同日較早場次或本組，PR 標章即時重算', async () => {
     let state = fixtureState();
     for (const weight of [100, 105]) {
@@ -125,6 +150,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click(`[data-action=open-session][data-id="${session.id}"]`);
     const totals = "document.querySelector('#session-totals').textContent";
     assert.match(await evaluate(totals), /已記錄 1:32/);
+    assert.match(await evaluate(totals), /完成\s*3\s*／\s*4/);
     await click('[data-action=confirm-row]'); await saved();
     assert.match(await evaluate(totals), /已記錄 1:32/);
     const finish = async () => {
@@ -209,5 +235,75 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=close-plates]');
     assert.equal(await evaluate("document.querySelector('[data-actual=weight]').value"), '43');
     await click('[data-action=leave-session]');
+  });
+
+  await check('休息截止、返回前景、捷徑參數、更新與鍵盤可用空間', async () => {
+    const state = fixtureState();
+    state.profile.shortcutEnabled = true;
+    state.profile.shortcutName = '健身 休息 & 伸展';
+    await writeState(evaluate, state);
+    const originalUA = await evaluate('navigator.userAgent');
+    await send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    const clock = await send('Page.addScriptToEvaluateOnNewDocument', {source:`
+      const realNow = Date.now.bind(Date);
+      window.restOffset = 0;
+      Date.now = () => realNow() + window.restOffset;
+      window.shortcutCalls = [];
+      document.addEventListener('click', e => {
+        const link = e.target.closest('a');
+        if (link?.protocol === 'shortcuts:') {
+          e.preventDefault(); window.shortcutCalls.push(link.href);
+        }
+      }, true);`});
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const confirm = () => click('[data-action=confirm-row]');
+    await fill('[data-actual=value]', '');
+    await confirm();
+    assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
+    assert.deepEqual(await evaluate("window.shortcutCalls"), []);
+    await fill('[data-actual=value]', 5);
+    await confirm(); await saved();
+    await waitFor("window.shortcutCalls.length === 1");
+    const deadline = await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
+    const first = (await readState()).sessions[0].rows[0].confirmedAt;
+    assert.equal(deadline, Date.parse(first) + 180_000);
+    assert.match(await evaluate("document.querySelector('#rest-time').textContent"), /3:00|2:59/);
+    const url = new URL(await evaluate("window.shortcutCalls[0]"));
+    assert.equal(url.protocol, 'shortcuts:');
+    assert.equal(url.hostname, 'run-shortcut');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {name:state.profile.shortcutName,input:'text',text:'180'});
+    await evaluate("window.restOffset = 60000; document.dispatchEvent(new Event('visibilitychange'))");
+    await waitFor("/2:00|1:59/.test(document.querySelector('#rest-time').textContent)");
+    await confirm(); await saved();
+    assert.equal(await evaluate("window.shortcutCalls.length"), 1);
+    assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), deadline);
+    assert.equal((await readState()).sessions[0].rows[0].confirmedAt, first);
+    await click('[data-action=extend-rest]');
+    assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), deadline + 30000);
+    // 縮短可視高度模擬鍵盤佔位；原生鍵盤與鎖屏鈴聲另交 iPhone 實測。
+    await send('Emulation.setDeviceMetricsOverride', {width:390,height:510,deviceScaleFactor:1,mobile:true});
+    assert.equal(await evaluate(`(() => {
+      const input = [...document.querySelectorAll('[data-actual=rpe]')].at(-1);
+      input.focus(); input.scrollIntoView({block:'center'});
+      const visible = element => {
+        const r = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+      };
+      return visible(input) && visible(document.querySelector('[data-action=end-session]'));
+    })()`), true);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), deadline + 30000);
+    await evaluate(`window.restOffset = ${deadline + 30000} - Date.now() + 100; document.dispatchEvent(new Event('visibilitychange'))`);
+    await waitFor("document.querySelector('#rest-bar').classList.contains('finished')");
+    await click('[data-action=skip-rest]');
+    assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
+    await send('Page.removeScriptToEvaluateOnNewDocument', {identifier:clock.identifier});
+    await send('Network.setUserAgentOverride', {userAgent:originalUA});
+    await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    state.profile.shortcutEnabled = false;
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
   });
 }

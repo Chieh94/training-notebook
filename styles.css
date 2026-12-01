@@ -129,3 +129,18 @@
 .plate-block[data-weight="20"] { background: #365c88; color: white; }
 .plate-block[data-weight="15"] { background: #e7c351; color: #31290c; }
 .plate-block[data-weight="10"] { background: #3e704f; color: white; }
+#rest-bar[hidden] { display: none; }
+#rest-bar {
+  position: fixed; z-index: 11; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px));
+  width: min(calc(100% - 16px), 650px); display: flex; gap: 6px; align-items: center;
+  border: 1px solid var(--line); border-radius: 12px; background: #edf4e8; color: #214b3b;
+  padding: 3px 8px; box-shadow: 0 -2px 12px #19382c13;
+}
+#rest-bar strong { margin-right: auto; font-variant-numeric: tabular-nums; }
+#rest-bar button { min-height: 44px; padding: 4px 10px; }
+#rest-bar.finished { background: #f8e4ad; color: #493108; border-color: #b19446; }
+body:has(#rest-bar:not([hidden])) .bottom-nav { bottom: var(--viewport-bottom, 0px); }
+body:has(#rest-bar:not([hidden])) .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 24px); }
+html:has(#rest-bar:not([hidden])) { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 8px); }
+body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }

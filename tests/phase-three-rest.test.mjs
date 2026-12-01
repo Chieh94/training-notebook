@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from '../src/rest.mjs';
+import { saveSession, sessionDuration, startSession, updateRow } from '../src/core.mjs';
+import { exportJSON, parseBackup } from '../src/storage.mjs';
+import { fixtureState, WEEK } from './fixtures.mjs';
+
+const startTime = Date.parse('2026-11-23T10:00:00+08:00');
+
+test('升版前已確認的兩組帶入上次後跨備份重開，再確認不補時間、不觸發休息或捷徑', () => {
+  let state = fixtureState();
+  const training = startSession(state, 1, WEEK);
+  for (const row of training.rows.slice(0, 2)) row.confirmed = true;
+  state = saveSession(state, training);
+  state.schemaVersion = 1;
+  for (const row of state.sessions[0].rows) delete row.confirmedAt;
+  state = parseBackup(JSON.stringify(state));
+  const migrated = state.sessions[0];
+  migrated.rows = migrated.rows.map((row, index) => index < 2 ? updateRow(row, { value: 6 }, false) : row);
+  state = parseBackup(exportJSON(state));
+  const reopened = state.sessions[0];
+  for (const [index, before] of reopened.rows.slice(0, 2).entries()) {
+    assert.equal(before.confirmed, false);
+    assert.equal(before.confirmedBeforeTracking, true);
+    const updated = updateRow(before, {}, true, new Date(startTime + index * 60000).toISOString());
+    assert.equal(updated.confirmed, true);
+    assert.equal(updated.confirmedAt, null);
+    assert.equal(firstEffectiveConfirmation(before, updated), false);
+    reopened.rows[index] = updated;
+  }
+  assert.equal(sessionDuration(reopened), null);
+  reopened.rows[0].confirmedBeforeTracking = 'true';
+  assert.throws(() => exportJSON(state), /升版前已確認/);
+});
+function timerFixture() {
+  const entries = new Map();
+  const storage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, String(value)),
+    removeItem: key => entries.delete(key),
+  };
+  let now = startTime, alerts = 0;
+  const open = () => createRestTimer({ storage, now: () => now, onElapsed: () => { alerts++; } });
+  return { open, advance: ms => { now += ms; }, now: () => now, alerts: () => alerts };
+}
+
+test('深蹲休息 180 秒，背景 60 秒回來顯示 120 秒，重新開啟沿用同一截止時刻', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  timer.start(180);
+  const endsAt = startTime + 180000;
+  assert.deepEqual(timer.read(), { endsAt, remaining: 180, finished: false });
+  fixture.advance(60000);
+  assert.deepEqual(fixture.open().read(), { endsAt, remaining: 120, finished: false });
+  fixture.advance(119999);
+  assert.equal(timer.read().remaining, 1);
+  assert.equal(fixture.alerts(), 0);
+});
+
+test('頁內 +30 秒延長原截止時刻；略過立即收起，重載也不再倒數', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  timer.start(180);
+  fixture.advance(60000);
+  timer.add30();
+  assert.deepEqual(fixture.open().read(), { endsAt: startTime + 210000, remaining: 150, finished: false });
+  timer.skip();
+  assert.equal(timer.read(), null);
+  assert.equal(fixture.open().read(), null);
+  fixture.advance(210000);
+  assert.equal(fixture.alerts(), 0);
+});
+
+test('倒數到 0 進入完成顏色狀態、觸發一次提示音，數秒後自動收起', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  timer.start(3);
+  fixture.advance(3000);
+  assert.deepEqual(timer.read(), { remaining: 0, endsAt: startTime + 3000, finished: true });
+  assert.equal(fixture.alerts(), 1);
+  fixture.advance(1000);
+  assert.equal(timer.read().finished, true);
+  assert.equal(fixture.open().read().finished, true);
+  assert.equal(fixture.alerts(), 1);
+  fixture.advance(4000);
+  assert.equal(timer.read(), null);
+  assert.equal(fixture.open().read(), null);
+  assert.equal(fixture.alerts(), 1);
+});
+
+test('切回較晚時跳過已過期的提示；下一組用該動作的休息秒數另起倒數', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  timer.start(90);
+  fixture.advance(150000);
+  assert.equal(fixture.open().read(), null);
+  assert.equal(fixture.alerts(), 0);
+  timer.start(45);
+  assert.deepEqual(timer.read(), { endsAt: fixture.now() + 45000, remaining: 45, finished: false });
+});
+
+test('空白確認、首次有效確認、更新：只有首次有效確認啟動捷徑，保留記錄與倒數截止時刻', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  let state = fixtureState();
+  state.exercises[0].restSeconds = 180;
+  state.profile.shortcutEnabled = true;
+  const training = startSession(state, 1, WEEK);
+  const shortcuts = [];
+  function confirm(value) {
+    const before = training.rows[0];
+    const after = updateRow(before, { value }, true, new Date(fixture.now()).toISOString());
+    training.rows[0] = after;
+    state = saveSession(state, training);
+    if (firstEffectiveConfirmation(before, after)) {
+      timer.start(after.exercise.restSeconds, Date.parse(after.confirmedAt));
+      if (state.profile.shortcutEnabled) shortcuts.push(shortcutURL(state.profile.shortcutName, after.exercise.restSeconds));
+    }
+  }
+  confirm(null);
+  assert.equal(state.sessions.length, 0);
+  assert.equal(timer.read(), null);
+  assert.deepEqual(shortcuts, []);
+  confirm(5);
+  const at = new Date(startTime).toISOString();
+  assert.equal(state.sessions[0].rows[0].confirmedAt, at);
+  assert.equal(timer.read().endsAt, startTime + 180000);
+  fixture.advance(60000);
+  confirm(6);
+  assert.equal(shortcuts.length, 1);
+  assert.equal(new URL(shortcuts[0]).searchParams.get('text'), '180');
+  const reloaded = parseBackup(exportJSON(state)).sessions[0].rows[0];
+  assert.equal(reloaded.actual.value, 6);
+  assert.equal(reloaded.confirmedAt, at);
+  assert.equal(fixture.open().read().endsAt, startTime + 180000);
+});
+
+test('舊組原本已確認但無時間，更新或帶入後重新確認都不啟動第二次', () => {
+  const row = startSession(fixtureState(), 1, WEEK).rows[0];
+  const legacy = { ...row, confirmed: true, confirmedAt: null };
+  assert.equal(firstEffectiveConfirmation(legacy, updateRow(legacy, { value: 6 }, true)), false);
+  const first = updateRow(row, { value: 5 }, true);
+  const prefilled = updateRow(first, { value: 7 }, false);
+  assert.equal(firstEffectiveConfirmation(prefilled, updateRow(prefilled, { value: 7 }, true)), false);
+});
+
+test('捷徑保留中文、空白與特殊字元，指定 input=text 與秒數', () => {
+  const name = '健身 & 休息 #2';
+  const url = new URL(shortcutURL(name, 125));
+  assert.equal(url.protocol, 'shortcuts:');
+  assert.equal(url.host, 'run-shortcut');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { name, input: 'text', text: '125' });
+});

@@ -1,4 +1,5 @@
 import * as core from './core.mjs';
+import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
 import { calculatePlates } from './plates.mjs';
 import { historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
@@ -15,6 +16,68 @@ const main = document.querySelector('#main');
 const dialog = document.querySelector('#exercise-dialog');
 const summaryDialog = document.querySelector('#session-summary');
 const plateDialog = document.querySelector('#plate-calculator');
+const restBar = document.querySelector('#rest-bar');
+let soundContext, restRefresh;
+let timerStorage;
+try { timerStorage = window.sessionStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
+const restTimer = createRestTimer({ storage: timerStorage, onElapsed: playRestTone });
+
+function prepareRestTone() {
+  try {
+    const AudioContext = window.AudioContext ?? window.webkitAudioContext;
+    if (!AudioContext) return;
+    if (navigator.audioSession) navigator.audioSession.type = 'ambient';
+    soundContext ??= new AudioContext();
+    if (soundContext.state === 'suspended') soundContext.resume().catch(() => {});
+  } catch { /* 音效不可用時仍顯示到時狀態。 */ }
+}
+function playRestTone() {
+  if (soundContext?.state !== 'running' || document.hidden) return;
+  const oscillator = soundContext.createOscillator();
+  const gain = soundContext.createGain();
+  const at = soundContext.currentTime;
+  oscillator.frequency.value = 740;
+  gain.gain.setValueAtTime(0.075, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + 0.16);
+  oscillator.connect(gain); gain.connect(soundContext.destination);
+  oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+  oscillator.start(at); oscillator.stop(at + 0.17);
+}
+function refreshRest() {
+  clearTimeout(restRefresh);
+  const timer = restTimer.read();
+  restBar.hidden = !timer;
+  if (!timer) { delete restBar.dataset.endsAt; return; }
+  restBar.dataset.endsAt = String(timer.endsAt);
+  restBar.classList.toggle('finished', timer.finished);
+  restBar.querySelector('#rest-label').textContent = timer.finished ? '休息結束' : '休息';
+  restBar.querySelector('#rest-time').textContent = `${Math.floor(timer.remaining / 60)}:${String(timer.remaining % 60).padStart(2, '0')}`;
+  if (!document.hidden) restRefresh = setTimeout(refreshRest, 250);
+}
+function startRestAfterSave(row) {
+  const seconds = row.exercise.restSeconds;
+  restTimer.start(seconds, Date.parse(row.confirmedAt));
+  refreshRest();
+  if (state.profile.shortcutEnabled && /iPhone|iPod|iPad/.test(navigator.userAgent)) {
+    const link = document.querySelector('#rest-shortcut');
+    link.href = shortcutURL(state.profile.shortcutName, seconds);
+    link.click();
+  }
+}
+function positionRestControls() {
+  const root = document.documentElement;
+  const viewport = window.visualViewport;
+  const bottom = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop) : 0;
+  root.style.setProperty('--viewport-bottom', `${bottom}px`);
+  root.style.setProperty('--viewport-top', `${viewport?.offsetTop ?? 0}px`);
+  root.style.setProperty('--nav-height', `${document.querySelector('.bottom-nav').offsetHeight}px`);
+  root.style.setProperty('--rest-height', `${restBar.offsetHeight}px`);
+}
+const dockObserver = new ResizeObserver(positionRestControls);
+dockObserver.observe(document.querySelector('.bottom-nav')); dockObserver.observe(restBar);
+window.visualViewport?.addEventListener('resize', positionRestControls);
+window.visualViewport?.addEventListener('scroll', positionRestControls);
+window.addEventListener('pageshow', refreshRest);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
@@ -460,6 +523,8 @@ document.addEventListener('click', async event => {
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
+    if (action === 'extend-rest') { restTimer.add30(); refreshRest(); return; }
+    if (action === 'skip-rest') { restTimer.skip(); refreshRest(); return; }
     if (action === 'open-plates') {
       const input = button.closest('.col-weight').querySelector('[data-actual=weight]');
       plateDialog.querySelector('[name=plateTarget]').value = input.value;
@@ -515,10 +580,23 @@ document.addEventListener('click', async event => {
       const element = button.closest('[data-row]'); if (!valid(element)) return;
       const row = activeSession.rows.find(item => item.id === id);
       const updated = core.updateRow(row, readRowActual(element, row), true);
-      activeSession.rows = activeSession.rows.map(item => item.id === id ? updated : item);
-      await saveActive();
+      const beginRest = firstEffectiveConfirmation(row, updated);
+      if (beginRest) prepareRestTone();
+      const previousState = state, previousSession = activeSession;
+      activeSession = { ...activeSession, rows: activeSession.rows.map(item => item.id === id ? updated : item) };
+      const saving = saveActive(), version = localEditVersion;
+      try { await saving; }
+      catch (error) {
+        // 寫入失敗若仍是這次修改，保留輸入讓同組可重新確認。
+        if (version === localEditVersion && activeSession?.id === previousSession.id) {
+          state = previousState;
+          activeSession = previousSession;
+        }
+        throw error;
+      }
       if (!core.rowStatus(updated).done) notify('主要數值尚未填寫，這組不算有做。');
       render();
+      if (beginRest) startRestAfterSave(updated);
     }
     if (action === 'end-session' && activeSession) {
       const invalid = main.querySelector('[data-session-field]:invalid, [data-actual]:invalid');
@@ -666,6 +744,8 @@ document.querySelector('#sync-alert').addEventListener('click', async () => {
 });
 window.addEventListener('online', () => syncController?.sync());
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearTimeout(restRefresh);
+  else refreshRest();
   // 背景只盡力嘗試一次，沒有背景服務或重試迴圈。
   if (!document.hidden) syncController?.sync();
   else saveQueue.then(async () => {

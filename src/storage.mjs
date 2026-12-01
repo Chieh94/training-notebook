@@ -127,6 +127,10 @@ export function validateState(state) {
       values(row.target, '組目標', canAssist(row.exercise));
       values(row.actual, '組實際', canAssist(row.exercise));
       bool(row.failed, '失敗標記');
+      if (Object.hasOwn(row, 'confirmedBeforeTracking')) {
+        bool(row.confirmedBeforeTracking, '升版前已確認');
+        if (row.confirmedBeforeTracking && row.confirmedAt !== null) fail('升版前已確認的組必須保留未知的首次確認時間');
+      }
       if (row.confirmedAt !== null && (typeof row.confirmedAt !== 'string' || !Number.isFinite(Date.parse(row.confirmedAt)))) fail('首次確認時間');
       bool(row.confirmed, '確認狀態'); bool(row.warmup, '熱身設定'); bool(row.added, '加做設定');
       bool(row.plannedWarmup, '計畫熱身快照');
