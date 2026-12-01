@@ -629,6 +629,9 @@ try {
     await waitFor(() => otp.received);
     assert.equal(await evaluate("document.querySelector('#cloud-email-form button').textContent"), '寄送中…');
     assert.equal(await evaluate("document.querySelector('#cloud-email-form button').disabled"), true);
+    await evaluate("document.querySelector('#cloud-email-form [name=email]').focus()");
+    await send('Input.insertText', { text: 'changed@example.test' });
+    assert.equal(await evaluate("document.querySelector('#cloud-email-form [name=email]').value"), 'a@example.test', '寄送在途不能更改收件人');
     assert.equal(await evaluate("document.querySelector('#cloud-auth-message')"), null, '尚未寄出不顯示成功');
     const noProgressOutsideProfile = async () => {
       assert.equal(await evaluate("document.querySelector('#cloud-panel')"), null);
@@ -675,6 +678,23 @@ try {
     await click('[data-tab=week]'); await noProgressOutsideProfile();
     await cloudProfile();
     manualSync.release(); await synced();
+    cloudFixture.failNext('/rest/v1/training_documents', 401);
+    await click('[data-action=cloud-sync]');
+    await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
+    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
+    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
+    const retrySync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
+    await fill('#cloud-code-form [name=code]', '123456');
+    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await waitFor(() => retrySync.received);
+    assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已登入，同步中…', '重新登入成功不殘留過期狀態');
+    await click('[data-tab=training]'); await noProgressOutsideProfile();
+    await cloudProfile();
+    cloudFixture.failNext('/rest/v1/training_documents', 503);
+    retrySync.release();
+    await waitFor("document.querySelector('#cloud-status').textContent === '失敗'"); await cloudIdle();
+    assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error') !== null"), true, '登入成功後的同步失敗仍照實顯示');
+    await click('[data-action=cloud-sync]'); await synced();
   });
   await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷我的資料輸入', async () => {
     const count = cloudFixture.uploads.length;

@@ -6,16 +6,18 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   let snapshot = { status: '待同步', account: null, lastSyncedAt: null, busy: false, error: null };
   let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authAction = null, formError = null;
   const action = (name, label, disabled = false) => `<button type="button" data-action="cloud-${name}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  // 驗證成功後，首次同步完成前可能仍帶著上次的狀態文字；以這次錯誤與選擇判斷。
+  const loginSyncPending = () => authAction === 'login' && snapshot.account && !snapshot.error && !conflict && !accountSwitch;
 
   function contents() {
     const busy = snapshot.busy || !!authAction;
-    const loggingIn = authAction === 'login' && snapshot.account && ['待同步', '已同步'].includes(snapshot.status) && !snapshot.error && !conflict && !accountSwitch;
+    const loggingIn = loginSyncPending();
     const status = loggingIn ? '已登入，同步中…' : snapshot.status;
     let body = `<h2>雲端同步</h2><p id="cloud-status" role="status">${esc(status)}</p>`;
     const error = formError || (!accountSwitch?.blocked && snapshot.error);
     if (error) body += `<p class="cloud-error" role="alert">${esc(error)}</p>`;
     if (!snapshot.account) {
-      body += `<form id="cloud-email-form"><label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required value="${esc(email)}" ${waiting ? 'readonly' : ''}></label><div class="actions"><button type="submit" ${busy ? 'disabled' : ''}>${authAction === 'otp' ? '寄送中…' : waiting ? '重新寄送驗證碼' : '寄送驗證碼'}</button>${waiting ? action('change-email', '更換 Email', busy) : ''}</div></form>`;
+      body += `<form id="cloud-email-form"><label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required value="${esc(email)}" ${waiting || authAction === 'otp' ? 'readonly' : ''}></label><div class="actions"><button type="submit" ${busy ? 'disabled' : ''}>${authAction === 'otp' ? '寄送中…' : waiting ? '重新寄送驗證碼' : '寄送驗證碼'}</button>${waiting ? action('change-email', '更換 Email', busy) : ''}</div></form>`;
       if (waiting) body += `<p id="cloud-auth-message" role="status">驗證碼已寄到 ${esc(email)}</p><form id="cloud-code-form" class="space-top"><label class="field"><span>6 位數驗證碼</span><input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><div class="actions"><button type="submit" class="primary" ${busy ? 'disabled' : ''}>${authAction === 'login' ? '登入中…' : '登入'}</button></div></form>`;
     } else {
       body += `<p class="cloud-email">${esc(snapshot.account.email)}</p><p>上次同步：<time>${esc(dateText(snapshot.lastSyncedAt))}</time></p><div class="actions">${action('sync', snapshot.busy || loggingIn ? '同步中…' : '立即同步', busy)}${action('history', '雲端歷史', busy || !!accountSwitch)}${action('logout', '登出')}</div>`;
@@ -46,7 +48,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     }
     const alert = document.querySelector('#sync-alert');
     if (alert) {
-      alert.hidden = !['失敗', '衝突', '需重新登入', '請更新 App'].includes(snapshot.status);
+      alert.hidden = !!loginSyncPending() || !['失敗', '衝突', '需重新登入', '請更新 App'].includes(snapshot.status);
       alert.textContent = snapshot.status;
     }
   }
