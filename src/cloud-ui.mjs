@@ -26,7 +26,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const busy = snapshot.busy || !!authAction;
     const loggingIn = loginSyncPending();
     const status = loggingIn ? '已登入，同步中…' : snapshot.status;
-    let body = `<h2>雲端同步</h2><p id="cloud-status" role="status">${esc(status)}</p>`;
+    let body = `<p id="cloud-status" role="status">${esc(status)}</p>`;
     const error = formError || (!accountSwitch?.blocked && snapshot.error);
     if (error) body += `<p class="cloud-error" role="alert">${esc(error)}</p>`;
     if (!snapshot.account) {
@@ -46,7 +46,14 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     }
     return body;
   }
+  function cloudNote() {
+    const needsAttention = Boolean(conflict || accountSwitch);
+    const label = needsAttention ? '需要處理' : snapshot.account ? `已登入 · ${snapshot.status}` : '未登入';
+    return `<small id="settings-cloud-status" class="${needsAttention ? 'cloud-error' : ''}">${esc(label)}</small>`;
+  }
   function paint() {
+    const note = document.querySelector('#settings-cloud-status');
+    if (note) note.outerHTML = cloudNote();
     const headerStatus = document.querySelector('#header-cloud-status');
     headerStatus.hidden = !snapshot.account || loginSyncPending();
     headerStatus.textContent = snapshot.status;
@@ -75,6 +82,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   return {
     render: () => `<section class="card" id="cloud-panel">${contents()}</section>`,
     renderConflict,
+    cloudNote,
     scrollToConflict,
     onStatus(value) {
       if (snapshot.account?.id !== value.account?.id) history = null;

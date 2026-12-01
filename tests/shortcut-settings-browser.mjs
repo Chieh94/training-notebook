@@ -65,7 +65,7 @@ export async function checkShortcutSettings({ check, evaluate, waitFor, click, f
     await clickTest();
   });
 
-  await check('儲存失敗後重開我的資料仍能測試先前的設定，成功關閉才恢復加入連結', async () => {
+  await check('捷徑存檔失敗後，儲存槓片仍保留原捷徑設定，成功關閉才恢復加入連結', async () => {
     await evaluate(`(() => {
       const original = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (...args) {
@@ -81,7 +81,14 @@ export async function checkShortcutSettings({ check, evaluate, waitFor, click, f
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
     await click('[data-tab=training]');
     await click('[data-tab=profile]');
-    await waitFor("document.querySelector('#profile-form')");
+    await waitFor("document.querySelector('[data-section=shortcut]')");
+    assert.equal(await evaluate("document.querySelector('[data-section=shortcut] .setting-detail').textContent"), '已設定');
+    await click('[data-section=equipment]');
+    await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
+    await click('#settings-back');
+    await click('[data-section=shortcut]');
+    await waitFor("document.querySelector('#profile-form [name=shortcutEnabled]')");
+    assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), savedName);
     assert.deepEqual(await labels(), [configuredLabel, '測試']);
     await clickTest();
     if (await evaluate(`document.querySelector('${toggle}').checked`)) await click(toggle);

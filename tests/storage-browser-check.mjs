@@ -88,7 +88,11 @@ export async function runStorageChecks() {
   const legacy = createState('2026-11-23');
   legacy.profile.background = '升級前既有資料，零筆訓練';
   legacy.exercises.find(move => move.id === 'exercise-11').weightBasis = 'barbell';
-  const format2 = structuredClone(legacy);
+  const format3 = structuredClone(legacy);
+  format3.schemaVersion = 3;
+  delete format3.bodyweights;
+  for (const field of ['height', 'birthYear', 'sex', 'bodyFat']) delete format3.profile[field];
+  const format2 = structuredClone(format3);
   format2.schemaVersion = 2;
   format2.exercises = format2.exercises.filter(move => !move.id.startsWith('library-'));
   const v6 = structuredClone(format2);
@@ -121,26 +125,38 @@ export async function runStorageChecks() {
     check((await oldStore.loadBundle()).sync.editSeq === 1, '無同步資訊的舊裝置只初始化一次序號');
   } finally { oldStore.close(); }
 
-  for (const editSeq of [5, 6]) {
-    const dbName = `sync-storage-v2-${crypto.randomUUID()}`;
-    const sync = { ...initialSync(format2), accountId: 'owner', baseRevision: 8, syncedSeq: 5, editSeq };
-    await seedOldStore(dbName, { state: format2, sync }, format2);
+  for (const [old, editSeq] of [[format2, 5], [format2, 6], [format3, 5], [format3, 6]]) {
+    const dbName = `sync-storage-v${old.schemaVersion}-${crypto.randomUUID()}`;
+    const sync = { ...initialSync(old), accountId: 'owner', baseRevision: 8, syncedSeq: 5, editSeq };
+    await seedOldStore(dbName, { state: old, sync }, old);
     let device = await openStore(dbName);
     try {
       const upgraded = await device.initialize(createState('2026-12-01'));
-      same(upgraded, { state: legacy, sync }, '格式 2 開啟升版，保留 r8 與原本的待傳狀態');
+      same(upgraded, { state: legacy, sync }, '舊格式開啟升版，保留 r8 與原本的待傳狀態');
       const modified = structuredClone(upgraded.state);
       modified.exercises.find(e => e.name === '地板臥推').name = '我的地板臥推';
       modified.exercises = modified.exercises.filter(e => e.name !== '暫停臥推');
+      modified.profile.height = 175;
+      modified.bodyweights.push(
+        { id: 'bw1', date: '2026-11-30', value: 80.7, createdAt: '2026-12-01T09:00:00Z' },
+        { id: 'bw2', date: '2026-12-01', value: 80.5, createdAt: '2026-12-01T09:01:00Z' },
+      );
       await device.importJSON(exportJSON(modified));
       device.close(); device = await openStore(dbName);
-      same((await device.loadBundle()).state, modified, '格式 3 匯入後重開保留刪除及改名');
-      check((await device.loadBundle()).sync.editSeq === editSeq + 1, '格式 3 匯入算一次修改');
+      const beforeInvalid = await device.loadBundle();
+      same(beforeInvalid.state, modified, '格式 4 重開保留非空身體資料與自訂動作');
+      check(beforeInvalid.sync.editSeq === editSeq + 1, '格式 4 匯入算一次修改');
+      const invalid = structuredClone(modified);
+      invalid.bodyweights[1].id = invalid.bodyweights[0].id;
+      let refused = false;
+      try { await device.importJSON(JSON.stringify(invalid)); } catch { refused = true; }
+      check(refused, '損壞的格式 4 必須拒絕匯入');
+      same(await device.loadBundle(), beforeInvalid, '損壞的體重資料不可取代舊檔');
       await device.restoreBackup(1);
-      same((await device.loadBundle()).state, legacy, '本機副本還原格式 2 時重新補建');
-      await device.importJSON(JSON.stringify(format2));
+      same((await device.loadBundle()).state, legacy, '本機副本還原舊格式時逐版遷移');
+      await device.importJSON(JSON.stringify(old));
       const imported = await device.loadBundle();
-      same(imported.state, legacy, 'JSON 匯入格式 2 時重新補建');
+      same(imported.state, legacy, 'JSON 匯入舊格式時逐版遷移');
       check(imported.sync.editSeq === editSeq + 3 && imported.sync.baseRevision === 8, '還原與匯入各增加一次編輯，保留雲端修訂');
     } finally { device.close(); }
   }

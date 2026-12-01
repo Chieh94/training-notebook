@@ -6,7 +6,8 @@ export const MODES = { reps: '重量×次數', steps: '重量×步數', seconds:
 export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '額外負重', bodyweight: '徒手' };
 export const STATUS_LABELS = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'unknown-weight': '重量未填，無法判定', 'no-target': '無目標' };
 export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公尺', 'time': '秒' };
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
 export function defaultProfileSettings() {
   return {
@@ -107,7 +108,8 @@ export function createState(date) {
   })) };
   return {
     schemaVersion: SCHEMA_VERSION,
-    profile: { ...defaultProfileSettings(), background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
+    profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
+    bodyweights: [],
     exercises: appendLibraryExercises(exercises), programs: [program], currentProgramId: program.id, sessions: [],
     progress: { lastDay: null, lastSessionId: null },
     meta: { cloudRevision: null, syncStatus: 'local', updatedAt: date },
@@ -527,10 +529,53 @@ function emptyPlannedItems(session) {
     `- ${markdownText(item.exercise.name)}（${markdownText(item.exercise.muscle)}／${MODES[item.exercise.mode]}／${WEIGHT_BASES[item.exercise.weightBasis]}${item.exercise.unilateral ? '／單側' : ''}）：尚未設定組數。`);
 }
 
+// 已計次訓練的同日順序沿用首次保存順序；手動紀錄依建立時間覆蓋同日的點。
+export function bodyweightPoints(state) {
+  const daily = new Map();
+  for (const session of state.sessions) {
+    if (session.counted && session.bodyweight != null) {
+      daily.set(session.date, { date: session.date, value: session.bodyweight, sessionId: session.id });
+    }
+  }
+  const manual = [...(state.bodyweights ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const entry of manual) {
+    daily.set(entry.date, { date: entry.date, value: entry.value, manualId: entry.id });
+  }
+  return [...daily.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function weeklyBodyData(state, summary) {
+  const { height, sex, birthYear, bodyFat } = state.profile;
+  const sexes = { male: '男', female: '女', other: '其他' };
+  const age = birthYear == null ? '年齡 未填' : `年齡約 ${Number(summary.asOf.slice(0, 4)) - birthYear}（出生年 ${birthYear}）`;
+  const cutoff = summary.end < summary.asOf ? summary.end : summary.asOf;
+  const points = bodyweightPoints(state).filter(point => point.date <= cutoff);
+  const week = points.filter(point => point.date >= summary.start);
+  const latest = points.at(-1);
+  let weight = '本週體重：無紀錄。';
+  if (latest) {
+    const [, month, day] = latest.date.split('-');
+    const latestDate = `${Number(month)}/${Number(day)}`;
+    if (week.length) {
+      const mean = week.reduce((sum, point) => sum + point.value, 0) / week.length;
+      weight = `本週體重：${latest.value} kg（${latestDate}，最近一筆）；本週共 ${week.length} 筆，平均 ${numberText(mean)} kg。`;
+    } else {
+      weight = `本週體重：無紀錄（最近一筆 ${latest.value} kg，${latestDate}）。`;
+    }
+  }
+  return [
+    '## 身體資料', '',
+    `身高 ${height == null ? '未填' : height + ' cm'}；性別 ${sexes[sex] ?? '未填'}；${age}；體脂 ${bodyFat == null ? '未填' : bodyFat + '%'}。`,
+    weight,
+    '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。', '',
+  ];
+}
+
 export function exportWeekly(state, date, asOf) {
   const summary = weeklySummary(state, date, asOf);
   const lines = [
     '# 每週訓練記錄', '', '## 訓練背景', '', state.profile.background, '', `重量單位：${state.profile.unit}`, '',
+    ...weeklyBodyData(state, summary),
     `## 本週 ${summary.start}～${summary.end}`, '',
     ...(asOf <= summary.end ? [`截至 ${asOf}。`, ''] : []),
     `預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。`,

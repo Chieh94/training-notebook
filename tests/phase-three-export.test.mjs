@@ -87,14 +87,21 @@ test('輔助重量使用負號，動作備註只留在設定及訓練頁', () =>
   assert.doesNotMatch(text, /站在輔助踏板上/);
 });
 
-test('沒有新功能資料的週，只多時長 —、本週 PR：無，逐行保留 v6 週報', () => {
+test('沒有新功能資料的週，扣除身體資料、時長與 PR 後保留 v6 週報', () => {
   const state = fixtureState();
   state.programs[0].days.length = 1;
   state.programs[0].days[0].items[0].sets.length = 1;
   Object.assign(state.profile, { background: '基準背景', question: '基準提問' });
   const session = workout(state, WEEK, [{ rpe: 8 }]);
   const text = report(parseBackup(JSON.stringify(asV6Backup(session))));
-  const lines = text.split('\n').filter(Boolean);
+  const noBodyData = [
+    '## 身體資料', '',
+    '身高 未填；性別 未填；年齡 未填；體脂 未填。',
+    '本週體重：無紀錄。',
+    '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。', '', '',
+  ].join('\n');
+  assert.ok(text.includes(noBodyData));
+  const lines = text.replace(noBodyData, '').split('\n').filter(Boolean);
   assert.deepEqual(lines.filter(line => line === '時長 —' || line === '本週 PR：無'), ['時長 —', '本週 PR：無']);
   // 相同範例由 v6（be4440e）匯出的所有非空行。
   const v6 = `# 每週訓練記錄

@@ -7,17 +7,20 @@ import { createSupabaseClient } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
 
+import { settingTitles, settingsList, plateFields, renderSettingForm, readProfilePatch } from './settings.mjs';
+
 const MUSCLES = core.MUSCLES;
 const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
 const UNITS = { reps: '次數', steps: '步數', seconds: '秒數', distance: '公尺', time: '秒數' };
 const BASES = core.WEIGHT_BASES;
-// 填入使用者分享的 iCloud 捷徑網址後，「我的資料」才會顯示加入按鈕。
+// 填入使用者分享的 iCloud 捷徑網址後，「設定 › 休息計時與捷徑」才會顯示加入按鈕。
 const SHORTCUT_SHARE_URL = 'https://www.icloud.com/shortcuts/08bafa786bb14c8c85b5349d7381dba2';
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#exercise-dialog');
 const summaryDialog = document.querySelector('#session-summary');
 const plateDialog = document.querySelector('#plate-calculator');
+const weightDialog = document.querySelector('#bodyweight-dialog');
 const restBar = document.querySelector('#rest-bar');
 let soundContext, restRefresh;
 let timerStorage;
@@ -82,7 +85,7 @@ window.visualViewport?.addEventListener('scroll', positionRestControls);
 window.addEventListener('pageshow', refreshRest);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
-let savedProfile;
+let savedProfile, settingsPage = null;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
 let exerciseSearch = '';
@@ -113,7 +116,6 @@ function numeric(label, name, value, options = '') { return field(label, name, v
 function weightField(label, value, move, attributes) {
   return field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
 }
-function rpeField(name, value, options = '') { return field('RPE', name, value, `type="number" inputmode="decimal" min="6" max="10" step="0.5" placeholder="可留白" ${options}`); }
 function options(entries, selected) { return Object.entries(entries).map(([value, label]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`).join(''); }
 function setSaveStatus(message, failed = false) {
   const status = document.querySelector('#save-status');
@@ -140,8 +142,7 @@ function updatePlanSaveNote() {
   const note = main.querySelector('.unsaved-note');
   if (!note) return;
   const validInputs = !main.querySelector('.set-editor input:invalid, #day-count:invalid');
-  const sameDayCount = Number(main.querySelector('#day-count').value) === planDraft.length;
-  note.textContent = validInputs && sameDayCount && JSON.stringify(planDraft) === savedPlan ? '已儲存' : '編輯後請儲存課表';
+  note.hidden = validInputs && JSON.stringify(planDraft) === savedPlan;
 }
 function valid(element, selector = 'input:invalid, textarea:invalid, select:invalid') {
   const invalid = element.querySelector(selector);
@@ -153,14 +154,20 @@ function validPlan() {
   if (invalid) { invalid.reportValidity(); return false; }
   return true;
 }
-function persist(next) {
+function persist(next, { profilePatch, updateBodyweights } = {}) {
   const editVersion = ++localEditVersion;
-  state = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
-  const snapshot = clone(state);
+  const nextState = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
+  if (!profilePatch && !updateBodyweights) state = nextState;
+  const snapshot = clone(nextState);
   setSaveStatus('正在保存…');
   saveQueue = saveQueue.catch(() => {}).then(async () => {
+    // 分頁只合併最後成功寫入的欄位，連續儲存也不會帶回被丟棄的草稿。
+    snapshot.profile = profilePatch ? { ...savedProfile, ...profilePatch } : savedProfile;
+    snapshot.bodyweights = updateBodyweights ? updateBodyweights(state.bodyweights) : state.bodyweights;
     const saved = await store.save(snapshot);
     savedProfile = saved.profile;
+    state = { ...state, profile: saved.profile, bodyweights: saved.bodyweights,
+      meta: editVersion === localEditVersion ? saved.meta : state.meta };
     const shortcutActions = main.querySelector('#shortcut-actions');
     if (shortcutActions) shortcutActions.innerHTML = renderShortcutActions(savedProfile);
     syncController?.saved().catch(error => notify(error.message, true));
@@ -174,18 +181,26 @@ function persist(next) {
   });
   return saveQueue;
 }
-function ensureDraft() { if (!planDraft) planDraft = clone(program().days); }
+function ensureDraft() {
+  if (planDraft) return;
+  planDraft = clone(program().days);
+  savedPlan = JSON.stringify(planDraft);
+}
 function renderPageHeader() {
   const header = document.querySelector('.app-header');
   header.hidden = tab === 'training' && Boolean(activeSession);
   const inList = tab === 'plan' && exerciseList;
   const pageNames = { training: '訓練', plan: '課表', history: '歷史', profile: '設定' };
-  document.querySelector('#page-title').textContent = inList ? '動作清單' : pageNames[tab];
+  document.querySelector('#page-title').textContent = inList ? (exerciseList === 'select' ? '選擇動作' : '動作清單') : pageNames[tab];
+  const inSettings = tab === 'profile' && Boolean(settingsPage);
+  header.classList.toggle('settings-header', inSettings);
+  document.querySelector('#settings-back').hidden = !inSettings;
+  if (inSettings) document.querySelector('#page-title').textContent = settingTitles[settingsPage];
   const action = document.querySelector('#page-action');
   action.hidden = tab !== 'plan';
   if (tab === 'plan') {
     action.dataset.action = inList ? 'close-exercises' : 'exercise-list';
-    action.textContent = inList ? '回課表' : '動作清單';
+    action.textContent = inList ? (exerciseList === 'select' ? '取消' : '回課表') : '動作清單';
   } else {
     delete action.dataset.action;
   }
@@ -361,23 +376,68 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord) {
 function renderPlan() {
   if (exerciseList) return renderExercises();
   ensureDraft();
-  const day = planDraft.find(item => item.day === selectedPlanDay) || planDraft[0]; selectedPlanDay = day.day;
-  return `<section class="card"><div class="row between"><label class="field short"><span>一週幾練</span><input type="number" name="dayCount" min="1" max="7" step="1" value="${planDraft.length}" inputmode="numeric" id="day-count"></label><button type="button" data-action="resize-plan">調整天數</button></div></section><div class="day-tabs" aria-label="選擇課表天數">${planDraft.map(item => `<button type="button" data-action="select-plan-day" data-day="${item.day}" class="${item.day === day.day ? 'selected' : ''}">${core.trainingDayLabel(item.day)}</button>`).join('')}</div><section class="card">${day.items.map((item, index) => renderPlanItem(item, index)).join('') || '<p class="empty">加入這一天的第一個動作。</p>'}<div class="soft-divider"></div><form id="add-plan-form" class="row"><label class="field grow"><span>新增動作</span><input name="exerciseName" list="exercise-names" placeholder="打字輸入或選擇曾用動作" autocomplete="off" required></label><button type="submit">加入課表</button></form><datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(item.name)}"></option>`).join('')}</datalist>${rpeGuide()}</section><div class="plan-save"><span class="unsaved-note">編輯後請儲存課表</span><button type="button" class="primary" data-action="save-plan">儲存課表</button></div>`;
+  const day = planDraft.find(item => item.day === selectedPlanDay) || planDraft[0];
+  selectedPlanDay = day.day;
+  const tabs = planDraft.map(item => {
+    const selected = item.day === day.day, name = core.trainingDayLabel(item.day);
+    return `<button type="button" data-action="select-plan-day" data-day="${item.day}" aria-label="${name}" aria-pressed="${selected}" class="${selected ? 'selected' : ''}">${selected ? name : name.slice(2)}</button>`;
+  }).join('');
+  const counts = Array.from({ length: 7 }, (_, i) => i + 1).map(n =>
+    `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${n} 天</option>`).join('');
+  return `<div class="plan-page"><div class="plan-day-row">
+    <div class="day-tabs" aria-label="選擇課表天數">${tabs}</div>
+    <label class="picker-pill"><span class="pill-face">${planDraft.length} 天</span>
+      <select id="day-count" aria-label="一週幾練">${counts}</select></label></div>
+    ${day.items.map((item, index) => renderPlanItem(item, index, day.items.length)).join('')}
+    <button type="button" class="new-plan-item" data-action="choose-plan-exercise">＋ 新增動作</button>
+    ${rpeGuide()}
+    <div class="plan-save"><span class="unsaved-note" hidden>有未儲存的修改</span>
+      <button type="button" class="primary" data-action="save-plan">儲存課表</button></div></div>`;
 }
-function renderPlanItem(item, index) {
-  const move = exercise(item.exerciseId);
-  return `<section class="plan-item" data-item="${esc(item.id)}"><div class="row between plan-item-heading"><div><h3>${index + 1}. ${esc(move.name)}</h3><p class="hint">${esc(MODES[move.mode])} · ${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 左右分開記錄' : ''}</p></div><div class="row compact"><button type="button" class="small quiet" data-action="move-item" data-direction="-1" data-id="${esc(item.id)}" aria-label="將${esc(move.name)}往上移">↑</button><button type="button" class="small quiet" data-action="move-item" data-direction="1" data-id="${esc(item.id)}" aria-label="將${esc(move.name)}往下移">↓</button><button type="button" class="small quiet" data-action="remove-item" data-id="${esc(item.id)}">移除</button></div></div>${(move.mode === 'time' || move.weightBasis === 'bodyweight') && item.sets.some(set => set.weight != null) ? '<p class="hint">這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。</p>' : ''}${item.sets.map((set, setIndex) => set.warmup ? `<p class="hint">原有熱身組（不計入合計）：${esc(core.formatRow({ exercise: move, target: set }, true))}</p>` : `<div class="set-editor" data-set="${esc(set.id)}"><div class="set-top"><span class="set-name">第 ${setIndex + 1} 組${move.unilateral ? '（左右各一筆）' : ''}</span><button type="button" class="small quiet" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="移除${esc(move.name)}第${setIndex + 1}組">移除此組</button></div><div class="set-fields">${numeric(`目標${UNITS[move.mode]}`, 'value', set.value, 'data-plan-field="value"')}${(move.mode === 'time' || move.weightBasis === 'bodyweight') && set.weight == null ? '' : weightField('目標重量 kg', set.weight, move, 'data-plan-field="weight"')}${rpeField('rpe', set.rpe, 'data-plan-field="rpe"')}</div></div>`).join('')}<button type="button" class="small" data-action="add-set" data-id="${esc(item.id)}">＋ 新增一組</button>${move.mode === 'reps' ? `<div class="quick-buttons"><span class="hint">快速新增：</span>${[[3,5],[4,4],[5,3]].map(([count,value]) => `<button type="button" data-action="quick-sets" data-id="${esc(item.id)}" data-count="${count}" data-value="${value}">${count}×${value}</button>`).join('')}</div>` : ''}</section>`;
+function renderPlanItem(item, index, count) {
+  const move = exercise(item.exerciseId), id = esc(item.id);
+  const needsWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight';
+  const hasOldWeight = item.sets.some(set => set.weight != null);
+  const sets = item.sets.filter(set => !set.warmup);
+  const menu = `<details class="plan-menu"><summary aria-label="${esc(move.name)} 動作選單">⋯</summary><div>
+    ${index > 0 ? `<button type="button" data-action="move-item" data-direction="-1" data-id="${id}">上移</button>` : ''}
+    ${index < count - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">下移</button>` : ''}
+    <button type="button" data-action="remove-item" data-id="${id}">移除動作</button></div></details>`;
+  const table = sets.length ? `<div class="plan-grid plan-grid-head" aria-hidden="true"><span>組</span>
+    <span>${sessionUnits[move.mode]}</span><span>${needsWeight || sets.some(set => set.weight != null) ? 'kg' : ''}</span><span>RPE</span></div>
+    ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight)).join('')}` : '';
+  const warmups = item.sets.filter(set => set.warmup).map(set =>
+    `<p class="hint">原有熱身組（不計入合計）：${esc(core.formatRow({ exercise: move, target: set }, true))}</p>`).join('');
+  const quick = move.mode === 'reps' ? [[3,5],[4,4],[5,3]].map(([n,value]) =>
+    `<button type="button" data-action="quick-sets" data-id="${id}" data-count="${n}" data-value="${value}">${n}×${value}</button>`).join('') : '';
+  return `<section class="card plan-item" data-item="${id}" tabindex="-1">
+    <div class="plan-item-heading"><div><h3>${esc(move.name)}</h3><small>${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 左右各一筆' : ''}</small></div>${menu}</div>
+    ${!needsWeight && hasOldWeight ? '<p class="hint">這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。</p>' : ''}
+    ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">＋ 加一組</button>${quick}</div>
+    </section>`;
 }
+function renderPlanSet(item, move, set, position, needsWeight) {
+  const label = `${move.name} 第 ${position} 組`;
+  return `<div class="plan-grid set-editor" data-set="${esc(set.id)}"><span>${position}</span>
+    ${numeric(`${label} 目標${UNITS[move.mode]}`, 'value', set.value, 'data-plan-field="value"')}
+    ${needsWeight || set.weight != null ? weightField(`${label} 目標重量 kg`, set.weight, move, 'data-plan-field="weight"') : '<span aria-hidden="true"></span>'}
+    ${field(`${label} 目標 RPE`, 'rpe', set.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-plan-field="rpe"')}
+    <button type="button" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="移除${esc(label)}">✕</button></div>`;
+}
+
 function exerciseGroups() {
   const query = exerciseSearch.trim().toLowerCase();
   const groups = MUSCLES.map(muscle => {
     const moves = state.exercises.filter(move => move.muscle === muscle && move.name.toLowerCase().includes(query));
     if (!moves.length) return '';
-    const buttons = moves.map(move => `<button type="button" class="exercise-button" data-action="edit-exercise" data-id="${esc(move.id)}"><span><strong>${esc(move.name)}</strong><small>${esc(MODES[move.mode])} · ${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 單側' : ''}</small><small>最近：${esc(recentText(move.id))}</small></span><span aria-hidden="true">›</span></button>`).join('');
+    const buttons = moves.map(move => `<button type="button" class="exercise-button" data-action="${exerciseList === 'select' ? 'pick-exercise' : 'edit-exercise'}" data-id="${esc(move.id)}"><span><strong>${esc(move.name)}</strong><small>${esc(MODES[move.mode])} · ${esc(BASES[move.weightBasis])}${move.unilateral ? ' · 單側' : ''}</small><small>最近：${esc(recentText(move.id))}</small></span><span aria-hidden="true">›</span></button>`).join('');
     return `<details class="exercise-group" data-muscle="${esc(muscle)}" ${query || openMuscles.has(muscle) ? 'open' : ''}>
       <summary>${esc(muscle)} <small>${moves.length} 個動作</small></summary>${buttons}</details>`;
   }).join('');
-  return groups || `<p class="empty">${query ? '找不到符合的動作。' : '動作清單目前是空的。'}</p>`;
+  const name = exerciseSearch.trim();
+  const create = exerciseList === 'select' && name && !state.exercises.some(move => move.name.trim() === name)
+    ? `<button type="button" class="exercise-button" data-action="create-plan-exercise">＋ 新增「${esc(name)}」</button>` : '';
+  return (create + groups) || `<p class="empty">${query ? '找不到符合的動作。' : '動作清單目前是空的。'}</p>`;
 }
 function renderExercises() {
   return `<label class="field exercise-search"><span>搜尋動作</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="輸入動作名稱" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups()}</div>`;
@@ -413,7 +473,7 @@ function renderPlateResult() {
   const diagram = perSide.map(({ weight, count }) => `<span class="plate-block" data-weight="${weight}">${weight}${count > 1 ? ` × ${count}` : ''}</span>`).join('');
   output.innerHTML = `<p>${esc(text)}</p>${diagram ? `<div class="plate-diagram" aria-hidden="true">${diagram}</div>` : ''}`;
 }
-function renderHistoryChart(chart, chartIndex) {
+function renderHistoryChart(chart, chartIndex, embedded = false) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
   const panels = new Map();
   chart.series.forEach((series, index) => {
@@ -457,6 +517,7 @@ function renderHistoryChart(chart, chartIndex) {
     const caption = chart.kind === 'bodyweight' ? '' : `<p class="hint">${esc(MODES[sample.mode])} · ${esc(BASES[sample.weightBasis])}</p>`;
     return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(chart.name)}訓練日期圖表"><svg viewBox="0 0 ${width} ${height}" style="min-width:${width}px" aria-label="${esc(chart.name)}歷史折線圖">${lines}</svg></div><p class="chart-period">${esc(dates[0][1])}${dates.length > 1 ? ` — ${esc(dates.at(-1)[1])}` : ''}</p></section>`;
   }).join('');
+  if (embedded === true) return content;
   return `<article class="card history-chart"${chart.kind === 'bodyweight' ? ' id="bodyweight-chart"' : ''}><h2>${esc(chart.name)}</h2>${content}</article>`;
 }
 
@@ -466,7 +527,7 @@ function showChartPoint(element) {
   const point = series.points[Number(element.dataset.point)];
   const popup = document.querySelector('#chart-point-dialog');
   const detail = chart.kind === 'bodyweight' ? '' : `<p>${esc(MODES[series.mode])} · ${esc(BASES[series.weightBasis])}${point.isPR ? ' · PR' : ''}</p>`;
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row?.exercise.name ?? chart.name)}</h2><p class="muted">${esc(point.date)}${series.side ? ` · ${series.side === 'left' ? '左側' : '右側'}` : ''}</p>${detail}<p class="chart-result">${esc(chartPointText(chart, point))}</p><div class="actions end"><button type="button" data-action="close-chart">關閉</button></div>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row?.exercise.name ?? chart.name)}</h2><p class="muted">${esc(point.date)}${series.side ? ` · ${series.side === 'left' ? '左側' : '右側'}` : ''}</p>${detail}<p class="chart-result">${esc(chartPointText(chart, point))}</p><div class="actions end">${point.manualId ? `<button type="button" class="danger" data-action="delete-bodyweight" data-id="${esc(point.manualId)}">刪除這筆</button>` : ''}<button type="button" data-action="close-chart">關閉</button></div>`;
   popup.showModal();
 }
 function renderWeek() {
@@ -482,9 +543,6 @@ function renderWeek() {
     <details id="week-export"><summary>匯出內容</summary><textarea id="weekly-markdown" class="export" aria-label="可選取的匯出文字" readonly spellcheck="false">${esc(markdown)}</textarea></details>
   </section>`;
 }
-function plateFields(plate) {
-  return `<div class="row" data-plate>${numeric('槓片重量 kg', 'plateWeight', plate.weight, 'required')}${field('庫存對數', 'platePairs', plate.pairs, 'type="number" inputmode="numeric" min="0" step="1" required')}<button type="button" class="small" data-action="remove-plate" aria-label="移除此種槓片">移除</button></div>`;
-}
 function renderShortcutActions(profile) {
   const shareLabel = profile.shortcutEnabled ? '✓ 已設定捷徑' : '加入「健身休息」捷徑';
   const share = SHORTCUT_SHARE_URL
@@ -495,30 +553,41 @@ function renderShortcutActions(profile) {
     : '';
   return share + test;
 }
-function profileEquipment(profile) {
-  return `<div class="soft-divider"></div><h2>槓鈴與槓片</h2>${numeric('槓重 kg', 'barWeight', profile.barWeight, 'required')}
-    <h3 class="space-top">可用槓片</h3><div class="stack" id="plate-inventory">${profile.plates.map(plateFields).join('')}</div>
-    <button type="button" class="small space-top" data-action="add-plate">新增槓片重量</button>
-    <div class="soft-divider"></div><h2>休息計時</h2>
-    <div id="shortcut-actions" class="row">${renderShortcutActions(savedProfile)}</div>
-    <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>確認一組後同時開 iPhone 計時器</label>
-    ${field('捷徑名稱', 'shortcutName', profile.shortcutName, 'required')}`;
-}
-function readProfileForm(form) {
-  const inputs = form.elements;
-  return { ...state.profile, background: inputs.background.value, question: inputs.question.value,
-    barWeight: number(inputs.barWeight.value), shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value,
-    plates: [...form.querySelectorAll('[data-plate]')].map(row => ({
-      weight: number(row.querySelector('[name=plateWeight]').value), pairs: number(row.querySelector('[name=platePairs]').value),
-    })) };
-}
 function profileHasEdits() {
-  const form = document.querySelector('#profile-form');
-  return form && (form.querySelector(':invalid') || JSON.stringify(readProfileForm(form)) !== JSON.stringify(state.profile));
+  const form = main.querySelector('#profile-form');
+  if (!form) return false;
+  return Boolean(form.querySelector(':invalid')) || Object.entries(readProfilePatch(form))
+    .some(([key, value]) => JSON.stringify(value) !== JSON.stringify(savedProfile[key]));
+}
+function mayLeaveSettings() {
+  return !profileHasEdits() || confirm('請先儲存這一頁。要放棄修改並離開嗎？');
+}
+function renderBodyweightCard() {
+  const points = core.bodyweightPoints(state).map(point => ({ ...point, sessionId: point.date }));
+  const latest = points.at(-1);
+  const values = points.map(point => point.value);
+  const chart = { kind: 'bodyweight', name: '體重', series: [{ unit: 'kg', points,
+    min: Math.min(...values), max: Math.max(...values) }] };
+  displayedCharts = [chart];
+  return `<section class="card history-chart" id="bodyweight-chart"><div class="row between">
+    <h2>體重</h2><button type="button" data-action="add-bodyweight">＋ 記一筆</button></div>
+    <p class="latest-weight">${latest ? `<strong>${esc(latest.value)} kg</strong> <time>${esc(latest.date)}</time>` : '未填'}</p>
+    ${latest ? renderHistoryChart(chart, 0, true) : ''}</section>`;
+}
+function refreshBodyweightCard() {
+  const card = main.querySelector('#bodyweight-chart');
+  if (card) card.outerHTML = renderBodyweightCard();
 }
 function renderProfile() {
-  displayedCharts = historyCharts(state.sessions).filter(chart => chart.kind === 'bodyweight');
-  return cloudUI.render() + displayedCharts.map(renderHistoryChart).join('') + `<section class="card"><h2>訓練背景</h2><form id="profile-form"><label class="field"><span class="screen-reader">每週匯出會帶上這段背景</span><textarea name="background" rows="7">${esc(state.profile.background)}</textarea></label><label class="field space-top"><span>每週匯出結尾提問</span><textarea name="question" rows="3">${esc(state.profile.question)}</textarea></label>${profileEquipment(state.profile)}<div class="actions"><button type="submit" class="primary">儲存我的資料</button></div></form></section><details id="backup-restore" class="card disclosure"><summary>備份與還原</summary><div class="disclosure-content"><details class="inline-help"><summary aria-label="備份說明">?</summary><p class="hint">完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。</p></details><button type="button" data-action="export-json">匯出整份 JSON</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>選擇 JSON 備份檔</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。</p><div class="actions"><button type="submit">匯入並取代（先自動備份）</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">找回被取代的資料</h3><button type="button" class="small" data-action="refresh-backups">重新整理</button></div><div id="backup-list">${renderBackups()}</div></div></details><button class="card update-check" type="button" data-action="check-update"><strong>App 版本</strong><span>檢查更新</span></button>`;
+  if (!settingsPage) return settingsList(savedProfile, core.bodyweightPoints(state).at(-1)?.value, cloudUI.cloudNote());
+  if (settingsPage === 'cloud') return cloudUI.render();
+  if (settingsPage === 'backups') return renderBackupPage();
+  const extra = settingsPage === 'body' ? renderBodyweightCard()
+    : settingsPage === 'shortcut' ? renderShortcutActions(savedProfile) : '';
+  return renderSettingForm(settingsPage, savedProfile, extra);
+}
+function renderBackupPage() {
+  return `<section id="backup-restore" class="card"><details class="inline-help backup-help"><summary aria-label="備份說明">?</summary><p>完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。</p></details><button type="button" data-action="export-json">匯出整份 JSON</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>選擇 JSON 備份檔</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。</p><div class="actions"><button type="submit">匯入並取代（先自動備份）</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">找回被取代的資料</h3><button type="button" class="small" data-action="refresh-backups">重新整理</button></div><div id="backup-list">${renderBackups()}</div></section>`;
 }
 function renderBackups() { return backups.length ? backups.map(backup => `<div class="backup-item"><div><p>${esc(backup.createdAt)}</p><small>${backup.state.sessions.length} 次訓練 · ${backup.state.programs.length} 個課表版本</small></div><button type="button" class="small" data-action="restore-backup" data-id="${esc(backup.id)}">還原這份</button></div>`).join('') : '<p class="hint">目前沒有取代前的自動備份。</p>'; }
 function showExerciseDialog(move, context) {
@@ -562,7 +631,16 @@ function showSessionOptions(itemId) {
       <div class="actions end"><button type="button" data-action="close-dialog">取消</button><button type="submit" class="primary">儲存</button></div></form>`;
   dialog.showModal();
 }
-function addPlanItem(move) { ensureDraft(); planDraft.find(day => day.day === selectedPlanDay).items.push({ id: uid('item'), exerciseId: move.id, sets: [] }); render(); }
+function addPlanItem(move) {
+  ensureDraft();
+  const item = { id: uid('item'), exerciseId: move.id, sets: [] };
+  planDraft.find(day => day.day === selectedPlanDay).items.push(item);
+  exerciseList = false;
+  render();
+  const card = main.querySelector(`[data-item="${CSS.escape(item.id)}"]`);
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: 'center' });
+}
 async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move)); render(); }
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
@@ -652,8 +730,9 @@ function resetViewAfterImport(next) { state = next; savedProfile = next.profile;
 document.addEventListener('click', async event => {
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
   try {
+    if (button.dataset.action === 'cloud-sync' && profileHasEdits()) { notify('請先儲存這一頁'); return; }
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; settingsPage = null; tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (action === 'start-day') {
       const form = document.querySelector('#start-form');
@@ -661,6 +740,27 @@ document.addEventListener('click', async event => {
         form.elements.day.value = button.dataset.day;
         form.requestSubmit();
       }
+      return;
+    }
+    if (action === 'open-setting' || action === 'close-setting') {
+      if (!mayLeaveSettings()) return;
+      settingsPage = action === 'close-setting' ? null : button.dataset.section;
+      if (settingsPage === 'backups') backups = await store.listBackups();
+      render(); window.scrollTo(0, 0); return;
+    }
+    if (action === 'add-bodyweight') {
+      const form = document.querySelector('#bodyweight-form');
+      form.reset(); form.elements.date.value = localDate();
+      weightDialog.showModal(); return;
+    }
+    if (action === 'close-bodyweight') { weightDialog.close(); return; }
+    if (action === 'delete-bodyweight') {
+      if (!confirm('刪除這筆體重記錄？')) return;
+      button.disabled = true;
+      try {
+        await persist(state, { updateBodyweights: entries => entries.filter(entry => entry.id !== id) });
+        document.querySelector('#chart-point-dialog').close(); refreshBodyweightCard();
+      } finally { button.disabled = false; }
       return;
     }
     if (action === 'extend-rest') { restTimer.add30(); refreshRest(); return; }
@@ -693,15 +793,14 @@ document.addEventListener('click', async event => {
     if (action === 'chart-point') { showChartPoint(button); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
     if (action === 'go-plan') { tab = 'plan'; render(); }
-    if (action === 'exercise-list') { exerciseList = true; exerciseSearch = ''; openMuscles.clear(); render(); }
+    if (action === 'exercise-list' || action === 'choose-plan-exercise') {
+      exerciseList = action === 'exercise-list' ? 'edit' : 'select';
+      exerciseSearch = ''; openMuscles.clear(); render(); window.scrollTo(0, 0);
+    }
+    if (action === 'pick-exercise') addPlanItem(exercise(id));
+    if (action === 'create-plan-exercise') await addByName(exerciseSearch, { type: 'plan' });
     if (action === 'close-exercises') { exerciseList = false; render(); }
     if (action === 'select-plan-day') { selectedPlanDay = Number(button.dataset.day); render(); }
-    if (action === 'resize-plan') {
-      const input = document.querySelector('#day-count'); if (!input.reportValidity()) return;
-      const count = Number(input.value); if (!Number.isSafeInteger(count) || count < 1 || count > 7) return;
-      const existing = planDraft; planDraft = Array.from({ length: count }, (_, index) => existing[index] || { day: index + 1, items: [] });
-      selectedPlanDay = Math.min(selectedPlanDay, count); render();
-    }
     if (action === 'add-set') { planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === id).sets.push({ id: uid('set'), value: null, weight: null, rpe: null, warmup: false }); render(); }
     if (action === 'quick-sets') {
       const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === id);
@@ -794,7 +893,6 @@ document.addEventListener('submit', async event => {
     if (form.id.startsWith('cloud-')) { await cloudUI.handleSubmit(form); return; }
     const values = new FormData(form);
     if (form.id === 'start-form') { weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
-    if (form.id === 'add-plan-form') await addByName(String(values.get('exerciseName')), { type: 'plan' });
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'session-options-form') {
       const patch = { note: String(values.get('note')), restSeconds: number(values.get('restSeconds')) };
@@ -816,13 +914,23 @@ document.addEventListener('submit', async event => {
       if (modalContext.type === 'edit') { await persist(core.updateExercise(state, modalContext.id, data)); dialog.close(); render(); }
       else { await persist(core.addExercise(state, data)); const added = state.exercises.find(move => move.name === data.name); dialog.close(); if (modalContext.type === 'plan') addPlanItem(added); else await addExtra(added); }
     }
+    if (form.id === 'bodyweight-form') {
+      const submit = form.querySelector('[type=submit]');
+      submit.disabled = true;
+      try {
+        const entry = { id: crypto.randomUUID(), date: values.get('date'), value: Number(values.get('weight')), createdAt: new Date().toISOString() };
+        await persist(state, { updateBodyweights: entries => [...entries, entry] });
+        weightDialog.close(); refreshBodyweightCard();
+      } finally { submit.disabled = false; }
+      return;
+    }
     if (form.id === 'profile-form') {
-      const profile = readProfileForm(form);
-      if (!profile.shortcutName.trim()) throw new Error('請填捷徑名稱。');
-      if (profile.plates.some(plate => !(plate.weight > 0) || !Number.isSafeInteger(plate.pairs))) throw new Error('槓片重量須大於零，庫存對數須為非負整數。');
-      if (new Set(profile.plates.map(plate => plate.weight)).size !== profile.plates.length) throw new Error('同重量的槓片請合併填寫庫存對數。');
-      await persist({ ...state, profile });
-      showSaved(form.querySelector('[type="submit"]')); notify('我的資料已儲存。');
+      const patch = readProfilePatch(form);
+      if (patch.shortcutName !== undefined && !patch.shortcutName.trim()) throw new Error('請填捷徑名稱。');
+      if (patch.plates?.some(plate => !(plate.weight > 0) || !Number.isSafeInteger(plate.pairs))) throw new Error('槓片重量須大於零，庫存對數須為非負整數。');
+      if (patch.plates && new Set(patch.plates.map(plate => plate.weight)).size !== patch.plates.length) throw new Error('同重量的槓片請合併填寫庫存對數。');
+      await persist(state, { profilePatch: patch });
+      showSaved(form.querySelector('[type="submit"]')); notify('已儲存');
     }
     if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
   } catch (error) { notify(error.message, true); }
@@ -848,7 +956,6 @@ document.addEventListener('input', event => {
     summaryDialog.querySelector('#summary-duration').textContent = durationText(core.sessionDuration(activeSession));
     saveActive().catch(() => {});
   }
-  if (input.id === 'day-count') updatePlanSaveNote();
   if (input.dataset.planField && input.type !== 'checkbox') {
     if (!input.validity.valid) { updatePlanSaveNote(); return; }
     const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === input.closest('[data-item]').dataset.item);
@@ -867,6 +974,13 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const input = event.target;
   try {
+    if (input.id === 'day-count') {
+      const count = Number(input.value);
+      if (!Number.isInteger(count) || count < 1 || count > 7) return;
+      const existing = planDraft;
+      planDraft = Array.from({ length: count }, (_, i) => existing[i] || { day: i + 1, items: [] });
+      selectedPlanDay = Math.min(selectedPlanDay, count); render();
+    }
     if (input.form?.id === 'start-form') {
       const caption = input.closest('.picker-pill')?.querySelector('.pill-caption');
       if (input.name === 'date') caption.textContent = trainingDateCaption(input.value);
@@ -912,14 +1026,15 @@ function pendingInputMessage() {
   if (dialog.open) return '請先完成動作編輯，再立即同步。';
   if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return '請先修正訓練中的輸入，再立即同步。';
   if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) return '請先儲存課表，再立即同步。';
-  if (profileHasEdits()) return '請先儲存我的資料，再立即同步。';
+  if (weightDialog.open || profileHasEdits()) return '請先儲存這一頁';
   if (activeSession && !activeSession.counted) return '請先確認已做的組，或離開這次訓練，再立即同步。';
   return '';
 }
 document.querySelector('#sync-alert').addEventListener('click', async () => {
   if (!state) return;
   if (cloudUI.scrollToConflict()) return;
-  tab = 'profile'; backups = await store.listBackups(); render();
+  if (!mayLeaveSettings()) return;
+  tab = 'profile'; settingsPage = 'cloud'; render();
 });
 window.addEventListener('online', () => syncController?.sync());
 document.addEventListener('visibilitychange', () => {
@@ -944,8 +1059,8 @@ export async function prepareForUpdate() {
   if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.weight != null || row.actual.rpe != null) || activeSession.notes || activeSession.bodyweight != null)) {
     notify('這次訓練還沒計次，請先確認已做的組，或返回離開這次訓練，再套用更新。'); return false;
   }
-  if (profileHasEdits()) {
-    notify('我的資料還有未儲存的變更，請先儲存，再套用更新。'); return false;
+  if (weightDialog.open || profileHasEdits()) {
+    notify('請先儲存這一頁'); return false;
   }
   try { await saveQueue; return true; }
   catch { notify('本機資料尚未成功保存，請先匯出 JSON 備份，再重試更新。', true); return false; }

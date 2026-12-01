@@ -1,5 +1,5 @@
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, defaultProfileSettings } from './core.mjs';
+import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings } from './core.mjs';
 import { appendLibraryExercises } from './library.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -47,6 +47,29 @@ function values(value, label, signedWeight) {
 }
 const canAssist = move => move.weightBasis === 'added' && move.mode !== 'time';
 
+function measurement(value, min, max, label) {
+  if (!Number.isFinite(value) || value < min || value > max || !Number.isInteger(value * 10)) {
+    fail(`${label}須介於 ${min}–${max}，最多一位小數`);
+  }
+}
+
+function validateBodyData({ profile, bodyweights }) {
+  if (profile.height !== null) measurement(profile.height, 50, 250, '身高');
+  if (profile.bodyFat !== null) measurement(profile.bodyFat, 1, 70, '體脂');
+  if (![null, 'male', 'female', 'other'].includes(profile.sex)) fail('性別');
+  if (profile.birthYear !== null && (!Number.isInteger(profile.birthYear) || profile.birthYear < 1900 || profile.birthYear > new Date().getFullYear())) {
+    fail('出生年須介於 1900 與今年之間');
+  }
+  unique(bodyweights, '手動體重紀錄');
+  for (const entry of bodyweights) {
+    date(entry.date, '體重日期');
+    measurement(entry.value, 20, 300, '手動體重');
+    if (typeof entry.createdAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(entry.createdAt) ||
+        !Number.isFinite(Date.parse(entry.createdAt))) fail('體重建立時間');
+    date(entry.createdAt.slice(0, 10), '體重建立時間');
+  }
+}
+
 export function validateState(state) {
   return validateDocument(state, SCHEMA_VERSION);
 }
@@ -56,6 +79,7 @@ function validateDocument(state, version) {
   if (state.schemaVersion !== version) fail('不支援的資料格式版本');
   const bases = version === 2 ? FORMAT_2_BASES : Object.keys(WEIGHT_BASES);
   object(state.profile, '我的資料');
+  if (version === 4) validateBodyData(state);
   string(state.profile.background, '訓練背景', true);
   string(state.profile.question, '結尾提問', true);
   if (state.profile.unit !== 'kg') fail('重量單位');
@@ -196,6 +220,7 @@ function cleanState(state) {
   const snapshot = structuredClone({
     schemaVersion: state.schemaVersion,
     profile: state.profile,
+    bodyweights: state.bodyweights,
     exercises: state.exercises,
     programs: state.programs,
     currentProgramId: state.currentProgramId,
@@ -232,6 +257,12 @@ function cleanState(state) {
     validateDocument(snapshot, 2);
     snapshot.exercises = appendLibraryExercises(snapshot.exercises);
     snapshot.schemaVersion = 3;
+  }
+  if (snapshot.schemaVersion === 3) {
+    object(snapshot.profile, '我的資料');
+    Object.assign(snapshot.profile, EMPTY_BODY_PROFILE);
+    snapshot.bodyweights = [];
+    snapshot.schemaVersion = 4;
   }
   return validateState(snapshot);
 }

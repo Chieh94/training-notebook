@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows, sessionSummary, weeklySummary, exportWeekly } from '../src/core.mjs';
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
-import { asFormat2Backup, asV6Backup } from './fixtures.mjs';
+import { asFormat2Backup, asFormat3Backup, asV6Backup } from './fixtures.mjs';
 
 function recordedState() {
   let state = createState('2026-11-23');
@@ -25,7 +25,7 @@ test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組�
   const state = recordedState();
   const legacy = asV6Backup(state);
   const upgraded = parseBackup(JSON.stringify(legacy));
-  assert.equal(upgraded.schemaVersion, 3);
+  assert.equal(upgraded.schemaVersion, 4);
   assert.equal(legacy.exercises.length, 14);
   assert.equal(upgraded.exercises.length, 165);
   assert.equal(upgraded.exercises.find(move => move.id === 'exercise-11').weightBasis, 'barbell');
@@ -44,21 +44,21 @@ test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組�
   assert.equal(upgraded.profile.shortcutEnabled, false); assert.equal(upgraded.profile.shortcutName, '健身休息');
 });
 
-test('格式 2 與 3 對新欄位與各口徑執行驗證，損壞資料不當成舊備份', () => {
+test('格式 2、3、4 對各口徑與資料欄位執行驗證，損壞資料不當成舊備份', () => {
   for (const mutate of [
     s => { delete s.exercises[0].note; }, s => { s.exercises[0].restSeconds = -3; },
     s => { s.profile.plates[0].pairs = 0.5; }, s => { s.profile.plates[0].weight = 0; },
     s => { s.sessions[0].rows[0].failed = '否'; }, s => { s.sessions[0].rows[0].confirmedAt = '無效'; },
     s => { s.sessions[0].manualDuration = -1; }, s => { s.sessions[0].rows[0].actual.weight = -20; },
   ]) {
-    for (const state of [asFormat2Backup(recordedState()), recordedState()]) {
+    for (const state of [asFormat2Backup(recordedState()), asFormat3Backup(recordedState()), recordedState()]) {
       mutate(state);
       assert.throws(() => parseBackup(JSON.stringify(state)));
     }
   }
 });
 
-test('格式 2 升 3 只補建動作及改版號，原有同名、訓練、統計、整份週報維持原樣', () => {
+test('格式 2 逐版升級時只補建動作與身體資料，原有同名、訓練及統計維持原樣', () => {
   const old = asFormat2Backup(recordedState());
   const pull = old.exercises.find(move => move.name === '引體向上');
   Object.assign(pull, { name: ' 引體向上 ', note: '自訂備註', restSeconds: 74 });
@@ -69,8 +69,8 @@ test('格式 2 升 3 只補建動作及改版號，原有同名、訓練、統�
   Object.assign(row.exercise, { restSeconds: 53, note: '歷史快照' });
   const text = JSON.stringify(old);
   const upgraded = parseBackup(text);
-  const { exercises, schemaVersion, ...unchanged } = upgraded;
-  assert.equal(schemaVersion, 3);
+  const { exercises, ...unchanged } = asFormat3Backup(upgraded);
+  assert.equal(upgraded.schemaVersion, 4);
   assert.deepEqual({ ...unchanged, schemaVersion: 2, exercises: exercises.slice(0, old.exercises.length) }, old);
   assert.equal(exercises.filter(e => e.name.trim() === '引體向上').length, 2);
   assert.equal(exercises.length, 167);

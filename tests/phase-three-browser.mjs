@@ -214,7 +214,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('設定的體重圖顯示兩筆體重、極值與點選日期', async () => {
+  await check('身體資料的合併體重圖、極值、獨立存檔及刪除回退', async () => {
     let state = fixtureState();
     for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
       const session = startSession(state, 1, date);
@@ -227,8 +227,9 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=history]');
     assert.equal(await evaluate("document.querySelector('#bodyweight-chart')"), null);
     await click('[data-tab=profile]');
+    await waitFor("document.querySelector('[data-action=open-setting][data-section=body]')");
+    await click('[data-action=open-setting][data-section=body]');
     const first = '#bodyweight-chart';
-    await waitFor("document.querySelector('#bodyweight-chart h2')");
     assert.match(await evaluate(`document.querySelector('${first} h2').textContent`), /體重/);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${first} .chart-extreme'), e=>Number(e.textContent)).sort((a,b)=>a-b)`), [77.5,78]);
     const points = first + ' [data-action=chart-point]';
@@ -238,7 +239,58 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const detail = await evaluate("document.querySelector('#chart-point-dialog').innerText");
     assert.match(detail, /2026-11-25/);
     assert.match(detail, /77.5\s*kg/);
+assert.equal(await evaluate("document.querySelector('[data-action=delete-bodyweight]')"), null);
     await click('[data-action=close-chart]');
+    await fill('[name=height]', 300);
+    assert.equal(await evaluate("document.querySelector('[name=height]').validity.rangeOverflow"), true);
+    await click('#profile-form [type=submit]');
+    assert.equal((await readState()).profile.height, null);
+    await fill('[name=height]', 175);
+    await fill('[name=sex]', 'male');
+    await fill('[name=birthYear]', 1990);
+    await evaluate("window.nativeConfirm = window.confirm; window.confirm = message => { window.leavePrompt = message; return false; }");
+    await click('#settings-back');
+    await click('[data-tab=history]');
+    assert.match(await evaluate('window.leavePrompt'), /請先儲存這一頁/);
+    assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
+    await evaluate("window.confirm = window.nativeConfirm");
+    const addWeight = async (date, weight) => {
+      await click('[data-action=add-bodyweight]');
+      assert.equal(await evaluate("document.querySelector('#bodyweight-form [name=date]').value === new Date().toLocaleDateString('sv-SE')"), true);
+      await fill('#bodyweight-form [name=date]', date);
+      await fill('#bodyweight-form [name=weight]', weight);
+      await click('#bodyweight-form [type=submit]');
+      await waitFor("!document.querySelector('#bodyweight-dialog').open");
+      await saved();
+    };
+    await addWeight('2026-11-25', 80.5);
+    assert.equal(await evaluate("document.querySelectorAll('#bodyweight-chart .chart-point').length"), 2);
+    assert.equal((await readState()).profile.height, null, '體重獨立存入，不會順帶儲存固定欄位草稿');
+    assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
+    await evaluate("document.querySelectorAll('#bodyweight-chart .chart-point')[1].dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+    assert.match(await evaluate("document.querySelector('#chart-point-dialog').innerText"), /80.5\s*kg/);
+    await click('[data-action=delete-bodyweight]');
+    await waitFor("!document.querySelector('#chart-point-dialog').open");
+    assert.match(await evaluate("document.querySelector('.latest-weight').textContent"), /77.5 kg/);
+    assert.equal((await readState()).bodyweights.length, 0);
+    await click('#profile-form [type=submit]'); await saved();
+    await addWeight('2026-11-26', 79.8);
+    await addWeight('2026-11-30', 80.7);
+    await addWeight('2026-12-01', 80.5);
+    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
+    assert.equal(await evaluate("document.querySelectorAll('.settings-group').length"), 4);
+    assert.match(await evaluate("document.querySelector('[data-section=body] .setting-detail').textContent"), /80.5 kg · 175 cm/);
+    assert.equal(await evaluate("document.querySelector('.settings-list').getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top"), true);
+    await screenshot('mobile-v73-settings.png');
+    await click('[data-section=equipment]');
+    assert.equal(await evaluate("document.querySelectorAll('#plate-inventory [data-plate]').length"), 7);
+    assert.equal(await evaluate("document.querySelector('#plate-inventory').getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top"), true);
+    await click('#settings-back');
+    await click('[data-section=body]');
+    assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
+    await screenshot('mobile-v73-body.png');
     await click('[data-tab=training]');
   });
 

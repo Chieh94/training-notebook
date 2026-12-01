@@ -3,9 +3,17 @@ import { createState, startSession, updateRow, saveSession } from '../src/core.m
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+export function asFormat3Backup(state) {
+  const old = structuredClone(state);
+  old.schemaVersion = 3;
+  delete old.bodyweights;
+  for (const field of ['height', 'sex', 'birthYear', 'bodyFat']) delete old.profile[field];
+  return old;
+}
+
 // 還原階段三原有的動作清單與腿彎舉設定，供升版案例建立舊資料。
 export function asFormat2Backup(state) {
-  const old = structuredClone(state);
+  const old = asFormat3Backup(state);
   old.schemaVersion = 2;
   old.exercises = old.exercises.filter(move => !move.id.startsWith('library-'));
   const oldLegCurl = move => {

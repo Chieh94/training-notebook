@@ -9,6 +9,7 @@ import { checkRedesignedHome } from '../tests/home-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
 import { checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
+import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
@@ -145,6 +146,13 @@ try {
   const fill = (selector, value) => evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
+  const openSetting = async section => {
+    await click('[data-tab=profile]');
+    const row = `[data-action=open-setting][data-section="${section}"]`;
+    await waitFor(`document.querySelector(${JSON.stringify(row)})`);
+    await click(row);
+    await waitFor("document.querySelector('#settings-back').hidden === false");
+  };
   const finishCountedSession = async () => {
     await click('[data-action=end-session]'); await saved();
     await waitFor("document.querySelector('#session-summary')?.open");
@@ -310,11 +318,10 @@ try {
     await screenshot('mobile-week.png');
   });
   await check('透過畫面 JSON 匯入、錯誤拒絕與找回備份', async () => {
-    await click('[data-tab="profile"]'); await waitFor("document.querySelector('#import-form') !== null");
+    await openSetting('backups');
     await assertSimplifiedPage();
-    assert.equal(await evaluate("document.querySelector('#backup-restore').open"), false);
-    assert.equal(await evaluate("document.querySelector('#backup-restore > summary').textContent.trim()"), '備份與還原');
-    await openDetails('#backup-restore');
+    assert.equal(await evaluate("document.querySelector('#backup-restore details').open"), false);
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '備份與還原');
     await evaluate("(async()=>{const store=await (await import('./src/storage.mjs')).openStore();window.acceptanceOriginal=await store.load();store.close();})()");
     const importFile = async expression => {
       await evaluate(`(() => { const file=new File([${expression}], 'backup.json', {type:'application/json'}); const transfer=new DataTransfer(); transfer.items.add(file); document.querySelector('#import-form [name=backup]').files=transfer.files; document.querySelector('#import-form').requestSubmit(); })()`);
@@ -325,7 +332,6 @@ try {
     await importFile("JSON.stringify({...window.acceptanceOriginal,profile:{...window.acceptanceOriginal.profile,background:'匯入測試'}})");
     await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
     assert.equal((await readState()).profile.background, '匯入測試');
-    await openDetails('#backup-restore');
     await click('[data-action="restore-backup"]');
     await waitFor("document.querySelector('#notice').textContent.includes('已還原')");
     assert.notEqual((await readState()).profile.background, '匯入測試');
@@ -375,16 +381,18 @@ try {
     assert.doesNotMatch(await evaluate("document.querySelector('.session-heading').textContent"), /更名深蹲/);
     await click('[data-action="leave-session"]');
     await click('[data-tab="plan"]');
-    await fill('#add-plan-form [name="exerciseName"]', '測試臂屈伸');
-    await evaluate("document.querySelector('#add-plan-form').requestSubmit()");
+    await click('[data-action=choose-plan-exercise]');
+    await fill('#exercise-search', '測試臂屈伸');
+    await click('[data-action=create-plan-exercise]');
     await waitFor("document.querySelector('#exercise-dialog').open");
     await fill('#exercise-form [name="note"]', '手肘靠近身體');
     await fill('#exercise-form [name="muscle"]', '三頭');
     await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
     await evaluate("document.querySelector('#exercise-form').requestSubmit()");
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
-    await fill('#add-plan-form [name="exerciseName"]', '測試臂屈伸');
-    await evaluate("document.querySelector('#add-plan-form').requestSubmit()");
+    await click('[data-action=choose-plan-exercise]');
+    await fill('#exercise-search', '測試臂屈伸');
+    await click('[data-action=pick-exercise]');
     assert.equal(await evaluate("document.querySelector('#exercise-dialog').open"), false);
     const itemId = await evaluate("[...document.querySelectorAll('.plan-item')].find(item=>item.querySelector('h3').textContent.includes('測試臂屈伸')).dataset.item");
     await click(`[data-item="${itemId}"] [data-action="quick-sets"][data-count="3"]`);
@@ -410,13 +418,17 @@ try {
     await click('[data-tab="training"]');
   });
   await check('個人槓重、槓片庫存與捷徑設定可儲存並重讀', async () => {
-    await click('[data-tab=profile]');
-    await waitFor("document.querySelector('#profile-form') !== null");
+    const before = (await readState()).profile;
+    await openSetting('equipment');
     await fill('[name=barWeight]', 15);
     assert.equal(await evaluate("(async () => (await import('./src/app.mjs')).prepareForUpdate())()"), false);
     await click('[data-action=add-plate]');
     await fill('[data-plate]:last-of-type [name=plateWeight]', 0.75);
     await fill('[data-plate]:last-of-type [name=platePairs]', 2);
+    await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
+    const equipment = (await readState()).profile;
+    assert.deepEqual(equipment, { ...before, barWeight: 15, plates: [...before.plates, { weight: .75, pairs: 2 }] });
+    await openSetting('shortcut');
     await click('[name=shortcutEnabled]');
     await fill('[name=shortcutName]', '我的休息');
     await evaluate("document.querySelector('#profile-form').requestSubmit()");
@@ -630,12 +642,13 @@ try {
   await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
   });
+  await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture();
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");
-  const cloudProfile = async () => { await click('[data-tab=profile]'); await waitFor("document.querySelector('#cloud-panel') !== null"); };
+  const cloudProfile = () => openSetting('cloud');
   const synced = () => waitFor("document.querySelector('#cloud-status')?.textContent === '已同步' && !document.querySelector('[data-action=cloud-sync]').disabled");
   const login = async email => {
     await fill('#cloud-email-form [name=email]', email);
@@ -645,9 +658,11 @@ try {
     await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
     await cloudIdle();
   };
-  const saveBackground = async text => {
+  const saveBackground = async (text, returnToCloud = true) => {
+    await openSetting('background');
     await fill('#profile-form [name=background]', text);
     await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
+    if (returnToCloud) await cloudProfile();
   };
   const readBundle = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const result=await s.loadBundle();s.close();return result;})()");
   const openShortcutSettings = async url => {
@@ -657,8 +672,7 @@ try {
     await evaluate('window.beforeShortcutReload = true');
     await send('Page.reload', { ignoreCache: true });
     await waitFor("!window.beforeShortcutReload && document.querySelector('#start-form')");
-    await click('[data-tab=profile]');
-    await waitFor("document.querySelector('#profile-form [name=shortcutEnabled]')");
+    await openSetting('shortcut');
     await evaluate("document.querySelector('[name=shortcutEnabled]').scrollIntoView({block:'center',behavior:'instant'})");
   };
   const shortcutShareUrl = `${origin}/icons/icon.svg?fixture=shortcut&step=add`;
@@ -675,7 +689,7 @@ try {
     const link = `#profile-form a[href="${url}"]`;
     assert.deepEqual(await evaluate(`(() => {
       const link = document.querySelector('${link}');
-      const heading = [...document.querySelectorAll('#profile-form h2')].find(h => h.textContent === '休息計時');
+      const heading = document.querySelector('#page-title');
       const toggle = document.querySelector('[name=shortcutEnabled]');
       const bounds = link.getBoundingClientRect();
       return [link.textContent.trim(), link.href, link.target, link.relList.contains('noopener'),
@@ -756,7 +770,7 @@ try {
     assert.equal(bundle.sync.editSeq, bundle.sync.syncedSeq);
     await screenshot('desktop-cloud-synced.png');
   });
-  await check('階段二假 API：寄碼、登入與同步進度及寄出回饋只在我的資料', async () => {
+  await check('階段二假 API：寄碼、登入與同步進度及寄出回饋只在雲端同步子頁', async () => {
     await click('[data-action=cloud-logout]');
     await waitFor("document.querySelector('#cloud-email-form') !== null");
     const otp = holdNextCloudRequest('/auth/v1/otp');
@@ -832,7 +846,7 @@ try {
     assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error') !== null"), true, '登入成功後的同步失敗仍照實顯示');
     await click('[data-action=cloud-sync]'); await synced();
   });
-  await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷我的資料輸入', async () => {
+  await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷設定輸入', async () => {
     const count = cloudFixture.uploads.length;
     for (const text of ['同步測試一', '同步測試二', '同步測試三']) await saveBackground(text);
     await waitFor("document.querySelector('#cloud-status').textContent === '待同步'");
@@ -855,17 +869,18 @@ try {
     await click('[data-tab=plan]');
     const originalWeight = await evaluate("document.querySelector('[data-plan-field=weight]').value");
     await click('[data-action=save-plan]'); await saved();
-    assert.equal(await evaluate("document.querySelector('.unsaved-note').textContent"), '已儲存');
+    assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
     assert.equal(await evaluate("document.querySelector('#notice').textContent"), '已儲存');
     await savedFeedback('[data-action=save-plan]', '儲存課表');
     await fill('[data-plan-field=weight]', '-1');
-    assert.equal(await evaluate("document.querySelector('.unsaved-note').textContent"), '編輯後請儲存課表', '無效輸入也不能顯示已儲存');
+    assert.equal(await evaluate("document.querySelector('.unsaved-note').innerText"), '有未儲存的修改', '無效輸入也不能顯示已儲存');
     await fill('[data-plan-field=weight]', '123');
-    assert.equal(await evaluate("document.querySelector('.unsaved-note').textContent"), '編輯後請儲存課表');
+    assert.equal(await evaluate("document.querySelector('.unsaved-note').innerText"), '有未儲存的修改');
     await fill('[data-plan-field=weight]', originalWeight);
     await cloudProfile();
-    await saveBackground('S3 儲存回饋');
-    await savedFeedback('#profile-form button[type=submit]', '儲存我的資料');
+    await saveBackground('S3 儲存回饋', false);
+    await savedFeedback('#profile-form button[type=submit]', '儲存');
+    await cloudProfile();
     await synced();
 
     const remote = await readState();
@@ -882,6 +897,9 @@ try {
     const read = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
     await click('[data-action=cloud-sync]'); await waitFor(() => read.received);
     await click('[data-tab=plan]');
+    const originalSets = await evaluate("Array.from(document.querySelectorAll('[data-action=remove-set]'), b => b.dataset.id)");
+    // 精簡課表的四列可在一屏放完，加長這份未存草稿以實測從頁尾捲回衝突卡。
+    for (let group = 0; group < 3; group++) await click('[data-action=quick-sets][data-count="5"]');
     await fill('[data-plan-field=weight]', '123');
     await evaluate("window.p61DraftInput = document.querySelector('[data-plan-field=weight]'); window.scrollTo(0, document.body.scrollHeight)");
     assert.ok(await evaluate('window.scrollY > 100'), '由目前頁面下方觸發');
@@ -925,6 +943,12 @@ try {
       if (!more) { await click('[data-action=cloud-cancel]'); await waitFor("document.querySelector('#cloud-conflict') === null"); }
     }
     await fill('[data-plan-field=weight]', originalWeight);
+    const draftSets = await evaluate("Array.from(document.querySelectorAll('[data-action=remove-set]'), b => b.dataset.id)");
+    for (const id of draftSets.filter(id => !originalSets.includes(id))) await click(`[data-action=remove-set][data-id="${id}"]`);
+    await click('[data-tab=profile]');
+    await waitFor("document.querySelector('#settings-cloud-status.cloud-error')?.textContent === '需要處理'");
+    await openSetting('cloud');
+    assert.equal(await evaluate("document.querySelectorAll('#cloud-conflict').length"), 1);
     await click('[data-action=cloud-local]');
     await cloudProfile(); await synced();
     assert.deepEqual((await readState()).sessions, unchanged.state.sessions, '仍可手動採用筆數較少的這台');

@@ -80,9 +80,10 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     await click('[data-action=close-exercises]');
     const move = byName('地板臥推');
     const before = await readState();
-    assert.equal(await evaluate(`document.querySelectorAll('#exercise-names option[value="${move.name}"]').length`), 1);
-    await fill('#add-plan-form [name=exerciseName]', move.name);
-    await evaluate("document.querySelector('#add-plan-form').requestSubmit()");
+    await click('[data-action=choose-plan-exercise]');
+    await fill('#exercise-search', move.name);
+    assert.equal(await evaluate("document.querySelectorAll('[data-action=create-plan-exercise]').length"), 0);
+    await click(`[data-action=pick-exercise][data-id="${move.id}"]`);
     assert.equal(await evaluate("document.querySelector('#exercise-dialog').open"), false);
     await click('[data-action=save-plan]'); await saved();
     const after = await readState();
