@@ -215,11 +215,54 @@ function recentText(exerciseId, excludedId = null) {
 function renderExerciseNote(move) {
   return move.note ? `<p class="hint exercise-note">${esc(move.note)}</p>` : '';
 }
+function shortDate(date) {
+  const [year, month, day] = date.split('-').map(Number);
+  return year === new Date().getFullYear() ? `${month}/${day}` : `${year}/${month}/${day}`;
+}
+function datePill(label, caption, date, attributes) {
+  return `<label class="picker-pill"><span class="pill-face" aria-hidden="true"><span class="pill-caption">${esc(caption)}</span></span>
+    <input type="date" aria-label="${esc(label)}" value="${esc(date)}" ${attributes} required></label>`;
+}
+function trainingDateCaption(date) {
+  if (!date) return '選擇日期';
+  return date === localDate() ? `今天 ${shortDate(date)}` : shortDate(date);
+}
+function dayExercises(day) {
+  return day.items.map(item => exercise(item.exerciseId).name).join(' · ') || '先在課表加入動作';
+}
+function otherTrainingDays(days, selectedDay) {
+  const lastDates = new Map();
+  for (const session of state.sessions) {
+    if (session.counted && session.date > (lastDates.get(session.day) || '')) lastDates.set(session.day, session.date);
+  }
+  const ordered = [...days.slice(selectedDay), ...days.slice(0, selectedDay - 1)];
+  return ordered.map(day => {
+    const lastDate = lastDates.get(day.day);
+    return `<button type="button" class="card day-card" data-action="start-day" data-day="${day.day}">
+      <strong>${core.trainingDayLabel(day.day)}</strong><span>${lastDate ? `上次 ${shortDate(lastDate)}` : '還沒做過'}</span>
+      <small>${esc(dayExercises(day))}</small></button>`;
+  }).join('');
+}
 function renderTraining() {
   if (activeSession) return renderSession();
-  const next = core.nextDay(state), days = program().days;
-  const unfinished = state.sessions.filter(session => !session.ended);
-  return `<div class="columns"><section class="card hero"><h2>${core.trainingDayLabel(next)}</h2><p class="muted">${esc(days.find(day => day.day === next)?.items.map(item => exercise(item.exerciseId)?.name).join(' · ') || '先在課表加入動作與組數')}</p><form id="start-form"><div class="form-grid"><label class="field"><span>這次做哪一天</span><select name="day">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${core.trainingDayLabel(day.day)}</option>`).join('')}</select></label>${field('訓練日期', 'date', localDate(), 'type="date" required')}</div><div class="actions"><button class="primary" type="submit">開始訓練 <span aria-hidden="true">↗</span></button><button type="button" data-action="go-plan">編輯課表</button></div></form></section><section class="card"><h2>接著上次繼續</h2>${unfinished.length ? unfinished.map(session => `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}</strong><small>已計次，繼續記錄不會重複計次</small></span><span aria-hidden="true">›</span></button>`).join('') : `<p class="muted">目前沒有尚未結束的訓練。</p>`}<div class="soft-divider"></div><p class="hint">目標預填不算完成。第一次有效確認後就會保存記錄，並推進下一個預設；只做一部分也可以結束。</p></section></div>`;
+  const days = program().days;
+  const next = core.nextDay(state);
+  const today = localDate();
+  const unfinished = state.sessions.filter(session => !session.ended).reverse().sort((a, b) => b.date.localeCompare(a.date));
+  return `<section class="card hero home-hero"><h2>${core.trainingDayLabel(next)}</h2>
+    <p class="muted home-exercises">${esc(dayExercises(days[next - 1]))}</p>
+    <form id="start-form"><div class="home-choices">
+      <label class="picker-pill"><span class="pill-face" aria-hidden="true"><span class="pill-caption">${core.trainingDayLabel(next)}</span></span>
+        <select name="day" aria-label="這次做哪一天">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${core.trainingDayLabel(day.day)}</option>`).join('')}</select></label>
+      ${datePill('訓練日期', trainingDateCaption(today), today, 'name="date"')}
+      <button type="button" class="edit-day-pill" data-action="go-plan"><span>編輯課表</span></button></div>
+      <button class="primary start-training" type="submit">開始訓練</button></form></section>
+    ${days.length > 1 ? `<section class="other-days"><h2>其他訓練日</h2><div id="other-training-days">${otherTrainingDays(days, next)}</div></section>` : ''}
+    ${unfinished.length ? `<section class="unfinished-sessions"><h2>尚未結束的訓練</h2>${unfinished.map(session => {
+      const { actual, planned } = core.sessionSummary(session);
+      return `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
+        <strong>${shortDate(session.date)} · ${core.trainingDayLabel(session.day)}</strong><small>已記 ${actual}／${planned} 組</small><span aria-hidden="true">›</span></button>`;
+    }).join('')}</section>` : ''}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
 const invalidSessionFields = '[data-actual]:invalid, [data-session-field]:invalid';
@@ -434,7 +477,7 @@ function renderWeek() {
   const metrics = [['計畫組數', summary.planned], ['實際組數', summary.actual], ['未完成組數', summary.incomplete], ['未達標組數', summary.unmet], ['加做組數', summary.added], ['平均 RPE', displayNumber(stats.rpe.average)]];
   const sideGroups = new Map();
   stats.sides.forEach(side => { const key = [side.exerciseId, side.mode, side.weightBasis].join('|'); if (!sideGroups.has(key)) sideGroups.set(key, { name: side.name, mode: side.mode, weightBasis: side.weightBasis }); sideGroups.get(key)[side.side] = side; });
-  return `<section class="card"><div class="row between"><div><p class="eyebrow">${esc(summary.start)} — ${esc(summary.end)}</p><h2 class="no-bottom">實際 ${summary.actualCount}／${summary.expectedCount} 次</h2></div><label class="field"><span>選擇週內任一天</span><input type="date" id="week-date" value="${esc(weekDate)}" required></label></div><p class="hint">${esc(summary.missingLabel)}：${summary.missingDays.length ? summary.missingDays.map(day => `${core.trainingDayLabel(day)}`).join('、') : '無'} · 下一個預設${core.trainingDayLabel(summary.nextDay)}</p><div class="metric-grid space-top">${metrics.map(([label, value]) => `<div class="metric"><strong>${value}</strong><span>${label}${label === '平均 RPE' ? ` · ${stats.rpe.count} 筆` : ''}</span></div>`).join('')}</div><p class="hint">組數採折算組：雙側一組＝1；單側各一側＝0.5。RPE 左右各算一筆。</p></section><div class="columns"><div><section class="card"><h2>肌群 · 計畫與實際</h2>${stats.muscles.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>主要肌群</th><th>計畫組數</th><th>實際組數</th><th>平均 RPE（筆數）</th></tr></thead><tbody>${stats.muscles.map(item => `<tr><td>${esc(item.muscle)}</td><td>${item.planned}</td><td>${item.sets}</td><td>${rpeText(item.rpe)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">本週還沒有正式組計畫或記錄。</p>'}</section><section class="card"><h2>每次訓練</h2>${summary.sessions.length ? summary.sessions.map(session => { const count = core.sessionSummary(session); return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}</strong><small>計畫 ${count.planned}／實際 ${count.actual} 組 · 未完成 ${count.incomplete} 組</small></span><span aria-hidden="true">›</span></button>`; }).join('') : '<p class="muted">這週沒有已計次的訓練。</p>'}</section><section class="card"><h2>同肌群相隔天數</h2>${summary.intervals.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>肌群</th><th>距前一次</th></tr></thead><tbody>${summary.intervals.map(item => `<tr><td>${esc(item.date)}</td><td>${esc(item.muscle)}</td><td>${item.days == null ? '資料不足' : `${item.days} 天`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">有正式組記錄後，會按本地日期列出間隔；可跨週查前一次。</p>'}</section></div><div>${sideGroups.size ? `<section class="card"><h2>單側 · 左右對照</h2>${[...sideGroups.values()].map(group => `<h3>${esc(group.name)}</h3><p class="hint">${esc(MODES[group.mode])} · ${esc(BASES[group.weightBasis])}</p><table class="data-table"><thead><tr><th></th><th>左側</th><th>右側</th></tr></thead><tbody><tr><td>左組數／右組數</td><td>${group.left?.sets ?? 0}</td><td>${group.right?.sets ?? 0}</td></tr><tr><td>平均 RPE</td><td>${rpeText(group.left?.rpe || { average: null, count: 0 })}</td><td>${rpeText(group.right?.rpe || { average: null, count: 0 })}</td></tr></tbody></table>`).join('<div class="soft-divider"></div>')}</section>` : ''}<section class="card"><h2>本週最佳結果</h2>${stats.best.length ? stats.best.map(best => `<div class="backup-item"><div><p><strong>${esc(best.name)}${best.side ? ` · ${best.side === 'left' ? '左側' : '右側'}` : ''}</strong></p><small>${esc(MODES[best.mode])} · ${esc(BASES[best.weightBasis])} · ${best.row.actual.weight < 0 ? '輔助' : best.loadKind === 'bodyweight' ? '徒手' : '負重'}</small><p>${esc(core.formatRow(best.row))}</p></div></div>`).join('') : '<p class="muted">本週沒有可比較的正式組結果。</p>'}</section></div></div><section class="card"><div class="row between"><div><h2 class="near-bottom">每週 Markdown</h2><p class="hint">帶上訓練背景、逐組記錄與統計，貼到你的討論中。</p></div><button type="button" class="primary" data-action="copy-week">一鍵複製</button></div><label class="field space-top"><span>可選取的匯出文字</span><textarea id="weekly-markdown" class="export" readonly spellcheck="false">${esc(markdown)}</textarea></label></section>`;
+  return `<section class="card"><div class="row between"><div><p class="eyebrow">${esc(summary.start)} — ${esc(summary.end)}</p><h2 class="no-bottom">實際 ${summary.actualCount}／${summary.expectedCount} 次</h2></div>${datePill('選擇週內任一天', `${shortDate(summary.start)}–${shortDate(summary.end)}`, weekDate, 'id="week-date"')}</div><p class="hint">${esc(summary.missingLabel)}：${summary.missingDays.length ? summary.missingDays.map(day => `${core.trainingDayLabel(day)}`).join('、') : '無'} · 下一個預設${core.trainingDayLabel(summary.nextDay)}</p><div class="metric-grid space-top">${metrics.map(([label, value]) => `<div class="metric"><strong>${value}</strong><span>${label}${label === '平均 RPE' ? ` · ${stats.rpe.count} 筆` : ''}</span></div>`).join('')}</div><p class="hint">組數採折算組：雙側一組＝1；單側各一側＝0.5。RPE 左右各算一筆。</p></section><div class="columns"><div><section class="card"><h2>肌群 · 計畫與實際</h2>${stats.muscles.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>主要肌群</th><th>計畫組數</th><th>實際組數</th><th>平均 RPE（筆數）</th></tr></thead><tbody>${stats.muscles.map(item => `<tr><td>${esc(item.muscle)}</td><td>${item.planned}</td><td>${item.sets}</td><td>${rpeText(item.rpe)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">本週還沒有正式組計畫或記錄。</p>'}</section><section class="card"><h2>每次訓練</h2>${summary.sessions.length ? summary.sessions.map(session => { const count = core.sessionSummary(session); return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}</strong><small>計畫 ${count.planned}／實際 ${count.actual} 組 · 未完成 ${count.incomplete} 組</small></span><span aria-hidden="true">›</span></button>`; }).join('') : '<p class="muted">這週沒有已計次的訓練。</p>'}</section><section class="card"><h2>同肌群相隔天數</h2>${summary.intervals.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>肌群</th><th>距前一次</th></tr></thead><tbody>${summary.intervals.map(item => `<tr><td>${esc(item.date)}</td><td>${esc(item.muscle)}</td><td>${item.days == null ? '資料不足' : `${item.days} 天`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">有正式組記錄後，會按本地日期列出間隔；可跨週查前一次。</p>'}</section></div><div>${sideGroups.size ? `<section class="card"><h2>單側 · 左右對照</h2>${[...sideGroups.values()].map(group => `<h3>${esc(group.name)}</h3><p class="hint">${esc(MODES[group.mode])} · ${esc(BASES[group.weightBasis])}</p><table class="data-table"><thead><tr><th></th><th>左側</th><th>右側</th></tr></thead><tbody><tr><td>左組數／右組數</td><td>${group.left?.sets ?? 0}</td><td>${group.right?.sets ?? 0}</td></tr><tr><td>平均 RPE</td><td>${rpeText(group.left?.rpe || { average: null, count: 0 })}</td><td>${rpeText(group.right?.rpe || { average: null, count: 0 })}</td></tr></tbody></table>`).join('<div class="soft-divider"></div>')}</section>` : ''}<section class="card"><h2>本週最佳結果</h2>${stats.best.length ? stats.best.map(best => `<div class="backup-item"><div><p><strong>${esc(best.name)}${best.side ? ` · ${best.side === 'left' ? '左側' : '右側'}` : ''}</strong></p><small>${esc(MODES[best.mode])} · ${esc(BASES[best.weightBasis])} · ${best.row.actual.weight < 0 ? '輔助' : best.loadKind === 'bodyweight' ? '徒手' : '負重'}</small><p>${esc(core.formatRow(best.row))}</p></div></div>`).join('') : '<p class="muted">本週沒有可比較的正式組結果。</p>'}</section></div></div><section class="card"><div class="row between"><div><h2 class="near-bottom">每週 Markdown</h2><p class="hint">帶上訓練背景、逐組記錄與統計，貼到你的討論中。</p></div><button type="button" class="primary" data-action="copy-week">一鍵複製</button></div><label class="field space-top"><span>可選取的匯出文字</span><textarea id="weekly-markdown" class="export" readonly spellcheck="false">${esc(markdown)}</textarea></label></section>`;
 }
 function plateFields(plate) {
   return `<div class="row" data-plate>${numeric('槓片重量 kg', 'plateWeight', plate.weight, 'required')}${field('庫存對數', 'platePairs', plate.pairs, 'type="number" inputmode="numeric" min="0" step="1" required')}<button type="button" class="small" data-action="remove-plate" aria-label="移除此種槓片">移除</button></div>`;
@@ -608,6 +651,14 @@ document.addEventListener('click', async event => {
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
+    if (action === 'start-day') {
+      const form = document.querySelector('#start-form');
+      if (form.reportValidity()) {
+        form.elements.day.value = button.dataset.day;
+        form.requestSubmit();
+      }
+      return;
+    }
     if (action === 'extend-rest') { restTimer.add30(); refreshRest(); return; }
     if (action === 'skip-rest') { restTimer.skip(); refreshRest(); return; }
     if (action === 'open-plates') {
@@ -812,6 +863,18 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const input = event.target;
   try {
+    if (input.form?.id === 'start-form') {
+      const caption = input.closest('.picker-pill')?.querySelector('.pill-caption');
+      if (input.name === 'date') caption.textContent = trainingDateCaption(input.value);
+      if (input.name === 'day') {
+        const day = Number(input.value), days = program().days;
+        caption.textContent = core.trainingDayLabel(day);
+        main.querySelector('.home-hero h2').textContent = caption.textContent;
+        main.querySelector('.home-exercises').textContent = dayExercises(days[day - 1]);
+        const others = main.querySelector('#other-training-days');
+        if (others) others.innerHTML = otherTrainingDays(days, day);
+      }
+    }
     if (input.id === 'week-date') { if (!input.reportValidity()) return; weekDate = input.value; render(); }
     if (input.dataset.actual && !input.validity.valid) input.reportValidity();
   } catch (error) { notify(error.message, true); }

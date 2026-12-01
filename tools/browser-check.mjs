@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
+import { checkRedesignedHome } from '../tests/home-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
 import { checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
@@ -177,6 +178,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
+  await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     const extra = '[data-action=toggle-weight]';
