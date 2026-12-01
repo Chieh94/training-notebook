@@ -12,7 +12,7 @@ const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重�
 const UNITS = { reps: '次數', steps: '步數', seconds: '秒數', distance: '公尺', time: '秒數' };
 const BASES = core.WEIGHT_BASES;
 // 填入使用者分享的 iCloud 捷徑網址後，「我的資料」才會顯示加入按鈕。
-const SHORTCUT_SHARE_URL = '';
+const SHORTCUT_SHARE_URL = 'https://www.icloud.com/shortcuts/08bafa786bb14c8c85b5349d7381dba2';
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#exercise-dialog');
