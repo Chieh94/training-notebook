@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
+import { checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
@@ -660,6 +661,7 @@ try {
     await waitFor("document.querySelector('#profile-form [name=shortcutEnabled]')");
     await evaluate("document.querySelector('[name=shortcutEnabled]').scrollIntoView({block:'center',behavior:'instant'})");
   };
+  const shortcutShareUrl = `${origin}/icons/icon.svg?fixture=shortcut&step=add`;
   await check('捷徑分享連結留空時保留休息設定並隱藏加入按鈕', async () => {
     await openShortcutSettings('');
     assert.doesNotMatch(await evaluate("document.querySelector('#profile-form').innerText"), /加入「健身休息」捷徑/);
@@ -668,7 +670,7 @@ try {
     await screenshot('mobile-shortcut-share-empty.png');
   });
   await check('加入捷徑在開關上方並開新分頁，保留開關、未儲存名稱與本機資料', async () => {
-    const url = `${origin}/icons/icon.svg?fixture=shortcut&step=add`;
+    const url = shortcutShareUrl;
     await openShortcutSettings(url);
     const link = `#profile-form a[href="${url}"]`;
     assert.deepEqual(await evaluate(`(() => {
@@ -691,11 +693,12 @@ try {
     assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
     assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), draftName);
     assert.deepEqual(await readBundle(), before);
-    shortcutShareFixture = null;
-    await send('Network.setBypassServiceWorker', { bypass: false });
-    await send('Page.reload');
-    await waitFor("document.querySelector('#start-form')");
   });
+  await checkShortcutSettings({ check, evaluate, waitFor, click, fill, saved, readBundle, screenshot, openShortcutSettings, shortcutShareUrl });
+  shortcutShareFixture = null;
+  await send('Network.setBypassServiceWorker', { bypass: false });
+  await send('Page.reload');
+  await waitFor("document.querySelector('#start-form')");
   const attentionColors = async selector => {
     const colors = await evaluate(`(() => {
       const card = document.querySelector(${JSON.stringify(selector)});

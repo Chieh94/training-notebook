@@ -81,6 +81,8 @@ window.visualViewport?.addEventListener('resize', positionRestControls);
 window.visualViewport?.addEventListener('scroll', positionRestControls);
 window.addEventListener('pageshow', refreshRest);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
+// state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
+let savedProfile;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
 let exerciseSearch = '';
@@ -152,7 +154,10 @@ function persist(next) {
   const snapshot = clone(state);
   document.querySelector('#save-status').textContent = '正在保存…';
   saveQueue = saveQueue.catch(() => {}).then(async () => {
-    await store.save(snapshot);
+    const saved = await store.save(snapshot);
+    savedProfile = saved.profile;
+    const shortcutActions = main.querySelector('#shortcut-actions');
+    if (shortcutActions) shortcutActions.innerHTML = renderShortcutActions(savedProfile);
     syncController?.saved().catch(error => notify(error.message, true));
     if (editVersion === localEditVersion) {
       const status = document.querySelector('#save-status'); status.textContent = '本機已存'; status.classList.remove('error');
@@ -414,12 +419,22 @@ function renderWeek() {
 function plateFields(plate) {
   return `<div class="row" data-plate>${numeric('槓片重量 kg', 'plateWeight', plate.weight, 'required')}${field('庫存對數', 'platePairs', plate.pairs, 'type="number" inputmode="numeric" min="0" step="1" required')}<button type="button" class="small" data-action="remove-plate" aria-label="移除此種槓片">移除</button></div>`;
 }
+function renderShortcutActions(profile) {
+  const shareLabel = profile.shortcutEnabled ? '✓ 已設定捷徑' : '加入「健身休息」捷徑';
+  const share = SHORTCUT_SHARE_URL
+    ? `<a class="shortcut-share${profile.shortcutEnabled ? ' configured' : ''}" href="${esc(SHORTCUT_SHARE_URL)}" target="_blank" rel="noopener">${shareLabel}</a>`
+    : '';
+  const test = profile.shortcutEnabled
+    ? `<a class="shortcut-test" href="${esc(shortcutURL(profile.shortcutName, 5))}">測試</a>`
+    : '';
+  return share + test;
+}
 function profileEquipment(profile) {
   return `<div class="soft-divider"></div><h2>槓鈴與槓片</h2>${numeric('槓重 kg', 'barWeight', profile.barWeight, 'required')}
     <h3 class="space-top">可用槓片</h3><div class="stack" id="plate-inventory">${profile.plates.map(plateFields).join('')}</div>
     <button type="button" class="small space-top" data-action="add-plate">新增槓片重量</button>
     <div class="soft-divider"></div><h2>休息計時</h2>
-    ${SHORTCUT_SHARE_URL ? `<a class="shortcut-share" href="${esc(SHORTCUT_SHARE_URL)}" target="_blank" rel="noopener">加入「健身休息」捷徑</a>` : ''}
+    <div id="shortcut-actions" class="row">${renderShortcutActions(savedProfile)}</div>
     <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>確認一組後同時開 iPhone 計時器</label>
     ${field('捷徑名稱', 'shortcutName', profile.shortcutName, 'required')}`;
 }
@@ -565,7 +580,7 @@ function download(text, filename, type) {
   const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function resetViewAfterImport(next) { state = next; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; document.querySelector('#save-status').textContent = '本機已存'; }
+function resetViewAfterImport(next) { state = next; savedProfile = next.profile; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; document.querySelector('#save-status').textContent = '本機已存'; }
 
 document.addEventListener('click', async event => {
   if (event.target.closest('.brand') && state) { event.preventDefault(); tab = 'training'; render(); return; }
@@ -787,6 +802,7 @@ async function initialize() {
   try {
     store = await openStore();
     ({ state } = await store.initialize(core.createState(localDate())));
+    savedProfile = state.profile;
     syncController = createSyncController({
       store, api: createSupabaseClient(), createDefaultState: () => core.createState(localDate()),
       beforeReplace: async () => {
