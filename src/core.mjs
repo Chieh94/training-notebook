@@ -222,13 +222,36 @@ export function startSession(state, day, date, sessionId) {
   return { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, plannedItems, rows, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
 }
 
+function extraSetRows(rows, exercise, itemId) {
+  const set = { id: id('extra-set', rows.map(row => row.setId)), warmup: false };
+  return makeRows(exercise, itemId, set, true, rows.map(row => row.id));
+}
+
+export function addSetToItem(session, itemId) {
+  const rows = session.rows;
+  const plannedItems = session.plannedItems ?? [];
+  const itemIndex = plannedItems.findIndex(item => item.id === itemId);
+  const lastRow = rows.map(row => row.itemId).lastIndexOf(itemId);
+  const exercise = plannedItems[itemIndex]?.exercise ?? rows[lastRow]?.exercise;
+  if (!exercise) throw new Error('找不到這次訓練的動作項目');
+
+  let insertAt = lastRow + 1;
+  if (lastRow < 0) {
+    // 零組的課表項目也能加做，保持課表項目在記錄和週報中的順序。
+    const earlierItems = new Set(plannedItems.slice(0, itemIndex).map(item => item.id));
+    const next = rows.findIndex(row => !earlierItems.has(row.itemId));
+    insertAt = next < 0 ? rows.length : next;
+  }
+  const added = extraSetRows(rows, exercise, itemId);
+  return { ...session, rows: [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)] };
+}
+
 export function addExtraRows(session, exercise, count = 1) {
   if (!Number.isInteger(count) || count < 1) throw new Error('加做組數需為正整數');
   const rows = [...session.rows];
-  const itemId = id('extra-item', rows.map(row => row.itemId));
+  const itemId = id('extra-item', [...(session.plannedItems ?? []).map(item => item.id), ...rows.map(row => row.itemId)]);
   for (let index = 0; index < count; index++) {
-    const set = { id: id('extra-set', rows.map(row => row.setId)), ...emptyValues(), warmup: false };
-    rows.push(...makeRows(exercise, itemId, set, true, rows.map(row => row.id)));
+    rows.push(...extraSetRows(rows, exercise, itemId));
   }
   return { ...session, rows };
 }

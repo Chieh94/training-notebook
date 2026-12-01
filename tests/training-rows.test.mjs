@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { previousExercise, rowStatus, sessionSummary, startSession, updateRow } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, previousExercise, reviseProgram, rowStatus, saveSession, sessionSummary, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { farmerRows, fixtureState, makeRow, rowSession, WEEK } from './fixtures.mjs';
 
 const session = (id, date, rows) => ({ ...rowSession(rows, date), id });
@@ -8,6 +9,53 @@ const squat = (value, rpe = null, options = {}) => makeRow({
   actual: { value, weight: 100, rpe }, confirmed: true, ...options,
 });
 const previous = (history, current) => previousExercise(history, current, current.rows[0].exercise);
+
+test('P83 純加一組緊接指定項目，同動作重複、空項目與自訂 id 各自保留', () => {
+  const original = fixtureState();
+  const set = { id: 'extra-set-1', weight: 100, value: 5, rpe: null, warmup: false };
+  const state = reviseProgram(original, [{ items: [
+    { id: 'first', exerciseId: 'squat', sets: [set] },
+    { id: 'extra-item-1', exerciseId: 'squat', sets: [] },
+    { id: 'last', exerciseId: 'squat', sets: [{ ...set, id: 'last-set' }] },
+  ] }], WEEK);
+  const originalSession = startSession(state, 1, WEEK);
+  let training = addExtraRows(originalSession, state.exercises[0]);
+  const separateId = training.rows.at(-1).itemId;
+  assert.equal(separateId, 'extra-item-2');
+  training = addSetToItem(training, 'first');
+  training = addSetToItem(training, 'extra-item-1');
+  training = addSetToItem(training, separateId);
+  assert.deepEqual(training.rows.map(row => row.itemId), ['first', 'first', 'extra-item-1', 'last', separateId, separateId]);
+  assert.deepEqual(training.rows.map(row => row.added), [false, true, true, false, true, true]);
+  assert.deepEqual(training.rows[1].target, { weight: null, value: null, rpe: null });
+  assert.deepEqual(training.plannedItems, originalSession.plannedItems);
+  assert.equal(new Set(training.rows.map(row => row.id)).size, training.rows.length);
+  assert.equal(new Set(training.rows.map(row => row.setId)).size, training.rows.length);
+  assert.equal(originalSession.rows.length, 2);
+  assert.throws(() => addSetToItem(training, 'missing'), /找不到/);
+  training.rows[1] = updateRow(training.rows[1], { weight: 90, value: 5 }, true);
+  assert.deepEqual(sessionSummary(training), { planned: 2, actual: 1, added: 1, incomplete: 2, unmet: 0 });
+  const saved = saveSession(state, training);
+  assert.deepEqual(parseBackup(exportJSON(saved)).sessions, saved.sessions);
+});
+
+test('P83 單側沿用當時動作快照，加左右兩列分開確認，計畫組數維持原值', () => {
+  const state = updateExercise(fixtureState(), 'squat', { unilateral: true });
+  const session = startSession(state, 1, WEEK);
+  const renamed = updateExercise(state, 'squat', { name: '新名稱', unilateral: false });
+  const training = addSetToItem(session, session.rows[0].itemId);
+  const pair = training.rows.slice(-2);
+  assert.equal(pair[0].setId, pair[1].setId);
+  assert.deepEqual(pair.map(row => row.side), ['left', 'right']);
+  assert.ok(pair.every(row => row.added && !row.confirmed && row.exercise.name === '深蹲'));
+  for (const [count, row] of pair.entries()) {
+    training.rows[session.rows.length + count] = updateRow(row, { weight: 100, value: 5 }, true);
+    const { planned, incomplete, added } = sessionSummary(training);
+    assert.deepEqual([planned, incomplete, added], [4, 4, (count + 1) / 2]);
+  }
+  const saved = saveSession(renamed, training);
+  assert.deepEqual(parseBackup(exportJSON(saved)).sessions, saved.sessions);
+});
 
 test('上次四組依序顯示 100×5＠8、100×5＠8.5、100×4＠9、空；套用第二組不計入完成', () => {
   const last = session('last', '2026-11-23', [squat(5, 8), squat(5, 8.5), squat(4, 9), squat(null)]);

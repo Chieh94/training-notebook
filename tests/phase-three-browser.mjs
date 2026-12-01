@@ -74,6 +74,9 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await waitFor("!document.querySelector('#exercise-dialog').open");
     assert.equal((await readState()).exercises[0].restSeconds, 90);
     assert.match(await evaluate("document.querySelector('.exercise-note').textContent"), /踩穩再下/);
+    await click('[data-action=session-options]');
+    assert.equal(await evaluate("document.querySelector('#session-options-form [name=note]').value"), '踩穩再下');
+    await click('[data-action=close-dialog]');
     await click('[data-action=leave-session]');
   });
 
@@ -91,11 +94,11 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await fill('#start-form [name=date]', WEEK);
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-row]'), row => [
-      row.querySelector('.set-number').textContent.trim(), row.querySelector('.col-previous').textContent.trim()])`),
+      row.querySelector('.set-index').textContent.trim(), row.querySelector('.col-previous').textContent.trim()])`),
       [['1左','24×30'],['1右','26×30'],['2左','24×30'],['2右','26×30']]);
     for (const group of ['1左','2左']) {
       await evaluate(`Array.from(document.querySelectorAll('[data-row]')).find(row =>
-        row.querySelector('.set-number').textContent.trim() === ${JSON.stringify(group)}).querySelector('[data-action=confirm-row]').click()`);
+        row.querySelector('.set-index').textContent.trim() === ${JSON.stringify(group)}).querySelector('[data-action=confirm-row]').click()`);
       await saved();
     }
     assert.match(await evaluate("document.querySelector('#session-totals').textContent"), /完成\s*1\s*／\s*2/);
@@ -168,10 +171,10 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click(`[data-action=open-session][data-id="${session.id}"]`);
     const totals = "document.querySelector('#session-totals').textContent";
-    assert.match(await evaluate(totals), /已記錄 1:32/);
+    assert.match(await evaluate(totals), /1:32\s*・\s*完成/);
     assert.match(await evaluate(totals), /完成\s*3\s*／\s*4/);
     await click('[data-action=confirm-row]'); await saved();
-    assert.match(await evaluate(totals), /已記錄 1:32/);
+    assert.match(await evaluate(totals), /1:32\s*・\s*完成/);
     const finish = async () => {
       await click('[data-action=end-session]');
       await waitFor("document.querySelector('#session-summary')?.open");
@@ -197,7 +200,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal(await evaluate("Boolean(document.querySelector('#session-summary')?.open)"), false);
     await start();
     await click('[data-action=confirm-row]'); await saved();
-    assert.match(await evaluate(totals), /已記錄 —/);
+    assert.match(await evaluate(totals), /—\s*・\s*完成/);
     await fill('[data-actual=value]', ''); await saved();
     const empty = await finish();
     assert.ok(empty.includes('完成0／4') && empty.includes('未完成4'), empty);
@@ -235,14 +238,14 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('槓片面板使用該列目標與個人庫存，試算保留原重量', async () => {
+  await check('動作標題的槓片面板取第一個未確認組與個人庫存，試算保留原重量', async () => {
     const state = fixtureState();
     state.profile.plates = [{weight:5,pairs:2}];
     await writeState(evaluate, state);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await fill('[data-actual=weight]',43);
-    await click('[data-action=open-plates]');
+    await click('.session-title [data-action=open-plates]');
     await waitFor("document.querySelector('#plate-calculator').open");
     assert.equal(await evaluate("document.querySelector('[name=plateTarget]').value"), '43');
     const result = "document.querySelector('#plate-result').textContent";

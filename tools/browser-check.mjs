@@ -6,6 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
+import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
@@ -170,13 +171,17 @@ try {
   });
   await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const extra = '[data-action=toggle-weight]';
+    assert.equal(await evaluate("document.querySelector('[data-action=toggle-weight]').closest('.session-heading').querySelector('[data-actual=weight]')"), null);
+    await click(extra);
     const acceptsNegative = await evaluate(`Array.from(document.querySelectorAll('.session-heading'), group => {
       const weight = group.querySelector('[data-actual="weight"]');
       weight.value = '-20';
       return weight.validity.valid;
     })`);
     assert.deepEqual(acceptsNegative, [false, false, false, true]);
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.session-heading'), group => Boolean(group.querySelector('[data-action=open-plates]')))"), [true, true, false, false]);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.session-heading'), group => group.querySelector('.session-title [data-action=open-plates]')?.textContent.trim() ?? null)"), ['槓片', '槓片', null, null]);
+    assert.equal(await evaluate("document.querySelector('[data-row] [data-action=open-plates]')"), null);
     await click('[data-action="leave-session"]');
     assert.equal((await readState()).sessions.length, 0);
   });
@@ -621,6 +626,7 @@ try {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
   });
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture();
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");
