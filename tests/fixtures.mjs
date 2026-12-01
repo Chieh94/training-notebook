@@ -3,9 +3,25 @@ import { createState, startSession, updateRow, saveSession } from '../src/core.m
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+// 還原階段三原有的動作清單與腿彎舉設定，供升版案例建立舊資料。
+export function asFormat2Backup(state) {
+  const old = structuredClone(state);
+  old.schemaVersion = 2;
+  old.exercises = old.exercises.filter(move => !move.id.startsWith('library-'));
+  const oldLegCurl = move => {
+    if (move.id === 'exercise-11' && move.weightBasis === 'machine') move.weightBasis = 'barbell';
+  };
+  old.exercises.forEach(oldLegCurl);
+  for (const session of old.sessions) {
+    for (const item of session.plannedItems) oldLegCurl(item.exercise);
+    for (const row of session.rows) oldLegCurl(row.exercise);
+  }
+  return old;
+}
+
 // 產生 v6 實際保存的資料形狀（資料格式版本 1）。
 export function asV6Backup(state) {
-  const old = structuredClone(state);
+  const old = asFormat2Backup(state);
   old.schemaVersion = 1;
   const { background, question, unit } = old.profile;
   old.profile = { background, question, unit };

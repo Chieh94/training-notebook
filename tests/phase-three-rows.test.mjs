@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { currentProgram, reviseProgram, rowStatus, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
+import { currentProgram, exportWeekly, personalRecords, previousExercise, reviseProgram, rowStatus, saveSession, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
+import { historyCharts } from '../src/history.mjs';
 import { WEEK, fixtureState, makeRow, rowSession } from './fixtures.mjs';
 
 test('額外負重目標 −20×8、實際 −10×8 達標，輔助與徒手共同比較', () => {
@@ -18,8 +19,8 @@ test('額外負重目標 −20×8、實際 −10×8 達標，輔助與徒手共�
   assert.throws(() => updateExercise(revised, 'squat', { weightBasis: 'barbell' }), /負數/);
 });
 
-test('槓鈴與單顆啞鈴不接受負數，次數和 RPE 也不能填負數', () => {
-  for (const weightBasis of ['barbell', 'dumbbell']) {
+test('槓鈴、單顆啞鈴與器械不接受負數，次數和 RPE 也不能填負數', () => {
+  for (const weightBasis of ['barbell', 'dumbbell', 'machine']) {
     const state = updateExercise(fixtureState(), 'squat', { weightBasis });
     const row = startSession(state, 1, WEEK).rows[0];
     assert.throws(() => updateRow(row, { weight: -20 }, true), /負數/);
@@ -30,6 +31,42 @@ test('槓鈴與單顆啞鈴不接受負數，次數和 RPE 也不能填負數', 
   for (const key of ['value', 'rpe']) {
     assert.throws(() => makeRow({ exercise: { weightBasis: 'added' }, actual: { [key]: -1 } }), /負數/);
   }
+});
+
+test('器械留白算有做，依目標判定，排除最佳、PR 及圖表；明填零是已知重量', () => {
+  const exercise = { name: '腿推', weightBasis: 'machine' };
+  const targets = [{ weight: 40, value: 10 }, { value: 10 }, {}];
+  const rows = targets.map(target => makeRow({ exercise, target, actual: { value: 10 }, confirmed: true }));
+  assert.deepEqual(rows.map(rowStatus), ['unknown-weight', 'met', 'no-target'].map(status => ({ done: true, status })));
+  const session = rowSession(rows);
+  assert.equal(statistics([session]).sets, 3);
+  assert.deepEqual(statistics([session]).best, []);
+  assert.equal(personalRecords([session]).get(session.id).size, 0);
+  assert.deepEqual(historyCharts([session]), []);
+  const zero = updateRow(rows[0], { weight: 0 });
+  assert.deepEqual(zero.weightInterpretation, { loadKind: 'weighted', effectiveWeight: 0 });
+  assert.equal(rowStatus(zero).status, 'unmet');
+  assert.equal(statistics([rowSession([zero])]).best[0].row.actual.weight, 0);
+  assert.equal(historyCharts([rowSession([zero])])[0].series[0].points[0].value, 0);
+});
+
+test('槓鈴改用器械分開上次、PR、最佳及折線；週報保留兩種口徑', () => {
+  let state = fixtureState();
+  const barbell = startSession(state, 1, WEEK);
+  barbell.rows[0] = updateRow(barbell.rows[0], { weight: 100, value: 10 }, true);
+  state = saveSession(state, barbell);
+  state = updateExercise(state, 'squat', { weightBasis: 'machine' });
+  const machine = startSession(state, 1, '2026-11-24');
+  assert.equal(previousExercise(state.sessions, machine, machine.rows[0].exercise), null);
+  machine.rows[0] = updateRow(machine.rows[0], { weight: 40, value: 10 }, true);
+  state = saveSession(state, machine);
+  assert.equal(personalRecords(state.sessions).get(machine.id).size, 0);
+  const expected = [['barbell', 100], ['machine', 40]];
+  assert.deepEqual(statistics(state.sessions).best.map(best => [best.weightBasis, best.row.actual.weight]), expected);
+  const [chart] = historyCharts(state.sessions);
+  assert.deepEqual(chart.series.map(line => [line.weightBasis, line.points[0].value]), expected);
+  assert.ok(chart.series.every(line => line.points.length === 1 && line.unit === 'kg'));
+  assert.match(exportWeekly(state, WEEK, '2026-11-29'), /器械 40 kg × 10/);
 });
 
 test('失敗標記與 E4、E5、組數及最佳結果分開；0 下可有效確認，空白不可', () => {

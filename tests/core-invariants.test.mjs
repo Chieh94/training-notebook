@@ -32,12 +32,16 @@ test('開始訓練預填主要值與重量，實際 RPE 保持空白且不納入
   assert.deepEqual(statistics([session]).rpe, { average: null, count: 0 });
 });
 
-test('課表沒有組數時，每週匯出仍列出全部動作與尚未設定組數', () => {
+test('課表沒有組數時，週報只列課表引用的動作與尚未設定組數', () => {
   const state = createState(WEEK);
   const items = state.programs[0].days.flatMap(day => day.items);
   for (const item of items) item.sets = [];
   const markdown = exportWeekly(state, WEEK, AFTER_WEEK);
-  for (const exercise of state.exercises) assert.ok(markdown.includes(exercise.name), exercise.name);
+  for (const item of items) {
+    const exercise = state.exercises.find(move => move.id === item.exerciseId);
+    assert.ok(markdown.includes(exercise.name), exercise.name);
+  }
+  assert.doesNotMatch(markdown, /上斜槓鈴臥推/);
   assert.equal((markdown.match(/尚未設定組數/g) || []).length, items.length);
   assert.equal((markdown.match(/槓鈴臥推/g) || []).length, 2);
 });

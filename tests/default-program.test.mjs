@@ -21,7 +21,7 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
     [
       ['硬舉', '臀', 'reps', false, 'barbell', 3, 3, 8],
       ['安德森前蹲', '股四頭', 'reps', false, 'barbell', 3, 4, 7],
-      ['腿彎舉', '膕繩', 'reps', false, 'barbell', 2, 8, 8],
+      ['腿彎舉', '膕繩', 'reps', false, 'machine', 2, 8, 8],
       ['單側農夫走路', '握力／前臂', 'steps', true, 'dumbbell', 2, null, 7],
     ],
     [
@@ -35,7 +35,8 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
   const state = createState('2026-11-30');
   const days = currentProgram(state).days;
   assert.deepEqual(days.map(day => day.day), [1, 2, 3, 4]);
-  assert.equal(state.exercises.length, 14);
+  assert.equal(state.exercises.length, 165);
+  assert.deepEqual(state.exercises.slice(0, 14).map(move => move.id), Array.from({ length: 14 }, (_, i) => `exercise-${i + 1}`));
   const exerciseIds = new Map();
   for (const [dayIndex, day] of days.entries()) {
     assert.equal(day.items.length, expected[dayIndex].length);
@@ -62,6 +63,7 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
     }
   }
   assert.equal(exerciseIds.size, 14);
+  assert.deepEqual(new Set(exerciseIds.values()), new Set(state.exercises.slice(0, 14).map(move => move.id)));
   // 同時驗證資料格式、所有參照、跨日組 ID 唯一與備份往返。
   assert.deepEqual(parseBackup(exportJSON(state)), state);
 });

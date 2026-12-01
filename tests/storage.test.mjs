@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows, sessionSummary, weeklySummary } from '../src/core.mjs';
+import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows, sessionSummary, weeklySummary, exportWeekly } from '../src/core.mjs';
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
-import { asV6Backup } from './fixtures.mjs';
+import { asFormat2Backup, asV6Backup } from './fixtures.mjs';
 
 function recordedState() {
   let state = createState('2026-11-23');
@@ -25,7 +25,10 @@ test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組�
   const state = recordedState();
   const legacy = asV6Backup(state);
   const upgraded = parseBackup(JSON.stringify(legacy));
-  assert.equal(upgraded.schemaVersion, 2);
+  assert.equal(upgraded.schemaVersion, 3);
+  assert.equal(legacy.exercises.length, 14);
+  assert.equal(upgraded.exercises.length, 165);
+  assert.equal(upgraded.exercises.find(move => move.id === 'exercise-11').weightBasis, 'barbell');
   for (const exercise of [...upgraded.exercises, ...upgraded.sessions[0].plannedItems.map(item => item.exercise), ...upgraded.sessions[0].rows.map(row => row.exercise)]) {
     assert.equal(exercise.note, ''); assert.equal(exercise.restSeconds, 180);
   }
@@ -41,15 +44,52 @@ test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組�
   assert.equal(upgraded.profile.shortcutEnabled, false); assert.equal(upgraded.profile.shortcutName, '健身休息');
 });
 
-test('格式 2 對新欄位與各口徑執行驗證，損壞資料不當成舊備份', () => {
+test('格式 2 與 3 對新欄位與各口徑執行驗證，損壞資料不當成舊備份', () => {
   for (const mutate of [
     s => { delete s.exercises[0].note; }, s => { s.exercises[0].restSeconds = -3; },
     s => { s.profile.plates[0].pairs = 0.5; }, s => { s.profile.plates[0].weight = 0; },
     s => { s.sessions[0].rows[0].failed = '否'; }, s => { s.sessions[0].rows[0].confirmedAt = '無效'; },
     s => { s.sessions[0].manualDuration = -1; }, s => { s.sessions[0].rows[0].actual.weight = -20; },
   ]) {
-    const state = recordedState(); mutate(state);
-    assert.throws(() => parseBackup(JSON.stringify(state)));
+    for (const state of [asFormat2Backup(recordedState()), recordedState()]) {
+      mutate(state);
+      assert.throws(() => parseBackup(JSON.stringify(state)));
+    }
+  }
+});
+
+test('格式 2 升 3 只補建動作及改版號，原有同名、訓練、統計、整份週報維持原樣', () => {
+  const old = asFormat2Backup(recordedState());
+  const pull = old.exercises.find(move => move.name === '引體向上');
+  Object.assign(pull, { name: ' 引體向上 ', note: '自訂備註', restSeconds: 74 });
+  old.exercises.push({ ...pull, id: 'duplicate-pull', name: '引體向上', restSeconds: 42 });
+  old.exercises.push({ ...pull, id: 'custom-row', name: '我的划船' });
+  const row = old.sessions[0].rows[0];
+  Object.assign(row, { failed: true, confirmedAt: '2026-11-24T10:00:00Z' });
+  Object.assign(row.exercise, { restSeconds: 53, note: '歷史快照' });
+  const text = JSON.stringify(old);
+  const upgraded = parseBackup(text);
+  const { exercises, schemaVersion, ...unchanged } = upgraded;
+  assert.equal(schemaVersion, 3);
+  assert.deepEqual({ ...unchanged, schemaVersion: 2, exercises: exercises.slice(0, old.exercises.length) }, old);
+  assert.equal(exercises.filter(e => e.name.trim() === '引體向上').length, 2);
+  assert.equal(exercises.length, 167);
+  assert.deepEqual(parseBackup(text), upgraded, '同一份舊資料在兩台本機獨立升版');
+  const args = ['2026-11-23', '2026-11-29'];
+  assert.deepEqual(weeklySummary(upgraded, ...args), weeklySummary(old, ...args));
+  assert.equal(exportWeekly(upgraded, ...args), exportWeekly(old, ...args));
+});
+
+test('格式 1、2 的驗證範圍仍只有舊口徑，補建前先檢查原有參照', () => {
+  for (const old of [asV6Backup(recordedState()), asFormat2Backup(recordedState())]) {
+    for (const move of [old.exercises[0], old.sessions[0].plannedItems[0].exercise, old.sessions[0].rows[0].exercise]) {
+      const basis = move.weightBasis;
+      move.weightBasis = 'machine';
+      assert.throws(() => parseBackup(JSON.stringify(old)), /動作設定/);
+      move.weightBasis = basis;
+    }
+    old.programs[0].days[0].items[0].exerciseId = 'library-chest-04';
+    assert.throws(() => parseBackup(JSON.stringify(old)), /課表引用不存在的動作/);
   }
 });
 

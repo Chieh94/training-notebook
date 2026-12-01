@@ -1,9 +1,10 @@
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, defaultProfileSettings } from './core.mjs';
+import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, defaultProfileSettings } from './core.mjs';
+import { appendLibraryExercises } from './library.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
-const BASES = ['barbell', 'dumbbell', 'added', 'bodyweight'];
+const FORMAT_2_BASES = ['barbell', 'dumbbell', 'added', 'bodyweight'];
 const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
 const fail = message => { throw new Error(`備份格式不正確：${message}`); };
 const object = (value, label) => { if (!value || typeof value !== 'object' || Array.isArray(value)) fail(label); };
@@ -30,9 +31,9 @@ function unique(items, label) {
   }
   return ids;
 }
-function exercise(value) {
+function exercise(value, bases) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
-  if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !BASES.includes(value.weightBasis)) fail('動作設定');
+  if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !bases.includes(value.weightBasis)) fail('動作設定');
   bool(value.unilateral, '動作單側設定');
   string(value.note, '動作備註', true);
   if (/[\r\n]/.test(value.note)) fail('動作備註限一行');
@@ -47,8 +48,13 @@ function values(value, label, signedWeight) {
 const canAssist = move => move.weightBasis === 'added' && move.mode !== 'time';
 
 export function validateState(state) {
+  return validateDocument(state, SCHEMA_VERSION);
+}
+
+function validateDocument(state, version) {
   object(state, '整份資料');
-  if (state.schemaVersion !== SCHEMA_VERSION) fail('不支援的資料格式版本');
+  if (state.schemaVersion !== version) fail('不支援的資料格式版本');
+  const bases = version === 2 ? FORMAT_2_BASES : Object.keys(WEIGHT_BASES);
   object(state.profile, '我的資料');
   string(state.profile.background, '訓練背景', true);
   string(state.profile.question, '結尾提問', true);
@@ -67,7 +73,7 @@ export function validateState(state) {
     weights.add(plate.weight);
   }
   const exerciseIds = unique(state.exercises, '動作清單');
-  state.exercises.forEach(exercise);
+  state.exercises.forEach(move => exercise(move, bases));
   const moves = new Map(state.exercises.map(move => [move.id, move]));
   const programIds = unique(state.programs, '課表版本');
   if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
@@ -109,7 +115,7 @@ export function validateState(state) {
     const originalItems = program.days[session.day - 1].items;
     if (session.plannedItems.length !== originalItems.length) fail('計畫項目快照不完整');
     for (const [index, item] of session.plannedItems.entries()) {
-      exercise(item.exercise); unique(item.sets, '計畫組快照');
+      exercise(item.exercise, bases); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
@@ -121,7 +127,7 @@ export function validateState(state) {
     const pairs = new Map();
     for (const row of session.rows) {
       string(row.itemId, '訓練項目 id'); string(row.setId, '訓練組 id');
-      exercise(row.exercise);
+      exercise(row.exercise, bases);
       if (!exerciseIds.has(row.exercise.id)) fail('訓練引用不存在的動作');
       if (row.exercise.unilateral ? !['left', 'right'].includes(row.side) : row.side !== null) fail('單側資料');
       values(row.target, '組目標', canAssist(row.exercise));
@@ -219,7 +225,13 @@ function cleanState(state) {
         Object.assign(row, { failed: false, confirmedAt: null });
       }
     }
-    snapshot.schemaVersion = SCHEMA_VERSION;
+    snapshot.schemaVersion = 2;
+  }
+  if (snapshot.schemaVersion === 2) {
+    // 先驗證舊版參照，再補建，避免用新加入的 id 掩蓋損壞的舊課表。
+    validateDocument(snapshot, 2);
+    snapshot.exercises = appendLibraryExercises(snapshot.exercises);
+    snapshot.schemaVersion = 3;
   }
   return validateState(snapshot);
 }

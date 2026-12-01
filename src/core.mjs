@@ -1,10 +1,12 @@
+import { appendLibraryExercises } from './library.mjs';
+
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
 export const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
 export const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', 'time': '只記秒數' };
-export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', added: '額外負重', bodyweight: '徒手' };
+export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '額外負重', bodyweight: '徒手' };
 export const STATUS_LABELS = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'unknown-weight': '重量未填，無法判定', 'no-target': '無目標' };
 export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公尺', 'time': '秒' };
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const DEFAULT_REST_SECONDS = 180;
 export function defaultProfileSettings() {
   return {
@@ -82,7 +84,7 @@ export function createState(date) {
     ['胸靠划船', '背', 'reps', 'dumbbell'],
     ['硬舉', '臀', 'reps', 'barbell'],
     ['安德森前蹲', '股四頭', 'reps', 'barbell'],
-    ['腿彎舉', '膕繩', 'reps', 'barbell'],
+    ['腿彎舉', '膕繩', 'reps', 'machine'],
     ['單側農夫走路', '握力／前臂', 'steps', 'dumbbell', true],
     ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
     ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true],
@@ -106,7 +108,7 @@ export function createState(date) {
   return {
     schemaVersion: SCHEMA_VERSION,
     profile: { ...defaultProfileSettings(), background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
-    exercises, programs: [program], currentProgramId: program.id, sessions: [],
+    exercises: appendLibraryExercises(exercises), programs: [program], currentProgramId: program.id, sessions: [],
     progress: { lastDay: null, lastSessionId: null },
     meta: { cloudRevision: null, syncStatus: 'local', updatedAt: date },
   };
@@ -275,7 +277,8 @@ export function formatRow(row, planned = false) {
   if (failed) value = row.exercise.mode === 'reps' ? `${values.value}（第 ${values.value + 1} 下失敗）` : `${value}（失敗）`;
   const interpretation = weightInterpretation(row.exercise, values);
   const weight = values.weight < 0 ? `−${Math.abs(values.weight)}` : values.weight;
-  const load = planned && !filled(weight) ? '重量未設' : interpretation.loadKind === 'bodyweight' ? '徒手' : filled(weight) ? `${weight} kg` : '重量未填';
+  const weightLabel = row.exercise.weightBasis === 'machine' ? `器械 ${weight} kg` : `${weight} kg`;
+  const load = planned && !filled(weight) ? '重量未設' : interpretation.loadKind === 'bodyweight' ? '徒手' : filled(weight) ? weightLabel : '重量未填';
   const rpe = filled(values.rpe) ? values.rpe : '';
   const showWeight = row.exercise.mode !== 'time' && !(planned && row.exercise.weightBasis === 'bodyweight' && !filled(values.weight));
   return `${showWeight ? `${load} × ` : ''}${value}＠${rpe}`;

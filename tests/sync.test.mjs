@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, startSession, updateRow, saveSession, SCHEMA_VERSION } from '../src/core.mjs';
-import { asV6Backup } from './fixtures.mjs';
+import { asFormat2Backup, asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
@@ -157,7 +157,49 @@ test('下載 v6 雲端與還原 v6 雲端歷史，各自升版補值並保存原
   assert.equal(history.schema_version, 1);
   await a.controller.restoreHistory(history.id);
   assert.deepEqual((await a.store.loadBundle()).state, expected);
-  assert.equal(server.documents.get('a').schema_version, 2);
+  assert.equal(server.documents.get('a').schema_version, 3);
+});
+
+test('格式 2 的 r8 在各裝置升版後維持 r8，實際修改才上傳 r9；無待傳下載、有待傳衝突', async () => {
+  const server = fakeServer();
+  const old = asFormat2Backup(state('舊裝置 r8'));
+  server.documents.set('a', { ...row('r8', 8), schema_version: 2, data: old });
+  const devices = ['A', 'B', 'C'].map(label => setup({ server, store: memoryStore(label) }));
+  const [a, b, c] = devices;
+  const expected = parseBackup(JSON.stringify(old));
+  for (const device of devices) {
+    await device.controller.sync();
+    const bundle = await device.store.loadBundle();
+    assert.deepEqual(bundle.state, expected);
+    assert.deepEqual([bundle.sync.editSeq, bundle.sync.syncedSeq, bundle.sync.baseRevision], [0, 0, 8]);
+    await device.controller.sync();
+    assert.equal(device.controller.getSnapshot().status, '已同步');
+  }
+  assert.deepEqual(server.documents.get('a').data, old);
+  assert.equal(server.calls.upload.length, 0);
+  const changed = structuredClone(expected);
+  changed.exercises.find(move => move.name === '地板臥推').name = '我的地板臥推';
+  changed.exercises = changed.exercises.filter(move => move.name !== '暫停臥推');
+  await a.store.importJSON(exportJSON(changed));
+  await c.store.save(state('離線修改'));
+  await a.controller.sync();
+  assert.equal(server.documents.get('a').revision, 9);
+  assert.equal(server.documents.get('a').schema_version, 3);
+  await b.controller.sync();
+  assert.deepEqual((await b.store.loadBundle()).state, changed);
+  assert.equal(b.controller.getSnapshot().status, '已同步');
+  assert.equal(b.events.conflicts.filter(Boolean).length, 0);
+  assert.equal(server.calls.copy.length, 0);
+  await c.controller.sync();
+  assert.equal(c.controller.getSnapshot().status, '衝突');
+  assert.equal((await c.store.loadBundle()).state.profile.background, '離線修改');
+  assert.equal(server.calls.upload.length, 1);
+  const [prior] = await b.controller.listHistory();
+  assert.equal(prior.schema_version, 2);
+  await b.controller.restoreHistory(prior.id);
+  const restored = await b.store.loadBundle();
+  assert.deepEqual(restored.state, expected);
+  assert.equal(restored.sync.editSeq, 1, '還原歷史算一次本機修改');
 });
 
 test('新版 JSON 與兩台新版同步保留輔助、失敗、首次確認時間及手動時長；舊版遇新版先停止，更新後下載', async () => {
@@ -170,15 +212,17 @@ test('新版 JSON 與兩台新版同步保留輔助、失敗、首次確認時�
   const expected = saveSession(source, session);
   assert.deepEqual(parseBackup(exportJSON(expected)), expected);
   await a.store.save(expected); await a.controller.sync();
-  assert.equal(a.server.documents.get('a').data.schemaVersion, 2);
+  assert.equal(a.server.documents.get('a').data.schemaVersion, 3);
   const store = memoryStore('舊版裝置');
-  const oldClient = setup({ server: a.server, store, supportedVersion: 1 });
   const before = await store.loadBundle();
-  await oldClient.controller.sync();
-  assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
-  assert.deepEqual(await store.loadBundle(), before);
-  assert.equal(a.server.calls.upload.length, 1);
-  oldClient.controller.dispose();
+  for (const supportedVersion of [1, 2]) {
+    const oldClient = setup({ server: a.server, store, supportedVersion });
+    await oldClient.controller.sync();
+    assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
+    assert.deepEqual(await store.loadBundle(), before);
+    assert.equal(a.server.calls.upload.length, 1);
+    oldClient.controller.dispose();
+  }
   const updated = setup({ server: a.server, store });
   await updated.controller.sync();
   assert.deepEqual((await store.loadBundle()).state, expected);

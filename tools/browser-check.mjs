@@ -343,6 +343,7 @@ try {
   await check('桌面動作清單、新名建動作、重複項目、快速組數、記錄與歷史快照', async () => {
     await click('[data-tab="plan"]'); await click('[data-action="exercise-list"]');
     await click('[data-action="edit-exercise"][data-id="exercise-1"]');
+    assert.equal(await evaluate("document.querySelector('#exercise-form [name=weightBasis] option[value=machine]').textContent"), '器械');
     await fill('#exercise-form [name="name"]', '更名深蹲');
     await fill('#exercise-form [name="note"]', '握距 81 cm');
     await fill('#exercise-form [name="restSeconds"]', 135);
@@ -420,9 +421,8 @@ try {
       const store = await (await import('./src/storage.mjs')).openStore();
       let state = core.createState('2026-11-23');
       for (const day of core.currentProgram(state).days) for (const item of day.items) item.sets = [];
-      // 固定舊版圖表樣例，不要求新版預設仍包含懸吊或徒手口徑引體。
+      // 沿用既有圖表樣例的徒手引體口徑；懸吊已是預建動作。
       state.exercises.find(exercise => exercise.name === '引體向上').weightBasis = 'bodyweight';
-      state = core.addExercise(state, {name:'懸吊',muscle:'握力／前臂',mode:'seconds',weightBasis:'added',unilateral:false});
       for (let index = 0; index < 3; index++) {
         let session = core.startSession(state, 1, '2026-11-' + (23 + index));
         const add = (name, weight, value, options = {}) => {

@@ -1,6 +1,6 @@
 // 由 browser-check 將函式序列化後放進實際瀏覽器執行，不使用假 IndexedDB。
 export async function runStorageChecks() {
-  const { openStore, exportJSON } = await import('./src/storage.mjs');
+  const { openStore, exportJSON, initialSync } = await import('./src/storage.mjs');
   const { createState } = await import('./src/core.mjs');
   const check = (value, message) => { if (!value) throw new Error(message); };
   const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
@@ -85,15 +85,18 @@ export async function runStorageChecks() {
     check(restored.sync.editSeq === 3 && restored.sync.syncedSeq === 2 && restored.sync.baseRevision === 8, '還原必須是新修改且保留雲端基準');
     check(!exportJSON(restored.state).includes('baseRevision'), 'JSON 不輸出裝置同步資訊');
   } finally { store.close(); }
-  const legacyName = `sync-storage-legacy-${crypto.randomUUID()}`;
   const legacy = createState('2026-11-23');
   legacy.profile.background = '升級前既有資料，零筆訓練';
-  const v6 = structuredClone(legacy);
+  legacy.exercises.find(move => move.id === 'exercise-11').weightBasis = 'barbell';
+  const format2 = structuredClone(legacy);
+  format2.schemaVersion = 2;
+  format2.exercises = format2.exercises.filter(move => !move.id.startsWith('library-'));
+  const v6 = structuredClone(format2);
   v6.schemaVersion = 1;
   v6.profile = { background: legacy.profile.background, question: legacy.profile.question, unit: 'kg' };
   for (const move of v6.exercises) { delete move.note; delete move.restSeconds; }
-  await new Promise((resolve, reject) => {
-    const request = indexedDB.open(legacyName, 1);
+  const seedOldStore = (dbName, record, backup) => new Promise((resolve, reject) => {
+    const request = indexedDB.open(dbName, 1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore('documents', { keyPath: 'key' });
       request.result.createObjectStore('backups', { keyPath: 'id', autoIncrement: true });
@@ -101,18 +104,45 @@ export async function runStorageChecks() {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const transaction = db.transaction('documents', 'readwrite');
-      transaction.objectStore('documents').put({ key: 'current', state: v6 });
+      const transaction = db.transaction(['documents', 'backups'], 'readwrite');
+      transaction.objectStore('documents').put({ key: 'current', ...record });
+      if (backup) transaction.objectStore('backups').add({ createdAt: '2026-11-29T10:00:00Z', state: backup });
       transaction.oncomplete = () => { db.close(); resolve(); };
       transaction.onabort = () => { db.close(); reject(transaction.error); };
     };
   });
+  const legacyName = `sync-storage-legacy-${crypto.randomUUID()}`;
+  await seedOldStore(legacyName, { state: v6 });
   const oldStore = await openStore(legacyName);
   try {
     const migrated = await oldStore.initialize(createState('2026-12-01'));
     same(migrated.state, legacy, '升級保留既有資料');
     check(migrated.sync.editSeq === 1 && migrated.sync.syncedSeq === 0, '舊資料即使零筆訓練也不是空裝置');
-    check((await oldStore.loadBundle()).sync.editSeq === 1, '遷移只增加一次序號');
+    check((await oldStore.loadBundle()).sync.editSeq === 1, '無同步資訊的舊裝置只初始化一次序號');
   } finally { oldStore.close(); }
+
+  for (const editSeq of [5, 6]) {
+    const dbName = `sync-storage-v2-${crypto.randomUUID()}`;
+    const sync = { ...initialSync(format2), accountId: 'owner', baseRevision: 8, syncedSeq: 5, editSeq };
+    await seedOldStore(dbName, { state: format2, sync }, format2);
+    let device = await openStore(dbName);
+    try {
+      const upgraded = await device.initialize(createState('2026-12-01'));
+      same(upgraded, { state: legacy, sync }, '格式 2 開啟升版，保留 r8 與原本的待傳狀態');
+      const modified = structuredClone(upgraded.state);
+      modified.exercises.find(e => e.name === '地板臥推').name = '我的地板臥推';
+      modified.exercises = modified.exercises.filter(e => e.name !== '暫停臥推');
+      await device.importJSON(exportJSON(modified));
+      device.close(); device = await openStore(dbName);
+      same((await device.loadBundle()).state, modified, '格式 3 匯入後重開保留刪除及改名');
+      check((await device.loadBundle()).sync.editSeq === editSeq + 1, '格式 3 匯入算一次修改');
+      await device.restoreBackup(1);
+      same((await device.loadBundle()).state, legacy, '本機副本還原格式 2 時重新補建');
+      await device.importJSON(JSON.stringify(format2));
+      const imported = await device.loadBundle();
+      same(imported.state, legacy, 'JSON 匯入格式 2 時重新補建');
+      check(imported.sync.editSeq === editSeq + 3 && imported.sync.baseRevision === 8, '還原與匯入各增加一次編輯，保留雲端修訂');
+    } finally { device.close(); }
+  }
   return true;
 }

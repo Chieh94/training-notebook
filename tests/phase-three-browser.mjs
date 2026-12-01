@@ -11,6 +11,25 @@ async function writeState(evaluate, state) {
 }
 
 export async function checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  await check('器械腿推 100 kg × 10 有重量欄、無槓片，確認後達標並寫入週報', async () => {
+    const state = fixtureState();
+    Object.assign(state.exercises[0], { name: '腿推', weightBasis: 'machine', restSeconds: 0 });
+    currentProgram(state).days[0].items[0].sets[0].value = 10;
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await fill('#start-form [name=day]', 1);
+    await fill('#start-form [name=date]', WEEK);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    assert.equal(await evaluate("document.querySelector('.set-columns .col-weight').textContent"), '器械 kg');
+    assert.equal(await evaluate("document.querySelector('[data-action=open-plates]')"), null);
+    await click('[data-action=confirm-row]'); await saved();
+    assert.equal(await evaluate("document.querySelector('[data-row] .row-status').textContent"), '達標');
+    await click('[data-action=leave-session]');
+    await click('[data-tab=week]'); await fill('#week-date', WEEK);
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /器械 100 kg × 10/);
+    await click('[data-tab=training]');
+  });
+
   await check('四組訓練表、同日上次欄、複製未確認、失敗切換與動作選單', async () => {
     const state = fixtureState();
     const sets = currentProgram(state).days[0].items[0].sets;
