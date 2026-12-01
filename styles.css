@@ -95,7 +95,7 @@
   .session-toolbar button { padding: 4px 7px; }
   #session-totals { gap: 0 6px; padding-left: 4px; font-size: .75rem; }
 }
-@media (max-width: 379px) {
+@media (max-width: 419px) {
   .with-weight .set-grid {
     grid-template-columns: 34px minmax(54px,1.4fr) minmax(38px,1fr) minmax(40px,1fr) 44px;
     grid-template-areas: "set weight value rpe confirm" "prev prev prev status status";
@@ -110,12 +110,12 @@
 .session-row .col-weight { display: flex; align-items: center; gap: 2px; }
 .session-row .col-weight .field { flex: 1; }
 .plate-toggle { min-height: 38px; padding: 4px; font-size: .74rem; color: var(--green); }
-@media (min-width: 380px) {
+@media (min-width: 420px) {
   .session-heading:has(.plate-toggle) .set-grid {
     grid-template-columns: minmax(34px,.55fr) minmax(52px,1.1fr) minmax(82px,1.55fr) minmax(40px,.8fr) minmax(42px,.8fr) 44px;
   }
 }
-@media (max-width: 379px) {
+@media (max-width: 419px) {
   .session-heading:has(.plate-toggle) .set-grid {
     grid-template-columns: 34px minmax(76px,1.5fr) minmax(38px,1fr) minmax(40px,1fr) 44px;
   }
