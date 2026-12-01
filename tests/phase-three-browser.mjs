@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { fixtureState, WEEK } from './fixtures.mjs';
-import { currentProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { addExtraRows, currentProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 
 async function writeState(evaluate, state) {
   await evaluate(`(async () => {
@@ -88,5 +88,59 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await open(second.id);
     assert.equal(await evaluate(badgeCount), 0);
     await click('[data-action=leave-session]');
+  });
+
+  await check('訓練時長、部分完成與零組的結束摘要', async () => {
+    let state = fixtureState();
+    const first = startSession(state, 1, WEEK);
+    first.rows[0] = updateRow(first.rows[0], {weight:95}, true);
+    state = saveSession(state, first);
+    let session = startSession(state, 1, WEEK);
+    session = addExtraRows(session, state.exercises[0]);
+    session.bodyweight = 78;
+    for (const [index, time] of [[0,'10:00'],[1,'10:32'],[2,'11:00'],[4,'11:32']]) {
+      session.rows[index] = updateRow(session.rows[index], {weight:100,value:index === 1 ? 3 : 5}, true, WEEK+'T'+time+':00+08:00');
+    }
+    state = saveSession(state, session);
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click(`[data-action=open-session][data-id="${session.id}"]`);
+    const totals = "document.querySelector('#session-totals').textContent";
+    assert.match(await evaluate(totals), /已記錄 1:32/);
+    await click('[data-action=confirm-row]'); await saved();
+    assert.match(await evaluate(totals), /已記錄 1:32/);
+    const finish = async () => {
+      await click('[data-action=end-session]');
+      await waitFor("document.querySelector('#session-summary')?.open");
+      return (await evaluate("document.querySelector('#session-summary').innerText")).replace(/\s+/g, '');
+    };
+    const summary = await finish();
+    for (const expected of ['92分','完成3／4','未完成1','未達標1','加做1','78kg','深蹲']) {
+      assert.ok(summary.includes(expected), expected + ' in ' + summary);
+    }
+    await fill('#session-summary [name=manualDuration]', 100); await saved();
+    assert.equal((await readState()).sessions.at(-1).manualDuration, 100);
+    assert.match(await evaluate("document.querySelector('#session-summary').innerText"), /100\s*分/);
+    await click('[data-action=close-summary]');
+    await waitFor("document.querySelector('#start-form')");
+    const start = async () => {
+      await fill('#start-form [name=day]', 1);
+      await evaluate("document.querySelector('#start-form').requestSubmit()");
+    };
+    await start();
+    await click('[data-action=end-session]');
+    await waitFor("document.querySelector('#start-form')");
+    assert.equal((await readState()).sessions.length, 2);
+    assert.equal(await evaluate("Boolean(document.querySelector('#session-summary')?.open)"), false);
+    await start();
+    await click('[data-action=confirm-row]'); await saved();
+    assert.match(await evaluate(totals), /已記錄 —/);
+    await fill('[data-actual=value]', ''); await saved();
+    const empty = await finish();
+    assert.ok(empty.includes('完成0／4') && empty.includes('未完成4'), empty);
+    await click('[data-action=close-summary]');
+    await waitFor("document.querySelector('#start-form')");
+    assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
+    assert.equal((await readState()).sessions.length, 3);
   });
 }

@@ -295,6 +295,30 @@ export function sessionSummary(session) {
   }, { planned: 0, actual: 0, incomplete: 0, unmet: 0, added: 0 });
 }
 
+export function sessionDuration(session) {
+  if (session.manualDuration != null) return session.manualDuration;
+  let first = Infinity, last = -Infinity, count = 0;
+  for (const row of session.rows) {
+    if (!row.confirmedAt) continue;
+    const time = Date.parse(row.confirmedAt);
+    first = Math.min(first, time);
+    last = Math.max(last, time);
+    count++;
+  }
+  return count < 2 ? null : Math.round((last - first) / 60000);
+}
+
+export function endSummary(sessions, session) {
+  if (!session.counted) return null;
+  const totals = sessionSummary(session);
+  const records = personalRecords(sessions).get(session.id);
+  return {
+    ...totals, completed: totals.planned - totals.incomplete,
+    duration: sessionDuration(session), bodyweight: session.bodyweight,
+    prRows: session.rows.filter(row => records?.has(row.id)),
+  };
+}
+
 function rpeSummary(rows) {
   const values = rows.filter(row => rowStatus(row).done && !row.warmup && filled(row.actual.rpe)).map(row => row.actual.rpe);
   return { average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
@@ -332,6 +356,15 @@ export function personalRecords(sessions) {
     records.set(session.id, marked);
   }
   return records;
+}
+
+export function recordSetLabel(session, row) {
+  const rows = session.rows.filter(entry => !entry.warmup && entry.exercise.id === row.exercise.id);
+  const items = [...new Set(rows.map(entry => entry.itemId))];
+  const sets = [...new Set(rows.filter(entry => entry.itemId === row.itemId).map(entry => entry.setId))];
+  const item = items.length > 1 ? ` · 項目 ${items.indexOf(row.itemId) + 1}` : '';
+  const side = row.side === 'left' ? '左' : row.side === 'right' ? '右' : '';
+  return `${row.exercise.name}${item} · 第 ${sets.indexOf(row.setId) + 1} 組${side}${row.added ? '（加做）' : ''}`;
 }
 
 export function statistics(sessions) {

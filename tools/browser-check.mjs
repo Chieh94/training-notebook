@@ -137,6 +137,12 @@ try {
   const fill = (selector, value) => evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
+  const finishCountedSession = async () => {
+    await click('[data-action=end-session]'); await saved();
+    await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=close-summary]');
+    await waitFor("document.querySelector('#start-form')");
+  };
   const openDetails = async selector => {
     if (!await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`)) await click(`${selector} > summary`);
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`), true);
@@ -258,7 +264,7 @@ try {
     await click(`${selector} [data-action="confirm-row"]`); await saved();
     const summary = await evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return (await import('./src/core.mjs')).sessionSummary(state.sessions[0]);})()");
     assert.equal(summary.actual, 1.5); assert.equal(summary.added, .5);
-    await click('[data-action="end-session"]'); await saved();
+    await finishCountedSession();
   });
   await check('重新載入後歷史與排程保留，舊訓練修改不再計次', async () => {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
@@ -326,7 +332,7 @@ try {
     await click('[data-action="confirm-row"]'); await saved();
     assert.equal((await readState()).sessions.length, 2);
     assert.match(await evaluate("document.querySelector('#offline-status').textContent"), /離線/);
-    await click('[data-action="end-session"]'); await saved();
+    await finishCountedSession();
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     assert.equal((await readState()).sessions.length, 2);
     await screenshot('mobile-offline.png');
@@ -378,7 +384,7 @@ try {
     await click('[data-action="confirm-row"]'); await saved();
     assert.equal((await readState()).sessions.length, 3);
     await screenshot('desktop-recording.png');
-    await click('[data-action="end-session"]'); await saved();
+    await finishCountedSession();
     await click('[data-tab="history"]');
     assert.equal(await evaluate("document.querySelectorAll('[data-action=\"open-session\"]').length"), 3);
     await click('[data-tab="training"]');
@@ -606,7 +612,7 @@ try {
     assert.ok(warmup.warmup && warmup.plannedWarmup);
     assert.equal(warmup.confirmed, false, '舊熱身計畫未被確認');
     assert.equal(latest.rows.filter(row => row.confirmed && !row.warmup).length, 1);
-    await click('[data-action="end-session"]'); await saved();
+    await finishCountedSession();
   });
   await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
@@ -670,7 +676,7 @@ try {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await click('[data-action=confirm-row]'); await saved();
     assert.equal((await readState()).sessions.length, before + 1);
-    await click('[data-action=end-session]'); await saved();
+    await finishCountedSession();
     await cloudProfile();
     await fill('#cloud-code-form [name=code]', '000000');
     await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");

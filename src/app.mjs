@@ -12,6 +12,7 @@ const BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', added: '額�
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#exercise-dialog');
+const summaryDialog = document.querySelector('#session-summary');
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
@@ -169,13 +170,21 @@ function renderSession() {
     <div class="soft-divider"></div><h3>臨時加做</h3><form id="extra-form" class="row"><label class="field grow"><span>動作名稱</span><input name="exerciseName" list="exercise-names" placeholder="輸入或選擇動作" required autocomplete="off"></label><button type="submit">加一組</button></form>
     <datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(item.name)}"></option>`).join('')}</datalist>
     <p class="hint">加做另外列出，不抵銷計畫中的未完成組。</p><div class="soft-divider"></div>
-    <div class="split-note">${numeric('本次體重（kg）', 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
-      <label class="field"><span>本次備註</span><textarea name="notes" data-session-field="notes" placeholder="記下今天的感受">${esc(activeSession.notes)}</textarea></label></div>
+    <div class="form-grid">${numeric('本次體重（kg）', 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
+      ${numeric('手動時長（分）', 'manualDuration', activeSession.manualDuration, 'data-session-field="manualDuration" placeholder="自動計算"')}
+      <label class="field wide"><span>本次備註</span><textarea name="notes" data-session-field="notes" placeholder="記下今天的感受">${esc(activeSession.notes)}</textarea></label></div>
     ${rpeGuide()}</section>`;
 }
 function renderSessionTotals() {
   const summary = core.sessionSummary(activeSession);
-  return `<span>已記錄 —</span><span>完成 ${summary.planned - summary.incomplete}／${summary.planned}</span>`;
+  const duration = core.sessionDuration(activeSession);
+  const minutes = Math.round(duration);
+  const clock = duration == null ? '—' : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+  return `<span>已記錄 ${clock}</span><span>完成 ${summary.planned - summary.incomplete}／${summary.planned}</span>`;
+}
+function refreshSessionTotals() {
+  const totals = main.querySelector('#session-totals');
+  if (activeSession && totals) totals.innerHTML = renderSessionTotals();
 }
 function renderSessionRow(row, setIndex, weightLabel, previous, isRecord) {
   const result = core.rowStatus(row);
@@ -351,6 +360,24 @@ async function saveActive() {
   const saved = next.sessions.find(item => item.id === snapshot.id);
   if (saved) { activeSession = clone(saved); await persist(next); }
 }
+function durationText(minutes) { return minutes == null ? '—' : `${minutes} 分`; }
+function showSessionSummary(summary) {
+  const records = summary.prRows.map(row =>
+    `<li>${esc(core.recordSetLabel(activeSession, row))} · ${esc(core.formatRow(row))}</li>`);
+  summaryDialog.innerHTML = `<h2 id="summary-title">${core.trainingDayLabel(activeSession.day)} · 結束摘要</h2>
+    <p>時長 <strong id="summary-duration">${durationText(summary.duration)}</strong></p>
+    ${numeric('手動時長（分）', 'manualDuration', activeSession.manualDuration, 'placeholder="自動"')}
+    <div class="soft-divider"></div><p>完成 <strong>${summary.completed}／${summary.planned}</strong></p>
+    <p>未完成 ${summary.incomplete} 組　未達標 ${summary.unmet} 組　加做 ${summary.added} 組</p>
+    <h3>本次 PR</h3>${records.length ? `<ul>${records.join('')}</ul>` : '<p>無</p>'}
+    ${summary.bodyweight == null ? '' : `<p>體重 ${summary.bodyweight} kg</p>`}
+    <div class="actions end"><button type="button" class="primary" data-action="close-summary">好</button></div>`;
+  if (!summaryDialog.open) summaryDialog.showModal();
+}
+summaryDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  summaryDialog.querySelector('[data-action=close-summary]').click();
+});
 function readRowActual(element, row) {
   const result = { ...row.actual };
   element.querySelectorAll('[data-actual]').forEach(input => { result[input.dataset.actual] = number(input.value); });
@@ -382,7 +409,7 @@ async function saveActualInput(input) {
       }
     }
   }
-  if (document.querySelector('#session-totals')) document.querySelector('#session-totals').innerHTML = renderSessionTotals();
+  refreshSessionTotals();
 }
 function download(text, filename, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -452,11 +479,23 @@ document.addEventListener('click', async event => {
       if (!core.rowStatus(updated).done) notify('主要數值尚未填寫，這組不算有做。');
       render();
     }
-    if (action === 'leave-session' || action === 'end-session') {
-      const closingId = activeSession?.id;
-      if (action === 'end-session' && activeSession) { activeSession.ended = true; await saveActive(); }
-      if (activeSession?.id === closingId) activeSession = null;
-      render();
+    if (action === 'end-session' && activeSession) {
+      const invalid = main.querySelector('[data-session-field]:invalid, [data-actual]:invalid');
+      if (invalid) { invalid.reportValidity(); return; }
+      const id = activeSession.id;
+      activeSession.ended = true; await saveActive();
+      if (activeSession?.id !== id) return;
+      const summary = core.endSummary(state.sessions, activeSession);
+      if (summary) { showSessionSummary(summary); return; }
+      activeSession = null; render();
+    }
+    if (action === 'leave-session' || action === 'close-summary') {
+      if (action === 'close-summary') {
+        if (!valid(summaryDialog)) return;
+        await saveQueue;
+        summaryDialog.close();
+      }
+      activeSession = null; tab = 'training'; render(); window.scrollTo({ top: 0 });
     }
     if (action === 'copy-week') {
       const output = document.querySelector('#weekly-markdown');
@@ -518,6 +557,11 @@ document.addEventListener('submit', async event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input.name === 'manualDuration' && summaryDialog.contains(input) && input.validity.valid && activeSession) {
+    activeSession.manualDuration = number(input.value);
+    summaryDialog.querySelector('#summary-duration').textContent = durationText(core.sessionDuration(activeSession));
+    saveActive().catch(() => {});
+  }
   if (input.id === 'day-count') updatePlanSaveNote();
   if (input.dataset.planField && input.type !== 'checkbox') {
     if (!input.validity.valid) { updatePlanSaveNote(); return; }
@@ -528,6 +572,11 @@ document.addEventListener('input', event => {
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
   if (input.dataset.sessionField === 'notes' && activeSession) { activeSession.notes = input.value; saveActive().catch(() => {}); }
   if (input.dataset.sessionField === 'bodyweight' && activeSession && input.validity.valid) { activeSession.bodyweight = number(input.value); saveActive().catch(() => {}); }
+  if (input.dataset.sessionField === 'manualDuration' && activeSession && input.validity.valid) {
+    activeSession.manualDuration = number(input.value);
+    refreshSessionTotals();
+    saveActive().catch(() => {});
+  }
 });
 document.addEventListener('change', async event => {
   const input = event.target;
@@ -560,6 +609,7 @@ async function initialize() {
   } catch (error) { main.innerHTML = `<section class="card"><h1>暫時無法開啟本機資料</h1><p>${esc(error.message)}</p><p class="muted">請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。</p></section>`; document.querySelector('#save-status').textContent = '讀取失敗'; }
 }
 function pendingInputMessage() {
+  if (summaryDialog.open) return '請先完成訓練摘要，再立即同步。';
   if (dialog.open) return '請先完成動作編輯，再立即同步。';
   if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return '請先修正訓練中的輸入，再立即同步。';
   if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) return '請先儲存課表，再立即同步。';
@@ -583,6 +633,7 @@ document.addEventListener('visibilitychange', () => {
   }).catch(() => {});
 });
 export async function prepareForUpdate() {
+  if (summaryDialog.open && !valid(summaryDialog)) return false;
   if (dialog.open && modalContext?.type === 'session-options') {
     notify('請先完成動作設定，再套用更新。'); return false;
   }
