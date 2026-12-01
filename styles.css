@@ -246,3 +246,54 @@ body:has(#rest-bar:not([hidden])) .bottom-nav { bottom: var(--viewport-bottom, 0
 body:has(#rest-bar:not([hidden])) .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 24px); }
 html:has(#rest-bar:not([hidden])) { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 8px); }
 body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
+
+:root {
+  --page-title-size: 24px;
+  --card-title-size: 17px;
+  --body-size: 15px;
+  --secondary-size: 13px;
+  --card-padding: 14px;
+  --card-radius: 14px;
+  --card-gap: 8px;
+}
+.app-header { padding: 18px 0 12px; margin: 0; border: 0; gap: 10px; }
+.app-header[hidden], .header-action[hidden] { display: none; }
+#page-title { flex: 1; min-width: 0; margin: 0; font-size: var(--page-title-size); font-weight: 800; }
+.status-area {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 2px 6px; font-size: var(--secondary-size); color: var(--muted);
+}
+#save-status::before, #header-cloud-status::before {
+  display: inline-block; width: 7px; height: 7px; margin-inline-end: 5px;
+  border-radius: 50%; background: var(--green); content: '';
+}
+.status-area .error { color: var(--danger); }
+.status-area .error::before { background: var(--danger); }
+.status-area:has(#header-cloud-status:not([hidden])) #save-status[data-saved="true"],
+.status-area:has(#save-status:not([data-saved="true"])) #header-cloud-status,
+#offline-status:empty { display: none; }
+.header-action { margin: 0; border-radius: 999px; padding: 4px 13px; font-size: var(--secondary-size); }
+.icon-library { position: absolute; width: 0; height: 0; overflow: hidden; }
+.bottom-nav {
+  width: min(100%, 700px); grid-template-columns: repeat(4,minmax(0,1fr));
+  padding: 4px 8px max(5px,env(safe-area-inset-bottom)); border-radius: 0; border-inline: 0;
+}
+.bottom-nav button {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  gap: 3px; line-height: 1.25; font-size: var(--secondary-size);
+}
+.bottom-nav button.active { background: transparent; color: var(--green); font-weight: 750; }
+.bottom-nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#main:not(:has(.session-toolbar)) { font-size: var(--body-size); }
+#main:not(:has(.session-toolbar)) .card {
+  border-radius: var(--card-radius); padding: var(--card-padding); margin-bottom: var(--card-gap);
+}
+#main:not(:has(.session-toolbar)) :is(h2,h3) { font-size: var(--card-title-size); font-weight: 750; }
+#main:not(:has(.session-toolbar)) :is(.hint,.muted,.tiny,.eyebrow,small,.field>span,.check,.unsaved-note,.chart-period) { font-size: var(--secondary-size); }
+.update-check { display: flex; justify-content: space-between; align-items: center; width: 100%; font-size: var(--body-size); }
+.update-check span { color: var(--muted); font-size: var(--secondary-size); }
+.columns { gap: var(--card-gap); }
+@media (max-width:680px) {
+  .app-shell:not(:has(.session-toolbar)) { padding-inline: 16px; }
+  .columns { display: block; }
+}

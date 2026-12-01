@@ -25,7 +25,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=confirm-row]'); await saved();
     assert.equal(await evaluate("document.querySelector('[data-row] .row-status').textContent"), '達標');
     await click('[data-action=leave-session]');
-    await click('[data-tab=week]'); await fill('#week-date', WEEK);
+    await click('[data-tab=history]'); await fill('#week-date', WEEK);
     assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /器械 100 kg × 10/);
     await click('[data-tab=training]');
   });
@@ -132,7 +132,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       await waitFor("document.querySelector('#session-summary')?.open");
       assert.equal(await evaluate("document.querySelectorAll('#session-summary li').length"), expected);
       await click('[data-action=close-summary]');
-      await click('[data-tab=week]'); await fill('#week-date', WEEK);
+      await click('[data-tab=history]'); await fill('#week-date', WEEK);
       const report = await evaluate("document.querySelector('#weekly-markdown').value");
       const pr = report.slice(report.indexOf('本週 PR')).split(/\n(?=#)/)[0];
       assert.match(pr, expected ? /105 kg/ : /無/);
@@ -208,7 +208,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await waitFor("document.querySelector('#start-form')");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
     assert.equal((await readState()).sessions.length, 3);
-    await click('[data-tab=week]'); await fill('#week-date', WEEK);
+    await click('[data-tab=history]'); await fill('#week-date', WEEK);
     assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /時長\s*100\s*分/);
     await click('[data-tab=training]');
   });

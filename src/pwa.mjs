@@ -40,10 +40,9 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (applying) location.reload(); });
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(result => {
     registration = result;
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = 'small quiet update-check'; button.textContent = '檢查更新';
-    button.addEventListener('click', () => checkUpdate(true));
-    document.querySelector('.status-area').append(button);
+    document.addEventListener('click', event => {
+      if (event.target.closest('[data-action="check-update"]')) checkUpdate(true);
+    });
     showUpdate();
     registration.addEventListener('updatefound', () => {
       const worker = registration.installing;

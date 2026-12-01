@@ -115,7 +115,12 @@ function weightField(label, value, move, attributes) {
 }
 function rpeField(name, value, options = '') { return field('RPE', name, value, `type="number" inputmode="decimal" min="6" max="10" step="0.5" placeholder="可留白" ${options}`); }
 function options(entries, selected) { return Object.entries(entries).map(([value, label]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`).join(''); }
-function heading(title, action = '') { return `<div class="page-heading">${title ? `<h1>${esc(title)}</h1>` : ''}${action}</div>`; }
+function setSaveStatus(message, failed = false) {
+  const status = document.querySelector('#save-status');
+  status.textContent = message;
+  status.classList.toggle('error', failed);
+  status.dataset.saved = String(message === '本機已存');
+}
 function notify(message, error = false) {
   clearTimeout(noticeTimer);
   const element = document.querySelector('#notice');
@@ -152,7 +157,7 @@ function persist(next) {
   const editVersion = ++localEditVersion;
   state = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
   const snapshot = clone(state);
-  document.querySelector('#save-status').textContent = '正在保存…';
+  setSaveStatus('正在保存…');
   saveQueue = saveQueue.catch(() => {}).then(async () => {
     const saved = await store.save(snapshot);
     savedProfile = saved.profile;
@@ -160,22 +165,38 @@ function persist(next) {
     if (shortcutActions) shortcutActions.innerHTML = renderShortcutActions(savedProfile);
     syncController?.saved().catch(error => notify(error.message, true));
     if (editVersion === localEditVersion) {
-      const status = document.querySelector('#save-status'); status.textContent = '本機已存'; status.classList.remove('error');
+      setSaveStatus('本機已存');
     }
   }).catch(error => {
-    const status = document.querySelector('#save-status'); status.textContent = '保存失敗'; status.classList.add('error');
+    setSaveStatus('保存失敗', true);
     notify(`本機保存失敗，輸入仍保留在畫面。請先匯出 JSON 備份：${error.message}`, true);
     throw error;
   });
   return saveQueue;
 }
 function ensureDraft() { if (!planDraft) planDraft = clone(program().days); }
+function renderPageHeader() {
+  const header = document.querySelector('.app-header');
+  header.hidden = tab === 'training' && Boolean(activeSession);
+  const inList = tab === 'plan' && exerciseList;
+  const pageNames = { training: '訓練', plan: '課表', history: '歷史', profile: '設定' };
+  document.querySelector('#page-title').textContent = inList ? '動作清單' : pageNames[tab];
+  const action = document.querySelector('#page-action');
+  action.hidden = tab !== 'plan';
+  if (tab === 'plan') {
+    action.dataset.action = inList ? 'close-exercises' : 'exercise-list';
+    action.textContent = inList ? '回課表' : '動作清單';
+  } else {
+    delete action.dataset.action;
+  }
+}
 function render() {
+  renderPageHeader();
   document.querySelectorAll('[data-tab]').forEach(button => {
     const selected = button.dataset.tab === tab;
     button.classList.toggle('active', selected); button.setAttribute('aria-current', selected ? 'page' : 'false');
   });
-  const views = { training: renderTraining, plan: renderPlan, history: renderHistory, week: renderWeek, profile: renderProfile };
+  const views = { training: renderTraining, plan: renderPlan, history: renderHistory, profile: renderProfile };
   main.innerHTML = cloudUI.renderConflict() + views[tab]();
   updatePlanSaveNote();
 }
@@ -298,7 +319,7 @@ function renderPlan() {
   if (exerciseList) return renderExercises();
   ensureDraft();
   const day = planDraft.find(item => item.day === selectedPlanDay) || planDraft[0]; selectedPlanDay = day.day;
-  return heading('', '<button type="button" data-action="exercise-list">動作清單</button>') + `<section class="card"><div class="row between"><label class="field short"><span>一週幾練</span><input type="number" name="dayCount" min="1" max="7" step="1" value="${planDraft.length}" inputmode="numeric" id="day-count"></label><button type="button" data-action="resize-plan">調整天數</button></div></section><div class="day-tabs" aria-label="選擇課表天數">${planDraft.map(item => `<button type="button" data-action="select-plan-day" data-day="${item.day}" class="${item.day === day.day ? 'selected' : ''}">${core.trainingDayLabel(item.day)}</button>`).join('')}</div><section class="card">${day.items.map((item, index) => renderPlanItem(item, index)).join('') || '<p class="empty">加入這一天的第一個動作。</p>'}<div class="soft-divider"></div><form id="add-plan-form" class="row"><label class="field grow"><span>新增動作</span><input name="exerciseName" list="exercise-names" placeholder="打字輸入或選擇曾用動作" autocomplete="off" required></label><button type="submit">加入課表</button></form><datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(item.name)}"></option>`).join('')}</datalist>${rpeGuide()}</section><div class="plan-save"><span class="unsaved-note">編輯後請儲存課表</span><button type="button" class="primary" data-action="save-plan">儲存課表</button></div>`;
+  return `<section class="card"><div class="row between"><label class="field short"><span>一週幾練</span><input type="number" name="dayCount" min="1" max="7" step="1" value="${planDraft.length}" inputmode="numeric" id="day-count"></label><button type="button" data-action="resize-plan">調整天數</button></div></section><div class="day-tabs" aria-label="選擇課表天數">${planDraft.map(item => `<button type="button" data-action="select-plan-day" data-day="${item.day}" class="${item.day === day.day ? 'selected' : ''}">${core.trainingDayLabel(item.day)}</button>`).join('')}</div><section class="card">${day.items.map((item, index) => renderPlanItem(item, index)).join('') || '<p class="empty">加入這一天的第一個動作。</p>'}<div class="soft-divider"></div><form id="add-plan-form" class="row"><label class="field grow"><span>新增動作</span><input name="exerciseName" list="exercise-names" placeholder="打字輸入或選擇曾用動作" autocomplete="off" required></label><button type="submit">加入課表</button></form><datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(item.name)}"></option>`).join('')}</datalist>${rpeGuide()}</section><div class="plan-save"><span class="unsaved-note">編輯後請儲存課表</span><button type="button" class="primary" data-action="save-plan">儲存課表</button></div>`;
 }
 function renderPlanItem(item, index) {
   const move = exercise(item.exerciseId);
@@ -316,13 +337,12 @@ function exerciseGroups() {
   return groups || `<p class="empty">${query ? '找不到符合的動作。' : '動作清單目前是空的。'}</p>`;
 }
 function renderExercises() {
-  return heading('動作清單', '<button type="button" data-action="close-exercises">回課表</button>') +
-    `<label class="field exercise-search"><span>搜尋動作</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="輸入動作名稱" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups()}</div>`;
+  return `<label class="field exercise-search"><span>搜尋動作</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="輸入動作名稱" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups()}</div>`;
 }
 function renderHistory() {
   const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
   displayedCharts = historyCharts(state.sessions);
-  return heading('歷史') + `<div class="history-charts">${displayedCharts.map(renderHistoryChart).join('') || '<section class="card"><p class="empty">有可比較的正式組記錄後，這裡會顯示各動作的變化。</p></section>'}</div><details id="history-list" class="card disclosure"><summary>過去的訓練 · ${sessions.length} 次</summary><div class="disclosure-content">${sessions.map(session => {
+  return renderWeek() + `<div class="history-charts">${displayedCharts.map(renderHistoryChart).join('') || '<section class="card"><p class="empty">有可比較的正式組記錄後，這裡會顯示各動作的變化。</p></section>'}</div><details id="history-list" class="card disclosure"><summary>過去的訓練 · ${sessions.length} 次</summary><div class="disclosure-content">${sessions.map(session => {
     const sets = session.rows.filter(row => !row.warmup && core.rowStatus(row).done).reduce((total, row) => total + (row.side ? .5 : 1), 0);
     return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}</strong><small>${sets} 組 · ${session.ended ? '已結束' : '進行中'}${session.bodyweight == null ? '' : ` · 體重 ${session.bodyweight} kg`}</small><small>${esc([...new Set([...(session.plannedItems || []).map(item => item.exercise.name), ...session.rows.map(row => row.exercise.name)])].join('、'))}</small></span><span aria-hidden="true">›</span></button>`;
   }).join('') || '<p class="empty">第一筆有效確認後，訓練會出現在這裡。</p>'}</div></details>`;
@@ -414,7 +434,7 @@ function renderWeek() {
   const metrics = [['計畫組數', summary.planned], ['實際組數', summary.actual], ['未完成組數', summary.incomplete], ['未達標組數', summary.unmet], ['加做組數', summary.added], ['平均 RPE', displayNumber(stats.rpe.average)]];
   const sideGroups = new Map();
   stats.sides.forEach(side => { const key = [side.exerciseId, side.mode, side.weightBasis].join('|'); if (!sideGroups.has(key)) sideGroups.set(key, { name: side.name, mode: side.mode, weightBasis: side.weightBasis }); sideGroups.get(key)[side.side] = side; });
-  return heading('這一週的練習') + `<section class="card"><div class="row between"><div><p class="eyebrow">${esc(summary.start)} — ${esc(summary.end)}</p><h2 class="no-bottom">實際 ${summary.actualCount}／${summary.expectedCount} 次</h2></div><label class="field"><span>選擇週內任一天</span><input type="date" id="week-date" value="${esc(weekDate)}" required></label></div><p class="hint">${esc(summary.missingLabel)}：${summary.missingDays.length ? summary.missingDays.map(day => `${core.trainingDayLabel(day)}`).join('、') : '無'} · 下一個預設${core.trainingDayLabel(summary.nextDay)}</p><div class="metric-grid space-top">${metrics.map(([label, value]) => `<div class="metric"><strong>${value}</strong><span>${label}${label === '平均 RPE' ? ` · ${stats.rpe.count} 筆` : ''}</span></div>`).join('')}</div><p class="hint">組數採折算組：雙側一組＝1；單側各一側＝0.5。RPE 左右各算一筆。</p></section><div class="columns"><div><section class="card"><h2>肌群 · 計畫與實際</h2>${stats.muscles.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>主要肌群</th><th>計畫組數</th><th>實際組數</th><th>平均 RPE（筆數）</th></tr></thead><tbody>${stats.muscles.map(item => `<tr><td>${esc(item.muscle)}</td><td>${item.planned}</td><td>${item.sets}</td><td>${rpeText(item.rpe)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">本週還沒有正式組計畫或記錄。</p>'}</section><section class="card"><h2>每次訓練</h2>${summary.sessions.length ? summary.sessions.map(session => { const count = core.sessionSummary(session); return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}</strong><small>計畫 ${count.planned}／實際 ${count.actual} 組 · 未完成 ${count.incomplete} 組</small></span><span aria-hidden="true">›</span></button>`; }).join('') : '<p class="muted">這週沒有已計次的訓練。</p>'}</section><section class="card"><h2>同肌群相隔天數</h2>${summary.intervals.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>肌群</th><th>距前一次</th></tr></thead><tbody>${summary.intervals.map(item => `<tr><td>${esc(item.date)}</td><td>${esc(item.muscle)}</td><td>${item.days == null ? '資料不足' : `${item.days} 天`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">有正式組記錄後，會按本地日期列出間隔；可跨週查前一次。</p>'}</section></div><div>${sideGroups.size ? `<section class="card"><h2>單側 · 左右對照</h2>${[...sideGroups.values()].map(group => `<h3>${esc(group.name)}</h3><p class="hint">${esc(MODES[group.mode])} · ${esc(BASES[group.weightBasis])}</p><table class="data-table"><thead><tr><th></th><th>左側</th><th>右側</th></tr></thead><tbody><tr><td>左組數／右組數</td><td>${group.left?.sets ?? 0}</td><td>${group.right?.sets ?? 0}</td></tr><tr><td>平均 RPE</td><td>${rpeText(group.left?.rpe || { average: null, count: 0 })}</td><td>${rpeText(group.right?.rpe || { average: null, count: 0 })}</td></tr></tbody></table>`).join('<div class="soft-divider"></div>')}</section>` : ''}<section class="card"><h2>本週最佳結果</h2>${stats.best.length ? stats.best.map(best => `<div class="backup-item"><div><p><strong>${esc(best.name)}${best.side ? ` · ${best.side === 'left' ? '左側' : '右側'}` : ''}</strong></p><small>${esc(MODES[best.mode])} · ${esc(BASES[best.weightBasis])} · ${best.row.actual.weight < 0 ? '輔助' : best.loadKind === 'bodyweight' ? '徒手' : '負重'}</small><p>${esc(core.formatRow(best.row))}</p></div></div>`).join('') : '<p class="muted">本週沒有可比較的正式組結果。</p>'}</section></div></div><section class="card"><div class="row between"><div><h2 class="near-bottom">每週 Markdown</h2><p class="hint">帶上訓練背景、逐組記錄與統計，貼到你的討論中。</p></div><button type="button" class="primary" data-action="copy-week">一鍵複製</button></div><label class="field space-top"><span>可選取的匯出文字</span><textarea id="weekly-markdown" class="export" readonly spellcheck="false">${esc(markdown)}</textarea></label></section>`;
+  return `<section class="card"><div class="row between"><div><p class="eyebrow">${esc(summary.start)} — ${esc(summary.end)}</p><h2 class="no-bottom">實際 ${summary.actualCount}／${summary.expectedCount} 次</h2></div><label class="field"><span>選擇週內任一天</span><input type="date" id="week-date" value="${esc(weekDate)}" required></label></div><p class="hint">${esc(summary.missingLabel)}：${summary.missingDays.length ? summary.missingDays.map(day => `${core.trainingDayLabel(day)}`).join('、') : '無'} · 下一個預設${core.trainingDayLabel(summary.nextDay)}</p><div class="metric-grid space-top">${metrics.map(([label, value]) => `<div class="metric"><strong>${value}</strong><span>${label}${label === '平均 RPE' ? ` · ${stats.rpe.count} 筆` : ''}</span></div>`).join('')}</div><p class="hint">組數採折算組：雙側一組＝1；單側各一側＝0.5。RPE 左右各算一筆。</p></section><div class="columns"><div><section class="card"><h2>肌群 · 計畫與實際</h2>${stats.muscles.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>主要肌群</th><th>計畫組數</th><th>實際組數</th><th>平均 RPE（筆數）</th></tr></thead><tbody>${stats.muscles.map(item => `<tr><td>${esc(item.muscle)}</td><td>${item.planned}</td><td>${item.sets}</td><td>${rpeText(item.rpe)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">本週還沒有正式組計畫或記錄。</p>'}</section><section class="card"><h2>每次訓練</h2>${summary.sessions.length ? summary.sessions.map(session => { const count = core.sessionSummary(session); return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(session.date)} · ${core.trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}</strong><small>計畫 ${count.planned}／實際 ${count.actual} 組 · 未完成 ${count.incomplete} 組</small></span><span aria-hidden="true">›</span></button>`; }).join('') : '<p class="muted">這週沒有已計次的訓練。</p>'}</section><section class="card"><h2>同肌群相隔天數</h2>${summary.intervals.length ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>肌群</th><th>距前一次</th></tr></thead><tbody>${summary.intervals.map(item => `<tr><td>${esc(item.date)}</td><td>${esc(item.muscle)}</td><td>${item.days == null ? '資料不足' : `${item.days} 天`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">有正式組記錄後，會按本地日期列出間隔；可跨週查前一次。</p>'}</section></div><div>${sideGroups.size ? `<section class="card"><h2>單側 · 左右對照</h2>${[...sideGroups.values()].map(group => `<h3>${esc(group.name)}</h3><p class="hint">${esc(MODES[group.mode])} · ${esc(BASES[group.weightBasis])}</p><table class="data-table"><thead><tr><th></th><th>左側</th><th>右側</th></tr></thead><tbody><tr><td>左組數／右組數</td><td>${group.left?.sets ?? 0}</td><td>${group.right?.sets ?? 0}</td></tr><tr><td>平均 RPE</td><td>${rpeText(group.left?.rpe || { average: null, count: 0 })}</td><td>${rpeText(group.right?.rpe || { average: null, count: 0 })}</td></tr></tbody></table>`).join('<div class="soft-divider"></div>')}</section>` : ''}<section class="card"><h2>本週最佳結果</h2>${stats.best.length ? stats.best.map(best => `<div class="backup-item"><div><p><strong>${esc(best.name)}${best.side ? ` · ${best.side === 'left' ? '左側' : '右側'}` : ''}</strong></p><small>${esc(MODES[best.mode])} · ${esc(BASES[best.weightBasis])} · ${best.row.actual.weight < 0 ? '輔助' : best.loadKind === 'bodyweight' ? '徒手' : '負重'}</small><p>${esc(core.formatRow(best.row))}</p></div></div>`).join('') : '<p class="muted">本週沒有可比較的正式組結果。</p>'}</section></div></div><section class="card"><div class="row between"><div><h2 class="near-bottom">每週 Markdown</h2><p class="hint">帶上訓練背景、逐組記錄與統計，貼到你的討論中。</p></div><button type="button" class="primary" data-action="copy-week">一鍵複製</button></div><label class="field space-top"><span>可選取的匯出文字</span><textarea id="weekly-markdown" class="export" readonly spellcheck="false">${esc(markdown)}</textarea></label></section>`;
 }
 function plateFields(plate) {
   return `<div class="row" data-plate>${numeric('槓片重量 kg', 'plateWeight', plate.weight, 'required')}${field('庫存對數', 'platePairs', plate.pairs, 'type="number" inputmode="numeric" min="0" step="1" required')}<button type="button" class="small" data-action="remove-plate" aria-label="移除此種槓片">移除</button></div>`;
@@ -451,7 +471,7 @@ function profileHasEdits() {
   return form && (form.querySelector(':invalid') || JSON.stringify(readProfileForm(form)) !== JSON.stringify(state.profile));
 }
 function renderProfile() {
-return heading('我的資料') + cloudUI.render() + `<section class="card"><h2>訓練背景</h2><form id="profile-form"><label class="field"><span>每週匯出會帶上這段背景</span><textarea name="background" rows="7">${esc(state.profile.background)}</textarea></label><p class="hint">重量單位：kg</p><label class="field space-top"><span>每週匯出結尾提問</span><textarea name="question" rows="3">${esc(state.profile.question)}</textarea></label>${profileEquipment(state.profile)}<div class="actions"><button type="submit" class="primary">儲存我的資料</button></div></form></section><details id="backup-restore" class="card disclosure"><summary>備份與還原</summary><div class="disclosure-content"><p class="muted">完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。</p><button type="button" data-action="export-json">匯出整份 JSON</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>選擇 JSON 備份檔</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。</p><div class="actions"><button type="submit">匯入並取代（先自動備份）</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">找回被取代的資料</h3><button type="button" class="small" data-action="refresh-backups">重新整理</button></div><div id="backup-list">${renderBackups()}</div></div></details>`;
+return cloudUI.render() + `<section class="card"><h2>訓練背景</h2><form id="profile-form"><label class="field"><span>每週匯出會帶上這段背景</span><textarea name="background" rows="7">${esc(state.profile.background)}</textarea></label><p class="hint">重量單位：kg</p><label class="field space-top"><span>每週匯出結尾提問</span><textarea name="question" rows="3">${esc(state.profile.question)}</textarea></label>${profileEquipment(state.profile)}<div class="actions"><button type="submit" class="primary">儲存我的資料</button></div></form></section><details id="backup-restore" class="card disclosure"><summary>備份與還原</summary><div class="disclosure-content"><p class="muted">完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。</p><button type="button" data-action="export-json">匯出整份 JSON</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>選擇 JSON 備份檔</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。</p><div class="actions"><button type="submit">匯入並取代（先自動備份）</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">找回被取代的資料</h3><button type="button" class="small" data-action="refresh-backups">重新整理</button></div><div id="backup-list">${renderBackups()}</div></div></details><button class="card update-check" type="button" data-action="check-update"><strong>App 版本</strong><span>檢查更新</span></button>`;
 }
 function renderBackups() { return backups.length ? backups.map(backup => `<div class="backup-item"><div><p>${esc(backup.createdAt)}</p><small>${backup.state.sessions.length} 次訓練 · ${backup.state.programs.length} 個課表版本</small></div><button type="button" class="small" data-action="restore-backup" data-id="${esc(backup.id)}">還原這份</button></div>`).join('') : '<p class="hint">目前沒有取代前的自動備份。</p>'; }
 function showExerciseDialog(move, context) {
@@ -580,10 +600,9 @@ function download(text, filename, type) {
   const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function resetViewAfterImport(next) { state = next; savedProfile = next.profile; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; document.querySelector('#save-status').textContent = '本機已存'; }
+function resetViewAfterImport(next) { state = next; savedProfile = next.profile; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; setSaveStatus('本機已存'); }
 
 document.addEventListener('click', async event => {
-  if (event.target.closest('.brand') && state) { event.preventDefault(); tab = 'training'; render(); return; }
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
   try {
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
@@ -817,9 +836,9 @@ async function initialize() {
       onAccountSwitch: value => cloudUI.onAccountSwitch(value),
       onData: next => { resetViewAfterImport(next); backups = []; render(); },
     });
-    document.querySelector('#save-status').textContent = '本機已存'; render();
+    setSaveStatus('本機已存'); render();
     syncController.start().catch(error => notify(error.message, true));
-  } catch (error) { main.innerHTML = `<section class="card"><h1>暫時無法開啟本機資料</h1><p>${esc(error.message)}</p><p class="muted">請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。</p></section>`; document.querySelector('#save-status').textContent = '讀取失敗'; }
+  } catch (error) { main.innerHTML = `<section class="card"><h1>暫時無法開啟本機資料</h1><p>${esc(error.message)}</p><p class="muted">請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。</p></section>`; setSaveStatus('讀取失敗', true); }
 }
 function pendingInputMessage() {
   if (summaryDialog.open) return '請先完成訓練摘要，再立即同步。';

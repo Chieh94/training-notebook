@@ -47,6 +47,10 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     return body;
   }
   function paint() {
+    const headerStatus = document.querySelector('#header-cloud-status');
+    headerStatus.hidden = !snapshot.account || loginSyncPending();
+    headerStatus.textContent = snapshot.status;
+    headerStatus.classList.toggle('error', ['失敗', '需重新登入', '請更新 App'].includes(snapshot.status));
     // 只更新選擇卡片，不重畫目前頁面的輸入與草稿。
     const card = document.querySelector('#cloud-conflict');
     const markup = renderConflict();

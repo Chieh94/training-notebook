@@ -164,8 +164,11 @@ try {
   await check('手機畫面沒有水平溢出', async () => {
     assert.equal(await evaluate('document.title'), '健身紀錄');
     assert.equal(await evaluate("document.querySelector('[name=apple-mobile-web-app-title]').content"), '健身紀錄');
-    assert.equal(await evaluate("document.querySelector('.brand-mark').textContent"), '健');
-    assert.match(await evaluate("document.querySelector('.brand').textContent"), /健身紀錄/);
+    assert.equal(await evaluate("document.querySelector('.brand-mark')"), null);
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '訓練');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.bottom-nav button'), button => [button.textContent.trim(), Boolean(button.querySelector('svg'))])"), [
+      ['訓練', true], ['課表', true], ['歷史', true], ['設定', true],
+    ]);
     const manifest = await evaluate("fetch(document.querySelector('link[rel=manifest]').href).then(response=>response.json())");
     assert.equal(manifest.name, '健身紀錄'); assert.equal(manifest.short_name, '健身紀錄');
     assert.equal(await evaluate("document.querySelector('.hero .eyebrow')"), null);
@@ -284,7 +287,7 @@ try {
     await click('[data-tab="history"]');
     assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
     await openDetails('#history-list');
-    await click('[data-action="open-session"]');
+    await click('#history-list [data-action="open-session"]');
     await fill('[data-actual="weight"]', '105'); await saved();
     const state = await readState();
     assert.equal(state.sessions.length, 1); assert.equal(state.progress.lastDay, 1);
@@ -292,7 +295,7 @@ try {
     await click('[data-action="leave-session"]');
   });
   await check('週報完整且複製失敗時選取純文字', async () => {
-    await click('[data-tab="week"]');
+    await click('[data-tab="history"]');
     await assertSimplifiedPage();
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.match(markdown, /低背槓深蹲/); assert.match(markdown, /尚未設定組數/);
@@ -364,7 +367,7 @@ try {
     await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
     await evaluate("document.querySelector('#exercise-form').requestSubmit()");
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
-    await click('[data-tab="history"]'); await openDetails('#history-list'); await click('[data-action="open-session"]');
+    await click('[data-tab="history"]'); await openDetails('#history-list'); await click('#history-list [data-action="open-session"]');
     assert.match(await evaluate("document.querySelector('.session-heading').textContent"), /低背槓深蹲/);
     assert.doesNotMatch(await evaluate("document.querySelector('.session-heading').textContent"), /更名深蹲/);
     await click('[data-action="leave-session"]');
@@ -400,7 +403,7 @@ try {
     await screenshot('desktop-recording.png');
     await finishCountedSession();
     await click('[data-tab="history"]');
-    assert.equal(await evaluate("document.querySelectorAll('[data-action=\"open-session\"]').length"), 3);
+    assert.equal(await evaluate("document.querySelectorAll('#history-list [data-action=\"open-session\"]').length"), 3);
     await click('[data-tab="training"]');
   });
   await check('個人槓重、槓片庫存與捷徑設定可儲存並重讀', async () => {
@@ -530,7 +533,7 @@ try {
     }
     const stored = await readState();
     assert.equal(stored.sessions.flatMap(session => session.rows).filter(row => row.warmup).length, 1, '舊熱身資料仍保存');
-    await click('[data-tab="week"]');
+    await click('[data-tab="history"]');
     await fill('#week-date', '2026-11-23');
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.doesNotMatch(markdown, /熱身|999\s*kg/, '使用者裁定：Markdown 不顯示舊熱身組');
@@ -811,7 +814,7 @@ try {
     await waitFor(() => manualSync.received);
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '同步中…');
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').disabled"), true);
-    await click('[data-tab=week]'); await noProgressOutsideProfile();
+    await click('[data-tab=history]'); await noProgressOutsideProfile();
     await cloudProfile();
     manualSync.release(); await synced();
     cloudFixture.failNext('/rest/v1/training_documents', 401);
