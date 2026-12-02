@@ -87,6 +87,14 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     assert.deepEqual(await order(), reordered);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), false);
     assert.deepEqual(currentProgram(await readState()).days, days);
+    const moved = `[data-item="${ids[2]}"]`;
+    await click(moved + ' summary');
+    await click(moved + ' [data-action=plan-exercise-settings]');
+    await click('#exercise-form [name=trackRack]');
+    await click('#exercise-form [type=submit]');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.deepEqual(await order(), reordered);
+    assert.equal((await readState()).exercises.find(move => move.id === days[0].items[2].exerciseId).trackRack, true);
     await click('[data-tab=history]');
     await click('[data-tab=plan]');
     assert.deepEqual(await order(), ids);

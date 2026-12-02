@@ -2,25 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bodyweightPoints, exportWeekly } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { asFormat3Backup, completeDay, fixtureState, WEEK } from './fixtures.mjs';
+import { asFormat3Backup, asFormat4Backup, completeDay, fixtureState, WEEK } from './fixtures.mjs';
 
 const weigh = (id, date, value, hour = '08') => ({ id, date, value, createdAt: `${date}T${hour}:00:00Z` });
 
-test('格式 3 只補身體欄位和版本，舊體重精度、捷徑及既有動作都保留', () => {
+test('格式 3 升版保留舊體重精度、捷徑及既有動作', () => {
   const old = asFormat3Backup(completeDay(completeDay(fixtureState(), 1), 2));
   old.sessions[0].bodyweight = 19;
   old.sessions[1].bodyweight = 80.55;
   old.profile.shortcutEnabled = true;
   old.profile.shortcutName = '自訂 & 休息';
   const migrated = parseBackup(JSON.stringify(old));
-  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.schemaVersion, 5);
   assert.deepEqual(asFormat3Backup(migrated), old);
   assert.deepEqual(migrated.bodyweights, []);
   for (const key of ['height', 'birthYear', 'sex', 'bodyFat']) assert.equal(migrated.profile[key], null);
   assert.deepEqual(parseBackup(exportJSON(migrated)), migrated);
 });
 
-test('格式 4 的選填欄位可留空，手動數值限制只套用到新欄位，損壞的紀錄或遺漏欄位會拒絕', () => {
+test('格式 4 與 5 的身體資料驗證相同，損壞的紀錄或遺漏欄位會拒絕', () => {
   const saved = fixtureState();
   Object.assign(saved.profile, { height: 250, birthYear: 1900, sex: 'other', bodyFat: 1.5 });
   saved.bodyweights = [weigh('min', WEEK, 20), weigh('max', WEEK, 300)];
@@ -35,9 +35,10 @@ test('格式 4 的選填欄位可留空，手動數值限制只套用到新欄�
     state => { state.bodyweights[0].createdAt = '2026-02-30T07:00:00Z'; },
     state => { state.bodyweights[0].value = null; }, state => { state.bodyweights[0].value = 19; },
   ]) {
-    const state = structuredClone(saved);
-    corrupt(state);
-    assert.throws(() => parseBackup(JSON.stringify(state)), /備份格式不正確/);
+    for (const state of [structuredClone(saved), asFormat4Backup(saved)]) {
+      corrupt(state);
+      assert.throws(() => parseBackup(JSON.stringify(state)), /備份格式不正確/);
+    }
   }
 });
 

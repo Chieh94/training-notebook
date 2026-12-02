@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { currentProgram, exportWeekly, personalRecords, previousExercise, reviseProgram, rowStatus, saveSession, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
+import { addExtraRows, currentProgram, exportWeekly, formatRow, personalRecords, previousExercise, rackPosition, reviseProgram, rowStatus, saveSession, setRackPosition, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { WEEK, fixtureState, makeRow, rowSession } from './fixtures.mjs';
 
@@ -81,6 +81,89 @@ test('失敗標記與 E4、E5、組數及最佳結果分開；0 下可有效確�
     assert.equal(stats.best.length, Number(done));
     if (done) assert.equal(stats.best[0].row.actual.value, value);
   }
+});
+
+test('輔助、負重判讀與舊額外分線，輔助越少越好、同重比次數', () => {
+  let state = fixtureState();
+  const cases = [
+    ['added', -20, 8], ['added', 0, 5], ['added', 5, 4],
+    ['assisted', 20, 8], ['assisted', 10, 6], ['assisted', 10, 7], ['assisted', 12, 10],
+    ['weighted', 5, 8], ['weighted', 10, 5], ['bodyweight', null, 8],
+  ];
+  for (const [weightBasis, weight, value] of cases) {
+    state = updateExercise(state, 'squat', { weightBasis });
+    const session = startSession(state, 1, WEEK);
+    if (!state.sessions.some(s => s.rows[0].exercise.weightBasis === weightBasis)) {
+      assert.equal(previousExercise(state.sessions, session, session.rows[0].exercise), null);
+    }
+    session.rows[0] = updateRow(session.rows[0], { weight, value }, true);
+    state = saveSession(state, session);
+  }
+  assert.deepEqual(statistics(state.sessions).best.map(result => [result.weightBasis, result.row.actual.weight, result.row.actual.value]),
+    [['added', 5, 4], ['assisted', 10, 7], ['weighted', 10, 5], ['bodyweight', null, 8]]);
+  assert.deepEqual([...personalRecords(state.sessions).values()].map(marks => marks.size), [0,1,1,0,1,1,0,0,1,0]);
+  assert.deepEqual(historyCharts(state.sessions)[0].series.map(line => [line.weightBasis, line.points.map(p => p.value)]),
+    [['added', [-20, 0, 5]], ['assisted', [20, 10, 10, 12]], ['weighted', [5, 10]], ['bodyweight', [8]]]);
+  const report = exportWeekly(state, WEEK, WEEK);
+  for (const result of ['−20 kg × 8 下', '輔助 10 kg × 6 下', '負重 10 kg × 5 下', '徒手 × 8 下']) assert.ok(report.includes(result));
+});
+
+test('新公斤口徑留白先判重量未填、明填 0 可比；純計時拒絕新口徑', () => {
+  for (const weightBasis of ['assisted', 'weighted']) {
+    const exercise = { weightBasis, mode: 'seconds' };
+    for (const target of [{}, { value: 30 }, { value: 30, weight: 20 }]) {
+      const blank = makeRow({ exercise, target, actual: { value: 30 }, confirmed: true });
+      assert.deepEqual(rowStatus(blank), { done: true, status: 'unknown-weight' });
+      assert.deepEqual(statistics([rowSession([blank])]).best, []);
+      assert.equal(historyCharts([rowSession([blank])]).length, 0);
+      const zero = updateRow(blank, { weight: 0 });
+      assert.equal(statistics([rowSession([zero])]).best[0].row.actual.weight, 0);
+      assert.throws(() => updateRow(blank, { weight: -1 }), /負數/);
+    }
+    assert.throws(() => updateExercise(fixtureState(), 'squat', { mode: 'time', weightBasis }), /只記秒數/);
+  }
+  const assisted = makeRow({ exercise: { weightBasis: 'assisted' }, target: { weight: 20, value: 6 }, actual: { weight: 10, value: 6 }, confirmed: true });
+  assert.equal(rowStatus(assisted).status, 'met');
+  assert.equal(rowStatus(updateRow(assisted, { weight: 21 })).status, 'unmet');
+  assert.equal(rowStatus(updateRow(assisted, { value: 5 })).status, 'unmet');
+  assert.match(formatRow(assisted), /輔助 10 kg × 6 下/);
+});
+
+test('未存課表負數阻擋口徑變更', () => {
+  const state = updateExercise(fixtureState(), 'squat', { weightBasis: 'added' });
+  const draft = structuredClone(currentProgram(state).days);
+  draft[3].items[0].sets[0].weight = -20;
+  assert.throws(() => updateExercise(state, 'squat', { weightBasis: 'assisted' }, draft), /負數/);
+  assert.equal(updateExercise(state, 'squat', { note: '握法' }, draft).exercises[0].weightBasis, 'added');
+});
+
+test('架位依場與項目帶入、可清空、週報每項一次，不改 PR', () => {
+  let state = updateExercise(fixtureState(), 'squat', { trackRack: true });
+  const days = structuredClone(currentProgram(state).days);
+  days[0].items[0].id = '__proto__';
+  days[0].items.push({ id: 'constructor', exerciseId: 'squat', sets: [] });
+  state = reviseProgram(state, days, WEEK);
+  let session = startSession(state, 1, WEEK);
+  assert.equal(rackPosition(session, '__proto__'), null);
+  session = setRackPosition(session, '__proto__', 8);
+  session = setRackPosition(session, 'constructor', 4);
+  session = addExtraRows(session, state.exercises[0]);
+  session = setRackPosition(session, 'extra-item-1', 2);
+  assert.throws(() => setRackPosition(session, 'extra-item-1', -1));
+  session.rows[0] = updateRow(session.rows[0], {}, true);
+  state = saveSession(state, session);
+  const report = exportWeekly(state, WEEK, WEEK);
+  for (const rack of [8, 4, 2]) assert.equal(report.split('架位 ' + rack).length, 2);
+  let next = startSession(state, 1, WEEK);
+  assert.deepEqual(next.rackPositions, { ['__proto__']: 8, ['constructor']: 4 });
+  next = addExtraRows(next, state.exercises[0], 1, state.sessions);
+  assert.equal(rackPosition(next, 'extra-item-1'), 2);
+  next = setRackPosition(next, '__proto__', null);
+  next.rows[0] = updateRow(next.rows[0], {}, true);
+  state = saveSession(state, next);
+  assert.equal(rackPosition(startSession(state, 1, WEEK), '__proto__'), null);
+  assert.equal(personalRecords(state.sessions).get(next.id).size, 0);
+  assert.deepEqual(startSession(state, 1, '2026-11-22').rackPositions, {});
 });
 
 test('空白確認後預填仍未確認；首次有效確認保存時刻，之後更新、清空均保留', () => {

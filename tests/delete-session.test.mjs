@@ -29,7 +29,7 @@ test('P104 刪除過去已結束的場次保留排程，刪除最後僅存的一
   assert.deepEqual(empty.sessions, []);
   assert.deepEqual(empty.progress, { lastDay: null, lastSessionId: null });
   assert.equal(nextDay(empty), 1);
-  assert.equal(parseBackup(exportJSON(empty)).schemaVersion, 4);
+  assert.equal(parseBackup(exportJSON(empty)).schemaVersion, 5);
 });
 
 test('P104 刪除中間的誤開高重量後，週報、圖表、PR、上次數值都以剩餘場次重算', () => {

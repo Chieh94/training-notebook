@@ -5,7 +5,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
 
 export const settingTitles = {
   cloud: '雲端同步', body: '身體資料', background: '訓練背景', question: '匯出結尾提問',
-  equipment: '槓鈴與槓片', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
+  preferences: '訓練偏好', equipment: '槓鈴與槓片', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
 };
 
 const languages = { 'zh-Hant': '繁體中文', en: 'English', ja: '日本語' };
@@ -28,7 +28,7 @@ export function settingsList(profile, latestWeight, cloudNote) {
   const groups = [
     settingRow('cloud', '', cloudNote),
     settingRow('body', body || t('未填')) + settingRow('background', '', `<small>${t('匯出時帶上')}</small>`) + settingRow('question'),
-    settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(profile.shortcutEnabled ? '已設定' : '未開啟')),
+    settingRow('preferences') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(profile.shortcutEnabled ? '已設定' : '未開啟')),
     settingRow('language', languages[getLanguage()]) + settingRow('backups') + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
   return `<div class="settings-list">${groups.map(html => `<div class="settings-group">${html}</div>`).join('')}</div>`;
@@ -45,6 +45,11 @@ export function plateFields(plate) {
     <button type="button" class="quiet" data-action="remove-plate" aria-label="${t('移除此種槓片')}">✕</button></div>`;
 }
 
+export function presetRow({ sets, reps }) {
+  return `<div class="preset-row" data-sets="${sets}" data-reps="${reps}">
+    <span>${sets} × ${reps}</span><button type="button" class="quiet" data-action="remove-preset"
+      aria-label="${t('移除 {sets}×{reps}', { sets, reps })}">${t('移除')}</button></div>`;
+}
 function equipmentFields(profile) {
   return `<section class="card">${numberSetting('槓重', 'barWeight', profile.barWeight, 'min="0" step="any" required', 'kg')}</section>
     <section class="card"><h2>${t('可用槓片')}</h2><div class="plate-line plate-labels"><span>kg</span><span>${t('對數')}</span></div>
@@ -62,7 +67,11 @@ function bodyFields(profile) {
 
 export function renderSettingForm(page, profile, extra = '') {
   let fields;
-  if (page === 'equipment') fields = equipmentFields(profile);
+  if (page === 'preferences') {
+    fields = `<section class="card"><h2>${t('快捷組數 × 次數')}</h2>
+      <div id="set-presets">${profile.setPresets.map(presetRow).join('')}</div>
+      <button type="button" class="preset-add" data-action="add-preset">${t('＋ 新增快捷')}</button></section>`;
+  } else if (page === 'equipment') fields = equipmentFields(profile);
   else if (page === 'body') fields = bodyFields(profile) + extra;
   else if (page === 'shortcut') {
     fields = `<section class="card"><div id="shortcut-actions" class="row">${extra}</div>
@@ -80,6 +89,10 @@ export function readProfilePatch(form) {
   const inputs = form.elements;
   const num = input => input.value === '' ? null : Number(input.value);
   switch (form.dataset.section) {
+    case 'preferences':
+      return { setPresets: [...form.querySelectorAll('.preset-row')].map(row => ({
+        sets: Number(row.dataset.sets), reps: Number(row.dataset.reps),
+      })) };
     case 'body':
       return { height: num(inputs.height), sex: inputs.sex.value || null, birthYear: num(inputs.birthYear), bodyFat: num(inputs.bodyFat) };
     case 'equipment':

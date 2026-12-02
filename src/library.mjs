@@ -198,19 +198,38 @@ function collisionSuffix(index) {
   return suffix;
 }
 
-export function appendLibraryExercises(exercises) {
+const gripExercises = [['背', [
+  ['library-back-16', '反向划船（正手）', 'bodyweight'],
+  ['library-back-17', '反向划船（反手）', 'bodyweight'],
+]]];
+
+function appendEntries(exercises, groups, { legacy = false, grip = false } = {}) {
   const result = [...exercises];
   const names = new Set(exercises.map(exercise => exercise.name.trim()));
   const ids = new Set(exercises.map(exercise => exercise.id));
-  for (const [muscle, entries] of library) {
-    for (const [fixedId, name, weightBasis, mode = 'reps', unilateral = false] of entries) {
+  for (const [muscle, entries] of groups) {
+    for (const [fixedId, name, oldBasis, mode = 'reps', unilateral = false] of entries) {
       if (names.has(name)) continue;
       let id = fixedId;
       for (let index = 2; ids.has(id); index++) id = `${fixedId}-${collisionSuffix(index)}`;
-      result.push({ id, name, muscle, mode, weightBasis, unilateral, note: '', restSeconds: 180 });
+      let weightBasis = oldBasis;
+      if (!legacy && oldBasis === 'added') weightBasis = fixedId === 'library-core-03' ? 'weighted' : 'bodyweight';
+      const move = { id, name, muscle, mode, weightBasis, unilateral, note: '', restSeconds: 180 };
+      if (!legacy) move.trackRack = grip;
+      if (grip) move.note = '手肘貼身偏闊背、手肘外張偏上背';
+      result.push(move);
       names.add(name);
       ids.add(id);
     }
   }
   return result;
+}
+
+export function appendGripExercises(exercises) {
+  return appendEntries(exercises, gripExercises, { grip: true });
+}
+
+export function appendLibraryExercises(exercises, { legacy = false } = {}) {
+  const original = appendEntries(exercises, library, { legacy });
+  return legacy ? original : appendGripExercises(original);
 }

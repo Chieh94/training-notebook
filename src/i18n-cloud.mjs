@@ -128,6 +128,8 @@ export const cloudStrings = {
   '動作': ['Exercise', '種目'],
   '動作 id': ['Exercise ID', '種目ID'],
   '動作設定': ['Exercise settings', '種目設定'],
+  '快捷組數×次數重複': ['Duplicate sets × reps preset', 'セット数×回数のプリセットが重複しています'],
+  '架位未對應記架位的訓練項目': ['The rack position must belong to a workout item with rack tracking enabled.', 'ラック位置は記録が有効なトレーニング項目に指定してください。'],
   '動作單側設定': ['Single-side exercise setting', '片側種目の設定'],
   '體脂': ['Body fat', '体脂肪率'],
   '出生年須介於 1900 與今年之間': ['Birth year must be between 1900 and the current year', '生年は1900年から今年までの範囲で入力してください'],

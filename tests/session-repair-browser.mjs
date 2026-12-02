@@ -8,6 +8,7 @@ function trainingTwo() {
   let state = createState(priorDate);
   state.exercises.forEach(move => { move.restSeconds = 0; });
   const [bench, pull, incline, row] = currentProgram(state).days[1].items;
+  state.exercises.find(move => move.id === pull.exerciseId).weightBasis = 'added';
   bench.sets.forEach((set, i) => { set.weight = [82.5, 85, 85, 87.5][i]; });
   incline.sets.forEach(set => { set.weight = 24; });
   row.sets.forEach(set => { set.weight = 22; });
@@ -33,6 +34,7 @@ function mixedWorkout() {
   const names = ['引體向上', '懸吊', '棒式', '單側農夫走路'];
   day.items.forEach((item, index) => {
     const move = state.exercises.find(move => move.name === names[index]);
+    if (index < 2) move.weightBasis = 'added';
     move.restSeconds = 0;
     if (move.name === '單側農夫走路') move.note = 'Grip'.repeat(55);
     item.exerciseId = move.id;

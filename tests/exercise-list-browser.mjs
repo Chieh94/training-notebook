@@ -24,7 +24,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   const visibleNames = () => evaluate(`Array.from(document.querySelectorAll('details.exercise-group[open] [data-action=edit-exercise]'))
     .filter(el => el.checkVisibility()).map(el => el.querySelector('strong').textContent)`);
 
-  await check('新動作清單 11 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
+  await check('新動作清單背部 17 項、其餘 10 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
     await evaluate(`(async () => {
       const store = await (await import('./src/storage.mjs')).openStore();
       try { await store.save(${JSON.stringify(fixture)}); } finally { store.close(); }
@@ -33,7 +33,10 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     await openList();
     const titles = await evaluate(`${groups}.map(group => group.querySelector('summary').textContent.trim())`);
     assert.equal(titles.length, 11);
-    for (const muscle of MUSCLES) assert.ok(titles.some(label => label.includes(muscle) && /\b15\b/.test(label)), muscle);
+    for (const muscle of MUSCLES) {
+      const count = muscle === '背' ? 17 : 15;
+      assert.ok(titles.some(label => label.includes(muscle) && label.includes(`${count} 個動作`)), muscle);
+    }
     assert.equal(await evaluate(`${groups}.some(group => group.open)`), false);
 
     for (const word of ['滑輪', '划船']) {

@@ -1,7 +1,8 @@
 // 由 browser-check 將函式序列化後放進實際瀏覽器執行，不使用假 IndexedDB。
 export async function runStorageChecks() {
-  const { openStore, exportJSON, initialSync } = await import('./src/storage.mjs');
+  const { openStore, exportJSON, initialSync, parseBackup } = await import('./src/storage.mjs');
   const { createState } = await import('./src/core.mjs');
+  const { appendLibraryExercises } = await import('./src/library.mjs');
   const check = (value, message) => { if (!value) throw new Error(message); };
   const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
@@ -85,16 +86,25 @@ export async function runStorageChecks() {
     check(restored.sync.editSeq === 3 && restored.sync.syncedSeq === 2 && restored.sync.baseRevision === 8, '還原必須是新修改且保留雲端基準');
     check(!exportJSON(restored.state).includes('baseRevision'), 'JSON 不輸出裝置同步資訊');
   } finally { store.close(); }
-  const legacy = createState('2026-11-23');
-  legacy.profile.background = '升級前既有資料，零筆訓練';
-  legacy.exercises.find(move => move.id === 'exercise-11').weightBasis = 'barbell';
-  const format3 = structuredClone(legacy);
-  format3.schemaVersion = 3;
-  delete format3.bodyweights;
-  for (const field of ['height', 'birthYear', 'sex', 'bodyFat']) delete format3.profile[field];
-  const format2 = structuredClone(format3);
+  const format2 = createState('2026-11-23');
+  format2.profile.background = '升級前既有資料，零筆訓練';
   format2.schemaVersion = 2;
+  delete format2.bodyweights;
+  for (const field of ['height', 'birthYear', 'sex', 'bodyFat', 'setPresets']) delete format2.profile[field];
   format2.exercises = format2.exercises.filter(move => !move.id.startsWith('library-'));
+  for (const move of format2.exercises) {
+    delete move.trackRack;
+    if (move.id === 'exercise-11') move.weightBasis = 'barbell';
+    if (['exercise-4', 'exercise-6'].includes(move.id)) move.weightBasis = 'added';
+  }
+  const format3 = { ...structuredClone(format2), schemaVersion: 3, exercises: appendLibraryExercises(format2.exercises, { legacy: true }) };
+  const format4 = structuredClone(format3);
+  format4.schemaVersion = 4;
+  format4.bodyweights = [];
+  Object.assign(format4.profile, { height: null, sex: null, birthYear: null, bodyFat: null });
+  const legacy = parseBackup(JSON.stringify(format4));
+  check(legacy.schemaVersion === 5 && legacy.exercises.length === format4.exercises.length + 2, '舊資料逐版升級只加兩個握法');
+  check(legacy.exercises.find(move => move.id === 'exercise-6').weightBasis === 'added', '舊引體保留額外負重');
   const v6 = structuredClone(format2);
   v6.schemaVersion = 1;
   v6.profile = { background: legacy.profile.background, question: legacy.profile.question, unit: 'kg' };
@@ -115,6 +125,28 @@ export async function runStorageChecks() {
       transaction.onabort = () => { db.close(); reject(transaction.error); };
     };
   });
+  const readStoredDocument = dbName => new Promise((resolve, reject) => {
+    const request = indexedDB.open(dbName, 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('documents');
+      const current = transaction.objectStore('documents').get('current');
+      transaction.oncomplete = () => { db.close(); resolve(current.result); };
+      transaction.onabort = () => { db.close(); reject(transaction.error); };
+    };
+  });
+  const damaged = structuredClone(format4);
+  damaged.profile.height = 10;
+  const damagedName = `sync-storage-v4-damaged-${crypto.randomUUID()}`;
+  const damagedRecord = { state: damaged, sync: initialSync(damaged, true) };
+  await seedOldStore(damagedName, damagedRecord);
+  const damagedStore = await openStore(damagedName);
+  let upgradeRefused = false;
+  try { await damagedStore.initialize(createState('2026-12-01')); } catch { upgradeRefused = true; }
+  finally { damagedStore.close(); }
+  check(upgradeRefused, '損壞的格式 4 拒絕原地升版');
+  same(await readStoredDocument(damagedName), { key: 'current', ...damagedRecord }, '升版失敗時原資料與同步序號保持完整');
   const legacyName = `sync-storage-legacy-${crypto.randomUUID()}`;
   await seedOldStore(legacyName, { state: v6 });
   const oldStore = await openStore(legacyName);
@@ -125,14 +157,16 @@ export async function runStorageChecks() {
     check((await oldStore.loadBundle()).sync.editSeq === 1, '無同步資訊的舊裝置只初始化一次序號');
   } finally { oldStore.close(); }
 
-  for (const [old, editSeq] of [[format2, 5], [format2, 6], [format3, 5], [format3, 6]]) {
+  for (const [old, editSeq] of [[format2, 5], [format2, 6], [format3, 5], [format3, 6], [format4, 5], [format4, 6]]) {
     const dbName = `sync-storage-v${old.schemaVersion}-${crypto.randomUUID()}`;
-    const sync = { ...initialSync(old), accountId: 'owner', baseRevision: 8, syncedSeq: 5, editSeq };
+    const sync = { ...initialSync(old), accountId: 'owner', baseRevision: 8, syncedSeq: 5, editSeq,
+      inFlight: editSeq > 5 ? { uploadId: 'old-upload', editSeq } : null };
     await seedOldStore(dbName, { state: old, sync }, old);
     let device = await openStore(dbName);
     try {
       const upgraded = await device.initialize(createState('2026-12-01'));
       same(upgraded, { state: legacy, sync }, '舊格式開啟升版，保留 r8 與原本的待傳狀態');
+      same(await readStoredDocument(dbName), { key: 'current', state: legacy, sync }, '純升版已寫回資料，原帳號、在途編號與同步序號照舊');
       const modified = structuredClone(upgraded.state);
       modified.exercises.find(e => e.name === '地板臥推').name = '我的地板臥推';
       modified.exercises = modified.exercises.filter(e => e.name !== '暫停臥推');
@@ -144,13 +178,13 @@ export async function runStorageChecks() {
       await device.importJSON(exportJSON(modified));
       device.close(); device = await openStore(dbName);
       const beforeInvalid = await device.loadBundle();
-      same(beforeInvalid.state, modified, '格式 4 重開保留非空身體資料與自訂動作');
-      check(beforeInvalid.sync.editSeq === editSeq + 1, '格式 4 匯入算一次修改');
+      same(beforeInvalid.state, modified, '格式 5 重開保留非空身體資料與自訂動作');
+      check(beforeInvalid.sync.editSeq === editSeq + 1, '格式 5 匯入算一次修改');
       const invalid = structuredClone(modified);
       invalid.bodyweights[1].id = invalid.bodyweights[0].id;
       let refused = false;
       try { await device.importJSON(JSON.stringify(invalid)); } catch { refused = true; }
-      check(refused, '損壞的格式 4 必須拒絕匯入');
+      check(refused, '損壞的身體資料必須拒絕匯入');
       same(await device.loadBundle(), beforeInvalid, '損壞的體重資料不可取代舊檔');
       await device.restoreBackup(1);
       same((await device.loadBundle()).state, legacy, '本機副本還原舊格式時逐版遷移');

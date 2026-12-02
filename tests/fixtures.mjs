@@ -1,10 +1,31 @@
 import { createState, startSession, updateRow, saveSession } from '../src/core.mjs';
+import { appendLibraryExercises } from '../src/library.mjs';
 
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
-export function asFormat3Backup(state) {
+// 將以新版預設建立的測試資料還原為舊版實際保存的口徑與欄位。
+export function asFormat4Backup(state) {
   const old = structuredClone(state);
+  old.schemaVersion = 4;
+  delete old.profile.setPresets;
+  const oldAdded = new Set(appendLibraryExercises([], { legacy: true }).filter(move => move.weightBasis === 'added').map(move => move.name));
+  const downgrade = move => {
+    delete move.trackRack;
+    if (oldAdded.has(move.name) && ['bodyweight', 'weighted'].includes(move.weightBasis)) move.weightBasis = 'added';
+  };
+  old.exercises = old.exercises.filter(move => !['library-back-16', 'library-back-17'].includes(move.id));
+  old.exercises.forEach(downgrade);
+  for (const session of old.sessions) {
+    delete session.rackPositions;
+    for (const item of session.plannedItems) downgrade(item.exercise);
+    for (const row of session.rows) downgrade(row.exercise);
+  }
+  return old;
+}
+
+export function asFormat3Backup(state) {
+  const old = asFormat4Backup(state);
   old.schemaVersion = 3;
   delete old.bodyweights;
   for (const field of ['height', 'sex', 'birthYear', 'bodyFat']) delete old.profile[field];
@@ -51,7 +72,7 @@ export function fixtureState() {
   const state = createState(WEEK);
   state.exercises = [{
     id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
-    unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180,
+    unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180, trackRack: false,
   }];
   state.programs = [{
     id: 'program-fixture', effectiveDate: WEEK,
@@ -92,7 +113,7 @@ export function makeRow(options = {}) {
     id, itemId: 'item', setId: id,
     exercise: {
       id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
-      unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180, ...exercise,
+      unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180, trackRack: false, ...exercise,
     },
     side: null,
     target: { value: null, weight: null, rpe: null, ...target },

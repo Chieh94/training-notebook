@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows, sessionSummary, weeklySummary, exportWeekly } from '../src/core.mjs';
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
-import { asFormat2Backup, asFormat3Backup, asV6Backup } from './fixtures.mjs';
+import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 
 function recordedState() {
   let state = createState('2026-11-23');
@@ -25,11 +25,11 @@ test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組�
   const state = recordedState();
   const legacy = asV6Backup(state);
   const upgraded = parseBackup(JSON.stringify(legacy));
-  assert.equal(upgraded.schemaVersion, 4);
+  assert.equal(upgraded.schemaVersion, 5);
   assert.equal(legacy.exercises.length, 14);
-  assert.equal(upgraded.exercises.length, 165);
+  assert.equal(upgraded.exercises.length, 167);
   assert.equal(upgraded.exercises.find(move => move.id === 'exercise-11').weightBasis, 'barbell');
-  for (const exercise of [...upgraded.exercises, ...upgraded.sessions[0].plannedItems.map(item => item.exercise), ...upgraded.sessions[0].rows.map(row => row.exercise)]) {
+  for (const exercise of [...upgraded.exercises.filter(move => !move.trackRack), ...upgraded.sessions[0].plannedItems.map(item => item.exercise), ...upgraded.sessions[0].rows.map(row => row.exercise)]) {
     assert.equal(exercise.note, ''); assert.equal(exercise.restSeconds, 180);
   }
   for (const row of upgraded.sessions[0].rows) {
@@ -44,14 +44,14 @@ test('匯入 v6 JSON 補齊動作、所有快照及設定，保留原值、組�
   assert.equal(upgraded.profile.shortcutEnabled, false); assert.equal(upgraded.profile.shortcutName, '健身休息');
 });
 
-test('格式 2、3、4 對各口徑與資料欄位執行驗證，損壞資料不當成舊備份', () => {
+test('格式 2 至 5 對各口徑與資料欄位執行驗證，損壞資料不當成舊備份', () => {
   for (const mutate of [
     s => { delete s.exercises[0].note; }, s => { s.exercises[0].restSeconds = -3; },
     s => { s.profile.plates[0].pairs = 0.5; }, s => { s.profile.plates[0].weight = 0; },
     s => { s.sessions[0].rows[0].failed = '否'; }, s => { s.sessions[0].rows[0].confirmedAt = '無效'; },
     s => { s.sessions[0].manualDuration = -1; }, s => { s.sessions[0].rows[0].actual.weight = -20; },
   ]) {
-    for (const state of [asFormat2Backup(recordedState()), asFormat3Backup(recordedState()), recordedState()]) {
+    for (const state of [asFormat2Backup(recordedState()), asFormat3Backup(recordedState()), asFormat4Backup(recordedState()), recordedState()]) {
       mutate(state);
       assert.throws(() => parseBackup(JSON.stringify(state)));
     }
@@ -70,14 +70,62 @@ test('格式 2 逐版升級時只補建動作與身體資料，原有同名、�
   const text = JSON.stringify(old);
   const upgraded = parseBackup(text);
   const { exercises, ...unchanged } = asFormat3Backup(upgraded);
-  assert.equal(upgraded.schemaVersion, 4);
+  assert.equal(upgraded.schemaVersion, 5);
   assert.deepEqual({ ...unchanged, schemaVersion: 2, exercises: exercises.slice(0, old.exercises.length) }, old);
   assert.equal(exercises.filter(e => e.name.trim() === '引體向上').length, 2);
   assert.equal(exercises.length, 167);
   assert.deepEqual(parseBackup(text), upgraded, '同一份舊資料在兩台本機獨立升版');
   const args = ['2026-11-23', '2026-11-29'];
-  assert.deepEqual(weeklySummary(upgraded, ...args), weeklySummary(old, ...args));
+  const oldSummaryFields = (key, value) => ['trackRack', 'rackPositions'].includes(key) ? undefined : value;
+  assert.deepEqual(JSON.parse(JSON.stringify(weeklySummary(upgraded, ...args), oldSummaryFields)),
+    JSON.parse(JSON.stringify(weeklySummary(old, ...args), oldSummaryFields)));
   assert.equal(exportWeekly(upgraded, ...args), exportWeekly(old, ...args));
+});
+
+test('格式 4 只補兩種握法，保留刪改、碰撞、身體資料與純計時原口徑', () => {
+  const old = asFormat4Backup(recordedState());
+  old.profile.height = 170;
+  old.bodyweights = [{ id: 'w', value: 78.5, date: '2026-11-24', createdAt: '2026-11-24T11:00:00Z' }];
+  old.exercises = old.exercises.filter(move => move.name !== '暫停臥推');
+  old.exercises.find(move => move.name === '地板臥推').name = '我的地板臥推';
+  old.exercises.find(move => move.name === '棒式').weightBasis = 'machine';
+  old.exercises.push({ ...old.exercises[0], id: 'library-back-16', name: '自用項目' });
+  old.exercises.push({ ...old.exercises[0], id: 'my-grip', name: ' 反向划船（反手） ' });
+  const migrated = parseBackup(JSON.stringify(old));
+  assert.equal(migrated.schemaVersion, 5);
+  assert.deepEqual(migrated.exercises.slice(0, old.exercises.length), old.exercises.map(move => ({ ...move, trackRack: false })));
+  assert.deepEqual(migrated.exercises.slice(old.exercises.length).map(move => [move.name, move.id, move.trackRack]),
+    [['反向划船（正手）', 'library-back-16-b', true]]);
+  assert.deepEqual(migrated.sessions[0].rackPositions, {});
+  assert.deepEqual(migrated.bodyweights, old.bodyweights);
+  assert.equal(migrated.profile.height, 170);
+  const args = ['2026-11-23', '2026-11-29'];
+  assert.equal(exportWeekly(migrated, ...args), exportWeekly(old, ...args));
+  assert.deepEqual(parseBackup(exportJSON(migrated)), migrated);
+  for (const version of [3, 4]) {
+    const invalid = version === 3 ? asFormat3Backup(recordedState()) : structuredClone(old);
+    invalid.exercises[0].weightBasis = 'assisted';
+    assert.throws(() => parseBackup(JSON.stringify(invalid)), /動作設定/);
+  }
+});
+
+test('格式 5 檢查快捷、架位項目、訓練快照與純計時口徑', () => {
+  for (const mutate of [
+    s => { delete s.profile.setPresets; }, s => { s.profile.setPresets = [null]; },
+    s => { s.profile.setPresets.push(s.profile.setPresets[0]); }, s => { s.profile.setPresets[0].sets = 11; },
+    s => { s.profile.setPresets[0].reps = 50.5; }, s => { s.profile.setPresets[0].reps = 0; },
+    s => { s.exercises[0].trackRack = 'yes'; }, s => { s.sessions[0].plannedItems[0].exercise.trackRack = 0; },
+    s => { delete s.sessions[0].rackPositions; }, s => { s.sessions[0].rackPositions.fake = 8; },
+    s => { const item = s.sessions[0].plannedItems[0]; s.sessions[0].rackPositions[item.id] = 8; },
+    s => { const item = s.sessions[0].plannedItems[0]; item.exercise.trackRack = true; s.sessions[0].rackPositions[item.id] = -1; },
+    s => { Object.assign(s.exercises[0], { mode: 'time', weightBasis: 'assisted' }); },
+    s => { Object.assign(s.sessions[0].plannedItems[0].exercise, { mode: 'time', weightBasis: 'weighted' }); },
+    s => { Object.assign(s.sessions[0].rows[0].exercise, { mode: 'time', weightBasis: 'assisted' }); },
+  ]) {
+    const state = recordedState();
+    mutate(state);
+    assert.throws(() => parseBackup(JSON.stringify(state)), /備份格式不正確/);
+  }
 });
 
 test('格式 1、2 的驗證範圍仍只有舊口徑，補建前先檢查原有參照', () => {

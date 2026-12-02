@@ -10,6 +10,7 @@ import { checkRedesignedHome } from '../tests/home-browser.mjs';
 import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
+import { checkRackWorkout } from '../tests/rack-workout-browser.mjs';
 import { checkSettingsLanguages } from '../tests/settings-language-browser.mjs';
 import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
 import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
@@ -194,6 +195,17 @@ try {
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
+    const original = await readState();
+    const legacy = structuredClone(original);
+    const item = legacy.programs.find(plan => plan.id === legacy.currentProgramId).days[0].items.at(-1);
+    const move = legacy.exercises.find(entry => entry.id === item.exerciseId);
+    assert.equal(move.weightBasis, 'bodyweight');
+    move.weightBasis = 'added';
+    const load = async state => {
+      await evaluate(`(async () => { const store = await (await import('./src/storage.mjs')).openStore(); try { await store.save(${JSON.stringify(state)}); } finally { store.close(); } })()`);
+      await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    };
+    await load(legacy);
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     const extra = '[data-action=toggle-weight]';
     assert.equal(await evaluate("document.querySelector('[data-action=toggle-weight]').closest('.session-heading').querySelector('[data-actual=weight]')"), null);
@@ -208,6 +220,7 @@ try {
     assert.equal(await evaluate("document.querySelector('[data-row] [data-action=open-plates]')"), null);
     await click('[data-action="leave-session"]');
     assert.equal((await readState()).sessions.length, 0);
+    await load(original);
   });
   await check('IndexedDB 寫入、錯誤匯入不改資料、有效匯入備份與還原', async () => {
     const outcome = await evaluate(`(async () => {
@@ -652,6 +665,7 @@ try {
   await checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot });
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture();
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");

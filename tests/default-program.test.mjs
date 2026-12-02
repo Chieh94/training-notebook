@@ -10,11 +10,11 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
       ['低背槓深蹲', '股四頭', 'reps', false, 'barbell', 4, 4, 8],
       ['羅馬尼亞硬舉', '膕繩', 'reps', false, 'barbell', 2, 6, 7],
       ['啞鈴保加利亞分腿蹲', '臀', 'reps', true, 'dumbbell', 2, 8, 8],
-      ['懸垂屈膝抬腿', '核心', 'reps', false, 'added', 3, 8, 8],
+      ['懸垂屈膝抬腿', '核心', 'reps', false, 'bodyweight', 3, 8, 8],
     ],
     [
       ['槓鈴臥推', '胸', 'reps', false, 'barbell', 4, 4, 8],
-      ['引體向上', '背', 'reps', false, 'added', 3, 5, 8],
+      ['引體向上', '背', 'reps', false, 'bodyweight', 3, 5, 8],
       ['上斜啞鈴臥推', '胸', 'reps', false, 'dumbbell', 2, 6, 8],
       ['胸靠划船', '背', 'reps', false, 'dumbbell', 3, 6, 8],
     ],
@@ -27,7 +27,7 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
     [
       ['槓鈴臥推', '胸', 'reps', false, 'barbell', 3, 6, 8],
       ['槓鈴站姿肩推', '肩', 'reps', false, 'barbell', 3, 5, 7],
-      ['引體向上', '背', 'reps', false, 'added', 3, 6, 8],
+      ['引體向上', '背', 'reps', false, 'bodyweight', 3, 6, 8],
       ['胸靠划船', '背', 'reps', false, 'dumbbell', 2, 8, 8],
       ['單手屈肘壺鈴行走', '核心', 'steps', true, 'dumbbell', 2, null, 7],
     ],
@@ -35,7 +35,7 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
   const state = createState('2026-11-30');
   const days = currentProgram(state).days;
   assert.deepEqual(days.map(day => day.day), [1, 2, 3, 4]);
-  assert.equal(state.exercises.length, 165);
+  assert.equal(state.exercises.length, 167);
   assert.deepEqual(state.exercises.slice(0, 14).map(move => move.id), Array.from({ length: 14 }, (_, i) => `exercise-${i + 1}`));
   const exerciseIds = new Map();
   for (const [dayIndex, day] of days.entries()) {
@@ -45,7 +45,7 @@ test('v1.2 預設課表符合討論 10 第三部分，含左右目標、共用�
     for (const [itemIndex, item] of day.items.entries()) {
       const [name, muscle, mode, unilateral, weightBasis, count, value, rpe] = expected[dayIndex][itemIndex];
       const exercise = state.exercises.find(entry => entry.id === item.exerciseId);
-      assert.deepEqual(exercise, { id: item.exerciseId, name, muscle, mode, unilateral, weightBasis, note: '', restSeconds: 180 });
+      assert.deepEqual(exercise, { id: item.exerciseId, name, muscle, mode, unilateral, weightBasis, note: '', restSeconds: 180, trackRack: false });
       if (exerciseIds.has(name)) assert.equal(item.exerciseId, exerciseIds.get(name), `${name} 共用動作 ID`);
       exerciseIds.set(name, item.exerciseId);
       assert.equal(item.sets.length, count, `${day.day}／${name} 組數`);

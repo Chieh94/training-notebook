@@ -1,11 +1,12 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings } from './core.mjs';
-import { appendLibraryExercises } from './library.mjs';
+import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, weightInterpretation } from './core.mjs';
+import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
 const FORMAT_2_BASES = ['barbell', 'dumbbell', 'added', 'bodyweight'];
+const FORMAT_4_BASES = [...FORMAT_2_BASES, 'machine'];
 const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
 const fail = (message, params) => { throw new Error(t('備份格式不正確：{message}', { message: t(message, params) })); };
 const object = (value, label) => { if (!value || typeof value !== 'object' || Array.isArray(value)) fail(label); };
@@ -38,9 +39,14 @@ function unique(items, label) {
   }
   return ids;
 }
-function exercise(value, bases) {
+function exercise(value, version) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
+  const bases = version === 2 ? FORMAT_2_BASES : version < 5 ? FORMAT_4_BASES : Object.keys(WEIGHT_BASES);
   if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !bases.includes(value.weightBasis)) fail('動作設定');
+  if (version >= 5) {
+    bool(value.trackRack, '記架位');
+    if (!isWeightBasisAllowed(value.mode, value.weightBasis)) fail('只記秒數不能使用輔助或負重');
+  }
   bool(value.unilateral, '動作單側設定');
   string(value.note, '動作備註', true);
   if (/[\r\n]/.test(value.note)) fail('動作備註限一行');
@@ -77,6 +83,30 @@ function validateBodyData({ profile, bodyweights }) {
   }
 }
 
+function validateSetPresets(presets) {
+  array(presets, '快捷組數 × 次數');
+  const seen = new Set();
+  for (const preset of presets) {
+    if (!isValidSetPreset(preset)) fail('快捷組數 × 次數');
+    const key = `${preset.sets}×${preset.reps}`;
+    if (seen.has(key)) fail('快捷組數×次數重複');
+    seen.add(key);
+  }
+}
+
+function validateRackPositions(session) {
+  object(session.rackPositions, '架位');
+  const tracked = new Map(session.plannedItems.map(item => [item.id, item.exercise.trackRack]));
+  for (const row of session.rows) {
+    if (tracked.has(row.itemId) && tracked.get(row.itemId) !== row.exercise.trackRack) fail('組動作與計畫快照不符');
+    tracked.set(row.itemId, row.exercise.trackRack);
+  }
+  for (const [id, position] of Object.entries(session.rackPositions)) {
+    if (!tracked.get(id)) fail('架位未對應記架位的訓練項目');
+    if (!Number.isSafeInteger(position) || position < 0) fail('架位須為非負整數');
+  }
+}
+
 export function validateState(state) {
   return validateDocument(state, SCHEMA_VERSION);
 }
@@ -84,9 +114,9 @@ export function validateState(state) {
 function validateDocument(state, version) {
   object(state, '整份資料');
   if (state.schemaVersion !== version) fail('不支援的資料格式版本');
-  const bases = version === 2 ? FORMAT_2_BASES : Object.keys(WEIGHT_BASES);
   object(state.profile, '我的資料');
-  if (version === 4) validateBodyData(state);
+  if (version >= 4) validateBodyData(state);
+  if (version >= 5) validateSetPresets(state.profile.setPresets);
   string(state.profile.background, '訓練背景', true);
   string(state.profile.question, '結尾提問', true);
   if (state.profile.unit !== 'kg') fail('重量單位');
@@ -104,7 +134,7 @@ function validateDocument(state, version) {
     weights.add(plate.weight);
   }
   const exerciseIds = unique(state.exercises, '動作清單');
-  state.exercises.forEach(move => exercise(move, bases));
+  state.exercises.forEach(move => exercise(move, version));
   const moves = new Map(state.exercises.map(move => [move.id, move]));
   const programIds = unique(state.programs, '課表版本');
   if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
@@ -146,7 +176,7 @@ function validateDocument(state, version) {
     const originalItems = program.days[session.day - 1].items;
     if (session.plannedItems.length !== originalItems.length) fail('計畫項目快照不完整');
     for (const [index, item] of session.plannedItems.entries()) {
-      exercise(item.exercise, bases); unique(item.sets, '計畫組快照');
+      exercise(item.exercise, version); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
@@ -158,7 +188,7 @@ function validateDocument(state, version) {
     const pairs = new Map();
     for (const row of session.rows) {
       string(row.itemId, '訓練項目 id'); string(row.setId, '訓練組 id');
-      exercise(row.exercise, bases);
+      exercise(row.exercise, version);
       if (!exerciseIds.has(row.exercise.id)) fail('訓練引用不存在的動作');
       if (row.exercise.unilateral ? !['left', 'right'].includes(row.side) : row.side !== null) fail('單側資料');
       values(row.target, '組目標', canAssist(row.exercise));
@@ -172,11 +202,8 @@ function validateDocument(state, version) {
       bool(row.confirmed, '確認狀態'); bool(row.warmup, '熱身設定'); bool(row.added, '加做設定');
       bool(row.plannedWarmup, '計畫熱身快照');
       object(row.weightInterpretation, '重量口徑判讀');
-      const basis = row.exercise.weightBasis;
-      const bodyweight = row.exercise.mode === 'time' || basis === 'bodyweight' || (basis === 'added' && row.actual.weight === null);
-      const expectedWeight = bodyweight ? 0 : row.actual.weight;
-      const expectedKind = bodyweight ? 'bodyweight' : expectedWeight === null ? 'unknown' : 'weighted';
-      if (row.weightInterpretation.loadKind !== expectedKind || row.weightInterpretation.effectiveWeight !== expectedWeight) fail('重量口徑判讀與原值不符');
+      const expected = weightInterpretation(row.exercise, row.actual);
+      if (row.weightInterpretation.loadKind !== expected.loadKind || row.weightInterpretation.effectiveWeight !== expected.effectiveWeight) fail('重量口徑判讀與原值不符');
       if (!row.added) {
         const item = program.days[session.day - 1].items.find(i => i.id === row.itemId);
         const set = item?.sets.find(s => s.id === row.setId);
@@ -197,6 +224,7 @@ function validateDocument(state, version) {
       } else if (rows.length !== 1) fail('雙側組重複');
     }
     const day = program.days[session.day - 1];
+    if (version >= 5) validateRackPositions(session);
     for (const item of day.items) for (const set of item.sets) {
       if (!session.rows.some(r => !r.added && r.itemId === item.id && r.setId === set.id)) fail('訓練缺少原計畫組');
     }
@@ -262,7 +290,7 @@ function cleanState(state) {
   if (snapshot.schemaVersion === 2) {
     // 先驗證舊版參照，再補建，避免用新加入的 id 掩蓋損壞的舊課表。
     validateDocument(snapshot, 2);
-    snapshot.exercises = appendLibraryExercises(snapshot.exercises);
+    snapshot.exercises = appendLibraryExercises(snapshot.exercises, { legacy: true });
     snapshot.schemaVersion = 3;
   }
   if (snapshot.schemaVersion === 3) {
@@ -270,6 +298,18 @@ function cleanState(state) {
     Object.assign(snapshot.profile, EMPTY_BODY_PROFILE);
     snapshot.bodyweights = [];
     snapshot.schemaVersion = 4;
+  }
+  if (snapshot.schemaVersion === 4) {
+    validateDocument(snapshot, 4);
+    snapshot.profile.setPresets = defaultProfileSettings().setPresets;
+    for (const move of snapshot.exercises) move.trackRack = false;
+    for (const session of snapshot.sessions) {
+      session.rackPositions = {};
+      for (const item of session.plannedItems) item.exercise.trackRack = false;
+      for (const row of session.rows) row.exercise.trackRack = false;
+    }
+    snapshot.exercises = appendGripExercises(snapshot.exercises);
+    snapshot.schemaVersion = 5;
   }
   return validateState(snapshot);
 }

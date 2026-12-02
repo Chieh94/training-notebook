@@ -102,6 +102,7 @@ details.exercise-group {
   grid-template-columns: var(--set-width) minmax(0, 1fr) var(--value-width) var(--rpe-width) var(--confirm-width);
   grid-template-areas: "set prev value rpe confirm" "status status status status status";
 }
+html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 .set-grid > * { min-width: 0; }
 .col-set { grid-area: set; }
 .col-previous { grid-area: prev; }
@@ -458,3 +459,13 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   bottom: calc(var(--nav-height, 70px) + var(--rest-height, 52px) + var(--viewport-bottom, 0px) + 8px);
 }
+.plan-grid { --set-width: clamp(52px, 16vw, 82px); }
+.plan-grid .shared-sides { display: block; font-size: .71rem; font-weight: 500; line-height: 1.2; color: var(--muted); }
+.plan-grid-head { line-height: 1.25; padding-bottom: 4px; }
+.plan-set-actions { flex-wrap: wrap; }
+.plan-set-actions [data-action=custom-sets] { color: var(--green); }
+.preset-row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--line); }
+.preset-row span { font-variant-numeric: tabular-nums; font-weight: 650; }
+.preset-row button { color: var(--muted); }
+.preset-add { margin-top: 12px; color: var(--green); }
+#preset-form .check { margin-top: 8px; }

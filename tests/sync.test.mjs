@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, startSession, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
-import { asFormat2Backup, asFormat3Backup, asV6Backup } from './fixtures.mjs';
+import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
@@ -125,7 +125,7 @@ test('首次本機有資料：上傳為修訂 1、綁帳號；真正空的兩端
   assert.equal((await b.store.loadBundle()).sync.editSeq, 0);
 });
 
-test('刪除已同步的訓練作為格式 4 一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
+test('刪除已同步的訓練作為一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
   const a = setup();
   let first = state('原始紀錄');
   for (const day of [2, 3]) {
@@ -148,7 +148,7 @@ test('刪除已同步的訓練作為格式 4 一般修改，第二台下載刪�
   await a.store.save(remaining);
   await a.controller.sync();
   const remote = a.server.documents.get('a');
-  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, 4, 1]);
+  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, SCHEMA_VERSION, 1]);
   await b.controller.sync();
   const second = await b.store.loadBundle();
   assert.deepEqual(second.state.sessions, [first.sessions[0]]);
@@ -196,7 +196,7 @@ test('下載 v6 雲端與還原 v6 雲端歷史，各自升版補值並保存原
   assert.equal(server.documents.get('a').schema_version, SCHEMA_VERSION);
 });
 
-for (const [version, asBackup] of [[2, asFormat2Backup], [3, asFormat3Backup]]) {
+for (const [version, asBackup] of [[2, asFormat2Backup], [3, asFormat3Backup], [4, asFormat4Backup]]) {
   test(`格式 ${version} 的 r8 在各裝置升版後維持 r8，實際修改才上傳 r9；無待傳下載、有待傳衝突`, async () => {
     const server = fakeServer();
     const old = asBackup(state('舊裝置 r8'));
@@ -215,6 +215,7 @@ for (const [version, asBackup] of [[2, asFormat2Backup], [3, asFormat3Backup]]) 
     assert.deepEqual(server.documents.get('a').data, old);
     assert.equal(server.calls.upload.length, 0);
     const changed = structuredClone(expected);
+    changed.profile.setPresets.push({ sets: 4, reps: 8 });
     changed.exercises.find(move => move.name === '地板臥推').name = '我的地板臥推';
     changed.exercises = changed.exercises.filter(move => move.name !== '暫停臥推');
     await a.store.importJSON(exportJSON(changed));
@@ -248,17 +249,20 @@ test('新版 JSON 與兩台新版同步保留輔助、失敗、首次確認時�
     { id: 'w1', date: '2026-11-29', value: 80.7, createdAt: '2026-11-30T02:00:00Z' },
     { id: 'w2', date: '2026-12-01', value: 80.5, createdAt: '2026-12-01T01:00:00Z' },
   ];
+  const pull = source.exercises.find(move => move.name === '引體向上');
+  Object.assign(pull, { weightBasis: 'added', trackRack: true });
   const session = startSession(source, 2, '2026-12-01');
   const index = session.rows.findIndex(row => row.exercise.name === '引體向上');
   session.rows[index] = { ...updateRow(session.rows[index], { value: 8, weight: -20 }, true), confirmedAt: time, failed: true };
+  session.rackPositions[session.rows[index].itemId] = 8;
   session.manualDuration = 100;
   const expected = saveSession(source, session);
   assert.deepEqual(parseBackup(exportJSON(expected)), expected);
   await a.store.save(expected); await a.controller.sync();
-  assert.equal(a.server.documents.get('a').data.schemaVersion, 4);
+  assert.equal(a.server.documents.get('a').data.schemaVersion, 5);
   const store = memoryStore('舊版裝置');
   const before = await store.loadBundle();
-  for (const supportedVersion of [1, 2, 3]) {
+  for (const supportedVersion of [1, 2, 3, 4]) {
     const oldClient = setup({ server: a.server, store, supportedVersion });
     await oldClient.controller.sync();
     assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
