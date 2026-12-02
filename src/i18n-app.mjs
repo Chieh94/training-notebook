@@ -41,6 +41,8 @@ export const appStrings = {
   "負重 kg": ["Load kg", "加重 kg"],
   "輔助 {weight} kg": ["{weight} kg assistance", "補助 {weight} kg"],
   "負重 {weight} kg": ["{weight} kg added load", "加重 {weight} kg"],
+  "徒手 {weight} kg": ["Bodyweight {weight} kg", "自重 {weight} kg"],
+  "自動帶入體重（kg）": ["Body weight in kg, filled automatically", "自動入力された体重（kg）"],
   "負重": ["Weighted", "加重"],
   "架位": ["Rack position", "ラック位置"],
   "架位 {value}": ["Rack {value}", "ラック {value}"],

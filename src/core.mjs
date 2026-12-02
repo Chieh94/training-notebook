@@ -204,7 +204,10 @@ export function weightInterpretation(exercise, actual) {
 }
 
 export function updateRow(row, actual, confirmed = row.confirmed, at) {
-  const values = validateValues({ ...row.actual, ...actual }, row.exercise);
+  const input = { ...row.actual, ...actual };
+  // 帶入上次只複製表現；本場的徒手公斤由體重紀錄或本場量測決定。
+  if (usesBodyweightReference(row)) input.weight = row.actual.weight;
+  const values = validateValues(input, row.exercise);
   const effectiveConfirmation = Boolean(confirmed && (filled(values.value) || row.confirmed));
   const firstConfirmation = effectiveConfirmation && !row.confirmed && !row.confirmedAt && !row.confirmedBeforeTracking;
   const confirmedAt = firstConfirmation ? at ?? new Date().toISOString() : row.confirmedAt ?? null;
@@ -214,11 +217,37 @@ export function updateRow(row, actual, confirmed = row.confirmed, at) {
   return updated;
 }
 
-function makeRows(exercise, itemId, set, added, existingIds = []) {
+export function usesBodyweightReference(row) {
+  return row.exercise.weightBasis === 'bodyweight' && Object.hasOwn(row, 'bodyweightReference');
+}
+
+function bodyweightAtDate(state, date, excludedSession) {
+  const sessions = state.sessions.filter(session => session.id !== excludedSession);
+  return bodyweightPoints({ sessions, bodyweights: state.bodyweights }).findLast(point => point.date <= date)?.value ?? null;
+}
+
+function extraBodyweightReference(session, exercise, state) {
+  if (exercise.weightBasis !== 'bodyweight') return null;
+  const original = session.rows.find(usesBodyweightReference);
+  return original ? original.bodyweightReference : bodyweightAtDate(state, session.date, session.id);
+}
+
+export function updateSessionBodyweight(session, value) {
+  if (value !== null && (!Number.isFinite(value) || value < 0)) throw new Error(t('請填有效數值，只有額外負重可填負數'));
+  const rows = session.rows.map(row => usesBodyweightReference(row)
+    ? { ...row, actual: { ...row.actual, weight: value ?? row.bodyweightReference } } : row);
+  return { ...session, bodyweight: value, rows };
+}
+
+function makeRows(exercise, itemId, set, added, existingIds = [], reference = null, bodyweight = null) {
   return (exercise.unilateral ? ['left', 'right'] : [null]).map(side => {
     const rowId = id(`row-${set.id}-${side || 'both'}`, existingIds);
     const target = added ? emptyValues() : validateValues({ value: set.value, weight: set.weight, rpe: set.rpe }, exercise);
     const row = { id: rowId, itemId, setId: set.id, exercise: clone(exercise), side, target, actual: { ...clone(target), rpe: null }, confirmed: false, confirmedAt: null, failed: false, warmup: Boolean(set.warmup), plannedWarmup: Boolean(set.warmup), added };
+    if (exercise.weightBasis === 'bodyweight' && !set.warmup) {
+      row.bodyweightReference = reference;
+      row.actual.weight = bodyweight ?? reference;
+    }
     return updateRow(row, row.actual, false);
   });
 }
@@ -268,7 +297,8 @@ export function startSession(state, day, date, sessionId) {
     exercise: clone(state.exercises.find(entry => entry.id === item.exerciseId)),
     sets: clone(item.sets),
   }));
-  const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false)));
+  const reference = plannedItems.some(item => item.exercise.weightBasis === 'bodyweight') ? bodyweightAtDate(state, date, sessionId) : null;
+  const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false, [], reference)));
   const session = { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, plannedItems, rows, rackPositions: {}, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
   const tracked = plannedItems.filter(item => item.exercise.trackRack);
   if (tracked.length) {
@@ -279,12 +309,12 @@ export function startSession(state, day, date, sessionId) {
   return session;
 }
 
-function extraSetRows(rows, exercise, itemId) {
+function extraSetRows(rows, exercise, itemId, reference, bodyweight) {
   const set = { id: id('extra-set', rows.map(row => row.setId)), warmup: false };
-  return makeRows(exercise, itemId, set, true, rows.map(row => row.id));
+  return makeRows(exercise, itemId, set, true, rows.map(row => row.id), reference, bodyweight);
 }
 
-export function addSetToItem(session, itemId) {
+export function addSetToItem(session, itemId, state = { sessions: [] }) {
   const rows = session.rows;
   const plannedItems = session.plannedItems ?? [];
   const itemIndex = plannedItems.findIndex(item => item.id === itemId);
@@ -299,16 +329,18 @@ export function addSetToItem(session, itemId) {
     const next = rows.findIndex(row => !earlierItems.has(row.itemId));
     insertAt = next < 0 ? rows.length : next;
   }
-  const added = extraSetRows(rows, exercise, itemId);
+  const reference = extraBodyweightReference(session, exercise, state);
+  const added = extraSetRows(rows, exercise, itemId, reference, session.bodyweight);
   return { ...session, rows: [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)] };
 }
 
-export function addExtraRows(session, exercise, count = 1, sessions = []) {
+export function addExtraRows(session, exercise, count = 1, sessions = [], bodyweights = []) {
   if (!Number.isInteger(count) || count < 1) throw new Error(t('加做組數需為正整數'));
   const rows = [...session.rows];
   const itemId = id('extra-item', [...(session.plannedItems ?? []).map(item => item.id), ...rows.map(row => row.itemId)]);
+  const reference = extraBodyweightReference(session, exercise, { sessions, bodyweights });
   for (let index = 0; index < count; index++) {
-    rows.push(...extraSetRows(rows, exercise, itemId));
+    rows.push(...extraSetRows(rows, exercise, itemId, reference, session.bodyweight));
   }
   const next = { ...session, rows };
   if (!exercise.trackRack) return next;
@@ -320,6 +352,10 @@ export function rowStatus(row) {
   if (!row.confirmed || !filled(row.actual.value)) return { done: false, status: 'not-done' };
   const target = row.target || emptyValues();
   const { weightBasis } = row.exercise;
+  if (usesBodyweightReference(row)) {
+    if (!filled(target.value)) return { done: true, status: 'no-target' };
+    return { done: true, status: row.actual.value >= target.value ? 'met' : 'unmet' };
+  }
   if ((weightBasis === 'assisted' || weightBasis === 'weighted') && !filled(row.actual.weight)) return { done: true, status: 'unknown-weight' };
   if (!filled(target.value) && !filled(target.weight)) return { done: true, status: 'no-target' };
   const interpretation = weightInterpretation(row.exercise, row.actual);
@@ -385,6 +421,10 @@ export function formatRow(row, planned = false, translate = sourceText) {
     : translate('{value}（失敗）', { value });
   const interpretation = weightInterpretation(row.exercise, values);
   const weight = values.weight < 0 ? `−${Math.abs(values.weight)}` : values.weight;
+  if (!planned && usesBodyweightReference(row) && filled(weight)) {
+    const load = translate('徒手 {weight} kg', { weight });
+    return translate('{result}＠{rpe}', { result: `${load} × ${value}`, rpe: values.rpe ?? '' });
+  }
   const labels = { machine: '器械 {weight} kg', assisted: '輔助 {weight} kg', weighted: '負重 {weight} kg' };
   const weightLabel = translate(labels[row.exercise.weightBasis] ?? '{weight} kg', { weight });
   const load = planned && !filled(weight) ? translate('重量未設') : interpretation.loadKind === 'bodyweight' ? translate('徒手') : filled(weight) ? weightLabel : translate('重量未填');
@@ -645,12 +685,16 @@ function weeklyBodyData(state, summary) {
   }
   const hasNewLoad = [...summary.sessions, ...summary.missingSessions].some(session =>
     session.rows.some(row => !row.warmup && ['assisted', 'weighted'].includes(row.exercise.weightBasis)));
+  const hasBodyweightRows = summary.sessions.some(session => session.rows.some(row => !row.warmup && usesBodyweightReference(row)));
+  let loadNote = hasNewLoad ? '輔助與負重分別記輔助機或外加的公斤數，不含體重。舊額外負重口徑以負數記輔助。'
+    : '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。';
+  if (hasBodyweightRows) loadNote = '徒手動作的公斤數為記錄體重，依次數、秒數等主要數值比較表現。' +
+    (hasNewLoad ? loadNote : '舊額外負重口徑以負數記輔助，不含體重。');
   return [
     '## 身體資料', '',
     `身高 ${height == null ? '未填' : height + ' cm'}；性別 ${sexes[sex] ?? '未填'}；${age}；體脂 ${bodyFat == null ? '未填' : bodyFat + '%'}。`,
     weight,
-    hasNewLoad ? '輔助與負重分別記輔助機或外加的公斤數，不含體重。舊額外負重口徑以負數記輔助。'
-      : '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。', '',
+    loadNote, '',
   ];
 }
 

@@ -16,6 +16,7 @@ for (const group of [appStrings, planStrings, settingsStrings, cloudStrings]) {
 for (const [key, [zh, en, ja]] of Object.entries({
   'session.weight.blank': ['重量未填', 'Unset', '未入力'],
   'session.weight.bodyweight': ['徒手', 'BW', '自重'],
+  'session.weight.reference': ['體重 kg', 'BW kg', '体重 kg'],
 })) {
   dictionaries['zh-Hant'][key] = zh;
   dictionaries.en[key] = en;

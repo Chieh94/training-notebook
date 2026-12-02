@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, weightInterpretation } from './core.mjs';
+import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -189,6 +189,10 @@ function validateDocument(state, version) {
     for (const row of session.rows) {
       string(row.itemId, '訓練項目 id'); string(row.setId, '訓練組 id');
       exercise(row.exercise, version);
+      if (version >= 5 && Object.hasOwn(row, 'bodyweightReference')) {
+        if (row.exercise.weightBasis !== 'bodyweight' || row.plannedWarmup) fail('重量口徑判讀與原值不符');
+        number(row.bodyweightReference, '體重');
+      }
       if (!exerciseIds.has(row.exercise.id)) fail('訓練引用不存在的動作');
       if (row.exercise.unilateral ? !['left', 'right'].includes(row.side) : row.side !== null) fail('單側資料');
       values(row.target, '組目標', canAssist(row.exercise));
@@ -311,7 +315,14 @@ function cleanState(state) {
     snapshot.exercises = appendGripExercises(snapshot.exercises);
     snapshot.schemaVersion = 5;
   }
-  return validateState(snapshot);
+  validateState(snapshot);
+  // 同格式舊客戶端可能把上次的公斤帶進本列，或只改本場體重。快照內的來源仍可還原。
+  for (const session of snapshot.sessions) {
+    for (const row of session.rows) {
+      if (usesBodyweightReference(row)) row.actual.weight = session.bodyweight ?? row.bodyweightReference;
+    }
+  }
+  return snapshot;
 }
 export function exportJSON(state) {
   const snapshot = cleanState(state);

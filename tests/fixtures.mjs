@@ -1,4 +1,4 @@
-import { createState, startSession, updateRow, saveSession } from '../src/core.mjs';
+import { createState, startSession, updateRow, saveSession, weightInterpretation } from '../src/core.mjs';
 import { appendLibraryExercises } from '../src/library.mjs';
 
 export const WEEK = '2026-11-23';
@@ -19,7 +19,14 @@ export function asFormat4Backup(state) {
   for (const session of old.sessions) {
     delete session.rackPositions;
     for (const item of session.plannedItems) downgrade(item.exercise);
-    for (const row of session.rows) downgrade(row.exercise);
+    for (const row of session.rows) {
+      downgrade(row.exercise);
+      if (Object.hasOwn(row, 'bodyweightReference')) {
+        delete row.bodyweightReference;
+        row.actual.weight = row.target.weight;
+        row.weightInterpretation = weightInterpretation(row.exercise, row.actual);
+      }
+    }
   }
   return old;
 }

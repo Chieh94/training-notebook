@@ -11,6 +11,7 @@ import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
 import { checkRackWorkout } from '../tests/rack-workout-browser.mjs';
+import { checkBodyweightWorkout } from '../tests/bodyweight-workout-browser.mjs';
 import { checkSettingsLanguages } from '../tests/settings-language-browser.mjs';
 import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
 import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
@@ -666,6 +667,7 @@ try {
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture();
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");

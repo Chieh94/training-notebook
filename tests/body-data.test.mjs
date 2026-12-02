@@ -1,10 +1,122 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bodyweightPoints, exportWeekly } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, bodyweightPoints, exportWeekly, formatRow, personalRecords, reviseProgram, rowStatus, saveSession, startSession, statistics, updateExercise, updateRow, updateSessionBodyweight, usesBodyweightReference } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { asFormat3Backup, asFormat4Backup, completeDay, fixtureState, WEEK } from './fixtures.mjs';
 
 const weigh = (id, date, value, hour = '08') => ({ id, date, value, createdAt: `${date}T${hour}:00:00Z` });
+
+test('新徒手列以開訓日的既有量測為參考，本場覆寫、加組、清除與備份往返', () => {
+  let state = completeDay(fixtureState(), 1, WEEK);
+  state.sessions[0].bodyweight = 75;
+  state.bodyweights = [weigh('today', WEEK, 70), weigh('future', '2026-11-24', 80)];
+  state = updateExercise(state, 'squat', { weightBasis: 'bodyweight' });
+  let session = startSession(state, 1, WEEK);
+  assert.equal(session.bodyweight, null);
+  assert.equal(session.rows[0].bodyweightReference, 70);
+  assert.equal(session.rows[0].actual.weight, 70);
+  assert.equal(session.rows[0].target.weight, 100);
+  assert.equal(startSession(state, 1, '2026-11-22').rows[0].actual.weight, null);
+  state.bodyweights.push(weigh('another', WEEK, 76, '10'));
+  session = updateSessionBodyweight(session, 72.5);
+  session = addSetToItem(session, session.plannedItems[0].id, state);
+  session = addExtraRows(session, state.exercises[0], 1, state.sessions, state.bodyweights);
+  assert.ok(session.rows.every(row => row.actual.weight === 72.5 && row.bodyweightReference === 70));
+  session.rows[0] = updateRow(session.rows[0], { weight: 65, value: 5 }, true);
+  assert.equal(session.rows[0].actual.weight, 72.5);
+  assert.equal(rowStatus(session.rows[0]).status, 'met');
+  assert.match(formatRow(session.rows[0]), /徒手 72.5 kg × 5 下/);
+  state = parseBackup(exportJSON(saveSession(state, session)));
+  assert.equal(state.sessions.at(-1).rows[0].bodyweightReference, 70);
+  const cleared = updateSessionBodyweight(state.sessions.at(-1), null);
+  assert.ok(cleared.rows.every(row => row.actual.weight === 70));
+  assert.match(exportWeekly(state, WEEK, WEEK), /徒手動作的公斤數為記錄體重/);
+});
+
+test('只記秒數按明確口徑處理，舊熱身組與未標記的舊正式組保留原判讀', () => {
+  let state = updateExercise(fixtureState(), 'squat', { mode: 'time', weightBasis: 'bodyweight' });
+  const days = structuredClone(state.programs[0].days);
+  days[0].items[0].sets[1].warmup = true;
+  state = reviseProgram(state, days, WEEK);
+  const session = startSession(state, 1, WEEK);
+  const [first, warmup] = session.rows;
+  assert.equal(first.actual.weight, null);
+  assert.equal(usesBodyweightReference(warmup), false);
+  assert.equal(warmup.actual.weight, 100);
+  const marked = updateRow(first, { value: 30 }, true);
+  assert.equal(rowStatus(marked).status, 'met');
+  assert.equal(rowStatus({ ...marked, target: { ...marked.target, value: null } }).status, 'no-target');
+  session.rows[0] = marked;
+  const measured = updateSessionBodyweight(session, 60);
+  assert.match(formatRow(measured.rows[0]), /徒手 60 kg × 30 秒/);
+  assert.equal(measured.rows[1].actual.weight, 100);
+  const invalidWarmup = JSON.parse(exportJSON(saveSession(state, measured)));
+  invalidWarmup.sessions[0].rows[1].bodyweightReference = 60;
+  assert.throws(() => parseBackup(JSON.stringify(invalidWarmup)), /重量口徑/);
+  const historical = structuredClone(marked);
+  delete historical.bodyweightReference;
+  historical.actual.weight = 100;
+  assert.equal(rowStatus(historical).status, 'unmet');
+  assert.doesNotMatch(formatRow(historical), /100 kg/);
+  session.rows[0] = historical;
+  assert.equal(updateSessionBodyweight(session, 66).rows[0].actual.weight, 100);
+  const machine = startSession(updateExercise(state, 'squat', { weightBasis: 'machine' }), 1, WEEK);
+  assert.ok(machine.rows.every(row => !usesBodyweightReference(row)));
+});
+
+test('徒手 PR 與最佳依表現；無參考也能確認，首次臨時加做可帶入同日體重', () => {
+  let state = fixtureState();
+  const move = { ...state.exercises[0], id: 'pull', name: '引體', weightBasis: 'bodyweight' };
+  state.exercises.push(move);
+  for (const [kg, reps] of [[null, 8], [78, 7], [55, 9]]) {
+    let session = startSession(state, 1, WEEK);
+    state.bodyweights = kg === null ? [] : [weigh('weight', WEEK, kg)];
+    session = addExtraRows(session, move, 1, state.sessions, state.bodyweights);
+    const index = session.rows.length - 1;
+    assert.equal(session.rows[index].actual.weight, kg);
+    session.rows[index] = updateRow(session.rows[index], { value: reps }, true);
+    state = saveSession(state, session);
+  }
+  const [best] = statistics(state.sessions).best;
+  assert.deepEqual([best.row.actual.weight, best.row.actual.value, best.row.weightInterpretation.effectiveWeight], [55, 9, 0]);
+  assert.deepEqual([...personalRecords(state.sessions).values()].map(set => set.size), [0, 0, 1]);
+  assert.ok(state.sessions.every(s => s.bodyweight === null));
+  assert.deepEqual(bodyweightPoints({ ...state, bodyweights: [] }), []);
+  const json = JSON.parse(exportJSON(state));
+  const marked = json.sessions.at(-1).rows.at(-1);
+  for (const bad of [-1, '55']) {
+    marked.bodyweightReference = bad;
+    assert.throws(() => parseBackup(JSON.stringify(json)), /體重/);
+  }
+  marked.bodyweightReference = null;
+  json.sessions[0].rows[0].bodyweightReference = 75;
+  assert.throws(() => parseBackup(JSON.stringify(json)), /重量口徑/);
+});
+
+test('舊格式 5 客戶端回傳的徒手列只依已保存來源校正，未標記舊組保留', () => {
+  let state = updateExercise(fixtureState(), 'squat', { weightBasis: 'bodyweight' });
+  state.bodyweights = [weigh('reference', WEEK, 78.5)];
+  const session = startSession(state, 1, WEEK);
+  session.rows[0] = updateRow(session.rows[0], { value: 8 }, true);
+  state = saveSession(state, session);
+  const oldClient = JSON.parse(exportJSON(state));
+  const saved = oldClient.sessions[0];
+  saved.rows[0].actual.weight = 66;
+  delete saved.rows[1].bodyweightReference;
+  saved.rows[1].actual.weight = 100;
+  for (const bodyweight of [null, 83]) {
+    saved.bodyweight = bodyweight;
+    const reread = parseBackup(JSON.stringify(oldClient));
+    const [modern, legacy] = reread.sessions[0].rows;
+    assert.equal(modern.actual.weight, bodyweight ?? 78.5);
+    assert.equal(modern.bodyweightReference, 78.5);
+    assert.equal(legacy.actual.weight, 100);
+    assert.equal(usesBodyweightReference(legacy), false);
+    assert.deepEqual(reread.bodyweights, state.bodyweights);
+    assert.equal(reread.sessions[0].bodyweight, bodyweight);
+    assert.deepEqual(parseBackup(exportJSON(reread)), reread);
+  }
+});
 
 test('格式 3 升版保留舊體重精度、捷徑及既有動作', () => {
   const old = asFormat3Backup(completeDay(completeDay(fixtureState(), 1), 2));

@@ -265,7 +265,7 @@ function render() {
 function rpeGuide() { return `<details class="rpe-guide"><summary>${t('RPE 對照說明')}</summary><p>${t('10：無法再做　9：還能做 1 下　8：還能做 2 下　7：還能做 3 下　6：還能做 4 下。可用 0.5 表達兩級之間的感受；也可留白。步數、秒數與距離型動作，填寫主觀吃力程度。')}</p></details>`; }
 function actualText(row) {
   // 上次明細會在成績後另標失敗；成績本身只列重量、主要值與 RPE。
-  if (['assisted', 'weighted'].includes(row.exercise.weightBasis)) return core.formatRow({ ...row, failed: false }, false, t);
+  if (core.usesBodyweightReference(row) || ['assisted', 'weighted'].includes(row.exercise.weightBasis)) return core.formatRow({ ...row, failed: false }, false, t);
   const actual = row.actual;
   const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')) : `${actual.weight} kg`;
   return `${weight} × ${actual.value ?? '—'} ${t(UNITS[row.exercise.mode])}＠${actual.rpe ?? ''}`;
@@ -363,7 +363,8 @@ function renderSession() {
     const previous = core.previousExercise(state.sessions, activeSession, move);
     const adjustable = move.mode !== 'time' && move.weightBasis === 'added';
     const showWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight' && (!adjustable || addedWeightVisible(itemId, move, previous));
-    const weightLabel = showWeight ? t(sessionWeightLabels[move.weightBasis]) : '';
+    const hasReference = rows.some(core.usesBodyweightReference);
+    const weightLabel = hasReference ? t('session.weight.reference') : showWeight ? t(sessionWeightLabels[move.weightBasis]) : '';
     const formal = rows.filter(row => !row.warmup);
     const setIds = [...new Set(formal.map(row => row.setId))];
     const headers = `<div class="set-grid set-columns" aria-hidden="true">
@@ -416,8 +417,13 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord) {
   const previousCell = previous
     ? `<button type="button" data-action="use-previous" data-id="${id}" aria-label="${esc(t('第 {set} 組帶入上次 {value}', {set:setLabel,value:previousSetText(previous)}))}">${esc(previousSetText(previous))}</button>`
     : '—';
-  const weight = weightLabel ? `<div class="col-weight">${weightField(weightLabel, row.actual.weight, row.exercise,
-    `data-actual="weight" aria-label="${esc(weightLabel)} · ${row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')}" placeholder="${t(row.exercise.weightBasis === 'added' ? 'session.weight.bodyweight' : 'session.weight.blank')}"`)}</div>` : '';
+  let weight = '';
+  if (core.usesBodyweightReference(row)) {
+    weight = `<output class="col-weight" data-bodyweight-reference="${id}" aria-live="off" aria-label="${t('自動帶入體重（kg）')}">${esc(row.actual.weight ?? '—')}</output>`;
+  } else if (weightLabel && row.exercise.weightBasis !== 'bodyweight') {
+    weight = `<div class="col-weight">${weightField(weightLabel, row.actual.weight, row.exercise,
+      `data-actual="weight" aria-label="${esc(weightLabel)} · ${row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')}" placeholder="${t(row.exercise.weightBasis === 'added' ? 'session.weight.bodyweight' : 'session.weight.blank')}"`)}</div>`;
+  }
   return `<div class="set-grid session-row ${result.done ? 'done' : ''}" data-row="${id}">
     <button type="button" class="col-set set-number" aria-pressed="${row.failed}" aria-label="${esc(t('第 {set} 組失敗', {set:setLabel}))}" aria-describedby="set-marks-${id}" data-action="toggle-failed" data-id="${id}"><span class="set-index">${setLabel}</span><span class="set-marks" id="set-marks-${id}">${isRecord ? prBadge() : ''}${row.failed ? `<small class="failed-badge">${t('✗失敗')}</small>` : ''}${row.added ? `<small class="extra-badge">${t('加做')}</small>` : ''}</span></button>
     <div class="col-previous">${previousCell}</div>${weight}
@@ -766,7 +772,7 @@ function addPlanItem(move) {
   card.focus({ preventScroll: true });
   card.scrollIntoView({ block: 'center' });
 }
-async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state.sessions)); render(); }
+async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state.sessions, state.bodyweights)); render(); }
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
   const found = state.exercises.find(move => move.name.trim() === clean);
@@ -941,7 +947,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'add-session-set') {
       if (!valid(main, invalidSessionFields)) return;
-      await applySessionEdit(core.addSetToItem(activeSession, id));
+      await applySessionEdit(core.addSetToItem(activeSession, id, state));
       render(); return;
     }
     if (action === 'close-plates') { plateDialog.close(); return; }
@@ -1210,7 +1216,14 @@ document.addEventListener('input', event => {
   }
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
   if (input.dataset.sessionField === 'notes' && activeSession) { activeSession.notes = input.value; saveActive().catch(() => {}); }
-  if (input.dataset.sessionField === 'bodyweight' && activeSession && input.validity.valid) { activeSession.bodyweight = number(input.value); saveActive().catch(() => {}); }
+  if (input.dataset.sessionField === 'bodyweight' && activeSession && input.validity.valid) {
+    activeSession = core.updateSessionBodyweight(activeSession, number(input.value));
+    const rows = new Map(activeSession.rows.map(row => [row.id, row]));
+    for (const output of main.querySelectorAll('output[data-bodyweight-reference]')) {
+      output.value = String(rows.get(output.dataset.bodyweightReference).actual.weight ?? '—');
+    }
+    saveActive().catch(() => {});
+  }
   if (input.dataset.sessionField === 'manualDuration' && activeSession && input.validity.valid) {
     activeSession.manualDuration = number(input.value);
     refreshSessionTotals();
@@ -1313,7 +1326,7 @@ export async function prepareForUpdate() {
   if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) {
     notify('課表還有未儲存的變更，請先到課表頁儲存，再套用更新。'); return false;
   }
-  if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.weight != null || row.actual.rpe != null) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {
+  if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.rpe != null || (row.actual.weight != null && !core.usesBodyweightReference(row))) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {
     notify('這次訓練還沒計次，請先確認已做的組，或返回離開這次訓練，再套用更新。'); return false;
   }
   if (weightDialog.open || profileHasEdits()) {
