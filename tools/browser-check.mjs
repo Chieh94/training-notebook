@@ -7,11 +7,13 @@ import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
 import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
+import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
 import { checkSettingsLanguages } from '../tests/settings-language-browser.mjs';
 import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
 import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
+import { checkPlanDrag } from '../tests/plan-drag-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
@@ -190,6 +192,7 @@ try {
   });
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
+  await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     const extra = '[data-action=toggle-weight]';
@@ -646,6 +649,7 @@ try {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
   });
   await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot });
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });

@@ -2,6 +2,7 @@ import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './
 import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
 import { calculatePlates } from './plates.mjs';
+import { enablePlanDrag } from './plan-drag.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
 import { createSupabaseClient } from './supabase.mjs';
@@ -60,14 +61,20 @@ function refreshRest() {
   restBar.querySelector('#rest-time').textContent = `${Math.floor(timer.remaining / 60)}:${String(timer.remaining % 60).padStart(2, '0')}`;
   if (!document.hidden) restRefresh = setTimeout(refreshRest, 250);
 }
-function startRestAfterSave(row) {
+function startRestAfterSave(row, sessionId) {
   const seconds = row.exercise.restSeconds;
-  restTimer.start(seconds, Date.parse(row.confirmedAt));
+  restTimer.start(seconds, Date.parse(row.confirmedAt), sessionId);
   refreshRest();
   if (state.profile.shortcutEnabled && /iPhone|iPod|iPad/.test(navigator.userAgent)) {
     const link = document.querySelector('#rest-shortcut');
     link.href = shortcutURL(state.profile.shortcutName, seconds);
     link.click();
+  }
+}
+function stopRestIfSessionRemoved() {
+  if (restTimer.sessionId && !state.sessions.some(session => session.id === restTimer.sessionId)) {
+    restTimer.skip();
+    refreshRest();
   }
 }
 function positionRestControls() {
@@ -192,6 +199,38 @@ function ensureDraft() {
   planDraft = clone(program().days);
   savedPlan = JSON.stringify(planDraft);
 }
+// Only the unsaved drag order is discarded on leaving the plan. Both orders
+// reference the same items, so set edits remain in the existing draft.
+const orderBeforeDrag = new WeakMap();
+function editableItemOrders() {
+  const day = planDraft.find(day => day.day === selectedPlanDay);
+  const previous = orderBeforeDrag.get(day);
+  return previous ? [day.items, previous] : [day.items];
+}
+function discardDragOrders() {
+  for (const day of planDraft ?? []) {
+    if (orderBeforeDrag.has(day)) {
+      day.items = orderBeforeDrag.get(day);
+      orderBeforeDrag.delete(day);
+    }
+  }
+}
+function movePlanItem(items, from, to) {
+  if (from < 0 || to < 0 || to >= items.length || from === to) return;
+  const [item] = items.splice(from, 1);
+  items.splice(to, 0, item);
+}
+enablePlanDrag(main, (id, to) => {
+  const day = planDraft.find(day => day.day === selectedPlanDay);
+  const from = day.items.findIndex(item => item.id === id);
+  if (from === to || from < 0) return;
+  if (!orderBeforeDrag.has(day)) orderBeforeDrag.set(day, day.items.slice());
+  movePlanItem(day.items, from, to);
+  main.querySelectorAll('.plan-item').forEach((card, index) => {
+    card.querySelector('.plan-menu').outerHTML = renderPlanMenu(day.items[index], index, day.items.length);
+  });
+  updatePlanSaveNote();
+});
 function renderPageHeader() {
   const header = document.querySelector('.app-header');
   header.hidden = tab === 'training' && Boolean(activeSession);
@@ -213,6 +252,7 @@ function renderPageHeader() {
   }
 }
 function render() {
+  if (tab !== 'plan') discardDragOrders();
   renderPageHeader();
   document.querySelectorAll('[data-tab]').forEach(button => {
     const selected = button.dataset.tab === tab;
@@ -349,7 +389,8 @@ function renderSession() {
     <div class="form-grid">${numeric(t('本次體重（kg）'), 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
       ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `data-session-field="manualDuration" placeholder="${t('自動計算')}"`)}
       <label class="field wide"><span>${t('本次備註')}</span><textarea name="notes" data-session-field="notes" placeholder="${t('記下今天的感受')}">${esc(activeSession.notes)}</textarea></label></div>
-    ${rpeGuide()}</section></div>`;
+    ${rpeGuide()}</section>
+    <button type="button" class="danger quiet" data-action="delete-session"${activeSession.counted ? '' : ' hidden'}>${t('刪除這次訓練')}</button></div>`;
 }
 function renderSessionTotals() {
   const summary = core.sessionSummary(activeSession);
@@ -402,15 +443,18 @@ function renderPlan() {
     <div class="plan-save"><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
       <button type="button" class="primary" data-action="save-plan">${t('儲存課表')}</button></div></div>`;
 }
+function renderPlanMenu(item, index, count) {
+  const move = exercise(item.exerciseId), id = esc(item.id);
+  return `<details class="plan-menu"><summary aria-label="${esc(t('{name} 動作選單', { name: move.name }))}">⋯</summary><div>
+    ${index > 0 ? `<button type="button" data-action="move-item" data-direction="-1" data-id="${id}">${t('上移')}</button>` : ''}
+    ${index < count - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">${t('下移')}</button>` : ''}
+    <button type="button" data-action="remove-item" data-id="${id}">${t('移除動作')}</button></div></details>`;
+}
 function renderPlanItem(item, index, count) {
   const move = exercise(item.exerciseId), id = esc(item.id);
   const needsWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight';
   const hasOldWeight = item.sets.some(set => set.weight != null);
   const sets = item.sets.filter(set => !set.warmup);
-  const menu = `<details class="plan-menu"><summary aria-label="${esc(t('{name} 動作選單', { name: move.name }))}">⋯</summary><div>
-    ${index > 0 ? `<button type="button" data-action="move-item" data-direction="-1" data-id="${id}">${t('上移')}</button>` : ''}
-    ${index < count - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">${t('下移')}</button>` : ''}
-    <button type="button" data-action="remove-item" data-id="${id}">${t('移除動作')}</button></div></details>`;
   const table = sets.length ? `<div class="plan-grid plan-grid-head" aria-hidden="true"><span>${t('組')}</span>
     <span>${t(sessionUnits[move.mode])}</span><span>${needsWeight || sets.some(set => set.weight != null) ? 'kg' : ''}</span><span>RPE</span></div>
     ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight)).join('')}` : '';
@@ -419,7 +463,9 @@ function renderPlanItem(item, index, count) {
   const quick = move.mode === 'reps' ? [[3,5],[4,4],[5,3]].map(([n,value]) =>
     `<button type="button" data-action="quick-sets" data-id="${id}" data-count="${n}" data-value="${value}">${n}×${value}</button>`).join('') : '';
   return `<section class="card plan-item" data-item="${id}" tabindex="-1">
-    <div class="plan-item-heading"><div><h3>${esc(move.name)}</h3><small>${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('左右各一筆')}` : ''}</small></div>${menu}</div>
+    <div class="plan-item-heading">
+      <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: move.name }))}">≡</span>
+      <div class="plan-item-title"><h3>${esc(move.name)}</h3><small>${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('左右各一筆')}` : ''}</small></div>${renderPlanMenu(item, index, count)}</div>
     ${!needsWeight && hasOldWeight ? `<p class="hint">${t('這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。')}</p>` : ''}
     ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">${t('＋ 加一組')}</button>${quick}</div>
     </section>`;
@@ -651,7 +697,7 @@ function showSessionOptions(itemId) {
 function addPlanItem(move) {
   ensureDraft();
   const item = { id: uid('item'), exerciseId: move.id, sets: [] };
-  planDraft.find(day => day.day === selectedPlanDay).items.push(item);
+  for (const items of editableItemOrders()) items.push(item);
   exerciseList = false;
   render();
   const card = main.querySelector(`[data-item="${CSS.escape(item.id)}"]`);
@@ -670,7 +716,42 @@ async function saveActive() {
   const snapshot = clone(activeSession);
   const next = core.saveSession(state, snapshot);
   const saved = next.sessions.find(item => item.id === snapshot.id);
-  if (saved) { activeSession = clone(saved); await persist(next); }
+  if (saved) {
+    await persist(next);
+    if (activeSession?.id !== saved.id) return;
+    activeSession.counted = true;
+    // 空白確認後補填有效數值也能首次計次，保留輸入框焦點。
+    const button = main.querySelector('[data-action=delete-session]');
+    if (button) button.hidden = false;
+  }
+}
+async function deleteActiveSession() {
+  const session = activeSession;
+  if (!session?.counted) return;
+  const message = t('刪除 {date} · {day}（已記 {actual} 組）？刪除後無法復原。', {
+    date: shortDate(session.date), day: dayName(session.day), actual: core.sessionSummary(session).actual,
+  });
+  if (!confirm(message)) return;
+  // 等既有寫入結束並鎖住表單，避免連點或備註輸入把正在刪除的場次存回。
+  const shell = main.closest('.app-shell');
+  shell.inert = true;
+  try {
+    await saveQueue.catch(() => {});
+    if (activeSession?.id !== session.id) return;
+    const previous = state;
+    const next = core.deleteSession(previous, session.id);
+    if (next === previous) return;
+    const saving = persist(next);
+    saveQueue = saving.catch(() => {});
+    try { await saving; }
+    catch (error) { state = previous; throw error; }
+    stopRestIfSessionRemoved();
+    activeSession = null;
+    tab = 'training';
+    render();
+    window.scrollTo({ top: 0 });
+    notify('已刪除這次訓練');
+  } finally { shell.inert = false; }
 }
 async function applySessionEdit(next) {
   const previousState = state, previousSession = activeSession;
@@ -742,7 +823,7 @@ function download(text, filename, type) {
   const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function resetViewAfterImport(next) { state = next; savedProfile = next.profile; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; setSaveStatus('本機已存'); }
+function resetViewAfterImport(next) { state = next; stopRestIfSessionRemoved(); savedProfile = next.profile; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; setSaveStatus('本機已存'); }
 
 document.addEventListener('click', async event => {
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
@@ -826,8 +907,20 @@ document.addEventListener('click', async event => {
       render();
     }
     if (action === 'remove-set') { const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === button.dataset.itemId); item.sets = item.sets.filter(set => set.id !== id); render(); }
-    if (action === 'remove-item') { const day = planDraft.find(day => day.day === selectedPlanDay); day.items = day.items.filter(item => item.id !== id); render(); }
-    if (action === 'move-item') { const items = planDraft.find(day => day.day === selectedPlanDay).items; const from = items.findIndex(item => item.id === id), to = from + Number(button.dataset.direction); if (to >= 0 && to < items.length) { [items[from], items[to]] = [items[to], items[from]]; render(); } }
+    if (action === 'remove-item') {
+      for (const items of editableItemOrders()) {
+        const index = items.findIndex(item => item.id === id);
+        if (index >= 0) items.splice(index, 1);
+      }
+      render();
+    }
+    if (action === 'move-item') {
+      for (const items of editableItemOrders()) {
+        const from = items.findIndex(item => item.id === id);
+        movePlanItem(items, from, from + Number(button.dataset.direction));
+      }
+      render();
+    }
     if (action === 'save-plan') { if (!validPlan()) return; await persist(core.reviseProgram(state, planDraft, localDate())); planDraft = clone(program().days); savedPlan = JSON.stringify(planDraft); notify('已儲存'); render(); showSaved(main.querySelector('[data-action="save-plan"]')); }
     if (action === 'edit-exercise') showExerciseDialog(exercise(id), { type: 'edit', id });
     if (action === 'delete-exercise') {
@@ -861,6 +954,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'confirm-row') {
       const element = button.closest('[data-row]'); if (!valid(element)) return;
+      const sessionId = activeSession.id;
       const row = activeSession.rows.find(item => item.id === id);
       const updated = core.updateRow(row, readRowActual(element, row), true);
       const beginRest = firstEffectiveConfirmation(row, updated);
@@ -868,8 +962,9 @@ document.addEventListener('click', async event => {
       await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === id ? updated : item) });
       if (!core.rowStatus(updated).done) notify('主要數值尚未填寫，這組不算有做。');
       render();
-      if (beginRest) startRestAfterSave(updated);
+      if (beginRest) startRestAfterSave(updated, sessionId);
     }
+    if (action === 'delete-session') await deleteActiveSession();
     if (action === 'end-session' && activeSession) {
       if (!valid(main, invalidSessionFields)) return;
       const id = activeSession.id;
@@ -1020,6 +1115,8 @@ async function initialize() {
   try {
     store = await openStore();
     ({ state } = await store.initialize(core.createState(localDate())));
+    restTimer.restoreSessionId(state.sessions);
+    stopRestIfSessionRemoved();
     savedProfile = state.profile;
     syncController = createSyncController({
       store, api: createSupabaseClient(), createDefaultState: () => core.createState(localDate()),

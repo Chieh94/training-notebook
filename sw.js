@@ -1,8 +1,8 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-b5679bb2836952f6c7f26383a1b4bbc216c6fa7f10aa37f94652ffb56f743edb';
+const CACHE_NAME = 'training-notebook-d95abfdc16533640c393a7b0db6193bdaea4495777f130b9f1576c8fd5c7541b';
 const ASSETS = [
   './', './index.html', './styles.css', './src/app.mjs', './src/i18n.mjs', './src/i18n-app.mjs', './src/i18n-plan.mjs', './src/i18n-settings.mjs', './src/i18n-cloud.mjs', './src/core.mjs', './src/library.mjs',
-  './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
+  './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 self.addEventListener('install', event => {

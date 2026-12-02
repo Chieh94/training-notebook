@@ -45,9 +45,9 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
     return { endsAt: active.endsAt, remaining: Math.max(0, Math.ceil(difference / 1000)), finished: difference <= 0 };
   }
 
-  function start(seconds, confirmedAtMs = now()) {
+  function start(seconds, confirmedAtMs = now(), sessionId) {
     if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isFinite(confirmedAtMs)) throw new Error(t('請填有效的休息秒數與確認時間'));
-    active = { endsAt: confirmedAtMs + seconds * 1000, notified: false };
+    active = { endsAt: confirmedAtMs + seconds * 1000, notified: false, sessionId };
     persist();
     return read();
   }
@@ -59,5 +59,20 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
     persist();
     return read();
   }
-  return { start, add30, skip, read };
+
+  function restoreSessionId(sessions) {
+    if (!active || active.sessionId) return;
+    // 舊版只存截止時刻。多個場次都可能符合時，保留原倒數與未知歸屬。
+    const matches = sessions.filter(session => session.rows.some(row => {
+      if (!row.confirmedAt) return false;
+      const originalDeadline = Date.parse(row.confirmedAt) + row.exercise.restSeconds * 1000;
+      const extension = active.endsAt - originalDeadline;
+      return extension >= 0 && extension % 30000 === 0;
+    }));
+    if (matches.length === 1) {
+      active.sessionId = matches[0].id;
+      persist();
+    }
+  }
+  return { start, add30, skip, read, restoreSessionId, get sessionId() { return active?.sessionId; } };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, startSession, updateRow, saveSession, SCHEMA_VERSION } from '../src/core.mjs';
+import { createState, startSession, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
 import { asFormat2Backup, asFormat3Backup, asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
@@ -123,6 +123,42 @@ test('首次本機有資料：上傳為修訂 1、綁帳號；真正空的兩端
   assert.equal(b.server.calls.upload.length, 0);
   assert.equal(b.controller.getSnapshot().status, '待同步');
   assert.equal((await b.store.loadBundle()).sync.editSeq, 0);
+});
+
+test('刪除已同步的訓練作為格式 4 一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
+  const a = setup();
+  let first = state('原始紀錄');
+  for (const day of [2, 3]) {
+    const session = startSession(first, day, '2026-12-01');
+    session.rows[0] = updateRow(session.rows[0], session.rows[0].actual, true);
+    first = saveSession(first, session);
+  }
+  await a.store.save(first);
+  await a.controller.sync();
+  const b = setup({ server: a.server, store: memoryStore('第二台') });
+  const c = setup({ server: a.server, store: memoryStore('有離線修改的裝置') });
+  for (const device of [b, c]) {
+    await device.controller.sync();
+    assert.deepEqual((await device.store.loadBundle()).state.sessions, first.sessions);
+  }
+  const offlineEdit = (await c.store.loadBundle()).state;
+  offlineEdit.profile.background = '離線修改';
+  await c.store.save(offlineEdit);
+  const remaining = deleteSession((await a.store.loadBundle()).state, first.sessions[1].id);
+  await a.store.save(remaining);
+  await a.controller.sync();
+  const remote = a.server.documents.get('a');
+  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, 4, 1]);
+  await b.controller.sync();
+  const second = await b.store.loadBundle();
+  assert.deepEqual(second.state.sessions, [first.sessions[0]]);
+  assert.deepEqual(second.state.progress, { lastDay: 2, lastSessionId: first.sessions[0].id });
+  assert.equal(second.sync.baseRevision, 2);
+  await c.controller.sync();
+  assert.equal(c.controller.getSnapshot().status, '衝突');
+  assert.deepEqual((await c.store.loadBundle()).state, offlineEdit);
+  assert.equal(c.events.conflicts.at(-1).cloud.session_count, 1);
+  assert.equal(a.server.calls.upload.length, 2);
 });
 
 test('首次本機空會下載並保存恢復副本；零訓練但有修改則顯示衝突', async () => {

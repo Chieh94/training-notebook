@@ -41,7 +41,7 @@ function timerFixture() {
   };
   let now = startTime, alerts = 0;
   const open = () => createRestTimer({ storage, now: () => now, onElapsed: () => { alerts++; } });
-  return { open, advance: ms => { now += ms; }, now: () => now, alerts: () => alerts };
+  return { open, storage, advance: ms => { now += ms; }, now: () => now, alerts: () => alerts };
 }
 
 test('深蹲休息 180 秒，背景 60 秒回來顯示 120 秒，重新開啟沿用同一截止時刻', () => {
@@ -69,6 +69,47 @@ test('頁內 +30 秒延長原截止時刻；略過立即收起，重載也不再
   assert.equal(fixture.open().read(), null);
   fixture.advance(210000);
   assert.equal(fixture.alerts(), 0);
+});
+
+test('P104 倒數延長或重載都保留發起場次，略過後清除歸屬', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  timer.start(90, fixture.now(), 'session-a');
+  timer.add30();
+  const reopened = fixture.open();
+  assert.equal(reopened.sessionId, 'session-a');
+  reopened.start(45, fixture.now(), 'session-b');
+  assert.equal(reopened.sessionId, 'session-b');
+  reopened.skip();
+  assert.equal(fixture.open().sessionId, undefined);
+});
+
+test('P104 舊倒數截止時刻只對應一場時，含延長多次或同場多列都可恢復歸屬', () => {
+  const first = { confirmedAt: new Date(startTime).toISOString(), exercise: { restSeconds: 90 } };
+  const second = { ...first, exercise: { restSeconds: 60 } };
+  for (const extension of [0, 60000]) {
+    const fixture = timerFixture();
+    const endsAt = startTime + 90000 + extension;
+    fixture.storage.setItem('fitness.active-rest', JSON.stringify({ endsAt, notified: false }));
+    const timer = fixture.open();
+    timer.restoreSessionId([{ id: 'one', rows: [first, second] }]);
+    assert.equal(fixture.open().sessionId, 'one');
+    assert.equal(timer.read().endsAt, endsAt);
+  }
+});
+
+test('P104 舊倒數沒有吻合場次或兩場皆吻合時，保留截止時刻且不猜歸屬', () => {
+  const fixture = timerFixture();
+  const original = JSON.stringify({ endsAt: startTime + 90000, notified: false });
+  fixture.storage.setItem('fitness.active-rest', original);
+  const session = (id, restSeconds) => ({ id, rows: [{ confirmedAt: new Date(startTime).toISOString(), exercise: { restSeconds } }] });
+  for (const sessions of [[session('later', 120), session('off-by-one', 89)], [session('exact', 90), session('extended', 60)]]) {
+    const timer = fixture.open();
+    timer.restoreSessionId(sessions);
+    assert.equal(timer.sessionId, undefined);
+    assert.equal(timer.read().remaining, 90);
+    assert.equal(fixture.storage.getItem('fitness.active-rest'), original);
+  }
 });
 
 test('倒數到 0 進入完成顏色狀態、觸發一次提示音，數秒後自動收起', () => {

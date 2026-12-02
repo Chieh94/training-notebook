@@ -281,6 +281,15 @@ export function saveSession(state, session) {
   return { ...state, sessions, progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
 
+export function deleteSession(state, sessionId) {
+  const sessions = state.sessions.filter(session => session.id !== sessionId);
+  if (sessions.length === state.sessions.length) return state;
+  if (state.progress.lastSessionId !== sessionId) return { ...state, sessions };
+  // saveSession 首次計次時才追加場次，補登的舊日期也保留建立順序。
+  const last = sessions.at(-1);
+  return { ...state, sessions, progress: { lastDay: last?.day ?? null, lastSessionId: last?.id ?? null } };
+}
+
 export function previousExercise(sessions, current, exercise) {
   const boundary = sessions.findIndex(session => session.id === current.id);
   const earlier = sessions.filter((session, index) => session.counted &&

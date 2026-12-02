@@ -26,6 +26,7 @@ export const planStrings = {
   '有未儲存的修改': ['Unsaved changes', '未保存の変更があります'],
   '儲存課表': ['Save plan', 'プランを保存'],
   '{name} 動作選單': ['Options for {name}', '{name}の操作メニュー'],
+  '拖曳以調整 {name} 順序': ['Drag to reorder {name}', 'ドラッグして{name}の順序を変更'],
   '上移': ['Move up', '上に移動'],
   '下移': ['Move down', '下に移動'],
   '移除動作': ['Remove exercise', '種目を外す'],

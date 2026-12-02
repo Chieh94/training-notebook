@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { createState, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
+
+export async function checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const remove = '[data-action=delete-session]:not([hidden])';
+  const original = await readState();
+  const date = '2026-12-02';
+  const initial = createState('2026-11-23');
+  const finished = startSession(initial, 2, '2026-11-30');
+  finished.rows[0] = updateRow(finished.rows[0], finished.rows[0].actual, true);
+  finished.ended = true;
+  const baseline = saveSession(initial, finished);
+
+  const reload = async () => {
+    await send('Page.reload');
+    await waitFor("document.querySelector('#start-form')");
+  };
+  const load = async state => {
+    await evaluate(`(async () => {
+      const store = await (await import('./src/storage.mjs')).openStore();
+      try { await store.save(${JSON.stringify(state)}); } finally { store.close(); }
+    })()`);
+    await reload();
+  };
+  const start = async () => {
+    await fill('#start-form [name=date]', date);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor("document.querySelector('.session-toolbar')");
+  };
+  const hero = () => evaluate("document.querySelector('.home-hero h2').textContent");
+  const timerEnd = () => evaluate("document.querySelector('#rest-bar:not([hidden])')?.dataset.endsAt ?? null");
+  const confirmRow = async () => {
+    await click('[data-action=confirm-row]');
+    await waitFor(`document.querySelector('${remove}') && !document.querySelector('#rest-bar').hidden`);
+    await saved();
+  };
+  const confirmDeletion = async () => {
+    await click(remove);
+    await waitFor("document.querySelector('#start-form') && !document.querySelector('#notice').hidden && document.querySelector('#notice').textContent === '已刪除這次訓練'");
+  };
+  const answerNextPrompt = answer => evaluate(`(() => {
+    const nativeConfirm = window.confirm;
+    window.confirm = message => { window.confirm = nativeConfirm; window.deletePrompt = message; return ${answer}; };
+  })()`);
+  let mistaken;
+  await check('訓練三未確認可直接返回，確認一組後可在備註下刪除，取消保留紀錄與倒數', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await load(baseline);
+    assert.equal(await hero(), '訓練三');
+    await start();
+    assert.equal(await evaluate(`Boolean(document.querySelector('${remove}'))`), false);
+    await click('[data-action=leave-session]');
+    assert.deepEqual((await readState()).sessions, baseline.sessions);
+    await start();
+    await confirmRow();
+    const beforeCancel = await readState();
+    mistaken = beforeCancel.sessions.at(-1);
+    assert.equal(beforeCancel.progress.lastDay, 3);
+    const endsAt = await timerEnd();
+    const layout = await evaluate(`(async () => {
+      const button = document.querySelector('${remove}');
+      button.scrollIntoView({ block: 'center' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rect = button.getBoundingClientRect();
+      const notes = document.querySelector('[data-session-field=notes]').getBoundingClientRect();
+      return { title: button.textContent.trim(), afterNotes: rect.top >= notes.bottom,
+        visible: rect.top >= 0 && rect.bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top };
+    })()`);
+    assert.deepEqual(layout, { title: '刪除這次訓練', afterNotes: true, visible: true });
+    await screenshot('mobile-delete-session.png');
+    await answerNextPrompt(false);
+    await click(remove);
+    await waitFor('Boolean(window.deletePrompt)');
+    const message = await evaluate('window.deletePrompt');
+    assert.match(message, /刪除 (?:2026\/)?12\/2 · 訓練三（已記 1 組）？刪除後無法復原。/);
+    assert.deepEqual(await readState(), beforeCancel);
+    assert.equal(await timerEnd(), endsAt);
+    assert.equal(await evaluate("document.querySelector('.session-progress h1').textContent"), '訓練三');
+  });
+  await check('從首頁續練後刪除，停止該場倒數，恢復訓練三並扣除歷史與本週次數', async () => {
+    await click('[data-action=leave-session]');
+    assert.equal(await hero(), '訓練四');
+    const resume = `[data-action=open-session][data-id="${mistaken.id}"]`;
+    await click('.unfinished-sessions ' + resume);
+    const before = await readState();
+    const endsAt = await timerEnd();
+    await abortNextDocumentWrite(evaluate);
+    await click(remove);
+    await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
+    assert.deepEqual(await readState(), before);
+    assert.equal(await timerEnd(), endsAt);
+    assert.equal(await evaluate(`document.querySelector('${remove}').closest('[inert]')`), null);
+    await confirmDeletion();
+    assert.equal(await hero(), '訓練三');
+    assert.equal(await timerEnd(), null);
+    assert.equal(await evaluate("document.querySelector('.unfinished-sessions')"), null);
+    const remaining = await readState();
+    assert.deepEqual(remaining.sessions, baseline.sessions);
+    assert.deepEqual(remaining.progress, baseline.progress);
+    await screenshot('mobile-deleted-home.png');
+    await click('[data-tab=history]');
+    await fill('#week-date', date);
+    assert.equal(await evaluate("document.querySelector('.week-card h2').textContent"), '本週 1／4 次');
+    assert.equal(await evaluate("document.querySelector('#history-list summary').textContent"), '過去的訓練 · 1 次');
+    assert.equal(await evaluate(`document.querySelector('#history-list ${resume}')`), null);
+  });
+  await check('歷史可刪舊的已結束訓練，保留另一場的排程與倒數，再刪唯一一場回到訓練一', async () => {
+    await click('[data-tab=training]');
+    await start();
+    await confirmRow();
+    const newest = (await readState()).sessions.at(-1);
+    const endsAt = await timerEnd();
+    await click('[data-action=leave-session]');
+    await reload();
+    await click('[data-tab=history]');
+    await click('#history-list > summary');
+    const old = `#history-list [data-action=open-session][data-id="${finished.id}"]`;
+    assert.match(await evaluate(`document.querySelector('${old}').textContent`), /已結束/);
+    await click(old);
+    await confirmDeletion();
+    assert.equal(await hero(), '訓練四');
+    assert.equal(await timerEnd(), endsAt);
+    assert.deepEqual((await readState()).sessions, [newest]);
+    await click(`.unfinished-sessions [data-id="${newest.id}"]`);
+    await confirmDeletion();
+    assert.equal(await hero(), '訓練一');
+    assert.equal(await timerEnd(), null);
+    await reload();
+    assert.equal(await hero(), '訓練一');
+    assert.deepEqual((await readState()).sessions, []);
+  });
+  await check('英文與日文的訓練刪除按鈕、含日期與組數的確認視窗、完成提示', async () => {
+    const changeLanguage = async lang => {
+      await click('[data-tab=profile]');
+      await waitFor("document.querySelector('[data-action=open-setting][data-section=language]')");
+      await click('[data-action=open-setting][data-section=language]');
+      await click(`[data-action=set-language][data-lang="${lang}"]`);
+    };
+    for (const [lang, buttonText, prompt, notice] of [
+      ['en', 'Delete this workout', /Delete Nov 30(?:, 2026)? · Day 2 \(sets logged: 1\)\? This cannot be undone\./, 'Workout deleted'],
+      ['ja', 'このトレーニングを削除', /(?:2026\/)?11\/30 · トレーニング2（記録済み：1セット）を削除しますか？ この操作は取り消せません。/, 'トレーニングを削除しました'],
+    ]) {
+      await load(baseline);
+      await changeLanguage(lang);
+      await click('[data-tab=history]');
+      await click('#history-list > summary');
+      await click(`#history-list [data-id="${finished.id}"]`);
+      assert.equal(await evaluate(`document.querySelector('${remove}').textContent.trim()`), buttonText);
+      await answerNextPrompt(true);
+      await click(remove);
+      await waitFor("document.querySelector('#start-form')");
+      assert.match(await evaluate('window.deletePrompt'), prompt);
+      assert.equal(await evaluate("document.querySelector('#notice').textContent"), notice);
+    }
+    await changeLanguage('zh-Hant');
+    await load(original);
+  });
+}
