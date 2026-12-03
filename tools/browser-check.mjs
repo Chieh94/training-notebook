@@ -417,7 +417,7 @@ try {
     await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   });
   await send('Emulation.setDeviceMetricsOverride', { width: 1365, height: 950, deviceScaleFactor: 1, mobile: false });
-  await check('桌面動作清單、新名建動作、重複項目、快速組數、記錄與歷史快照', async () => {
+  await check('桌面動作清單、新名建動作、重複項目、逐組新增、記錄與歷史快照', async () => {
     await click('[data-tab="plan"]'); await click('[data-action="exercise-list"]');
     await openDetails('.exercise-group[data-muscle="股四頭"]');
     await click('[data-action="exercise-detail"][data-id="exercise-1"]');
@@ -452,7 +452,7 @@ try {
     await click('[data-action=pick-exercise]');
     assert.equal(await evaluate("document.querySelector('#exercise-dialog').open"), false);
     const itemId = await evaluate("[...document.querySelectorAll('.plan-item')].find(item=>item.querySelector('h3').textContent.includes('測試臂屈伸')).dataset.item");
-    await click(`[data-item="${itemId}"] [data-action="quick-sets"][data-count="3"]`);
+    for (let set = 0; set < 3; set++) await click(`[data-item="${itemId}"] [data-action="add-set"]`);
     await click('[data-action="save-plan"]'); await saved();
     const state = await readState();
     const move = state.exercises.find(e => e.name === '測試臂屈伸');
@@ -992,7 +992,7 @@ try {
     await click('[data-tab=plan]');
     const originalSets = await evaluate("Array.from(document.querySelectorAll('[data-action=remove-set]'), b => b.dataset.id)");
     // 精簡課表的四列可在一屏放完，加長這份未存草稿以實測從頁尾捲回衝突卡。
-    for (let group = 0; group < 3; group++) await click('[data-action=quick-sets][data-count="5"]');
+    for (let set = 0; set < 15; set++) await click('[data-action=add-set]');
     await fill('[data-plan-field=weight]', '123');
     await evaluate("window.p61DraftInput = document.querySelector('[data-plan-field=weight]'); window.scrollTo(0, document.body.scrollHeight)");
     assert.ok(await evaluate('window.scrollY > 100'), '由目前頁面下方觸發');

@@ -5,9 +5,11 @@ import { appendLibraryExercises } from './library.mjs';
 export const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
 export const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', 'time': '只記秒數' };
 export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '額外負重', bodyweight: '徒手', assisted: '輔助', weighted: '負重' };
+export const PLAN_EQUIPMENT = { barbell: '槓片', dumbbell: '啞鈴', bodyweight: '徒手' };
 export const STATUS_LABELS = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'unknown-weight': '重量未填，無法判定', 'no-target': '無目標' };
 export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公尺', 'time': '秒' };
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
+export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
 export function defaultProfileSettings() {
@@ -120,7 +122,7 @@ export function createState(date) {
     })),
   })) };
   return {
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion: BASE_SCHEMA_VERSION,
     profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
     bodyweights: [],
     exercises: appendLibraryExercises(exercises), programs: [program], currentProgramId: program.id, sessions: [],
@@ -165,6 +167,12 @@ export function deleteExercise(state, exerciseId, drafts) {
   return { ...state, exercises: state.exercises.filter(move => move.id !== exerciseId) };
 }
 
+export function planExercise(exercise, item) {
+  const weightBasis = item.weightBasis ?? exercise.weightBasis;
+  const weightedTimer = exercise.mode === 'time' && (item.weightBasis === 'barbell' || item.weightBasis === 'dumbbell');
+  return { ...exercise, weightBasis, mode: weightedTimer ? 'seconds' : exercise.mode, restSeconds: item.restSeconds ?? exercise.restSeconds };
+}
+
 export function reviseProgram(state, days, date) {
   assertDate(date);
   if (!Array.isArray(days) || days.length === 0) throw new Error(t('課表至少需要一天'));
@@ -173,12 +181,22 @@ export function reviseProgram(state, days, date) {
   const normalizedDays = days.map((day, index) => ({
     day: index + 1,
     items: day.items.map(item => {
-      const exercise = state.exercises.find(entry => entry.id === item.exerciseId);
-      if (!exercise) throw new Error(t('課表動作不存在'));
+      const original = state.exercises.find(entry => entry.id === item.exerciseId);
+      if (!original) throw new Error(t('課表動作不存在'));
+      const overrides = {};
+      if (Object.hasOwn(item, 'weightBasis')) {
+        if (typeof item.weightBasis !== 'string' || !Object.hasOwn(PLAN_EQUIPMENT, item.weightBasis)) throw new Error(t('動作設定不完整'));
+        overrides.weightBasis = item.weightBasis;
+      }
+      if (Object.hasOwn(item, 'restSeconds')) {
+        if (!Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0) throw new Error(t('休息秒數請填非負整數'));
+        overrides.restSeconds = item.restSeconds;
+      }
+      const exercise = planExercise(original, item);
       const itemId = item.id || id('item', [...itemIds]);
       if (itemIds.has(itemId)) throw new Error(t('課表項目 ID 重複'));
       itemIds.add(itemId);
-      return { id: itemId, exerciseId: item.exerciseId, sets: item.sets.map(set => {
+      return { id: itemId, exerciseId: item.exerciseId, ...overrides, sets: item.sets.map(set => {
         const setId = set.id || id('set', [...setIds]);
         if (setIds.has(setId)) throw new Error(t('課表組 ID 重複'));
         setIds.add(setId);
@@ -187,7 +205,10 @@ export function reviseProgram(state, days, date) {
     }),
   }));
   const program = { id: id('program', state.programs.map(entry => entry.id)), effectiveDate: date, days: normalizedDays };
-  return { ...state, programs: [...state.programs, program], currentProgramId: program.id };
+  // 格式 5 的客戶端會忽略課表上的器材與休息設定。儲存這類課表時才要求新版。
+  const hasOverrides = normalizedDays.some(day => day.items.some(item => 'weightBasis' in item || 'restSeconds' in item));
+  return { ...state, schemaVersion: hasOverrides ? SCHEMA_VERSION : state.schemaVersion,
+    programs: [...state.programs, program], currentProgramId: program.id };
 }
 
 export function nextDay(state) {
@@ -294,7 +315,7 @@ export function startSession(state, day, date, sessionId) {
   if (!planDay) throw new Error(t('課表沒有這一天'));
   const plannedItems = planDay.items.map(item => ({
     id: item.id,
-    exercise: clone(state.exercises.find(entry => entry.id === item.exerciseId)),
+    exercise: clone(planExercise(state.exercises.find(entry => entry.id === item.exerciseId), item)),
     sets: clone(item.sets),
   }));
   const reference = plannedItems.some(item => item.exercise.weightBasis === 'bodyweight') ? bodyweightAtDate(state, date, sessionId) : null;

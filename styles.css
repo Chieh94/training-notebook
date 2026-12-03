@@ -457,7 +457,7 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plan-day-row { margin-bottom: var(--card-gap); }
 .plan-day-row .day-tabs { flex: 1; min-width: 0; gap: 2px; padding: 2px 0; }
 .plan-day-row .day-tabs button, .plan-set-actions button { position: relative; isolation: isolate; min-width: 44px; min-height: 44px; padding: 5px 9px; border: 0; background: transparent; }
-.plan-day-row .day-tabs button::before, .plan-set-actions [data-action=quick-sets]::before { content: ''; position: absolute; inset: 6px 1px; z-index: -1; border-radius: 999px; border: 1px solid var(--line); background: var(--card); }
+.plan-day-row .day-tabs button::before { content: ''; position: absolute; inset: 6px 1px; z-index: -1; border-radius: 999px; border: 1px solid var(--line); background: var(--card); }
 .plan-day-row .day-tabs .selected { color: white; }
 .plan-day-row .day-tabs .selected::before { background: var(--green); border-color: var(--green); }
 .plan-day-row .picker-pill { flex: none; }
@@ -466,6 +466,12 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plan-item-heading { margin: 0 0 3px; }
 .plan-item-title { flex: 1; min-width: 0; }
 .plan-item-title h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.plan-equipment { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.plan-equipment button {
+  min-height: 44px; min-width: 56px; padding: 5px 12px;
+  border-radius: 9px; background: var(--card); font-size: var(--secondary-size);
+}
+.plan-equipment button[aria-pressed=true] { color: white; background: var(--green); border-color: var(--green); }
 .plan-drag-handle {
   display: grid; place-items: center; width: 44px; height: 44px; flex: none;
   color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: grab;
@@ -497,10 +503,13 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plan-grid .field input { min-height: 32px; height: 32px; text-align: center; padding: 2px; border-radius: 7px; border: 1px solid transparent; background: var(--paper); font-weight: 650; appearance: textfield; -moz-appearance: textfield; }
 .plan-grid input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .plan-grid button { min-height: 32px; padding: 0 5px; border: 0; background: transparent; color: var(--muted); }
-.plan-set-actions { gap: 5px; justify-content: flex-start; margin-top: 6px; }
+.plan-set-actions { gap: 5px; flex-wrap: wrap; margin-top: 6px; }
 .plan-set-actions button { font-size: var(--secondary-size); }
-.plan-set-actions [data-action=quick-sets]::before { border: 0; background: var(--pale); }
-.plan-set-actions button:first-child { margin-inline-end: auto; color: var(--green); padding-inline-start: 0; }
+.plan-set-actions [data-action=add-set] { margin-inline-end: auto; color: var(--green); padding-inline-start: 0; }
+.plan-rest { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
+.plan-rest button { padding-inline: 6px; color: var(--green); }
+.plan-rest button::before { content: ''; position: absolute; inset: 6px 1px; z-index: -1; border-radius: 8px; background: var(--pale); }
+.plan-rest button:disabled { cursor: default; }
 .new-plan-item { width: 100%; color: var(--green); }
 .plan-page .rpe-guide { margin-top: 8px; }
 .plan-save {
@@ -520,13 +529,10 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .plan-grid { --set-width: clamp(52px, 16vw, 82px); }
 .plan-grid .shared-sides { display: block; font-size: .71rem; font-weight: 500; line-height: 1.2; color: var(--muted); }
 .plan-grid-head { line-height: 1.25; padding-bottom: 4px; }
-.plan-set-actions { flex-wrap: wrap; }
-.plan-set-actions [data-action=custom-sets] { color: var(--green); }
 .preset-row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--line); }
 .preset-row span { font-variant-numeric: tabular-nums; font-weight: 650; }
 .preset-row button { color: var(--muted); }
 .preset-add { margin-top: 12px; color: var(--green); }
-#preset-form .check { margin-top: 8px; }
 #plate-inventory [data-plate], .plate-line.plate-labels {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .88fr) minmax(0, .88fr) 36px;
   column-gap: 5px; align-items: center;

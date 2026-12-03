@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, startSession, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
+import { createState, currentProgram, reviseProgram, startSession, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
 import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
@@ -10,7 +10,10 @@ const clone = value => structuredClone(value);
 const time = '2026-12-01T00:00:00.000Z';
 const state = label => { const value = createState('2026-12-01'); value.profile.background = label; return value; };
 const clean = value => parseBackup(exportJSON(value));
-const row = (label, revision = 1, uploadId = `upload-${revision}`) => ({ user_id: 'a', data: state(label), schema_version: SCHEMA_VERSION, revision, upload_id: uploadId, updated_at: time, session_count: 0, device: 'test' });
+const row = (label, revision = 1, uploadId = `upload-${revision}`) => {
+  const data = state(label);
+  return { user_id: 'a', data, schema_version: data.schemaVersion, revision, upload_id: uploadId, updated_at: time, session_count: 0, device: 'test' };
+};
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 function memoryStore(label = 'local', metadata = {}) {
   let value = { state: state(label), sync: { ...initialSync(state(label)), ...metadata } };
@@ -148,6 +151,33 @@ test('格式 5 的四區清單與動作選區經 JSON 匯出匯入、實際上�
   }
 });
 
+test('課表覆寫器材與休息後，更新過的裝置下載同一課表，格式 5 裝置停止同步', async () => {
+  const a = setup();
+  const original = state('課表');
+  const days = structuredClone(currentProgram(original).days);
+  Object.assign(days[1].items[0], { weightBasis: 'dumbbell', restSeconds: 90 });
+  const revised = reviseProgram(original, days, '2026-12-01');
+  await a.store.save(revised);
+  await a.controller.sync();
+  assert.equal(a.server.documents.get('a').schema_version, 6);
+
+  const store = memoryStore('第二台');
+  const before = await store.loadBundle();
+  const oldDevice = setup({ server: a.server, store, supportedVersion: 5 });
+  await oldDevice.controller.sync();
+  assert.equal(oldDevice.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  oldDevice.controller.dispose();
+  const updated = setup({ server: a.server, store });
+  await updated.controller.sync();
+  const downloaded = (await store.loadBundle()).state;
+  assert.deepEqual(downloaded, revised);
+  const row = startSession(downloaded, 2, '2026-12-03').rows[0];
+  assert.equal(row.exercise.weightBasis, 'dumbbell');
+  assert.equal(row.exercise.restSeconds, 90);
+  assert.equal(a.server.calls.upload.length, 1);
+});
+
 test('刪除已同步的訓練作為一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
   const a = setup();
   let first = state('原始紀錄');
@@ -171,7 +201,7 @@ test('刪除已同步的訓練作為一般修改，第二台下載刪除，有�
   await a.store.save(remaining);
   await a.controller.sync();
   const remote = a.server.documents.get('a');
-  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, SCHEMA_VERSION, 1]);
+  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, remaining.schemaVersion, 1]);
   await b.controller.sync();
   const second = await b.store.loadBundle();
   assert.deepEqual(second.state.sessions, [first.sessions[0]]);
@@ -216,7 +246,7 @@ test('下載 v6 雲端與還原 v6 雲端歷史，各自升版補值並保存原
   assert.equal(history.schema_version, 1);
   await a.controller.restoreHistory(history.id);
   assert.deepEqual((await a.store.loadBundle()).state, expected);
-  assert.equal(server.documents.get('a').schema_version, SCHEMA_VERSION);
+  assert.equal(server.documents.get('a').schema_version, expected.schemaVersion);
 });
 
 for (const [version, asBackup] of [[2, asFormat2Backup], [3, asFormat3Backup], [4, asFormat4Backup]]) {
@@ -245,7 +275,7 @@ for (const [version, asBackup] of [[2, asFormat2Backup], [3, asFormat3Backup], [
     await c.store.save(state('離線修改'));
     await a.controller.sync();
     assert.equal(server.documents.get('a').revision, 9);
-    assert.equal(server.documents.get('a').schema_version, SCHEMA_VERSION);
+    assert.equal(server.documents.get('a').schema_version, changed.schemaVersion);
     await b.controller.sync();
     assert.deepEqual((await b.store.loadBundle()).state, changed);
     assert.equal(b.controller.getSnapshot().status, '已同步');

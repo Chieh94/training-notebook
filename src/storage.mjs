@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, PLAN_EQUIPMENT, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { zoneLabels } from './plates.mjs';
 
@@ -110,7 +110,9 @@ function validateRackPositions(session) {
 }
 
 export function validateState(state) {
-  return validateDocument(state, SCHEMA_VERSION);
+  const version = state?.schemaVersion;
+  if (version !== BASE_SCHEMA_VERSION && version !== SCHEMA_VERSION) fail('不支援的資料格式版本');
+  return validateDocument(state, version);
 }
 
 function validateDocument(state, version) {
@@ -163,12 +165,15 @@ function validateDocument(state, version) {
         if (itemIds.has(item.id)) fail('不同課表日的項目 id 重複');
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
+        if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' || !Object.hasOwn(PLAN_EQUIPMENT, item.weightBasis))) fail('動作設定');
+        if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
+        const move = planExercise(moves.get(item.exerciseId), item);
         unique(item.sets, '計畫組');
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
           setIds.add(set.id);
           // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
-          const signed = program.id !== state.currentProgramId || canAssist(moves.get(item.exerciseId));
+          const signed = program.id !== state.currentProgramId || canAssist(move);
           values(set, '計畫組', signed); bool(set.warmup, '計畫組熱身設定');
         }
       }
@@ -191,6 +196,7 @@ function validateDocument(state, version) {
       exercise(item.exercise, version); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
+      if (Object.hasOwn(original, 'weightBasis') && item.exercise.weightBasis !== original.weightBasis) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
         values(set, '計畫組快照', canAssist(item.exercise)); bool(set.warmup, '計畫組快照熱身');
         if (['id', 'value', 'weight', 'rpe', 'warmup'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');

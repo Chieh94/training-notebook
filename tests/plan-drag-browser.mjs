@@ -58,13 +58,17 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     await evaluate("import('./src/i18n.mjs').then(i18n => i18n.setLanguage('zh-Hant'))");
 
     const cell = await point('.plan-item .set-editor > span');
+    // 原生觸控捲動含放手後的慣性；下一個手勢要使用停穩後的把手座標。
+    await evaluate(`window.tableScrollEnded = false;
+      document.addEventListener('scrollend', () => { window.tableScrollEnded = true; }, { once: true });`);
     await touch('touchStart', cell);
     for (const distance of [20, 50, 80, 110]) await touch('touchMove', { x: cell.x, y: cell.y - distance });
     await touch('touchEnd');
-    await waitFor('scrollY > 30');
+    await waitFor('scrollY > 30 && window.tableScrollEnded');
     assert.deepEqual(await order(), ids);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
     await top();
+    await waitFor('scrollY === 0');
 
     const first = await point(firstHandle);
     await touch('touchStart', first);

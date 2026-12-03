@@ -1,8 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExtraRows, addSetToItem, previousExercise, reviseProgram, rowStatus, saveSession, sessionSummary, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, currentProgram, previousExercise, reviseProgram, rowStatus, saveSession, sessionSummary, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { farmerRows, fixtureState, makeRow, rowSession, WEEK } from './fixtures.mjs';
+
+test('同一動作各訓練日使用各自的器材與休息，舊紀錄及加做組沿用當場設定', () => {
+  const source = fixtureState();
+  const old = startSession(source, 1, WEEK);
+  old.rows[0] = updateRow(old.rows[0], old.rows[0].actual, true);
+  const saved = saveSession(source, old);
+  const days = structuredClone(currentProgram(saved).days);
+  Object.assign(days[0].items[0], { weightBasis: 'dumbbell', restSeconds: 90 });
+  Object.assign(days[1].items[0], { weightBasis: 'bodyweight', restSeconds: 0 });
+  const revised = reviseProgram(saved, days, '2026-12-03');
+  const loaded = parseBackup(exportJSON(revised));
+  assert.deepEqual(loaded.sessions, saved.sessions);
+  assert.deepEqual(loaded.programs[0], currentProgram(saved));
+  assert.deepEqual(loaded.exercises, source.exercises);
+  for (const [day, basis, rest] of [[1, 'dumbbell', 90], [2, 'bodyweight', 0], [3, 'barbell', 180]]) {
+    const training = startSession(loaded, day, '2026-12-03');
+    const item = training.plannedItems[0];
+    assert.equal(item.exercise.weightBasis, basis);
+    assert.equal(item.exercise.restSeconds, rest);
+    const extra = addSetToItem(training, item.id, loaded);
+    assert.ok(extra.rows.every(row => row.exercise.weightBasis === basis && row.exercise.restSeconds === rest));
+    assert.equal(Object.hasOwn(extra.rows.at(-1), 'bodyweightReference'), basis === 'bodyweight');
+  }
+});
+
+test('儲存課表與匯入備份均拒絕無效的器材、休息秒數及有衝突的負重量', () => {
+  const source = updateExercise(fixtureState(), 'squat', { weightBasis: 'added' });
+  for (const patch of [{ weightBasis: 'other' }, { restSeconds: -30 }, { restSeconds: 1.5 }]) {
+    const days = structuredClone(currentProgram(source).days);
+    Object.assign(days[0].items[0], patch);
+    assert.throws(() => reviseProgram(source, days, WEEK));
+    const backup = structuredClone(source);
+    backup.schemaVersion = 6;
+    backup.programs[0].days = days;
+    assert.throws(() => parseBackup(JSON.stringify(backup)));
+  }
+  const days = structuredClone(currentProgram(source).days);
+  days[0].items[0].sets[0].weight = -10;
+  days[0].items[0].weightBasis = 'barbell';
+  assert.throws(() => reviseProgram(source, days, WEEK), /負數/);
+});
 
 const session = (id, date, rows) => ({ ...rowSession(rows, date), id });
 const squat = (value, rpe = null, options = {}) => makeRow({

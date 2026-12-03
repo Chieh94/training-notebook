@@ -5,15 +5,13 @@ import { mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createState, exportWeekly, formatRow, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { createState, currentProgram, exportWeekly, formatRow, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { dumbbellKg, equipmentZone } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 
-test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組，再由新版重開保持分區及公斤數', async t => {
-  // 從本機 Git 取上一個已發布版本，實際執行其讀寫、帶入和加組函式。
-  const release = '72bceb8b85499bf9c1b0002090c85410f17bbe06';
-  const dir = await mkdtemp(join(tmpdir(), 'training-equipment-format5-'));
-  const files = ['core', 'storage', 'library', 'i18n', 'i18n-app', 'i18n-settings', 'i18n-cloud', 'i18n-plan', 'exercise-figures'];
+async function loadRelease(t, release) {
+  const dir = await mkdtemp(join(tmpdir(), 'training-notebook-release-'));
+  const files = ['core', 'storage', 'plates', 'library', 'i18n', 'i18n-app', 'i18n-settings', 'i18n-cloud', 'i18n-plan', 'exercise-figures'];
   t.after(async () => {
     await Promise.all(files.map(name => rm(join(dir, name + '.mjs'), { force: true })));
     await rmdir(dir);
@@ -22,8 +20,14 @@ test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組�
     const source = execFileSync('git', ['show', release + ':src/' + name + '.mjs'], { cwd: new URL('../', import.meta.url), windowsHide: true });
     await writeFile(join(dir, name + '.mjs'), source);
   }
-  const oldCore = await import(pathToFileURL(join(dir, 'core.mjs')));
-  const oldStorage = await import(pathToFileURL(join(dir, 'storage.mjs')));
+  return {
+    oldCore: await import(pathToFileURL(join(dir, 'core.mjs'))),
+    oldStorage: await import(pathToFileURL(join(dir, 'storage.mjs'))),
+  };
+}
+
+test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組，再由新版重開保持分區及公斤數', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '72bceb8b85499bf9c1b0002090c85410f17bbe06');
   const fromPrevious = parseBackup(oldStorage.exportJSON(oldCore.createState('2026-12-01')));
   assert.deepEqual(fromPrevious.profile.plates, createState('2026-12-01').profile.plates);
   assert.equal(equipmentZone(fromPrevious.exercises.find(move => move.name === '上斜啞鈴臥推')), 'lb');
@@ -60,4 +64,33 @@ test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組�
   assert.equal(reopened.sessions[1].rows[addedIndex].actual.weight, 12);
   assert.match(formatRow(reopened.sessions[0].rows[index]), /11\.34 kg/);
   assert.match(exportWeekly(reopened, '2026-12-03', '2026-12-03'), /11\.34 kg/);
+});
+
+test('1a3afe7 與新版互讀未覆寫器材及休息的格式 5，遇到任一覆寫的格式 6 會拒絕匯入', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '1a3afe7d119f33c50c31bf64b0515588dae858a3');
+  const oldState = oldCore.createState('2026-12-01');
+  const state = parseBackup(oldStorage.exportJSON(oldState));
+  assert.equal(state.schemaVersion, 5);
+  assert.deepEqual(currentProgram(state), oldCore.currentProgram(oldState));
+
+  const draft = structuredClone(currentProgram(state).days);
+  draft[0].items[0].sets[0].value = 12;
+  const revised = reviseProgram(state, draft, '2026-12-02');
+  const oldCopy = oldStorage.parseBackup(exportJSON(revised));
+  assert.equal(oldCopy.schemaVersion, 5);
+  assert.deepEqual(oldCore.currentProgram(oldCopy).days, draft);
+  const oldDraft = structuredClone(oldCore.currentProgram(oldCopy).days);
+  oldDraft[0].items[0].sets[0].weight = 100;
+  const reopened = parseBackup(oldStorage.exportJSON(oldCore.reviseProgram(oldCopy, oldDraft, '2026-12-03')));
+  assert.deepEqual(currentProgram(reopened).days, oldDraft);
+
+  for (const override of [{ weightBasis: 'dumbbell' }, { restSeconds: 0 }]) {
+    const plan = structuredClone(currentProgram(reopened).days);
+    Object.assign(plan[0].items[0], override);
+    const backup = exportJSON(reviseProgram(reopened, plan, '2026-12-03'));
+    const restored = parseBackup(backup);
+    assert.equal(restored.schemaVersion, 6);
+    assert.deepEqual(currentProgram(restored).days, plan);
+    assert.throws(() => oldStorage.parseBackup(backup), /不支援的資料格式版本/);
+  }
 });

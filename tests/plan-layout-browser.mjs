@@ -52,7 +52,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
         })`), true);
     }
   });
-  await check('§17.9 天數只裁草稿，五日頁籤、動作選單與快速組數逐欄儲存', async () => {
+  await check('§17.9 天數只裁草稿，五日頁籤、動作選單與逐組增刪儲存', async () => {
     await fill('#day-count', 2); await click('[data-tab=history]');
     assert.equal(currentProgram(await readState()).days.length, 4);
     await load(fixture); await click('[data-tab=plan]');
@@ -66,8 +66,14 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(await evaluate(`document.querySelector('${selectItem(days[0].items.at(-1).id)} [data-direction="1"]')`), null);
     await click(second + ' summary'); await click(second + ' [data-direction="-1"]');
     assert.equal(await evaluate("document.querySelector('.plan-item').dataset.item"), days[0].items[1].id);
-    await click(first + ' [data-action=quick-sets][data-count="4"]');
-    assert.equal(await evaluate(`document.querySelectorAll('${first} .set-editor').length`), 8);
+    assert.equal(await evaluate("document.querySelector('[data-action=quick-sets], [data-action=custom-sets]')"), null);
+    await click(first + ' [data-action=add-set]');
+    await click(first + ' [data-action=add-set]');
+    const newRows = await evaluate(`Array.from(document.querySelectorAll('${first} .set-editor'), row => row.dataset.set).slice(-2)`);
+    assert.notEqual(newRows[0], newRows[1]);
+    await click(`${first} [data-set="${newRows[1]}"] [data-action=remove-set]`);
+    assert.equal(await evaluate(`document.querySelectorAll('${first} .set-editor').length`), 5);
+    await fill(`${first} [data-set="${newRows[0]}"] [data-plan-field=value]`, 4);
     await fill(first + ' [data-plan-field=rpe]', 9);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), false);
     await click('[data-action=save-plan]'); await saved();
@@ -79,7 +85,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     [items[0],items[1]] = [items[1],items[0]];
     items[1].sets[0].rpe = 9;
     const newSets = actual.days[0].items[1].sets.slice(4);
-    assert.equal(new Set(newSets.map(set => set.id)).size, 4);
+    assert.equal(newSets.length, 1);
     items[1].sets.push(...newSets.map(set => ({ id:set.id, value:4, weight:null, rpe:null, warmup:false })));
     assert.deepEqual(actual.days, currentProgram(reviseProgram(fixture, expected, actual.effectiveDate)).days);
   });
@@ -102,7 +108,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(currentProgram(after).days[0].items.find(item => item.id === row).exerciseId, moveNamed('胸靠划船').id);
     assert.deepEqual(after.exercises, fixture.exercises);
   });
-  await check('§18 課表短欄名、左右共用與自訂快捷三語在 390 px 保留數字欄寬', async () => {
+  await check('§18 課表短欄名與左右共用三語在 390 px 保留數字欄寬', async () => {
     const state = structuredClone(fixture);
     const items = currentProgram(state).days[0].items;
     [items[1], items[2]] = [items[2], items[1]];
@@ -111,13 +117,12 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await mobile(390);
     await load(state);
     await click('[data-tab=plan]');
-    for (const [lang, title, sides, custom] of [
-      ['en', 'Bar kg', 'Both sides', 'Custom…'], ['ja', 'バー kg', '左右共通', 'カスタム…'], ['zh-Hant', '槓鈴 kg', '左右共用', '自訂…'],
+    for (const [lang, title, sides] of [
+      ['en', 'Bar kg', 'Both sides'], ['ja', 'バー kg', '左右共通'], ['zh-Hant', '槓鈴 kg', '左右共用'],
     ]) {
       await evaluate(`import('./src/i18n.mjs').then(m => m.setLanguage('${lang}'))`);
       assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), title);
       assert.equal(await evaluate("document.querySelector('.shared-sides').parentElement.textContent"), '1 ' + sides);
-      assert.equal(await evaluate("document.querySelector('[data-action=custom-sets]').textContent"), custom);
       assert.equal(await evaluate("document.querySelector('.plan-item-title small')"), null);
       assert.equal(await evaluate(`document.documentElement.scrollWidth === innerWidth && [...document.querySelectorAll('.set-editor input')]
         .every(input => input.offsetWidth >= 40 && input.getBoundingClientRect().right < innerWidth)`), true);
@@ -156,7 +161,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await fill('#exercise-form [name=weightBasis]', 'machine');
     await evaluate("window.planPrompts = []; window.confirm = message => { window.planPrompts.push(message); return true; }");
     await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
-    assert.deepEqual(await evaluate('window.planPrompts'), ['會套用到所有訓練日的這個動作與之後的新訓練，舊紀錄不變。']);
+    assert.deepEqual(await evaluate('window.planPrompts'), ['要更新這個動作的共用設定嗎？各訓練日會沿用新設定，已在課表卡上指定的器材或休息時間優先。']);
     for (const day of currentProgram(state).days) {
       await click(`[data-action=select-plan-day][data-day="${day.day}"]`);
       assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), '器械 kg');
@@ -196,7 +201,120 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
     assert.equal((await readState()).exercises[0].weightBasis, 'machine');
   });
-  await check('§18 訓練偏好可刪增、去重與儲存；課表一次追加或收藏，保留正式組空白重量與 RPE', async () => {
+  await check('課表內切換器材與組間休息，草稿可放棄，儲存後新訓練採用各項設定', async () => {
+    await load(fixture); await click('[data-tab=plan]');
+    const [first, second, third] = days[0].items;
+    const card = selectItem(first.id);
+    const basis = value => `[data-action=plan-weight-basis][data-basis="${value}"]`;
+    const restStep = delta => `${card} [data-action=plan-rest-step][data-delta="${delta}"]`;
+    const pressed = value => evaluate(`document.querySelector('${card} ${basis(value)}').getAttribute('aria-pressed')`);
+    const firstRest = () => evaluate(`document.querySelector('${card} [data-plan-rest]').textContent.match(/[0-9]+:[0-9]{2}/)?.[0]`);
+    const setRest = async seconds => {
+      await click(card + ' [data-plan-rest]');
+      await fill('#plan-rest-form [name=restSeconds]', seconds);
+      await click('#plan-rest-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+    };
+    assert.equal(await pressed('barbell'), 'true');
+    assert.equal(await firstRest(), '3:00');
+    await click(card + ' ' + basis('dumbbell'));
+    await click(restStep(-30));
+    assert.equal(await pressed('dumbbell'), 'true');
+    assert.equal(await firstRest(), '2:30');
+    assert.deepEqual(currentProgram(await readState()).days, days);
+    await click('[data-tab=history]'); await click('[data-tab=plan]');
+    assert.equal(await pressed('dumbbell'), 'true');
+    assert.equal(await firstRest(), '2:30');
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=plan]');
+    assert.equal(await pressed('barbell'), 'true');
+    assert.equal(await firstRest(), '3:00');
+    await click(card + ' ' + basis('dumbbell'));
+    await click(selectItem(second.id) + ' ' + basis('bodyweight'));
+    await click(selectItem(third.id) + ' ' + basis('barbell'));
+    await setRest(15); await click(restStep(-30));
+    assert.equal(await firstRest(), '0:00');
+    assert.equal(await evaluate(`document.querySelector('${restStep(-30)}').disabled`), true);
+    await click(restStep(30)); assert.equal(await firstRest(), '0:30');
+    await setRest(137);
+    await abortNextDocumentWrite(evaluate);
+    await click('[data-action=save-plan]');
+    await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
+    assert.deepEqual(currentProgram(await readState()).days, days);
+    assert.equal(await firstRest(), '2:17');
+    await click('[data-action=save-plan]'); await saved();
+    const after = await readState();
+    assert.equal(after.programs.length, fixture.programs.length + 1);
+    const item = currentProgram(after).days[0].items[0];
+    assert.equal(item.weightBasis, 'dumbbell');
+    assert.equal(item.restSeconds, 137);
+    assert.deepEqual(after.exercises, fixture.exercises);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=plan]');
+    assert.equal(await pressed('dumbbell'), 'true');
+    assert.equal(await firstRest(), '2:17');
+    await click('[data-tab=training]'); await fill('#start-form [name=day]', 1);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const workoutCard = id => `[data-item-id="${id}"]`;
+    assert.equal(await evaluate(`document.querySelector('${workoutCard(first.id)} .rest-setting').textContent`), '休 2:17');
+    assert.equal(await evaluate(`Boolean(document.querySelector('${workoutCard(first.id)} [data-action=open-dumbbell]'))`), true);
+    assert.equal(await evaluate(`Boolean(document.querySelector('${workoutCard(second.id)} [data-bodyweight-reference]'))`), true);
+    assert.equal(await evaluate(`Boolean(document.querySelector('${workoutCard(third.id)} .plate-toggle'))`), true);
+    await click(workoutCard(first.id) + ' [data-action=open-dumbbell]');
+    await fill('#dumbbell-picker [name=equipmentZone]', 'kg');
+    await waitFor("!document.querySelector('#dumbbell-picker').inert && document.querySelector('#dumbbell-picker [data-weight=\"12\"]')?.textContent === '12 kg'");
+    await click('#dumbbell-picker [data-action=choose-dumbbell][data-weight="12"]');
+    await waitFor("!document.querySelector('#dumbbell-picker').open");
+    await click(workoutCard(third.id) + ' .plate-toggle');
+    await fill('#plate-calculator [name=plateTarget]', 100);
+    assert.ok(await evaluate("document.querySelector('#plate-result [data-weight]')"));
+    await click('[data-action=close-plates]');
+    await click(workoutCard(first.id) + ' [data-action=confirm-row]'); await saved();
+    const stored = await readState(), session = stored.sessions.at(-1);
+    assert.deepEqual(stored.exercises, fixture.exercises);
+    const row = session.rows.find(row => row.itemId === first.id);
+    assert.equal(row.actual.weight, 12);
+    assert.equal(row.exercise.equipmentZone, 'kg');
+    assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), Date.parse(row.confirmedAt) + 137_000);
+    await click('[data-action=skip-rest]');
+  });
+  await check('同一動作的四張訓練卡分別沿用課表休息與動作預設，編輯備註不覆寫秒數', async () => {
+    const draft = structuredClone(days);
+    const items = draft[0].items;
+    const exerciseId = items[0].exerciseId;
+    for (const item of items) item.exerciseId = exerciseId;
+    items[0].restSeconds = 90;
+    items[1].restSeconds = 150;
+    await load(reviseProgram(fixture, draft, '2026-11-23'));
+    await fill('#start-form [name=day]', 1);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await click('[data-action=confirm-row]'); await saved();
+    await click('[data-action=skip-rest]');
+    const restButton = index => `[data-item-id="${items[index].id}"] [data-action=edit-rest]`;
+    const edit = async (index, existing, field, value) => {
+      await click(restButton(index));
+      assert.equal(await evaluate("document.querySelector('#session-options-form [name=restSeconds]').value"), String(existing));
+      await fill(`#session-options-form [name=${field}]`, value);
+      await click('#session-options-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
+    };
+    const verify = async (expected, defaultRest) => {
+      const after = await readState(), session = after.sessions.at(-1);
+      assert.equal(after.exercises.find(move => move.id === exerciseId).restSeconds, defaultRest);
+      assert.deepEqual(currentProgram(after).days[0].items.map(item => item.restSeconds), [90, 150, undefined, undefined]);
+      assert.deepEqual(session.plannedItems.map(item => item.exercise.restSeconds), expected);
+      for (const row of session.rows) {
+        assert.equal(row.exercise.restSeconds, expected[items.findIndex(item => item.id === row.itemId)]);
+        assert.equal(row.exercise.note, '維持穩定');
+      }
+    };
+    await edit(0, 90, 'note', '維持穩定');
+    await verify([90, 150, 180, 180], 180);
+    await edit(0, 90, 'restSeconds', 75);
+    await verify([75, 150, 180, 180], 180);
+    await edit(2, 180, 'restSeconds', 100);
+    await verify([75, 150, 100, 100], 100);
+  });
+  await check('§18 既有訓練偏好可刪增、去重與儲存', async () => {
     await load(fixture);
     const preferences = async () => { await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=preferences]')"); await click('[data-section=preferences]'); };
     const enter = async (sets, reps) => {
@@ -215,22 +333,8 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await screenshot('v74-presets.png');
     await click('.preset-row[data-sets="4"][data-reps="4"] [data-action=remove-preset]');
     await click('#profile-form [type=submit]'); await saved();
-    await click('[data-tab=plan]');
-    const card = selectItem(days[0].items[0].id);
-    const custom = card + ' [data-action=custom-sets]';
-    await click(custom); await enter(2, 12); await submit();
-    assert.equal(await evaluate(`document.querySelectorAll('${card} .set-editor').length`), 6);
-    assert.equal(await evaluate(`document.querySelector('${card} [data-action=quick-sets][data-value="12"]')`), null);
+    assert.ok(!(await readState()).profile.setPresets.some(preset => preset.sets === 4 && preset.reps === 4));
     assert.deepEqual(currentProgram(await readState()).days, days);
-    await send('Page.reload'); await waitFor("document.querySelector('#start-form')"); await click('[data-tab=plan]');
-    assert.equal(await evaluate(`document.querySelectorAll('${card} .set-editor').length`), 4);
-    await click(custom); await enter(2, 12); await click('#preset-form [name=favorite]'); await submit();
-    assert.deepEqual((await readState()).profile.setPresets.at(-1), { sets:2, reps:12 });
-    assert.deepEqual(currentProgram(await readState()).days, days);
-    await click('[data-action=save-plan]'); await saved();
-    const appended = currentProgram(await readState()).days[0].items[0].sets.slice(4);
-    assert.deepEqual(appended, appended.map(set => ({ id:set.id, value:12, weight:null, rpe:null, warmup:false })));
-    assert.equal(appended.length, 2);
   });
   await load(stored);
 }
