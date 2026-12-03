@@ -110,9 +110,9 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await click(bodyCard + ' [data-action=use-previous]');
     await waitFor(`document.querySelector('${bodyCard} [data-actual=value]').value === '9'`);
     await reference(bodyCard, 74, 2);
-    assert.equal(await evaluate(`document.querySelector('${bodyCard} [data-actual=rpe]').value`), '8.5');
+    assert.equal(await evaluate(`document.querySelector('${bodyCard} [data-actual=rpe]').value`), '');
     await confirm(bodyCard);
-    assert.deepEqual((await latest()).rows[0].actual, { weight:74, value:9, rpe:8.5 });
+    assert.deepEqual((await latest()).rows[0].actual, { weight:74, value:9, rpe:null });
     await click(bodyCard + ' [data-action=add-session-set]');
     await waitFor(`document.querySelectorAll('${bodyCard} .session-row').length === 3`);
     await reference(bodyCard, 74, 3);

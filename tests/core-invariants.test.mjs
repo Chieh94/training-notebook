@@ -26,10 +26,13 @@ test('開始訓練預填主要值與重量，實際 RPE 保持空白且不納入
   const state = fixtureState();
   state.programs[0].days[0].items[0].sets[0].rpe = 8;
   const session = startSession(state, 1, WEEK);
-  assert.deepEqual(session.rows[0].target, { value: 5, weight: 100, rpe: 8 });
+  assert.deepEqual(session.rows[0].target, { value: 5, weight: 100, rpe: null });
   assert.deepEqual(session.rows[0].actual, { value: 5, weight: 100, rpe: null });
   session.rows[0] = updateRow(session.rows[0], session.rows[0].actual, true);
   assert.deepEqual(statistics([session]).rpe, { average: null, count: 0 });
+  session.rows[1] = updateRow(session.rows[1], { rpe: 7.5 }, true);
+  session.rows[2] = updateRow(session.rows[2], { rpe: 9.5 }, true);
+  assert.deepEqual(statistics([session]).rpe, { average: 8.5, count: 2 });
 });
 
 test('課表沒有組數時，週報只列課表引用的動作與尚未設定組數', () => {

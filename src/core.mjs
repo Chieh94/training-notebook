@@ -91,7 +91,7 @@ function validateValues(values, exercise, allowClearedRack = true) {
 }
 
 function setTargets(set, exercise) {
-  const targets = { value: set.value, weight: set.weight, rpe: set.rpe };
+  const targets = { value: set.value, weight: set.weight, rpe: null };
   if (Object.hasOwn(set, 'rackPosition')) targets.rackPosition = set.rackPosition;
   return validateValues(targets, exercise, false);
 }
@@ -126,18 +126,18 @@ export function createState(date) {
     ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true],
   ];
   const exercises = specs.map(([name, muscle, mode, weightBasis, unilateral = false], index) => validateExercise({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral }));
-  // 討論 10 第三部分：動作索引、組數、主要數值、目標 RPE；重量一律留白。
+  // 討論 10 的動作索引、組數與主要數值；RPE 由當次訓練填寫。
   const schedule = [
-    [[0, 4, 4, 8], [1, 2, 6, 7], [2, 2, 8, 8], [3, 3, 8, 8]],
-    [[4, 4, 4, 8], [5, 3, 5, 8], [6, 2, 6, 8], [7, 3, 6, 8]],
-    [[8, 3, 3, 8], [9, 3, 4, 7], [10, 2, 8, 8], [11, 2, null, 7]],
-    [[4, 3, 6, 8], [12, 3, 5, 7], [5, 3, 6, 8], [7, 2, 8, 8], [13, 2, null, 7]],
+    [[0, 4, 4], [1, 2, 6], [2, 2, 8], [3, 3, 8]],
+    [[4, 4, 4], [5, 3, 5], [6, 2, 6], [7, 3, 6]],
+    [[8, 3, 3], [9, 3, 4], [10, 2, 8], [11, 2, null]],
+    [[4, 3, 6], [12, 3, 5], [5, 3, 6], [7, 2, 8], [13, 2, null]],
   ];
   const program = { id: 'program-1', effectiveDate: date, days: schedule.map((entries, index) => ({
-    day: index + 1, items: entries.map(([exerciseIndex, count, value, rpe], item) => ({
+    day: index + 1, items: entries.map(([exerciseIndex, count, value], item) => ({
       id: `item-${index + 1}-${item + 1}`, exerciseId: exercises[exerciseIndex].id,
       sets: Array.from({ length: count }, (_, set) => ({
-        id: `set-${index + 1}-${item + 1}-${set + 1}`, value, weight: null, rpe, warmup: false,
+        id: `set-${index + 1}-${item + 1}-${set + 1}`, value, weight: null, rpe: null, warmup: false,
       })),
     })),
   })) };
@@ -356,11 +356,11 @@ export function startSession(state, day, date, sessionId) {
   const plannedItems = planDay.items.map(item => ({
     id: item.id,
     exercise: clone(planExercise(state.exercises.find(entry => entry.id === item.exerciseId), item)),
-    sets: clone(item.sets),
+    sets: item.sets.map(set => ({ ...clone(set), rpe: null })),
   }));
   const reference = plannedItems.some(item => item.exercise.weightBasis === 'bodyweight') ? bodyweightAtDate(state, date, sessionId) : null;
   const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false, [], reference)));
-  const session = { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, plannedItems, rows, rackPositions: {}, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
+  const session = { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, planIncludesRpe: false, plannedItems, rows, rackPositions: {}, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
   const tracked = plannedItems.filter(item => item.exercise.trackRack);
   if (tracked.length) {
     const earlier = earlierSessions(state.sessions, session);
@@ -427,16 +427,37 @@ export function rowStatus(row) {
   return { done: true, status: metValue && metWeight ? 'met' : 'unmet' };
 }
 
+function programSets(program) {
+  return program.days.flatMap(day => day.items.flatMap(item => item.sets));
+}
+
 export function saveSession(state, session) {
   const index = state.sessions.findIndex(entry => entry.id === session.id);
   const wasCounted = index >= 0 && state.sessions[index].counted;
   if (!wasCounted && !session.rows.some(row => rowStatus(row).done)) return state;
   const saved = { ...clone(session), counted: true };
+  let { programs, currentProgramId } = state;
+  if (wasCounted) {
+    saved.programId = state.sessions[index].programId;
+  } else if (session.planIncludesRpe === false) {
+    const source = programs.find(program => program.id === session.programId);
+    if (!source) throw new Error(t('訓練引用不存在的課表版本'));
+    if (programSets(source).some(set => filled(set.rpe))) {
+      // 既有版本仍被歷史引用；另存新版本讓舊客戶端也能逐組核對本場快照。
+      const program = clone(source);
+      program.id = id('program', programs.map(entry => entry.id));
+      program.effectiveDate = session.date;
+      for (const set of programSets(program)) set.rpe = null;
+      saved.programId = program.id;
+      programs = [...programs, program];
+      if (currentProgramId === source.id) currentProgramId = program.id;
+    }
+  }
   const sessions = [...state.sessions];
   if (index < 0) sessions.push(saved);
   else sessions[index] = saved;
   const hasSetRack = saved.rows.some(row => Object.hasOwn(row.actual, 'rackPosition') || Object.hasOwn(row.target, 'rackPosition'));
-  return { ...state, sessions, schemaVersion: hasSetRack ? SCHEMA_VERSION : state.schemaVersion,
+  return { ...state, programs, currentProgramId, sessions, schemaVersion: hasSetRack ? SCHEMA_VERSION : state.schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
 
@@ -473,8 +494,9 @@ export function previousExercise(sessions, current, exercise) {
   return null;
 }
 
-export function formatRow(row, planned = false, translate = sourceText) {
+export function formatRow(row, planned = false, translate = sourceText, includeRpe = true) {
   const values = planned ? row.target : row.actual;
+  const withRpe = result => includeRpe ? translate('{result}＠{rpe}', { result, rpe: values.rpe ?? '' }) : result;
   const failed = !planned && row.failed && rowStatus(row).done;
   let value = filled(values.value)
     ? translate('{value} {unit}', { value: values.value, unit: translate(UNITS[row.exercise.mode]) })
@@ -486,14 +508,13 @@ export function formatRow(row, planned = false, translate = sourceText) {
   const weight = values.weight < 0 ? `−${Math.abs(values.weight)}` : values.weight;
   if (!planned && usesBodyweightReference(row) && filled(weight)) {
     const load = translate('徒手 {weight} kg', { weight });
-    return translate('{result}＠{rpe}', { result: `${load} × ${value}`, rpe: values.rpe ?? '' });
+    return withRpe(`${load} × ${value}`);
   }
   const labels = { machine: '器械 {weight} kg', assisted: '輔助 {weight} kg', weighted: '負重 {weight} kg' };
   const weightLabel = translate(labels[row.exercise.weightBasis] ?? '{weight} kg', { weight });
   const load = planned && !filled(weight) ? translate('重量未設') : interpretation.loadKind === 'bodyweight' ? translate('徒手') : filled(weight) ? weightLabel : translate('重量未填');
-  const rpe = filled(values.rpe) ? values.rpe : '';
   const showWeight = row.exercise.mode !== 'time' && !(planned && row.exercise.weightBasis === 'bodyweight' && !filled(values.weight));
-  return translate('{result}＠{rpe}', { result: showWeight ? `${load} × ${value}` : value, rpe });
+  return withRpe(showWeight ? `${load} × ${value}` : value);
 }
 
 const fraction = row => row.exercise.unilateral ? 0.5 : 1;
@@ -685,8 +706,10 @@ function bestLoadLabel(result) {
 function rowTable(session, plannedOnly = false) {
   const rows = session.rows.filter(row => !row.warmup);
   if (!rows.length) return ['無。'];
+  const includePlanRpe = session.planIncludesRpe !== false;
+  const planColumn = includePlanRpe ? '計畫（含目標 RPE）' : '計畫';
   const lines = [
-    '| 動作／組 | 肌群 | 記錄方式／重量口徑 | 側別 | 計畫（含目標 RPE） | 實際（含 RPE） | 結果 |',
+    `| 動作／組 | 肌群 | 記錄方式／重量口徑 | 側別 | ${planColumn} | 實際（含 RPE） | 結果 |`,
     '|---|---|---|---|---|---|---|',
   ];
   const itemNumbers = new Map();
@@ -698,7 +721,7 @@ function rowTable(session, plannedOnly = false) {
     const key = `${row.itemId}\u0000${row.setId}`;
     if (!setNumbers.has(key)) setNumbers.set(key, [...setNumbers.keys()].filter(value => value.startsWith(`${row.itemId}\u0000`)).length + 1);
     const status = rowStatus(row);
-    let planned = formatRow(row, true);
+    let planned = formatRow(row, true, sourceText, includePlanRpe);
     let actual = plannedOnly ? '—' : `${formatRow(row)}${!row.confirmed ? '（預填／未確認）' : ''}`;
     let rack = '';
     if (withSetRack.has(row.itemId)) {

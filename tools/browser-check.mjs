@@ -303,7 +303,7 @@ try {
     assert.equal(await evaluate("document.querySelectorAll('[data-plan-field=warmup]').length"), 0);
     await fill('[data-plan-field="value"]', '5');
     await fill('[data-plan-field="weight"]', '100');
-    await fill('[data-plan-field="rpe"]', '8');
+    assert.equal(await evaluate("document.querySelector('[data-plan-field=rpe]')"), null);
     await click('[data-action="save-plan"]'); await saved();
     assert.equal((await readState()).programs.length, 2);
     await click('[data-tab="training"]');
@@ -320,7 +320,7 @@ try {
     let state = await readState();
     assert.equal(state.sessions.length, 1); assert.equal(state.progress.lastDay, 1);
     assert.equal(state.sessions[0].rows[0].actual.rpe, null);
-    assert.equal(state.sessions[0].rows[0].target.rpe, 8);
+    assert.equal(state.sessions[0].rows[0].target.rpe, null);
     await screenshot('mobile-recording.png');
     await fill('[data-actual="value"]', ''); await saved();
     state = await readState();

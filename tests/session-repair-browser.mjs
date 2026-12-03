@@ -258,7 +258,7 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
     await click('[data-action=leave-session]');
   });
 
-  await check('手機很長的上次數值單行截斷，點擊仍帶入完整重量、主要數值與 RPE', async () => {
+  await check('手機很長的上次數值單行截斷，點擊帶入完整重量、主要數值並保留當次 RPE', async () => {
     const stress = trainingTwo();
     const previousRow = stress.sessions[0].rows[0];
     const actual = { weight: 123456.789, value: 12345, rpe: 8.5 };
@@ -272,7 +272,10 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
       return [button, button.parentElement].some(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis');
     })()`), true);
     await click(previous); await saved();
-    for (const [name, number] of Object.entries(actual)) assert.equal(await value(field(first, name)), String(number));
+    assert.equal(await value(field(first, 'weight')), String(actual.weight));
+    assert.equal(await value(field(first, 'value')), String(actual.value));
+    assert.equal(await value(field(first, 'rpe')), '8');
+    assert.equal((await readState()).sessions.at(-1).rows[0].actual.rpe, 8);
     await click('[data-action=leave-session]');
   });
 }

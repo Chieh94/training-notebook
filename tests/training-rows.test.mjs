@@ -139,7 +139,7 @@ test('P83 單側沿用當時動作快照，加左右兩列分開確認，計畫�
   assert.deepEqual(parseBackup(exportJSON(saved)).sessions, saved.sessions);
 });
 
-test('上次四組依序顯示 100×5＠8、100×5＠8.5、100×4＠9、空；套用第二組不計入完成', () => {
+test('上次四組依序對應 100×5＠8、100×5＠8.5、100×4＠9、空，保留各組實際 RPE 供參考', () => {
   const last = session('last', '2026-11-23', [squat(5, 8), squat(5, 8.5), squat(4, 9), squat(null)]);
   const current = startSession(fixtureState(), 1, '2026-11-24');
   const { byRowId, date, rows } = previous([last], current);
@@ -149,10 +149,6 @@ test('上次四組依序顯示 100×5＠8、100×5＠8.5、100×4＠9、空；�
     { weight: 100, value: 5, rpe: 8 }, { weight: 100, value: 5, rpe: 8.5 },
     { weight: 100, value: 4, rpe: 9 }, undefined,
   ]);
-  const second = current.rows[1];
-  const filled = updateRow(second, byRowId.get(second.id).actual, false);
-  assert.deepEqual(filled.actual, { weight: 100, value: 5, rpe: 8.5 });
-  assert.equal(rowStatus(filled).done, false);
 });
 
 test('上次跳過口徑或方式變更、全未做、熱身、未計次以及晚於本場的訓練', () => {
@@ -205,13 +201,32 @@ test('單側農夫走路從同場配對，左 24×30、右 26×30；那場缺右
   assert.equal(previous([last, missing], current).byRowId.get(current.rows[1].id), undefined);
 });
 
-test('預填 100×5＠8 只把重量和下數寫入實際欄，目標 RPE 留給提示', () => {
+test('沿用舊課表 100×5＠8 開訓，計畫快照與實際欄都只有重量和下數', () => {
   const state = fixtureState();
   state.programs[0].days[0].items[0].sets[0].rpe = 8;
-  const row = startSession(state, 1, WEEK).rows[0];
+  const session = startSession(state, 1, WEEK);
+  const row = session.rows[0];
   assert.deepEqual(row.actual, { weight: 100, value: 5, rpe: null });
-  assert.equal(row.target.rpe, 8);
+  assert.deepEqual(row.target, { weight: 100, value: 5, rpe: null });
+  assert.equal(session.plannedItems[0].sets[0].rpe, null);
+  assert.equal(state.programs[0].days[0].items[0].sets[0].rpe, 8);
   assert.equal(rowStatus(row).done, false);
+});
+
+test('開始訓練後課表另存新版，再確認舊草稿仍用開訓時的重量，不會蓋回現行課表', () => {
+  const source = fixtureState();
+  source.programs[0].days[0].items[0].sets[0].rpe = 8;
+  const session = startSession(source, 1, WEEK);
+  assert.strictEqual(saveSession(source, session), source);
+  const days = structuredClone(currentProgram(source).days);
+  days[0].items[0].sets[0].weight = 120;
+  const changed = reviseProgram(source, days, WEEK);
+  session.rows[0] = updateRow(session.rows[0], { rpe: 7 }, true);
+  const restored = parseBackup(exportJSON(saveSession(changed, session)));
+  assert.equal(restored.currentProgramId, changed.currentProgramId);
+  assert.equal(currentProgram(restored).days[0].items[0].sets[0].weight, 120);
+  assert.deepEqual(restored.sessions[0].rows[0].target, { weight: 100, value: 5, rpe: null });
+  assert.deepEqual(restored.programs[0], source.programs[0]);
 });
 
 test('計畫 4、做 3 並加做 1，進度是 3／4；只完成單側兩筆是 1／2', () => {

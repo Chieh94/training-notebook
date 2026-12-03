@@ -55,7 +55,6 @@ export const planStrings = {
   '{name} 第 {number} 組': ['{name}, set {number}', '{name} 第{number}セット'],
   '{set} 目標{unit}': ['{set}, target {unit}', '{set} 目標{unit}'],
   '{set} 目標重量 kg': ['{set}, target weight in kg', '{set} 目標重量 kg'],
-  '{set} 目標 RPE': ['{set}, target RPE', '{set} 目標RPE'],
   '移除{set}': ['Remove {set}', '{set}を外す'],
   '單側': ['Unilateral', '片側ずつ'],
   '最近：{record}': ['Last recorded: {record}', '直近の記録：{record}'],

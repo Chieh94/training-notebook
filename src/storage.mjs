@@ -193,6 +193,7 @@ function validateDocument(state, version) {
     if (!program) fail('訓練引用不存在的課表版本');
     if (!Number.isInteger(session.day) || !program.days.some(d => d.day === session.day)) fail('訓練課表日');
     if (session.counted !== true) fail('保存的訓練必須已計次');
+    if (Object.hasOwn(session, 'planIncludesRpe')) bool(session.planIncludesRpe, '計畫組快照');
     bool(session.ended, '訓練結束狀態');
     number(session.bodyweight, '體重'); string(session.notes, '備註', true);
     number(session.manualDuration, '手動時長');
@@ -206,6 +207,7 @@ function validateDocument(state, version) {
       if (Object.hasOwn(original, 'weightBasis') && item.exercise.weightBasis !== original.weightBasis) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
         values(set, '計畫組快照', item.exercise, version); bool(set.warmup, '計畫組快照熱身');
+        if (session.planIncludesRpe === false && set.rpe !== null) fail('計畫組快照與版本不符');
         if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
       }
     }

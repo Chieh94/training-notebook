@@ -25,6 +25,25 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     return evaluate('document.activeElement.dataset.item');
   };
   const mobile = async width => send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+  await check('P151 課表沒有目標 RPE，390 px 無水平捲動，儲存只清空新版本各天的 RPE', async () => {
+    const legacy = structuredClone(fixture);
+    const oldProgram = currentProgram(legacy);
+    for (const day of oldProgram.days) for (const item of day.items) for (const set of item.sets) set.rpe = 8;
+    oldProgram.days[0].items[0].sets.forEach(set => { set.weight = 80; });
+    await mobile(390);
+    await load(legacy);
+    await click('[data-tab=plan]');
+    assert.equal(await evaluate("document.querySelector('[data-plan-field=rpe]')"), null);
+    assert.doesNotMatch(await evaluate("document.querySelector('main').innerText"), /RPE/i);
+    assert.deepEqual(await evaluate('[document.documentElement.scrollWidth, innerWidth, innerHeight]'), [390, 390, 844]);
+    await screenshot('rpe51-plan.png');
+    await click('[data-action=save-plan]'); await saved();
+    const after = await readState();
+    assert.deepEqual(after.programs.find(program => program.id === oldProgram.id), oldProgram);
+    const current = currentProgram(after);
+    assert.notEqual(current.id, oldProgram.id);
+    assert.ok(current.days.every(day => day.items.every(item => item.sets.every(set => set.rpe === null))));
+  });
   await check('§17.9 預設十一列表格高度、欄位讀屏名稱、固定儲存與兩種手機寬度', async () => {
     await mobile(390);
     await load(fixture); await click('[data-tab=plan]');
@@ -112,7 +131,6 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click(`${first} [data-set="${newRows[1]}"] [data-action=remove-set]`);
     assert.equal(await evaluate(`document.querySelectorAll('${first} .set-editor').length`), 5);
     await fill(`${first} [data-set="${newRows[0]}"] [data-plan-field=value]`, 4);
-    await fill(first + ' [data-plan-field=rpe]', 9);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), false);
     await click('[data-action=save-plan]'); await saved();
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
@@ -121,22 +139,21 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     expected.push({ day:5, items:[] });
     const items = expected[0].items;
     [items[0],items[1]] = [items[1],items[0]];
-    items[1].sets[0].rpe = 9;
     const newSets = actual.days[0].items[1].sets.slice(4);
     assert.equal(newSets.length, 1);
     items[1].sets.push(...newSets.map(set => ({ id:set.id, value:4, weight:null, rpe:null, warmup:false })));
     assert.deepEqual(actual.days, currentProgram(reviseProgram(fixture, expected, actual.effectiveDate)).days);
   });
-  await check('§17.9 既有動作沿用 id、無重量的秒數表頭、次數與 RPE 等欄跨卡對齊', async () => {
+  await check('§17.9 既有動作沿用 id、無重量的秒數表頭、主要數值與刪組欄跨卡對齊', async () => {
     await load(fixture); await click('[data-tab=plan]');
     const row = await addMove('划船', '胸靠划船');
     const bench = await addMove('臥推', '槓鈴臥推');
     await click(selectItem(bench) + ' [data-action=add-set]');
     const plank = await addMove('棒式', '棒式');
     await click(selectItem(plank) + ' [data-action=add-set]');
-    assert.equal(await evaluate(`document.querySelector('${selectItem(plank)} .plan-grid-head').innerText.replace(/\\s+/g,'')`), '組秒RPE');
+    assert.equal(await evaluate(`document.querySelector('${selectItem(plank)} .plan-grid-head').innerText.replace(/\\s+/g,'')`), '組秒');
     assert.equal(await evaluate(`document.querySelector('${selectItem(plank)} [data-plan-field=weight]')`), null);
-    const coords = selector => evaluate(`['[data-plan-field=value]','[data-plan-field=rpe]','[data-action=remove-set]'].map(s =>
+    const coords = selector => evaluate(`['[data-plan-field=value]','[data-action=remove-set]'].map(s =>
       document.querySelector(${JSON.stringify(selector)}+' '+s).getBoundingClientRect().x)`);
     const expected = await coords(selectItem(bench));
     assert.deepEqual(await coords(selectItem(days[0].items[3].id)), expected);

@@ -193,7 +193,6 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 .session-row .field input:focus { background: #fff; outline: 2px solid var(--green); outline-offset: 0; }
 .session-row input::-webkit-inner-spin-button, .session-row input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .session-row input::placeholder { color: #737e75; font-size: .72rem; font-weight: 400; opacity: 1; }
-.session-row .col-rpe input::placeholder { font-size: 1rem; color: #909b92; }
 .session-row .set-number {
   display: flex;
   flex-direction: column;
@@ -510,7 +509,7 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plan-menu button { display: block; width: 100%; border: 0; text-align: start; white-space: nowrap; }
 .plan-grid {
   display: grid; align-items: center; justify-content: space-between;
-  grid-template-columns: var(--set-width) var(--value-width) var(--weight-width) var(--rpe-width) var(--confirm-width);
+  grid-template-columns: var(--set-width) var(--value-width) var(--weight-width) var(--confirm-width);
   column-gap: var(--col-gap); text-align: center; font-variant-numeric: tabular-nums;
 }
 .plan-grid-head { color: var(--muted); font-size: var(--secondary-size); margin-top: 4px; border-bottom: 1px solid var(--line); }
@@ -536,7 +535,6 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plan-rest button::before { content: ''; position: absolute; inset: 6px 1px; z-index: -1; border-radius: 8px; background: var(--pale); }
 .plan-rest button:disabled { cursor: default; }
 .new-plan-item { width: 100%; color: var(--green); }
-.plan-page .rpe-guide { margin-top: 8px; }
 .plan-save {
   position: fixed; bottom: var(--nav-height, 60px); left: 50%; transform: translateX(-50%);
   width: min(100%, 790px); z-index: 4; padding: 6px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;

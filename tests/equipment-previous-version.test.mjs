@@ -78,7 +78,9 @@ test('1a3afe7 與新版互讀未覆寫器材及休息的格式 5，遇到任一�
   const revised = reviseProgram(state, draft, '2026-12-02');
   const oldCopy = oldStorage.parseBackup(exportJSON(revised));
   assert.equal(oldCopy.schemaVersion, 5);
-  assert.deepEqual(oldCore.currentProgram(oldCopy).days, draft);
+  const expected = structuredClone(draft);
+  for (const day of expected) for (const item of day.items) for (const set of item.sets) set.rpe = null;
+  assert.deepEqual(oldCore.currentProgram(oldCopy).days, expected);
   const oldDraft = structuredClone(oldCore.currentProgram(oldCopy).days);
   oldDraft[0].items[0].sets[0].weight = 100;
   const reopened = parseBackup(oldStorage.exportJSON(oldCore.reviseProgram(oldCopy, oldDraft, '2026-12-03')));
@@ -123,4 +125,77 @@ test('449bbed 的格式 6 反向划船沿用整場架位，首次記逐組孔位
   assert.deepEqual(restored.sessions[0], legacy.sessions[0]);
   const last = restored.sessions.at(-1);
   assert.deepEqual(last.rows.slice(0, 3).map(row => rowRackPosition(last, row)), [4, null, 8]);
+});
+
+test('P151 與 3724dc2 雙向讀寫格式 5、6、7，保留舊計畫、歷史及週報', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '3724dc28517ce1426f70994bbb1d314c79db6609');
+  const oldDate = '2026-12-01', newDate = '2026-12-02';
+  for (const version of [5, 6, 7]) {
+    await t.test(`格式 ${version}`, () => {
+      let legacy = oldCore.createState(oldDate);
+      const squat = {
+        id: 'squat', exerciseId: legacy.exercises[0].id,
+        sets: [{ id: 'squat-1', value: 5, weight: 80, rpe: 8, warmup: false }],
+      };
+      if (version >= 6) squat.restSeconds = 90;
+      const items = [squat];
+      if (version === 7) {
+        const move = legacy.exercises.find(exercise => exercise.name === '反向划船（正手）');
+        items.push({ id: 'rack', exerciseId: move.id,
+          sets: [{ id: 'rack-1', value: 8, weight: null, rpe: null, warmup: false, rackPosition: 4 }] });
+      }
+      legacy = oldCore.reviseProgram(legacy, [{ items }], oldDate);
+      const original = oldCore.startSession(legacy, 1, oldDate);
+      original.rows[0] = oldCore.updateRow(original.rows[0], { rpe: 9 }, true);
+      legacy = oldCore.saveSession(legacy, original);
+      const oldReport = oldCore.exportWeekly(legacy, oldDate, oldDate);
+
+      let state = parseBackup(oldStorage.exportJSON(legacy));
+      assert.equal(state.schemaVersion, version);
+      assert.deepEqual(state, legacy);
+      assert.equal(exportWeekly(state, oldDate, oldDate), oldReport);
+      for (const invalid of [false, 'false']) {
+        const malformed = structuredClone(legacy);
+        malformed.sessions[0].planIncludesRpe = invalid;
+        assert.throws(() => parseBackup(JSON.stringify(malformed)), /計畫組快照/);
+      }
+      const oldSession = state.sessions[0];
+      state = saveSession(state, structuredClone(oldSession));
+      assert.deepEqual(state.sessions[0], legacy.sessions[0]);
+      const draft = currentProgram(state).days;
+      const revised = reviseProgram(state, draft, newDate);
+      assert.deepEqual(revised.programs.slice(0, -1), legacy.programs);
+      for (const item of currentProgram(revised).days[0].items) {
+        assert.ok(item.sets.every(set => set.rpe === null));
+      }
+      assert.equal(revised.schemaVersion, version);
+      assert.deepEqual(oldStorage.parseBackup(exportJSON(revised)), revised);
+
+      // 使用仍含目標 RPE 的舊課表直接開訓，不需先編輯課表。
+      const next = startSession(state, 1, newDate);
+      for (const item of next.plannedItems) assert.ok(item.sets.every(set => set.rpe === null));
+      assert.ok(next.rows.every(row => row.target.rpe === null && row.actual.rpe === null));
+      next.rows[0] = updateRow(next.rows[0], { rpe: 7.5 }, true);
+      state = saveSession(state, next);
+      assert.deepEqual(state.programs.slice(0, legacy.programs.length), legacy.programs);
+      const savedPlans = structuredClone(state.programs);
+      state = saveSession(state, next);
+      assert.deepEqual(state.programs, savedPlans);
+      const olderClient = oldStorage.parseBackup(exportJSON(state));
+      assert.deepEqual(olderClient, state);
+      assert.equal(olderClient.schemaVersion, version);
+      assert.deepEqual(olderClient.sessions[0], oldSession);
+      const reopened = structuredClone(olderClient.sessions[1]);
+      reopened.notes = '由舊版補寫';
+      const edited = oldCore.saveSession(olderClient, reopened);
+      const restored = parseBackup(oldStorage.exportJSON(edited));
+      assert.deepEqual(restored, edited);
+      const mixedReport = exportWeekly(restored, newDate, newDate);
+      const [older, newer] = mixedReport.split('### ' + newDate + ' 訓練一');
+      assert.match(older, /計畫（含目標 RPE）/);
+      assert.match(older, /\| 80 kg × 5 下＠8 \| 80 kg × 5 下＠9 \|/);
+      assert.doesNotMatch(newer, /目標 RPE/);
+      assert.match(newer, /\| 80 kg × 5 下 \| 80 kg × 5 下＠7\.5 \|/);
+    });
+  }
 });

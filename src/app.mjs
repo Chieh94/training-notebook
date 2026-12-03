@@ -551,7 +551,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, dumbbe
     <button type="button" class="col-set set-number" aria-pressed="${row.failed}" aria-label="${esc(t('第 {set} 組失敗', {set:setLabel}))}" aria-describedby="set-marks-${id}" data-action="toggle-failed" data-id="${id}"><span class="set-index">${setLabel}</span><span class="set-marks" id="set-marks-${id}">${isRecord ? prBadge() : ''}${row.failed ? `<small class="failed-badge">${t('✗失敗')}</small>` : ''}${row.added ? `<small class="extra-badge">${t('加做')}</small>` : ''}</span></button>
     <div class="col-previous">${previousCell}</div>${weight}
     <div class="col-value">${numeric(sessionUnits[row.exercise.mode], 'value', row.actual.value, 'data-actual="value"')}</div>
-    <div class="col-rpe">${field('RPE', 'rpe', row.actual.rpe, `type="number" inputmode="decimal" min="6" max="10" step="0.5" placeholder="${esc(row.target.rpe)}" data-actual="rpe"`)}</div>
+    <div class="col-rpe">${field('RPE', 'rpe', row.actual.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-actual="rpe"')}</div>
     <div class="col-confirm"><button type="button" class="confirm" aria-label="${esc(t('第 {set} 組{action}', {set:setLabel,action:t(result.done ? '更新' : '確認')}))}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : ''}</button></div>
     ${rack ? `<button type="button" class="set-rack-button" data-action="edit-set-rack" data-id="${id}" data-set-label="${esc(setLabel)}" aria-haspopup="dialog" aria-label="${esc(t('第 {set} 組，{rack}', { set: setLabel, rack }))}">${esc(rack)}</button>` : ''}
     <small class="row-status">${result.done ? t(STATUSES[result.status]) : ''}</small>
@@ -575,7 +575,6 @@ function renderPlan() {
       <select id="day-count" aria-label="${t('一週幾練')}">${counts}</select></label></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items.length)).join('')}
     <button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
-    ${rpeGuide()}
     <div class="plan-save"><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
       <button type="button" class="primary" data-action="save-plan">${t('儲存課表')}</button></div></div>`;
 }
@@ -604,10 +603,10 @@ function renderPlanItem(item, index, count) {
   const hasOldWeight = !needsWeight && sets.some(set => set.weight != null);
   const weightLabel = needsWeight ? t(sessionWeightLabels[move.weightBasis]) : hasOldWeight ? 'kg' : '';
   const table = sets.length ? `<div class="plan-grid plan-grid-head" aria-hidden="true"><span>${t('組')}</span>
-    <span>${t(sessionUnits[move.mode])}</span><span>${weightLabel}</span><span>RPE</span></div>
+    <span>${t(sessionUnits[move.mode])}</span><span>${weightLabel}</span></div>
     ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight)).join('')}` : '';
   const warmups = item.sets.filter(set => set.warmup).map(set =>
-    `<p class="hint">${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t) }))}</p>`).join('');
+    `<p class="hint">${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t, false) }))}</p>`).join('');
   return `<section class="card plan-item" data-item="${id}" tabindex="-1">
     <div class="plan-item-heading">
       <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: move.name }))}">≡</span>
@@ -627,7 +626,6 @@ function renderPlanSet(item, move, set, position, needsWeight) {
   return `<div class="plan-grid set-editor" data-set="${esc(set.id)}"><span>${position}${move.unilateral ? ` <small class="shared-sides">${t('左右共用')}</small>` : ''}</span>
     ${numeric(t('{set} 目標{unit}', { set: label, unit: t(UNITS[move.mode]) }), 'value', set.value, 'data-plan-field="value"')}
     ${needsWeight || set.weight != null ? weightField(t('{set} 目標重量 kg', { set: label }), set.weight, move, 'data-plan-field="weight"') : '<span aria-hidden="true"></span>'}
-    ${field(t('{set} 目標 RPE', { set: label }), 'rpe', set.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-plan-field="rpe"')}
     <button type="button" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}', { set: label }))}">✕</button>
     ${core.supportsSetRack(move) ? `<label class="set-rack-field"><span>${t('槓位（孔）')}</span>
       <input type="number" inputmode="numeric" min="0" max="${Number.MAX_SAFE_INTEGER}" step="1" placeholder="—"
@@ -1052,6 +1050,11 @@ async function saveSessionOptions(itemId, note, restSeconds) {
     try { await saving; }
     catch (error) { if (version === localEditVersion) state = previous; throw error; }
   }
+  const saved = updated.sessions.find(entry => entry.id === session.id);
+  if (saved) {
+    session.programId = saved.programId;
+    session.counted = true;
+  }
   activeSession = session;
 }
 function addPlanItem(move) {
@@ -1080,6 +1083,7 @@ async function saveActive() {
     await persist(next);
     if (activeSession?.id !== saved.id) return;
     activeSession.counted = true;
+    activeSession.programId = saved.programId;
     // 空白確認後補填有效數值也能首次計次，保留輸入框焦點。
     const button = main.querySelector('[data-action=delete-session]');
     if (button) button.hidden = false;
@@ -1442,8 +1446,8 @@ document.addEventListener('click', async event => {
       if (action === 'use-previous') {
         const previous = core.previousExercise(state.sessions, activeSession, row.exercise)?.byRowId.get(id);
         if (!previous) return;
-        const { value, weight, rpe } = previous.actual;
-        activeSession.rows[index] = core.updateRow(row, { value, weight, rpe }, false);
+        const { value, weight } = previous.actual;
+        activeSession.rows[index] = core.updateRow(row, { value, weight }, false);
       } else {
         activeSession.rows[index] = { ...row, failed: !row.failed };
       }
@@ -1788,7 +1792,7 @@ function pendingInputMessage() {
   if (summaryDialog.open) return t('請先完成訓練摘要，再立即同步。');
   if (dialog.open || dumbbellDialog.open || plateDialog.open) return t('請先完成動作編輯，再立即同步。');
   if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return t('請先修正訓練中的輸入，再立即同步。');
-  if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) return t('請先儲存課表，再立即同步。');
+  if (planDraft && JSON.stringify(planDraft) !== savedPlan) return t('請先儲存課表，再立即同步。');
   if (weightDialog.open || profileHasEdits()) return t('請先儲存這一頁');
   if (activeSession && !activeSession.counted) return t('請先確認已做的組，或離開這次訓練，再立即同步。');
   return '';
@@ -1825,7 +1829,7 @@ export async function prepareForUpdate() {
   if (dialog.open || dumbbellDialog.open || plateDialog.open) {
     notify('請先完成動作設定，再套用更新。'); return false;
   }
-  if (planDraft && JSON.stringify(planDraft) !== JSON.stringify(program().days)) {
+  if (planDraft && JSON.stringify(planDraft) !== savedPlan) {
     notify('課表還有未儲存的變更，請先到課表頁儲存，再套用更新。'); return false;
   }
   if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.rpe != null || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row))) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {

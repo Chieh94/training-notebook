@@ -38,13 +38,60 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('四組訓練表、同日上次欄、複製未確認、失敗切換與動作選單', async () => {
+  await check('P151 歷史重開保留計畫與實際 RPE，新場次週報只列當次手填 RPE 並計入平均', async () => {
+    const state = fixtureState();
+    state.exercises[0].restSeconds = 0;
+    currentProgram(state).days[0].items[0].sets[0].rpe = 9;
+    const old = startSession(state, 1, WEEK);
+    delete old.planIncludesRpe;
+    old.plannedItems[0].sets[0].rpe = 9;
+    old.rows[0].target.rpe = 9;
+    old.rows[0] = updateRow(old.rows[0], { rpe:7.5 }, true);
+    old.ended = true;
+    const legacy = saveSession(state, old);
+    await writeState(evaluate, legacy);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=history]');
+    await fill('#week-date', WEEK);
+    const report = () => evaluate("document.querySelector('#weekly-markdown').value");
+    const oldReport = await report();
+    assert.ok(oldReport.includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
+    await click('#history-list > summary');
+    await click(`#history-list [data-action=open-session][data-id="${old.id}"]`);
+    assert.equal(await evaluate("document.querySelector('[data-actual=rpe]').value"), '7.5');
+    await click('[data-action=leave-session]');
+    await click('[data-tab=training]');
+    await fill('#start-form [name=day]', 1);
+    await fill('#start-form [name=date]', '2026-11-30');
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const rows = await evaluate("Array.from(document.querySelectorAll('[data-row]'), element => element.dataset.row)");
+    for (const [index, rpe] of [7, 8].entries()) {
+      const selector = `[data-row="${rows[index]}"]`;
+      await fill(selector + ' [data-actual=rpe]', rpe);
+      await click(selector + ' [data-action=confirm-row]'); await saved();
+    }
+    await click('[data-action=leave-session]');
+    await click('[data-tab=history]');
+    await fill('#week-date', '2026-11-30');
+    const newReport = await report();
+    assert.ok(newReport.includes('| 100 kg × 5 下 | 100 kg × 5 下＠7 |'));
+    assert.ok(newReport.includes('| 100 kg × 5 下 | 100 kg × 5 下＠8 |'));
+    assert.ok(newReport.includes('正式組平均 RPE：7.5（2 筆）'));
+    await fill('#week-date', WEEK);
+    assert.ok((await report()).includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
+    assert.deepEqual((await readState()).sessions[0], legacy.sessions[0]);
+  });
+
+  await check('四組 RPE 預設空白無淡字、同日上次帶重量次數、複製未確認、失敗切換與動作選單', async () => {
     const state = fixtureState();
     const sets = currentProgram(state).days[0].items[0].sets;
     sets.forEach(set => { set.rpe = 8; });
     const previous = startSession(state, 1, WEEK);
+    delete previous.planIncludesRpe;
+    previous.plannedItems[0].sets = structuredClone(sets);
+    previous.rows.forEach(row => { row.target.rpe = 8; });
     previous.rows = previous.rows.map((row, i) => i < 3
-      ? updateRow(row, {weight:100, value:[5,5,4][i], rpe:[8,8.5,9][i]}, true) : row);
+      ? updateRow(row, {weight:[100,95,100][i], value:[5,6,4][i], rpe:[8,8.5,9][i]}, true) : row);
     previous.ended = true;
     await writeState(evaluate, saveSession(state, previous));
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -53,17 +100,17 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await fill('#start-form [name=date]', '2026-11-23');
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     assert.equal(await evaluate("document.querySelectorAll('[data-row]').length"), 4);
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-row] .col-previous'), e=>e.textContent.trim())"), ['100×5＠8','100×5＠8.5','100×4＠9','—']);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-row] .col-previous'), e=>e.textContent.trim())"), ['100×5＠8','95×6＠8.5','100×4＠9','—']);
     const ids = await evaluate("Array.from(document.querySelectorAll('[data-row]'), r=>r.dataset.row)");
     const row = index => `[data-row="${ids[index]}"]`;
-    assert.equal(await evaluate("document.querySelector('[data-actual=rpe]').placeholder"), '8');
-    assert.equal(await evaluate("document.querySelector('[data-actual=rpe]').value"), '');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-actual=rpe]'), input => [input.value, input.placeholder])"),
+      [['',''], ['',''], ['',''], ['','']]);
     assert.equal(await evaluate("document.querySelector('[data-actual=weight]').value"), '100');
     assert.equal(await evaluate("document.querySelector('[data-actual=value]').value"), '5');
     await click(row(1) + ' [data-action=use-previous]');
-    await waitFor(`document.querySelector('${row(1)} [data-actual=rpe]').value==='8.5'`);
-    assert.equal(await evaluate(`document.querySelector('${row(1)} [data-actual=weight]').value`), '100');
-    assert.equal(await evaluate(`document.querySelector('${row(1)} [data-actual=value]').value`), '5');
+    await waitFor(`document.querySelector('${row(1)} [data-actual=weight]').value==='95'`);
+    assert.equal(await evaluate(`document.querySelector('${row(1)} [data-actual=value]').value`), '6');
+    assert.equal(await evaluate(`document.querySelector('${row(1)} [data-actual=rpe]').value`), '');
     assert.equal((await readState()).sessions.length, 1);
     assert.match(await evaluate("document.querySelector('#session-totals').textContent"), /完成\s*0\s*／\s*4/);
     const fits = await evaluate("document.querySelectorAll('[data-row]')[3].getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top && document.documentElement.scrollWidth <= innerWidth");
@@ -93,6 +140,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal(await evaluate("document.querySelector('.rest-setting').textContent"), '休 1:30');
     await click(row(0) + ' [data-action=confirm-row]'); await saved();
     const confirmed = (await readState()).sessions.at(-1).rows[0];
+    assert.equal(confirmed.actual.rpe, 8);
+    assert.equal(confirmed.target.rpe, null);
     assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), Date.parse(confirmed.confirmedAt) + 90_000);
     await click('[data-action=skip-rest]');
     assert.match(await evaluate("document.querySelector('.exercise-note').textContent"), /踩穩再下/);

@@ -17,6 +17,7 @@ export function asFormat4Backup(state) {
   old.exercises = old.exercises.filter(move => !['library-back-16', 'library-back-17'].includes(move.id));
   old.exercises.forEach(downgrade);
   for (const session of old.sessions) {
+    delete session.planIncludesRpe;
     delete session.rackPositions;
     for (const item of session.plannedItems) downgrade(item.exercise);
     for (const row of session.rows) {
