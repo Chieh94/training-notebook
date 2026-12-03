@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { addExtraRows, createState, currentProgram, MUSCLES, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 
-export async function checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+export async function checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, withOfflineFigures }) {
   let fixture = createState('2026-11-23');
   const byName = name => fixture.exercises.find(move => move.name === name);
   const archived = byName('槓鈴站姿肩推');
@@ -10,7 +10,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   fixture = reviseProgram(fixture, days, '2026-11-24');
   const squat = byName('低背槓深蹲');
   const bench = byName('槓鈴臥推');
-  const extra = byName('暫停臥推');
+  const extra = byName('窄握臥推');
   squat.note = '握距：兩手食指對齊槓上刻線。';
   const earlier = addExtraRows(startSession(fixture, 2, '2026-11-24'), { ...extra, weightBasis: 'dumbbell' });
   earlier.rows[0] = updateRow(earlier.rows[0], { value: 5, weight: 60, rpe: 8 }, true);
@@ -34,6 +34,14 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   const groups = "Array.from(document.querySelectorAll('details.exercise-group')).filter(el => el.checkVisibility())";
   const visibleNames = () => evaluate(`Array.from(document.querySelectorAll('details.exercise-group[open] [data-action=exercise-detail]'))
     .filter(el => el.checkVisibility()).map(el => el.querySelector('strong').textContent)`);
+  const readFrames = () => evaluate(`(async () => Promise.all(Array.from(document.querySelectorAll('.exercise-frames figure'), async figure => {
+    const img = figure.querySelector('img');
+    await img.decode();
+    const { top, left, right, bottom } = img.getBoundingClientRect();
+    const caption = figure.querySelector('figcaption');
+    return { src:new URL(img.currentSrc).pathname, alt:img.alt, text:caption.textContent,
+      left, right, top, below:caption.getBoundingClientRect().top >= bottom - 1 };
+  })))()`);
 
   await check('新動作清單背部 17 項、其餘 10 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
     await evaluate(`(async () => {
@@ -81,16 +89,19 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
         src:thumb.tagName === 'IMG' ? new URL(thumb.currentSrc).pathname : null,
         label:thumb.alt ?? thumb.textContent.trim(), text:row.innerText };
     })()`);
-    const known = await readThumb(bench), fallback = await readThumb(extra);
+    const known = await readThumb(bench);
+    await fill('#exercise-search', extra.name);
+    const fallback = await readThumb(extra);
     assert.equal(known.src, '/figures/bench-press-thumb.svg');
     assert.match(known.label, /槓鈴臥推.*3/);
     assert.equal(fallback.src, null);
-    assert.equal(fallback.label, '胸');
+    assert.equal(fallback.label, '三');
     for (const thumb of [known, fallback]) {
       assert.deepEqual([thumb.width, thumb.height, thumb.inView], [44, 54, true]);
       assert.match(thumb.text, /重量×次數 · 槓鈴總重/);
       assert.doesNotMatch(thumb.text, /最近/);
     }
+    await fill('#exercise-search', '臥推');
     await evaluate("Promise.all(Array.from(document.querySelectorAll('details.exercise-group[open] img'), img => img.decode()))");
     await screenshot('v76-exercise-list.png');
     for (const [move, slug, captions, recent] of [
@@ -100,14 +111,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
       await fill('#exercise-search', move.name);
       await click(detailButton(move.id));
       assert.equal(await evaluate("document.querySelector('#page-title').textContent"), move.name);
-      const frames = await evaluate(`(async () => Promise.all(Array.from(document.querySelectorAll('.exercise-frames figure'), async figure => {
-        const img = figure.querySelector('img');
-        await img.decode();
-        const { top, left, right, bottom } = img.getBoundingClientRect();
-        const caption = figure.querySelector('figcaption');
-        return { src:new URL(img.currentSrc).pathname, alt:img.alt, text:caption.textContent,
-          left, right, top, below:caption.getBoundingClientRect().top >= bottom - 1 };
-      })))()`);
+      const frames = await readFrames();
       assert.deepEqual(frames.map(f => f.src), [1, 2, 3].map(n => `/figures/${slug}-${n}.svg`));
       assert.deepEqual(frames.map(f => f.text), captions);
       frames.forEach((frame, index) => {
@@ -126,6 +130,61 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
       await click(back);
       assert.equal(await evaluate("document.querySelector('#exercise-search').value"), move.name);
     }
+  });
+
+  await check('啞鈴臥推詳情載入三格並存入圖檔快取，離線重開仍可讀取', async () => {
+    const chest = 'details.exercise-group[data-muscle="胸"]';
+    const dumbbell = byName('啞鈴臥推');
+    const files = [1, 2, 3].map(n => `/figures/dumbbell-bench-press-${n}.svg`);
+    await waitFor("navigator.serviceWorker.controller?.state === 'activated'");
+    await fill('#exercise-search', '');
+    if (!await evaluate(`document.querySelector('${chest}').open`)) await click(chest + ' > summary');
+    assert.equal((await visibleNames()).length, 15);
+    const count = await evaluate(`(async () => {
+      const thumbs = document.querySelectorAll('${chest}[open] img.exercise-thumb');
+      await Promise.all(Array.from(thumbs, img => img.decode()));
+      window.scrollTo(0, 0);
+      return thumbs.length;
+    })()`);
+    assert.equal(count, 15);
+    await screenshot('chest-exercise-list-390x844.png');
+
+    await click(detailButton(dumbbell.id));
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), dumbbell.name);
+    assert.deepEqual((await readFrames()).map(frame => frame.src), files);
+    const cached = await evaluate(`Promise.all(${JSON.stringify(files)}.map(async path => {
+      const response = await caches.match(path, { cacheName:'training-notebook-figures-v1' });
+      return response?.status;
+    }))`);
+    assert.deepEqual(cached, [200, 200, 200]);
+    await screenshot('dumbbell-bench-press-390x844.png');
+
+    await withOfflineFigures(async () => {
+      await openList();
+      await fill('#exercise-search', dumbbell.name);
+      await click(detailButton(dumbbell.id));
+      assert.deepEqual((await readFrames()).map(frame => frame.src), files);
+    });
+    await click(back);
+  });
+
+  await check('暫停臥推共用槓鈴臥推三格與縮圖，第三格提示停頓約一秒', async () => {
+    const pause = byName('暫停臥推');
+    const button = detailButton(pause.id);
+    await fill('#exercise-search', pause.name);
+    const thumb = await evaluate(`(async () => {
+      const img = document.querySelector(${JSON.stringify(button + ' img')});
+      await img.decode();
+      return new URL(img.currentSrc).pathname;
+    })()`);
+    assert.equal(thumb, '/figures/bench-press-thumb.svg');
+    await click(button);
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), pause.name);
+    const frames = await readFrames();
+    assert.deepEqual(frames.map(frame => frame.src), [1, 2, 3].map(n => `/figures/bench-press-${n}.svg`));
+    assert.deepEqual(frames.map(frame => frame.text),
+      ['雙腳踩穩，伸臂持槓在肩上方', '上臂向腳側約 45°，屈肘下放', '槓輕觸胸並停住約 1 秒，再推起']);
+    await click(back);
   });
 
   await check('無圖動作保留最近紀錄、不同重量口徑各列一筆最佳、空紀錄隱藏最佳', async () => {

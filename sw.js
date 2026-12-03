@@ -1,5 +1,7 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-51485a468fc8d005fe5cdd328455b3f1f1fa728050811e89d568c3885f74098f';
+const CACHE_NAME = 'training-notebook-a0bb4b723c61fde12b0c6d81c72fc641d97325438f1d64e071530e04c6ef297e';
+// 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
+const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
   './', './index.html', './styles.css', './src/app.mjs', './src/i18n.mjs', './src/i18n-app.mjs', './src/i18n-plan.mjs', './src/i18n-settings.mjs', './src/i18n-cloud.mjs', './src/core.mjs', './src/library.mjs',
   './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
@@ -36,6 +38,14 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request, { ignoreSearch: false });
     if (cached) return cached;
+    if (request.url.startsWith(new URL('./figures/', self.registration.scope).href)) {
+      const figures = await caches.open(FIGURES_CACHE);
+      const figure = await figures.match(request);
+      if (figure) return figure;
+      const response = await fetch(request);
+      if (response.status === 200) await figures.put(request, response.clone());
+      return response;
+    }
     if (request.mode === 'navigate') return cache.match(new URL('./index.html', self.registration.scope));
     return fetch(request);
   })());

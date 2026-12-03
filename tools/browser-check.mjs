@@ -359,7 +359,7 @@ try {
     assert.notEqual((await readState()).profile.background, '匯入測試');
     assert.equal((await readState()).sessions.length, 1);
   });
-  await check('Service Worker 安裝後斷網，重新開啟可讀取縮圖與三格動作圖', async () => {
+  const withOfflineFigures = async operation => {
     await waitFor("navigator.serviceWorker.controller?.state === 'activated'");
     await send('Network.clearBrowserCache');
     blockFigureRequests = true;
@@ -367,6 +367,14 @@ try {
       await send('Network.emulateNetworkConditions', { offline:true, latency:0, downloadThroughput:0, uploadThroughput:0 });
       await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
       assert.equal(await evaluate('navigator.onLine'), false);
+      await operation();
+    } finally {
+      blockFigureRequests = false;
+      await send('Network.emulateNetworkConditions', { offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
+    }
+  };
+  await check('Service Worker 安裝後斷網，重新開啟可讀取縮圖與三格動作圖', async () => {
+    await withOfflineFigures(async () => {
       await click('[data-tab=plan]'); await click('[data-action=exercise-list]');
       await fill('#exercise-search', '安德森前蹲');
       const entry = '[data-action=exercise-detail][data-id=exercise-10]';
@@ -377,10 +385,7 @@ try {
       assert.deepEqual(await decodedFiles(entry + ' img'), ['/figures/anderson-front-squat-thumb.svg']);
       await click(entry);
       assert.deepEqual(await decodedFiles('.exercise-frames img'), [1, 2, 3].map(n => `/figures/anderson-front-squat-${n}.svg`));
-    } finally {
-      blockFigureRequests = false;
-      await send('Network.emulateNetworkConditions', { offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
-    }
+    });
     await click('[data-tab=training]');
   });
   await check('PWA 新版安裝與套用更新保留原資料', async () => {
@@ -693,7 +698,7 @@ try {
   });
   await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot });
-  await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, withOfflineFigures });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
