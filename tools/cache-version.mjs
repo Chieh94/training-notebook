@@ -22,7 +22,7 @@ export async function cacheVersion() {
     }
     hash.update(`${asset}\0${content.length}\0`).update(content);
   }
-  return { source, current: CACHE_NAME, expected: `training-notebook-${hash.digest('hex')}` };
+  return { source, assets: Array.from(ASSETS), current: CACHE_NAME, expected: `training-notebook-${hash.digest('hex')}` };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

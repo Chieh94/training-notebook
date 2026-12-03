@@ -3,6 +3,7 @@ import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
 import { calculatePlates } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
+import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
 import { createSupabaseClient } from './supabase.mjs';
@@ -94,7 +95,7 @@ window.addEventListener('pageshow', refreshRest);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
 let savedProfile, settingsPage = null;
-let tab = 'training', exerciseList = false, noticeTimer, backups = [], weekDate = localDate();
+let tab = 'training', exerciseList = null, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
 let exerciseSearch = '';
 const openMuscles = new Set();
@@ -231,12 +232,14 @@ enablePlanDrag(main, (id, to) => {
   });
   updatePlanSaveNote();
 });
-function renderPageHeader() {
+function renderPageHeader(detail) {
   const header = document.querySelector('.app-header');
   header.hidden = tab === 'training' && Boolean(activeSession);
   const inList = tab === 'plan' && exerciseList;
   const pageNames = { training: t('訓練'), plan: t('課表'), history: t('歷史'), profile: t('設定') };
-  document.querySelector('#page-title').textContent = inList ? (exerciseList === 'select' ? t('選擇動作') : t('動作清單')) : pageNames[tab];
+  const listTitle = exerciseList?.selecting ? t('選擇動作') : t('動作清單');
+  document.querySelector('#page-title').textContent = detail?.name ?? (inList ? listTitle : pageNames[tab]);
+  header.classList.toggle('exercise-detail-header', Boolean(detail));
   const inSettings = tab === 'profile' && Boolean(settingsPage);
   header.classList.toggle('settings-header', inSettings);
   document.querySelector('#settings-back').textContent = t('‹ 設定');
@@ -244,22 +247,26 @@ function renderPageHeader() {
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
   const action = document.querySelector('#page-action');
   action.hidden = tab !== 'plan';
-  if (tab === 'plan') {
+  if (detail) {
+    action.dataset.action = 'back-to-exercises';
+    action.textContent = t('回動作清單');
+  } else if (tab === 'plan') {
     action.dataset.action = inList ? 'close-exercises' : 'exercise-list';
-    action.textContent = inList ? (exerciseList === 'select' ? t('取消') : t('回課表')) : t('動作清單');
+    action.textContent = inList ? (exerciseList.selecting ? t('取消') : t('回課表')) : t('動作清單');
   } else {
     delete action.dataset.action;
   }
 }
 function render() {
   if (tab !== 'plan') discardDragOrders();
-  renderPageHeader();
+  const detail = tab === 'plan' && exerciseList?.detailId ? exercise(exerciseList.detailId) : null;
+  renderPageHeader(detail);
   document.querySelectorAll('[data-tab]').forEach(button => {
     const selected = button.dataset.tab === tab;
     button.classList.toggle('active', selected); button.setAttribute('aria-current', selected ? 'page' : 'false');
   });
   const views = { training: renderTraining, plan: renderPlan, history: renderHistory, profile: renderProfile };
-  main.innerHTML = cloudUI.renderConflict() + views[tab]();
+  main.innerHTML = cloudUI.renderConflict() + (detail ? renderExerciseDetail(detail) : views[tab]());
   updatePlanSaveNote();
 }
 function rpeGuide() { return `<details class="rpe-guide"><summary>${t('RPE 對照說明')}</summary><p>${t('10：無法再做　9：還能做 1 下　8：還能做 2 下　7：還能做 3 下　6：還能做 4 下。可用 0.5 表達兩級之間的感受；也可留白。步數、秒數與距離型動作，填寫主觀吃力程度。')}</p></details>`; }
@@ -494,22 +501,54 @@ function renderPlanSet(item, move, set, position, needsWeight) {
     <button type="button" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}', { set: label }))}">✕</button></div>`;
 }
 
+function exerciseListButton(move) {
+  const figure = exerciseFigure(move.name);
+  const thumb = figure
+    ? `<img class="exercise-thumb" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: move.name, frame: 3 }))}" width="44" height="54">`
+    : `<span class="exercise-thumb" aria-hidden="true">${esc(t(move.muscle)[0])}</span>`;
+  return `<button type="button" class="exercise-button" data-action="${exerciseList.selecting ? 'pick-exercise' : 'exercise-detail'}" data-id="${esc(move.id)}">
+    ${thumb}<span><strong>${esc(move.name)}</strong><small>${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small></span>
+    <span aria-hidden="true">›</span></button>`;
+}
 function exerciseGroups() {
   const query = exerciseSearch.trim().toLowerCase();
   const groups = MUSCLES.map(muscle => {
     const moves = state.exercises.filter(move => move.muscle === muscle && move.name.toLowerCase().includes(query));
     if (!moves.length) return '';
-    const buttons = moves.map(move => `<button type="button" class="exercise-button" data-action="${exerciseList === 'select' ? 'pick-exercise' : 'edit-exercise'}" data-id="${esc(move.id)}"><span><strong>${esc(move.name)}</strong><small>${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small><small>${esc(t('最近：{record}', { record: recentText(move.id) }))}</small></span><span aria-hidden="true">›</span></button>`).join('');
+    const buttons = moves.map(exerciseListButton).join('');
     return `<details class="exercise-group" data-muscle="${esc(muscle)}" ${query || openMuscles.has(muscle) ? 'open' : ''}>
       <summary>${esc(t(muscle))} <small>${moves.length === 1 ? t('1 個動作') : t('{count} 個動作', { count: moves.length })}</small></summary>${buttons}</details>`;
   }).join('');
   const name = exerciseSearch.trim();
-  const create = exerciseList === 'select' && name && !state.exercises.some(move => move.name.trim() === name)
+  const create = exerciseList.selecting && name && !state.exercises.some(move => move.name.trim() === name)
     ? `<button type="button" class="exercise-button" data-action="create-plan-exercise">${esc(t('＋ 新增「{name}」', { name }))}</button>` : '';
   return (create + groups) || `<p class="empty">${t(query ? '找不到符合的動作。' : '動作清單目前是空的。')}</p>`;
 }
 function renderExercises() {
   return `<label class="field exercise-search"><span>${t('搜尋動作')}</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="${t('輸入動作名稱')}" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups()}</div>`;
+}
+function renderExerciseDetail(move) {
+  const figure = exerciseFigure(move.name);
+  const frames = figure?.captions.map((caption, index) => {
+    const frame = index + 1;
+    return `<figure><img src="./figures/${figure.slug}-${frame}.svg" alt="${esc(t('{name} 第 {frame} 格', { name: move.name, frame }))}">
+      <figcaption>${esc(t(caption))}</figcaption></figure>`;
+  }).join('');
+  const sessions = state.sessions.filter(session => session.counted)
+    .map(session => ({ rows: session.rows.filter(row => row.exercise.id === move.id) }));
+  const best = core.statistics(sessions).best.map(({ mode, weightBasis, side, row }) => {
+    const labels = [t(MODES[mode]), t(BASES[weightBasis])];
+    if (side) labels.push(side === 'left' ? t('左') : t('右'));
+    return `<li><span>${esc(labels.join(' · '))}</span><strong>${esc(core.formatRow(row, false, t))}</strong></li>`;
+  }).join('');
+  return `<article class="exercise-detail" aria-labelledby="page-title">
+    ${frames ? `<div class="exercise-frames">${frames}</div>` : ''}
+    <div class="card exercise-records">
+      ${move.note ? `<section><h2>${t('動作備註')}</h2><p class="exercise-note">${esc(move.note)}</p></section>` : ''}
+      <p class="exercise-recent">${esc(t('最近：{record}', { record: recentText(move.id) }))}</p>
+      ${best ? `<section class="exercise-best"><h2>${t('分口徑最佳')}</h2><ul>${best}</ul></section>` : ''}
+    </div>
+    <button type="button" data-action="edit-exercise" data-id="${esc(move.id)}">${t('編輯動作')}</button></article>`;
 }
 function renderHistory() {
   const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
@@ -766,7 +805,7 @@ function addPlanItem(move) {
   ensureDraft();
   const item = { id: uid('item'), exerciseId: move.id, sets: [] };
   for (const items of editableItemOrders()) items.push(item);
-  exerciseList = false;
+  exerciseList = null;
   render();
   const card = main.querySelector(`[data-item="${CSS.escape(item.id)}"]`);
   card.focus({ preventScroll: true });
@@ -898,7 +937,7 @@ document.addEventListener('click', async event => {
   try {
     if (button.dataset.action === 'cloud-sync' && profileHasEdits()) { notify('請先儲存這一頁'); return; }
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { if (!mayLeaveSettings()) return; settingsPage = null; tab = button.dataset.tab; exerciseList = false; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (action === 'start-day') {
       const form = document.querySelector('#start-form');
@@ -963,12 +1002,25 @@ document.addEventListener('click', async event => {
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
     if (action === 'go-plan') { tab = 'plan'; render(); }
     if (action === 'exercise-list' || action === 'choose-plan-exercise') {
-      exerciseList = action === 'exercise-list' ? 'edit' : 'select';
+      exerciseList = { selecting: action === 'choose-plan-exercise', detailId: null };
       exerciseSearch = ''; openMuscles.clear(); render(); window.scrollTo(0, 0);
     }
     if (action === 'pick-exercise') addPlanItem(exercise(id));
+    if (action === 'exercise-detail') {
+      exerciseList.detailId = id;
+      render();
+      main.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (action === 'back-to-exercises') {
+      const previousId = exerciseList.detailId;
+      exerciseList.detailId = null;
+      render();
+      const previousButton = main.querySelector(`[data-action="exercise-detail"][data-id="${CSS.escape(previousId)}"]`);
+      (previousButton ?? main.querySelector('#exercise-search')).focus();
+    }
     if (action === 'create-plan-exercise') await addByName(exerciseSearch, { type: 'plan' });
-    if (action === 'close-exercises') { exerciseList = false; render(); }
+    if (action === 'close-exercises') { exerciseList = null; render(); }
     if (action === 'select-plan-day') { selectedPlanDay = Number(button.dataset.day); render(); }
     if (action === 'add-set') { planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === id).sets.push({ id: uid('set'), value: null, weight: null, rpe: null, warmup: false }); render(); }
     if (action === 'custom-sets' && validPlan()) showPresetDialog(id);
@@ -1005,6 +1057,7 @@ document.addEventListener('click', async event => {
         button.disabled = false;
         throw error;
       }
+      if (exerciseList?.detailId === id) exerciseList.detailId = null;
       dialog.close(); render();
     }
     if (action === 'session-options') showSessionOptions(id);

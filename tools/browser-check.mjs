@@ -30,7 +30,9 @@ for (const candidate of candidates) { try { await access(candidate); executable 
 if (!executable) throw new Error('請設定 BROWSER_PATH 指向已安裝的 Chrome 或 Edge。');
 let updateVersion = false;
 let shortcutShareFixture = null;
+let blockFigureRequests = false;
 const server = createServer({ transform(name, data) {
+  if (blockFigureRequests && name.startsWith('figures/')) throw new Error('動作圖離線驗收已斷開圖檔來源');
   if (name === 'src/app.mjs' && shortcutShareFixture !== null) {
     return data.toString().replace(/^const SHORTCUT_SHARE_URL = .*;$/m, `const SHORTCUT_SHARE_URL = ${JSON.stringify(shortcutShareFixture)};`);
   }
@@ -357,6 +359,30 @@ try {
     assert.notEqual((await readState()).profile.background, '匯入測試');
     assert.equal((await readState()).sessions.length, 1);
   });
+  await check('Service Worker 安裝後斷網，重新開啟可讀取縮圖與三格動作圖', async () => {
+    await waitFor("navigator.serviceWorker.controller?.state === 'activated'");
+    await send('Network.clearBrowserCache');
+    blockFigureRequests = true;
+    try {
+      await send('Network.emulateNetworkConditions', { offline:true, latency:0, downloadThroughput:0, uploadThroughput:0 });
+      await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+      assert.equal(await evaluate('navigator.onLine'), false);
+      await click('[data-tab=plan]'); await click('[data-action=exercise-list]');
+      await fill('#exercise-search', '安德森前蹲');
+      const entry = '[data-action=exercise-detail][data-id=exercise-10]';
+      const decodedFiles = selector => evaluate(`(async () => Promise.all(Array.from(document.querySelectorAll(${JSON.stringify(selector)}), async img => {
+        await img.decode();
+        return img.naturalWidth > 0 && img.naturalHeight > 0 ? new URL(img.currentSrc).pathname : null;
+      })))()`);
+      assert.deepEqual(await decodedFiles(entry + ' img'), ['/figures/anderson-front-squat-thumb.svg']);
+      await click(entry);
+      assert.deepEqual(await decodedFiles('.exercise-frames img'), [1, 2, 3].map(n => `/figures/anderson-front-squat-${n}.svg`));
+    } finally {
+      blockFigureRequests = false;
+      await send('Network.emulateNetworkConditions', { offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
+    }
+    await click('[data-tab=training]');
+  });
   await check('PWA 新版安裝與套用更新保留原資料', async () => {
     await waitFor("navigator.serviceWorker.controller !== null");
     await evaluate('window.acceptanceBeforeUpdate=true');
@@ -386,6 +412,7 @@ try {
   await check('桌面動作清單、新名建動作、重複項目、快速組數、記錄與歷史快照', async () => {
     await click('[data-tab="plan"]'); await click('[data-action="exercise-list"]');
     await openDetails('.exercise-group[data-muscle="股四頭"]');
+    await click('[data-action="exercise-detail"][data-id="exercise-1"]');
     await click('[data-action="edit-exercise"][data-id="exercise-1"]');
     assert.equal(await evaluate("document.querySelector('#exercise-form [name=weightBasis] option[value=machine]').textContent"), '器械');
     await fill('#exercise-form [name="name"]', '更名深蹲');
@@ -396,6 +423,8 @@ try {
     await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
     await evaluate("document.querySelector('#exercise-form').requestSubmit()");
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '更名深蹲');
+    assert.equal(await evaluate("document.querySelector('.exercise-frames')"), null);
     await click('[data-tab="history"]'); await openDetails('#history-list'); await click('#history-list [data-action="open-session"]');
     assert.match(await evaluate("document.querySelector('.session-heading').textContent"), /低背槓深蹲/);
     assert.doesNotMatch(await evaluate("document.querySelector('.session-heading').textContent"), /更名深蹲/);
