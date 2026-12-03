@@ -32,7 +32,7 @@ function checkedCloud(row, supportedVersion) {
 }
 const localStatus = sync => sync.baseRevision > 0 && !pendingChanges(sync) ? '已同步' : '待同步';
 
-export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
+export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
   let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false;
   let conflict = null, accountSwitch = null;
   let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
@@ -199,8 +199,12 @@ export function createSyncController({ store, api, createDefaultState, supported
       } catch (error) { if (attempt !== epoch || error.code === 'STALE_REQUEST') return; throw error; }
     },
     async logout(force = false) {
+      const token = capture();
       const bundle = await store.loadBundle();
+      if (!current(token)) return;
       if (!force && pendingChanges(bundle.sync)) return { needsConfirmation: true };
+      if (beforeLogout) await beforeLogout();
+      if (!current(token)) return;
       epoch++; cancelTimer(); rerun = false; clearConflict(); clearSwitch();
       const request = api.signOut(); // client 在任何 await 前清除登入，使舊回應失效。
       emit({ status: localStatus(bundle.sync), error: null, busy: false });

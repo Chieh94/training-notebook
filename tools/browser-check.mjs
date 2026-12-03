@@ -15,6 +15,7 @@ import { checkEquipmentWorkout, checkEquipmentSync } from '../tests/equipment-zo
 import { checkBodyweightWorkout } from '../tests/bodyweight-workout-browser.mjs';
 import { checkSettingsLanguages } from '../tests/settings-language-browser.mjs';
 import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
+import { checkRestPush } from '../tests/rest-push-browser.mjs';
 import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
 import { checkPlanDrag } from '../tests/plan-drag-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
@@ -54,6 +55,7 @@ const workerErrors = [];
 const results = [];
 let sessionId;
 let cloudFixture = null;
+let workerRegistrationId;
 const heldCloudRequests = [];
 // 指定回覆由測試手動放行，穩定檢查寄碼／登入／同步的中間畫面。
 const holdNextCloudRequest = (pathname, method = 'POST') => {
@@ -94,6 +96,10 @@ try {
       errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     } else if (message.method === 'ServiceWorker.workerErrorReported') {
       workerErrors.push(message.params.errorMessage);
+    } else if (message.method === 'ServiceWorker.workerRegistrationUpdated') {
+      for (const registration of message.params.registrations) {
+        if (registration.scopeURL === origin + '/' && !registration.isDeleted) workerRegistrationId = registration.registrationId;
+      }
     } else if (message.method === 'Fetch.requestPaused') {
       const { requestId, request } = message.params;
       if (cloudFixture && new URL(request.url).origin === 'https://qdpiguoxuchtuzbdcohz.supabase.co') {
@@ -1132,6 +1138,8 @@ try {
     assert.equal(await evaluate("(async()=>{for(const name of await caches.keys()){const c=await caches.open(name);if((await c.keys()).some(r=>new URL(r.url).origin !== location.origin))return false;}return true;})()"), true);
     await screenshot('mobile-cloud-expired.png');
   });
+  await checkRestPush({ check, evaluate, waitFor, send, click, fill, saved, openSetting, login, synced,
+    screenshot, readState, cloudFixture, origin, getRegistrationId: () => workerRegistrationId });
   assert.deepEqual(errors, [], '瀏覽器執行錯誤');
   await writeFile(path.join(output, 'results.json'), JSON.stringify({ origin, results, errors }, null, 2));
   console.log(`證據：${output}`);

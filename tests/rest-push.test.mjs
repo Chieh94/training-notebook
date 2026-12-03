@@ -1,0 +1,294 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRestPush } from '../src/rest-push.mjs';
+import { createSupabaseClient } from '../src/supabase.mjs';
+
+const home = 'https://fitness.example/app/index.html';
+const gateKey = 'https://fitness.example/app/.rest-push/current';
+function fixture() {
+  const values = new Map(), receipts = new Map(), calls = [];
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const cache = { async put(key, value) { receipts.set(key, await value.json()); }, delete: key => receipts.delete(key) };
+  const clock = { ms: 1000 };
+  let owner = 'one', subscription = null, counter = 0;
+  const manager = {
+    async getSubscription() { return subscription; },
+    async subscribe(options) {
+      assert.equal(options.userVisibleOnly, true);
+      assert.equal(options.applicationServerKey.length, 65);
+      const endpoint = 'https://web.push.apple.com/' + ++counter;
+      subscription = {
+        endpoint,
+        toJSON: () => ({ endpoint, keys: { p256dh: 'fixture-public', auth: 'fixture-auth' } }),
+        async unsubscribe() { subscription = null; return true; },
+      };
+      return subscription;
+    },
+  };
+  const env = {
+    navigator: { userAgent: 'iPhone', standalone: true, onLine: true, serviceWorker: { getRegistration: async () => ({ pushManager: manager }) } },
+    Notification: { permission: 'default', async requestPermission() { calls.push(['permission']); return this.permission = 'granted'; } },
+    PushManager: class {}, crypto: globalThis.crypto, caches: { open: async () => cache }, document: { baseURI: home },
+  };
+  const api = {
+    getSession: () => owner ? { user: { id: owner } } : null,
+    async registerRestPush(id, sub) { calls.push(['register', owner, id, sub.endpoint]); return true; },
+    async disableRestPush(id) { calls.push(['disable', id]); return true; },
+    async readRestPush() { return { active: true, last_version: 0 }; },
+    async setRestPushSchedule(...args) { calls.push(['schedule', ...args]); return true; },
+  };
+  const makeClient = () => createRestPush({ storage, api, env, now: () => clock.ms });
+  return { client: makeClient(), makeClient, env, api, manager, storage, clock, calls, receipts, login(id) { owner = id; } };
+}
+
+test('push defaults off, requires signed-in iOS home screen, explicit permission, and a successful registration', async () => {
+  const { client, env, api, calls, login } = fixture();
+  assert.deepEqual(client.status(), { enabled: false, available: true, reason: '', needsRenewal: false });
+  login(null);
+  assert.match(client.status().reason, /登入/);
+  await assert.rejects(client.enable(), /登入/);
+  login('one');
+  env.navigator.standalone = false;
+  assert.match(client.status().reason, /主畫面/);
+  env.navigator.standalone = true;
+  env.navigator.userAgent = 'desktop';
+  assert.equal(client.status().available, false);
+  env.navigator.userAgent = 'iPhone';
+  env.Notification.requestPermission = () => { calls.push(['permission']); return 'denied'; };
+  await assert.rejects(client.enable(), /允許通知/);
+  assert.deepEqual(calls, [['permission']]);
+  env.Notification.permission = 'granted';
+  api.registerRestPush = async () => { throw new Error('offline'); };
+  await assert.rejects(client.enable());
+  assert.equal(client.status().enabled, false);
+  assert.equal(await client.schedule(3000), false);
+});
+
+test('schedule, extend, replace and skip use one device, increasing versions and only the current deadline silences foreground audio', async () => {
+  const { client, makeClient, calls, receipts } = fixture();
+  const activation = client.enable();
+  assert.deepEqual(calls, [['permission']]);
+  await activation;
+  const id = calls[1][2];
+  for (const end of [31000, 61000, 41000]) {
+    const request = client.schedule(end);
+    assert.equal(client.shouldSilence(end), false);
+    assert.equal(await request, true);
+    assert.equal(client.shouldSilence(end), true);
+    assert.equal(makeClient().shouldSilence(end), true);
+  }
+  assert.equal(client.shouldSilence(61000), false);
+  assert.deepEqual(receipts.get(gateKey), { deviceId: id, version: 1002, deadline: 41000 });
+  assert.equal(await client.cancel(), true);
+  assert.equal(receipts.has(gateKey), false);
+  assert.equal(makeClient().shouldSilence(41000), false);
+  assert.deepEqual(calls.filter(([name]) => name === 'schedule'), [31000,61000,41000,null].map((end,i) =>
+    ['schedule', id, 1000 + i, end === null ? null : new Date(end).toISOString()]));
+});
+
+test('failed register or local save revokes the new browser subscription and cleans the attempted server registration', async () => {
+  for (const failure of ['register', 'save']) {
+    const { client, manager, api, storage, calls } = fixture();
+    const register = api.registerRestPush;
+    if (failure === 'register') api.registerRestPush = async (...args) => { await register(...args); throw new Error('lost response'); };
+    else storage.setItem = () => { throw new Error('quota'); };
+    await assert.rejects(client.enable());
+    const id = calls.find(([name]) => name === 'register')[2];
+    assert.deepEqual(calls.at(-1), ['disable', id]);
+    assert.equal(await manager.getSubscription(), null);
+    assert.equal(client.status().enabled, false);
+  }
+});
+
+test('failed register cleanup leaves a newer registration and a switched account untouched', async () => {
+  for (const switchAccount of [false, true]) {
+    const { client, manager, api, calls, login } = fixture();
+    const started = Promise.withResolvers(), ack = Promise.withResolvers();
+    const register = api.registerRestPush;
+    api.registerRestPush = async (...args) => { await register(...args); started.resolve(); return ack.promise; };
+    const first = client.enable();
+    await started.promise;
+    if (switchAccount) login('two');
+    api.registerRestPush = register;
+    await client.enable();
+    const replacement = await manager.getSubscription();
+    const registrations = calls.filter(([name]) => name === 'register');
+    ack.reject(new Error('network'));
+    await assert.rejects(first);
+    assert.equal(await manager.getSubscription(), replacement);
+    assert.equal(client.status().enabled, true);
+    assert.deepEqual(calls.filter(([name]) => name === 'disable'), switchAccount ? [] : [['disable', registrations[0][2]]]);
+  }
+});
+
+test('system subscription key rotation even at the same endpoint invalidates the device and prompts renewal', async () => {
+  const { client, manager, makeClient, calls, receipts } = fixture();
+  await client.enable();
+  await client.schedule(9000);
+  const live = await manager.getSubscription();
+  live.toJSON = () => ({ endpoint: live.endpoint, keys: { p256dh: 'new-key', auth: 'new-auth' } });
+  const restored = makeClient();
+  await restored.refresh();
+  assert.equal(restored.status().needsRenewal, true);
+  assert.equal(restored.status().enabled, false);
+  assert.equal(restored.shouldSilence(9000), false);
+  assert.equal(receipts.has(gateKey), false);
+  assert.equal(await manager.getSubscription(), live);
+  assert.equal(calls.at(-1)[0], 'disable');
+});
+
+test('offline extension and cancellation replace cached delivery and reconcile only the latest intent on reconnect', async () => {
+  const { client, env, calls, receipts } = fixture();
+  await client.enable();
+  await client.schedule(2500);
+  env.navigator.onLine = false;
+  assert.equal(await client.schedule(32500), false);
+  assert.equal(receipts.has(gateKey), false);
+  assert.equal(client.shouldSilence(32500), false);
+  await client.cancel();
+  assert.equal(calls.filter(([name]) => name === 'schedule').length, 1);
+  env.navigator.onLine = true;
+  await client.refresh();
+  assert.deepEqual(calls.at(-1).slice(2), [1002, null]);
+  await client.refresh();
+  assert.equal(calls.filter(([name]) => name === 'schedule').length, 2);
+});
+
+test('server errors keep fallback audio and suppress delayed pushes after the foreground timer rings', async () => {
+  const { client, api, clock, calls, receipts } = fixture();
+  await client.enable();
+  const send = api.setRestPushSchedule;
+  api.setRestPushSchedule = async () => { throw new Error('offline'); };
+  assert.equal(await client.schedule(2500), false);
+  assert.equal(receipts.has(gateKey), false);
+  clock.ms = 2500;
+  assert.equal(client.shouldSilence(2500), false);
+  api.setRestPushSchedule = send;
+  await client.refresh();
+  assert.equal(calls.at(-1).at(-1), null);
+  assert.equal(receipts.has(gateKey), false);
+});
+
+test('out-of-order acknowledgements cannot restore a skipped, replaced or disabled schedule', async () => {
+  for (const next of ['cancel', 'replace', 'disable']) {
+    const { client, api, receipts } = fixture();
+    await client.enable();
+    const sent = Promise.withResolvers(), ack = Promise.withResolvers();
+    const normal = api.setRestPushSchedule;
+    api.setRestPushSchedule = (...args) => { sent.resolve(); return ack.promise; };
+    const first = client.schedule(32000);
+    await sent.promise;
+    api.setRestPushSchedule = normal;
+    if (next === 'replace') await client.schedule(56000);
+    else await client[next]();
+    ack.resolve(true);
+    assert.equal(await first, false);
+    assert.equal(client.shouldSilence(32000), false);
+    assert.equal(receipts.get(gateKey)?.deadline, next === 'replace' ? 56000 : undefined);
+  }
+});
+
+test('a missed acknowledgement at the foreground deadline invalidates the pending push before a late response can arrive', async () => {
+  const { client, api, clock, receipts } = fixture();
+  await client.enable();
+  const sent = Promise.withResolvers(), ack = Promise.withResolvers();
+  const normal = api.setRestPushSchedule;
+  api.setRestPushSchedule = () => { sent.resolve(); return ack.promise; };
+  const request = client.schedule(1600);
+  await sent.promise;
+  api.setRestPushSchedule = normal;
+  clock.ms = 1600;
+  assert.equal(client.shouldSilence(1600), false);
+  ack.resolve(true);
+  assert.equal(await request, false);
+  await client.refresh();
+  assert.equal(receipts.has(gateKey), false);
+});
+
+test('extending or skipping a replaced timer in another window leaves the latest device deadline intact', async () => {
+  const { client, makeClient, receipts } = fixture();
+  await client.enable();
+  await client.schedule(3500);
+  const second = makeClient();
+  await second.schedule(8000);
+  assert.equal(await client.schedule(33500, 3500), false);
+  assert.equal(await client.cancel(3500), false);
+  assert.equal(receipts.get(gateKey).deadline, 8000);
+  assert.equal(second.shouldSilence(8000), true);
+});
+
+test('expired server subscriptions turn the switch off, prompt renewal after reload and rotate the endpoint', async () => {
+  const { client, makeClient, api, calls, receipts } = fixture();
+  await client.enable();
+  await client.schedule(3500);
+  api.readRestPush = async () => ({ active: false, last_version: 1000 });
+  await client.refresh();
+  const restored = makeClient();
+  assert.equal(restored.status().enabled, false);
+  assert.equal(restored.status().needsRenewal, true);
+  assert.match(restored.status().reason, /重新開啟/);
+  assert.equal(await restored.schedule(4500), false);
+  assert.equal(restored.shouldSilence(3500), false);
+  await restored.enable();
+  assert.equal(restored.status().needsRenewal, false);
+  const endpoints = calls.filter(([name]) => name === 'register').map(call => call[3]);
+  assert.equal(new Set(endpoints).size, 2);
+  assert.equal(receipts.has(gateKey), false);
+});
+
+test('sign-out or another login cannot inherit the device preference, late acknowledgement or endpoint', async () => {
+  const { client, api, login, calls, receipts } = fixture();
+  await client.enable();
+  const sent = Promise.withResolvers(), ack = Promise.withResolvers();
+  api.setRestPushSchedule = () => { sent.resolve(); return ack.promise; };
+  const first = client.schedule(4500);
+  await sent.promise;
+  login('two');
+  await client.refresh();
+  assert.equal(client.status().enabled, false);
+  assert.equal(receipts.has(gateKey), false);
+  assert.equal(await client.schedule(5000), false);
+  await client.enable();
+  ack.resolve(true);
+  assert.equal(await first, false);
+  assert.equal(client.shouldSilence(4500), false);
+  const registrations = calls.filter(([name]) => name === 'register');
+  assert.notEqual(registrations[0][2], registrations[1][2]);
+  assert.notEqual(registrations[0][3], registrations[1][3]);
+});
+
+test('offline disabling unsubscribes locally and retries the authenticated disable after reconnection', async () => {
+  const { client, env, calls, manager } = fixture();
+  await client.enable();
+  env.navigator.onLine = false;
+  await client.disable();
+  assert.equal(client.status().enabled, false);
+  assert.equal(await manager.getSubscription(), null);
+  assert.equal(calls.some(([name]) => name === 'disable'), false);
+  env.navigator.onLine = true;
+  await client.refresh();
+  await client.refresh();
+  assert.equal(calls.filter(([name]) => name === 'disable').length, 1);
+});
+
+test('rest push RPCs use the existing authenticated Supabase client and explicit owner filter', async () => {
+  const session = { user: { id: 'A', email: 'a@example.com' }, access_token: 'A-token', refresh_token: 'refresh', expires_at: 9999999999 };
+  const calls = [];
+  const api = createSupabaseClient({
+    storage: { getItem: () => JSON.stringify(session) },
+    fetchImpl: async (url, opts) => {
+      calls.push({ url: new URL(url), opts });
+      return Response.json(url.includes('subscriptions?') ? [{ active: true, last_version: 10 }] : true);
+    },
+  });
+  await api.registerRestPush('D', { endpoint: 'https://web.push.apple.com/example' });
+  await api.setRestPushSchedule('D', 10, null);
+  assert.deepEqual(await api.readRestPush('D'), { active: true, last_version: 10 });
+  await api.disableRestPush('D');
+  for (const { opts } of calls) assert.equal(opts.headers.Authorization, 'Bearer A-token');
+  assert.deepEqual(calls.map(({ url }) => url.pathname), [
+    '/rest/v1/rpc/register_rest_push', '/rest/v1/rpc/set_rest_push_schedule', '/rest/v1/rest_push_subscriptions', '/rest/v1/rpc/disable_rest_push',
+  ]);
+  assert.deepEqual(JSON.parse(calls[1].opts.body), { p_device_id: 'D', p_version: 10, p_deadline: null });
+  assert.equal(calls[2].url.searchParams.get('user_id'), 'eq.A');
+});

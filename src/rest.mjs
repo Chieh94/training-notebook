@@ -40,7 +40,7 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
     if (difference <= 0 && !active.notified) {
       active.notified = true;
       persist();
-      onElapsed();
+      onElapsed(active.endsAt);
     }
     return { endsAt: active.endsAt, remaining: Math.max(0, Math.ceil(difference / 1000)), finished: difference <= 0 };
   }
@@ -74,5 +74,6 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
       persist();
     }
   }
-  return { start, add30, skip, read, restoreSessionId, get sessionId() { return active?.sessionId; } };
+  return { start, add30, skip, read, restoreSessionId,
+    get sessionId() { return active?.sessionId; }, get endsAt() { return active?.endsAt; } };
 }

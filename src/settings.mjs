@@ -24,12 +24,12 @@ function settingRow(page, detail = '', note = '') {
     <span class="setting-detail">${escapeHTML(detail)}</span><span aria-hidden="true">›</span></button>`;
 }
 
-export function settingsList(profile, latestWeight, cloudNote) {
+export function settingsList(profile, latestWeight, cloudNote, pushEnabled = false) {
   const body = [latestWeight == null ? '' : `${latestWeight} kg`, profile.height == null ? '' : `${profile.height} cm`].filter(Boolean).join(' · ');
   const groups = [
     settingRow('cloud', '', cloudNote),
     settingRow('body', body || t('未填')) + settingRow('background', '', `<small>${t('匯出時帶上')}</small>`) + settingRow('question'),
-    settingRow('preferences') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(profile.shortcutEnabled ? '已設定' : '未開啟')),
+    settingRow('preferences') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
     settingRow('language', languages[getLanguage()]) + settingRow('backups') + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
   return `<div class="settings-list">${groups.map(html => `<div class="settings-group">${html}</div>`).join('')}</div>`;
@@ -114,7 +114,9 @@ export function renderSettingForm(page, profile, extra = '') {
   } else if (page === 'equipment') fields = equipmentFields(profile);
   else if (page === 'body') fields = bodyFields(profile) + extra;
   else if (page === 'shortcut') {
-    fields = `<section class="card"><div id="shortcut-actions" class="row">${extra}</div>
+    fields = `<section class="card"><label class="check"><input type="checkbox" id="rest-push-enabled" aria-describedby="rest-push-hint">${t('鎖屏推播提醒')}</label>
+      <p id="rest-push-hint" class="hint" role="status"></p></section>
+      <section class="card"><div id="shortcut-actions" class="row">${extra}</div>
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
       <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></section>`;
   } else {

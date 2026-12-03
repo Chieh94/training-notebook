@@ -1,0 +1,261 @@
+import { VAPID_PUBLIC_KEY } from './rest-push-key.mjs';
+
+// This installation's switch and schedule receipt stay outside the training backup.
+const storageKey = 'fitness.rest-push.v1';
+const signedOut = '請先登入同步帳號。';
+const homeScreen = '請從 iPhone 主畫面開啟 App。';
+const unsupported = '此裝置無法使用鎖屏推播。';
+const denied = '請在系統設定允許通知。';
+const offline = '目前離線，休息結束時使用 App 內短音。';
+const expired = '推播訂閱已失效，請重新開啟鎖屏推播提醒。';
+const failed = '無法啟用鎖屏推播，請稍後再試。';
+
+function browserStorage() { try { return globalThis.localStorage; } catch { return null; } }
+
+function publicKeyBytes() {
+  return Uint8Array.from(atob(VAPID_PUBLIC_KEY.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+}
+
+function subscriptionIdentity(subscription) {
+  if (!subscription) return null;
+  const { endpoint, keys } = subscription.toJSON();
+  return JSON.stringify([endpoint, keys.p256dh, keys.auth]);
+}
+
+async function fingerprint(subscription) {
+  const identity = subscriptionIdentity(subscription);
+  if (!identity) return null;
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function createRestPush({ api, onChange = () => {}, storage = browserStorage(), env = globalThis, now = Date.now } = {}) {
+  const account = () => api.getSession()?.user.id;
+  const online = () => env.navigator?.onLine !== false;
+  const registration = () => env.navigator?.serviceWorker?.getRegistration();
+  let settingChange = 0;
+  let deliveryWrite = Promise.resolve();
+
+  function load() {
+    try { return JSON.parse(storage?.getItem(storageKey) || 'null'); } catch { return null; }
+  }
+  function save(device) { storage.setItem(storageKey, JSON.stringify(device)); }
+  function ownDevice() {
+    const device = load();
+    return device && device.owner === account() ? device : null;
+  }
+  function isCurrent(device) { return Boolean(device && ownDevice()?.id === device.id); }
+
+  // Service workers cannot read localStorage. Publish only the current delivery
+  // identity, before sending a schedule and even when cancelling offline.
+  function publishDelivery() {
+    const write = async () => {
+      const key = new URL('./.rest-push/current', env.document.baseURI).href;
+      const cache = await env.caches.open('fitness-rest-push-delivery-v1');
+      const device = ownDevice();
+      if (!device?.enabled || !device.delivery || !device.deadline) return cache.delete(key);
+      return cache.put(key, Response.json({ deviceId: device.id, version: device.version, deadline: device.deadline }));
+    };
+    deliveryWrite = deliveryWrite.catch(() => {}).then(write);
+    return deliveryWrite;
+  }
+
+  function unavailable() {
+    if (!account()) return signedOut;
+    const nav = env.navigator;
+    const ios = /iPhone|iPod|iPad/.test(nav?.userAgent) || (nav?.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+    if (!ios || !(nav.standalone || env.matchMedia?.('(display-mode: standalone)').matches)) return homeScreen;
+    if (!storage || !env.caches || !env.Notification || !env.PushManager || !nav.serviceWorker?.getRegistration) return unsupported;
+    if (env.Notification.permission === 'denied') return denied;
+    return online() ? '' : offline;
+  }
+  function status() {
+    const device = ownDevice();
+    const reason = unavailable();
+    return {
+      enabled: Boolean(device?.enabled),
+      available: !reason,
+      reason: reason || (device?.needsRenewal ? expired : ''),
+      needsRenewal: Boolean(device?.needsRenewal),
+    };
+  }
+
+  async function enable() {
+    const reason = unavailable();
+    if (reason) throw new Error(reason);
+    const epoch = ++settingChange, owner = account();
+    let manager, created, attemptedId;
+    const guard = () => { if (settingChange !== epoch || account() !== owner) throw new Error(failed); };
+    // iOS requires the permission request during the original click gesture.
+    const permission = env.Notification.permission === 'granted' ? 'granted' : await env.Notification.requestPermission();
+    if (permission !== 'granted') throw new Error(denied);
+    try {
+      guard();
+      manager = (await registration())?.pushManager;
+      if (!manager) throw new Error(failed);
+      const subscription = await manager.getSubscription();
+      guard();
+      const existing = ownDevice();
+      if (existing?.enabled) {
+        const identity = await fingerprint(subscription);
+        guard();
+        if (identity && identity === existing.fingerprint) return true;
+        await invalidate(existing, true);
+        throw new Error(failed);
+      }
+      // A PushSubscription belongs to this browser origin. Rotate any leftover
+      // endpoint before binding a freshly enabled switch or a different account.
+      if (subscription && !await subscription.unsubscribe()) throw new Error(failed);
+      guard();
+      created = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKeyBytes() });
+      guard();
+      const device = { owner, id: env.crypto.randomUUID(), fingerprint: await fingerprint(created), enabled: true, version: 0, deadline: null, acknowledged: false, dirty: false };
+      await publishDelivery();
+      guard();
+      attemptedId = device.id;
+      if (await api.registerRestPush(device.id, created.toJSON()) !== true) throw new Error(failed);
+      guard();
+      save(device);
+    } catch {
+      const unsubscribeCreated = async () => {
+        if (!created) return;
+        const live = await manager.getSubscription();
+        if (settingChange !== epoch && (account() !== owner || ownDevice()?.enabled)) return;
+        if (live && subscriptionIdentity(live) === subscriptionIdentity(created)) await created.unsubscribe();
+      };
+      // A failed response may still have committed the registration. Its fresh UUID
+      // can safely be disabled under the same owner, even if a new enable has begun.
+      await Promise.allSettled([unsubscribeCreated(), attemptedId && account() === owner && api.disableRestPush(attemptedId)]);
+      throw new Error(failed);
+    }
+    onChange();
+    return true;
+  }
+
+  async function finishDisable(device) {
+    // Run both independently: an expired auth token must not prevent the browser
+    // unsubscribe, and a missing subscription must not prevent server cleanup.
+    const unsubscribe = async () => {
+      const manager = (await registration())?.pushManager;
+      const sub = await manager?.getSubscription();
+      if (sub && await fingerprint(sub) === device.fingerprint && isCurrent(device) && !ownDevice().enabled) await sub.unsubscribe();
+    };
+    const remote = async () => {
+      if (!online() || !isCurrent(device)) return;
+      if (await api.disableRestPush(device.id) === true && isCurrent(device) && !ownDevice().enabled) {
+        save({ ...ownDevice(), pendingDisable: false });
+      }
+    };
+    await Promise.allSettled([unsubscribe(), remote()]);
+  }
+
+  async function disable() {
+    ++settingChange;
+    const device = ownDevice();
+    if (!device) return;
+    save({ ...device, enabled: false, needsRenewal: false, pendingDisable: true, deadline: null, acknowledged: false, dirty: false });
+    onChange();
+    await Promise.allSettled([publishDelivery(), finishDisable(device)]);
+  }
+
+  async function invalidate(device, disableRemote = false) {
+    if (!isCurrent(device) || !ownDevice().enabled) return;
+    save({ ...ownDevice(), enabled: false, needsRenewal: true, pendingDisable: disableRemote, dirty: false, acknowledged: false });
+    await Promise.allSettled([publishDelivery(), disableRemote && finishDisable(device)]);
+    onChange();
+  }
+
+  async function send(device) {
+    try {
+      await publishDelivery();
+      if (!online() || !isCurrent(device) || !ownDevice().enabled || ownDevice().version !== device.version) return false;
+      const accepted = await api.setRestPushSchedule(device.id, device.version, device.deadline === null ? null : new Date(device.deadline).toISOString());
+      const current = ownDevice();
+      if (current?.id !== device.id || !current.enabled || current.version !== device.version) return false;
+      if (accepted !== true) throw new Error(failed);
+      save({ ...current, acknowledged: device.deadline !== null, delivery: device.deadline !== null, dirty: false });
+      if (!current.delivery && device.deadline !== null) await publishDelivery();
+      return true;
+    } catch {
+      const current = ownDevice();
+      if (current?.id === device.id && current.enabled && current.version === device.version && current.dirty) {
+        save({ ...current, delivery: false });
+        await publishDelivery().catch(() => {});
+      }
+      return false;
+    }
+  }
+
+  async function update(deadline, expectedEndsAt) {
+    const device = ownDevice();
+    if (!device?.enabled || (deadline === null && device.deadline === null)) return false;
+    if (expectedEndsAt !== undefined && device.deadline !== null && expectedEndsAt !== device.deadline) return false;
+    try {
+      const version = Math.max(now(), device.version + 1);
+      const eligible = !unavailable() && env.Notification.permission === 'granted';
+      const next = { ...device, version, deadline, dirty: true, acknowledged: false, delivery: deadline !== null && eligible };
+      save(next);
+      // Even offline, persist the newest intent before awaiting any RPC.
+      if (deadline !== null && !eligible) { await publishDelivery(); return false; }
+      return await send(next);
+    } catch { return false; }
+  }
+  function schedule(endsAt, expectedEndsAt) {
+    if (!Number.isFinite(endsAt) || endsAt <= now()) return update(null, expectedEndsAt);
+    return update(endsAt, expectedEndsAt);
+  }
+  function shouldSilence(endsAt) {
+    const device = ownDevice();
+    if (!device?.enabled || device.deadline !== endsAt) return false;
+    if (device.acknowledged && !unavailable() && env.Notification.permission === 'granted') return true;
+    // The foreground timer is ringing. A delayed reply or reconnection must not
+    // resurrect this deadline after the local fallback has already played.
+    if (endsAt <= now()) void update(null);
+    return false;
+  }
+
+  async function refresh() {
+    onChange();
+    const device = ownDevice(), epoch = settingChange;
+    if (!device) {
+      const previous = load();
+      if (previous?.enabled) {
+        save({ ...previous, enabled: false, pendingDisable: true, deadline: null, dirty: false, acknowledged: false });
+        await publishDelivery().catch(() => {});
+        onChange();
+      }
+      return;
+    }
+    if (device.pendingDisable) return Promise.allSettled([publishDelivery(), finishDisable(device)]);
+    if (!device.enabled) return;
+    const valid = () => epoch === settingChange && isCurrent(device) && ownDevice().enabled;
+    try {
+      const reason = unavailable();
+      if (reason === denied) return invalidate(device, true);
+      if (reason) return;
+      const manager = (await registration())?.pushManager;
+      if (!manager || !valid()) return;
+      const identity = await fingerprint(await manager.getSubscription());
+      if (!valid()) return;
+      if (!identity || identity !== device.fingerprint || env.Notification.permission !== 'granted') return invalidate(device, true);
+      const remote = await api.readRestPush(device.id);
+      if (!valid()) return;
+      if (!remote?.active) return invalidate(device);
+      const current = ownDevice();
+      // Another window may have advanced the device watermark during this read.
+      if (Number.isSafeInteger(remote.last_version) && remote.last_version > current.version) {
+        save({ ...current, version: remote.last_version, dirty: false, deadline: null, acknowledged: false });
+        await publishDelivery();
+        return;
+      }
+      if (current.dirty) {
+        if (current.deadline !== null && current.deadline <= now()) await update(null);
+        else {
+          save({ ...current, delivery: current.deadline !== null });
+          await send(current);
+        }
+      }
+    } catch { /* A temporary outage is not a revoked subscription. */ }
+  }
+  return { status, enable, disable, refresh, schedule, cancel: endsAt => update(null, endsAt), shouldSilence };
+}

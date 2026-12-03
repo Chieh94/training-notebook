@@ -15,6 +15,7 @@ export function createCloudFixture() {
   const history = [];
   const uploads = [];
   const calls = [];
+  const pushDevices = new Map();
   const faults = [];
   let historyId = 0;
   let clock = Date.parse('2026-12-01T00:00:00Z');
@@ -96,6 +97,31 @@ export function createCloudFixture() {
     if (url.pathname === '/auth/v1/logout' && method === 'POST') return send(204, '');
     if (url.pathname === '/auth/v1/user' && method === 'GET') return user ? send(200, user) : send(401, { msg: 'Invalid JWT' });
     if (!user) return send(401, { code: '42501', message: 'Authentication required' });
+    const rpc = '/rest/v1/rpc/';
+    const deviceKey = device => `${user.id}/${device}`;
+    if (url.pathname === rpc + 'register_rest_push' && method === 'POST') {
+      if (!body.p_device_id || !body.p_subscription?.keys?.p256dh || !body.p_subscription?.keys?.auth)
+        return send(400, { message: 'Missing device or subscription' });
+      const key = deviceKey(body.p_device_id);
+      pushDevices.set(key, { active: true, last_version: pushDevices.get(key)?.last_version ?? 0 });
+      return send(200, true);
+    }
+    if (url.pathname === '/rest/v1/rest_push_subscriptions' && method === 'GET') {
+      const device = url.searchParams.get('device_id')?.replace(/^eq\./, '');
+      const row = pushDevices.get(deviceKey(device));
+      return send(200, row ? [row] : []);
+    }
+    if (url.pathname === rpc + 'set_rest_push_schedule' && method === 'POST') {
+      const device = pushDevices.get(deviceKey(body.p_device_id));
+      if (!device?.active || body.p_version <= device.last_version) return send(200, false);
+      device.last_version = body.p_version;
+      return send(200, true);
+    }
+    if (url.pathname === rpc + 'disable_rest_push' && method === 'POST') {
+      const device = pushDevices.get(deviceKey(body.p_device_id));
+      if (device) device.active = false;
+      return send(200, true);
+    }
     if (url.pathname === '/rest/v1/training_documents' && method === 'GET') {
       const wanted = url.searchParams.get('user_id');
       const row = (!wanted || wanted === `eq.${user.id}`) ? rows.get(user.id) : null;

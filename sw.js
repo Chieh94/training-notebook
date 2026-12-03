@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-0dd5ddbc7cfef94dfe0b064eee9ba217a650da0400bf4ff775dd99faf4702d95';
+const CACHE_NAME = 'training-notebook-1716da4fac8922cfe6e8d1378c4ada8a9424cd6e553e0019d60440e63345373b';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
@@ -7,6 +7,7 @@ const ASSETS = [
   './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './src/exercise-figures.mjs',
+  './src/rest-push.mjs', './src/rest-push-key.mjs',
   './figures/low-bar-squat-1.svg', './figures/low-bar-squat-2.svg', './figures/low-bar-squat-3.svg', './figures/low-bar-squat-thumb.svg',
   './figures/romanian-deadlift-1.svg', './figures/romanian-deadlift-2.svg', './figures/romanian-deadlift-3.svg', './figures/romanian-deadlift-thumb.svg',
   './figures/db-bulgarian-split-squat-1.svg', './figures/db-bulgarian-split-squat-2.svg', './figures/db-bulgarian-split-squat-3.svg', './figures/db-bulgarian-split-squat-thumb.svg',
@@ -28,6 +29,23 @@ self.addEventListener('install', event => {
   )));
 });
 self.addEventListener('activate', event => { event.waitUntil(self.clients.claim()); });
+self.addEventListener('push', event => {
+  let reminder;
+  try { reminder = event.data?.json(); } catch { return; }
+  if (reminder?.type !== 'rest-ended' || typeof reminder.deviceId !== 'string' ||
+      !Number.isSafeInteger(reminder.version) || reminder.version <= 0) return;
+  event.waitUntil((async () => {
+    const cache = await caches.open('fitness-rest-push-delivery-v1');
+    const response = await cache.match(new URL('./.rest-push/current', self.registration.scope));
+    const current = response && await response.json();
+    if (current?.deviceId !== reminder.deviceId || current.version !== reminder.version ||
+        !Number.isFinite(current.deadline)) return;
+    await self.registration.showNotification('休息結束', {
+      icon: new URL('./icons/icon-192.png', self.registration.scope).href,
+      tag: `rest-${reminder.deviceId}-${reminder.version}`,
+    });
+  })());
+});
 self.addEventListener('message', event => {
   if (event.data?.type === 'APPLY_UPDATE') self.skipWaiting();
 });

@@ -140,6 +140,18 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       if (token) await request('/auth/v1/logout?scope=local', { method: 'POST', token, auth: true });
     },
     readCloud() { return readOne(`/rest/v1/training_documents?user_id=eq.${encodeURIComponent(session?.user.id || '')}&select=*`); },
+    readRestPush(deviceId) {
+      return readOne(`/rest/v1/rest_push_subscriptions?user_id=eq.${encodeURIComponent(session?.user.id || '')}&device_id=eq.${encodeURIComponent(deviceId)}&select=active,last_version`);
+    },
+    registerRestPush(deviceId, subscription) {
+      return authenticated('/rest/v1/rpc/register_rest_push', { method: 'POST', body: { p_device_id: deviceId, p_subscription: subscription } });
+    },
+    disableRestPush(deviceId) {
+      return authenticated('/rest/v1/rpc/disable_rest_push', { method: 'POST', body: { p_device_id: deviceId } });
+    },
+    setRestPushSchedule(deviceId, version, deadline) {
+      return authenticated('/rest/v1/rpc/set_rest_push_schedule', { method: 'POST', body: { p_device_id: deviceId, p_version: version, p_deadline: deadline } });
+    },
     upload(baseRevision, data, uploadId, device = '') {
       return authenticated('/rest/v1/rpc/upload_training', { method: 'POST', body: { p_base_revision: baseRevision, p_data: data, p_upload_id: uploadId, p_device: device.slice(0, 200) } });
     },
