@@ -1,5 +1,48 @@
 import { sourceText } from './i18n.mjs';
 
+export const zoneLabels = Object.freeze({ squat: '深蹲架', bench: '臥推架', lb: '磅啞鈴', kg: '公斤啞鈴' });
+
+export function equipmentZone(exercise) {
+  const zone = exercise.equipmentZone;
+  if (exercise.weightBasis === 'barbell') {
+    if (zone === 'squat' || zone === 'bench') return zone;
+    return exercise.name.includes('臥推') ? 'bench' : 'squat';
+  }
+  if (exercise.weightBasis === 'dumbbell') return zone === 'kg' ? 'kg' : 'lb';
+  return null;
+}
+
+export function plateInventory(profile, zone) {
+  const selected = profile.equipmentZones?.[zone];
+  return selected ? profile.plates.filter(plate => selected.includes(plate.weight)) : profile.plates;
+}
+
+export function dumbbellWeights(profile, zone) {
+  const list = profile.equipmentZones?.[zone];
+  if (list) return [...list].sort((a, b) => a - b);
+  const increment = zone === 'lb' ? 5 : 2;
+  return Array.from({ length: zone === 'lb' ? 20 : 25 }, (_, i) => (i + 1) * increment);
+}
+
+const kgPerLb = 0.45359237;
+export function dumbbellKg(value, zone) {
+  if (value == null || zone !== 'lb') return value;
+  return Number((value * kgPerLb).toFixed(2));
+}
+
+export function dumbbellDisplayWeight(kg, zone, weights = []) {
+  if (kg == null || zone !== 'lb') return kg;
+  const stocked = weights.find(weight => dumbbellKg(weight, zone) === kg);
+  if (stocked !== undefined) return stocked;
+  // 公斤已四捨五入，手打的 27 lb 存成 12.25 kg。先找可還原此公斤數的簡短磅數。
+  const pounds = kg / kgPerLb;
+  for (const decimals of [0, 1]) {
+    const candidate = Number(pounds.toFixed(decimals));
+    if (dumbbellKg(candidate, zone) === kg) return candidate;
+  }
+  return Number(pounds.toFixed(2));
+}
+
 // 把使用者填的十進位重量轉成同一單位的整數，包括指數表示的小數。
 function decimalParts(value) {
   const [mantissa, exponent = '0'] = String(value).split('e');

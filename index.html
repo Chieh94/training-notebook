@@ -62,9 +62,16 @@
   <dialog id="session-summary" aria-labelledby="summary-title"></dialog>
   <dialog id="plate-calculator" aria-labelledby="plate-title">
     <h2 id="plate-title" data-i18n="槓片計算機">槓片計算機</h2>
+    <div data-zone-field></div>
     <label class="field"><span data-i18n="試算總重 kg">試算總重 kg</span><input type="number" name="plateTarget" inputmode="decimal" min="0" step="any"></label>
     <div id="plate-result" aria-live="polite"></div>
     <div class="actions end"><button type="button" data-action="close-plates" data-i18n="關閉">關閉</button></div>
+  </dialog>
+  <dialog id="dumbbell-picker" aria-labelledby="dumbbell-title">
+    <h2 id="dumbbell-title" data-i18n="選擇啞鈴重量">選擇啞鈴重量</h2>
+    <div data-zone-field></div>
+    <div class="quick-buttons" data-weight-choices></div>
+    <div class="actions end"><button type="button" data-action="manual-dumbbell" data-i18n="手動輸入">手動輸入</button><button type="button" data-action="close-dumbbell" data-i18n="關閉">關閉</button></div>
   </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" src="./src/app.mjs"></script>

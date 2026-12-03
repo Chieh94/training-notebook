@@ -1,11 +1,12 @@
 import { t, getLanguage } from './i18n.mjs';
+import { dumbbellWeights, plateInventory, zoneLabels } from './plates.mjs';
 
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
   cloud: '雲端同步', body: '身體資料', background: '訓練背景', question: '匯出結尾提問',
-  preferences: '訓練偏好', equipment: '槓鈴與槓片', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
+  preferences: '訓練偏好', equipment: '器材', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
 };
 
 const languages = { 'zh-Hant': '繁體中文', en: 'English', ja: '日本語' };
@@ -38,10 +39,12 @@ function numberSetting(label, name, value, limits, unit = '') {
   return `<label class="setting-field"><span>${t(label)}</span><span class="setting-value"><input type="number" name="${name}" value="${escapeHTML(value)}" inputmode="${name === 'birthYear' ? 'numeric' : 'decimal'}" ${limits}>${unit}</span></label>`;
 }
 
-export function plateFields(plate) {
+export function plateFields(plate, zones) {
   return `<div class="plate-line" data-plate>
     <input aria-label="${t('槓片重量 kg')}" type="number" name="plateWeight" inputmode="decimal" min="0" step="any" value="${escapeHTML(plate.weight)}" required>
     <input aria-label="${t('庫存對數')}" type="number" name="platePairs" inputmode="numeric" min="0" step="1" value="${escapeHTML(plate.pairs)}" required>
+    ${['squat', 'bench'].map(zone => `<label class="rack-membership"><input type="checkbox" name="${zone}"
+      aria-label="${t(zoneLabels[zone])}" ${!zones || zones[zone].includes(plate.weight) ? 'checked' : ''}></label>`).join('')}
     <button type="button" class="quiet" data-action="remove-plate" aria-label="${t('移除此種槓片')}">✕</button></div>`;
 }
 
@@ -50,11 +53,48 @@ export function presetRow({ sets, reps }) {
     <span>${sets} × ${reps}</span><button type="button" class="quiet" data-action="remove-preset"
       aria-label="${t('移除 {sets}×{reps}', { sets, reps })}">${t('移除')}</button></div>`;
 }
+export function profileZones(profile) {
+  return {
+    squat: plateInventory(profile, 'squat').map(plate => plate.weight),
+    bench: plateInventory(profile, 'bench').map(plate => plate.weight),
+    lb: dumbbellWeights(profile, 'lb'), kg: dumbbellWeights(profile, 'kg'),
+  };
+}
+
+function dumbbellChip(weight, zone) {
+  return `<button type="button" data-action="remove-dumbbell" data-weight="${weight}"
+    aria-label="${t('移除 {weight} {unit}', { weight, unit: zone })}">${weight} <span aria-hidden="true">×</span></button>`;
+}
+
+function dumbbellZoneFields(weights, zone) {
+  return `<section class="card" data-dumbbell-zone="${zone}"><h2>${t(zoneLabels[zone])}</h2>
+    <div class="dumbbell-stock">${weights.map(weight => dumbbellChip(weight, zone)).join('')}</div>
+    <div class="row"><label class="setting-field"><span>${t('新增重量')}</span>
+      <span class="setting-value"><input type="number" name="newDumbbell" inputmode="decimal" min="0" step="any"> ${zone}</span></label>
+      <button type="button" class="quiet" data-action="add-dumbbell">${t('加入')}</button></div></section>`;
+}
+
+export function addDumbbellInput(section) {
+  const input = section.querySelector('[name=newDumbbell]');
+  const weight = input.valueAsNumber;
+  if (!Number.isFinite(weight) || weight <= 0 || section.querySelector(`[data-weight="${weight}"]`)) {
+    input.focus();
+    throw new Error(t('分區重量必須是相異的正數'));
+  }
+  const chips = section.querySelector('.dumbbell-stock');
+  const next = [...chips.children].find(chip => Number(chip.dataset.weight) > weight);
+  if (next) next.insertAdjacentHTML('beforebegin', dumbbellChip(weight, section.dataset.dumbbellZone));
+  else chips.insertAdjacentHTML('beforeend', dumbbellChip(weight, section.dataset.dumbbellZone));
+  input.value = '';
+}
+
 function equipmentFields(profile) {
+  const zones = profileZones(profile);
   return `<section class="card">${numberSetting('槓重', 'barWeight', profile.barWeight, 'min="0" step="any" required', 'kg')}</section>
-    <section class="card"><h2>${t('可用槓片')}</h2><div class="plate-line plate-labels"><span>kg</span><span>${t('對數')}</span></div>
-    <div id="plate-inventory">${profile.plates.map(plateFields).join('')}</div>
-    <button type="button" class="quiet" data-action="add-plate">${t('＋ 加一種槓片')}</button></section>`;
+    <section class="card"><h2>${t('可用槓片')}</h2><div class="plate-line plate-labels"><span>kg</span><span>${t('對數')}</span><span>${t(zoneLabels.squat)}</span><span>${t(zoneLabels.bench)}</span></div>
+    <div id="plate-inventory">${profile.plates.map(plate => plateFields(plate, zones)).join('')}</div>
+    <button type="button" class="quiet" data-action="add-plate">${t('＋ 加一種槓片')}</button></section>
+    ${dumbbellZoneFields(zones.lb, 'lb')}${dumbbellZoneFields(zones.kg, 'kg')}`;
 }
 
 function bodyFields(profile) {
@@ -95,10 +135,21 @@ export function readProfilePatch(form) {
       })) };
     case 'body':
       return { height: num(inputs.height), sex: inputs.sex.value || null, birthYear: num(inputs.birthYear), bodyFat: num(inputs.bodyFat) };
-    case 'equipment':
-      return { barWeight: num(inputs.barWeight), plates: [...form.querySelectorAll('[data-plate]')].map(row => ({
-        weight: num(row.querySelector('[name=plateWeight]')), pairs: num(row.querySelector('[name=platePairs]')),
-      })) };
+    case 'equipment': {
+      const rows = [...form.querySelectorAll('[data-plate]')];
+      const plates = rows.map(row => ({ weight: num(row.querySelector('[name=plateWeight]')), pairs: num(row.querySelector('[name=platePairs]')) }));
+      const equipmentZones = {};
+      for (const zone of ['squat', 'bench']) {
+        equipmentZones[zone] = plates.filter((_, i) => rows[i].querySelector(`[name=${zone}]`).checked).map(plate => plate.weight);
+      }
+      for (const section of form.querySelectorAll('[data-dumbbell-zone]')) {
+        const list = [...section.querySelectorAll('[data-weight]')].map(chip => Number(chip.dataset.weight));
+        const pending = num(section.querySelector('[name=newDumbbell]'));
+        if (pending !== null) list.push(pending);
+        equipmentZones[section.dataset.dumbbellZone] = list.sort((a, b) => a - b);
+      }
+      return { barWeight: num(inputs.barWeight), plates, equipmentZones };
+    }
     case 'shortcut':
       return { shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };
     case 'background': return { background: inputs.background.value };

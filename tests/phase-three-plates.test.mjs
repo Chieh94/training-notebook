@@ -1,7 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePlates, plateButtonLabel } from '../src/plates.mjs';
-import { defaultProfileSettings } from '../src/core.mjs';
+import { calculatePlates, dumbbellDisplayWeight, dumbbellKg, dumbbellWeights, equipmentZone, plateButtonLabel, plateInventory } from '../src/plates.mjs';
+import { createState, defaultProfileSettings } from '../src/core.mjs';
+import { exportJSON, parseBackup } from '../src/storage.mjs';
+
+test('深蹲架與臥推架共用槓重及對數，各自選片；空分區只剩空槓', () => {
+  const profile = defaultProfileSettings();
+  profile.equipmentZones = { squat: [20, 10, 5, 2.5, 999] };
+  const label = (name, target) => {
+    const zone = equipmentZone({ weightBasis: 'barbell', name });
+    return plateButtonLabel(target, profile.barWeight, plateInventory(profile, zone));
+  };
+  assert.equal(label('低背槓深蹲', 100), '每邊 20×2');
+  assert.equal(label('低背槓深蹲', 105), '每邊 20×2＋2.5');
+  assert.equal(label('槓鈴臥推', 100), '每邊 25＋15');
+  assert.deepEqual(plateInventory(profile, 'squat').map(plate => plate.weight), [20, 10, 5, 2.5]);
+  profile.plates.find(plate => plate.weight === 20).pairs = 1;
+  assert.equal(label('低背槓深蹲', 100), '每邊 20＋10×2');
+  profile.equipmentZones.squat = [];
+  assert.equal(label('低背槓深蹲', 105), '≈ 空槓');
+});
+
+test('無分區的格式 5 備份匯入後所有槓鈴配置沿用總庫存、啞鈴預設磅', () => {
+  const old = createState('2026-12-03');
+  const restored = parseBackup(exportJSON(old));
+  for (const move of restored.exercises) {
+    const zone = equipmentZone(move);
+    if (move.weightBasis === 'barbell') {
+      assert.equal(zone, move.name.includes('臥推') ? 'bench' : 'squat');
+      for (const kg of [20, 63, 100, 105]) {
+        assert.deepEqual(calculatePlates(kg, 20, plateInventory(restored.profile, zone)), calculatePlates(kg, 20, old.profile.plates));
+      }
+    }
+    if (move.weightBasis === 'dumbbell') assert.equal(zone, 'lb');
+  }
+  assert.deepEqual(dumbbellWeights(restored.profile, 'lb'), Array.from({ length: 20 }, (_, i) => (i + 1) * 5));
+  assert.deepEqual(dumbbellWeights(restored.profile, 'kg'), Array.from({ length: 25 }, (_, i) => (i + 1) * 2));
+});
+
+test('磅啞鈴選項換算到兩位公斤，公斤選項保留原值，留白與零可區分', () => {
+  const profile = { equipmentZones: { lb: [45, 25], kg: [] } };
+  const lbs = dumbbellWeights(profile, 'lb');
+  assert.deepEqual(lbs, [25, 45]);
+  assert.deepEqual(dumbbellWeights(profile, 'kg'), []);
+  assert.equal(dumbbellKg(25, 'lb'), 11.34);
+  assert.equal(dumbbellDisplayWeight(11.34, 'lb', lbs), 25);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(45, 'lb'), 'lb', lbs), 45);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(27, 'lb'), 'lb', lbs), 27);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(27.4, 'lb'), 'lb', lbs), 27.4);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(27.01, 'lb'), 'lb', [27.01]), 27.01);
+  assert.equal(dumbbellKg(12, 'kg'), 12);
+  assert.equal(dumbbellDisplayWeight(12, 'kg'), 12);
+  assert.equal(dumbbellDisplayWeight(12, 'lb', lbs), 26.46);
+  for (const value of [0, null]) {
+    assert.equal(dumbbellKg(value, 'lb'), value);
+    assert.equal(dumbbellDisplayWeight(value, 'lb', lbs), value);
+  }
+});
+
+test('分區欄位匯入驗證容許舊版已移除的庫存及已改用其他器材的動作', () => {
+  const state = createState('2026-12-03');
+  state.profile.equipmentZones = { squat: [125, 5], kg: [] };
+  state.exercises[0].equipmentZone = 'kg';
+  const restored = parseBackup(exportJSON(state));
+  assert.equal(equipmentZone(restored.exercises[0]), 'squat');
+  assert.deepEqual(plateInventory(restored.profile, 'squat').map(plate => plate.weight), [5]);
+  for (const zone of [null, 'other', ['kg']]) {
+    state.exercises[0].equipmentZone = zone;
+    assert.throws(() => parseBackup(JSON.stringify(state)), /器材分區/);
+  }
+  delete state.exercises[0].equipmentZone;
+  for (const invalid of [{ lb: [2, 2] }, { kg: [0] }, { lb: '25' }, { other: [] }, null]) {
+    state.profile.equipmentZones = invalid;
+    assert.throws(() => parseBackup(JSON.stringify(state)), /備份格式不正確/);
+  }
+});
 
 test('槓片按鈕整合相同重量，按每邊由重到輕顯示，未達目標標記近似', () => {
   const plates = [{ weight: 5, pairs: 1 }, { weight: 20, pairs: 2 }, { weight: 2.5, pairs: 1 }];

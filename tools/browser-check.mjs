@@ -11,6 +11,7 @@ import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
 import { checkRackWorkout } from '../tests/rack-workout-browser.mjs';
+import { checkEquipmentWorkout, checkEquipmentSync } from '../tests/equipment-zones-browser.mjs';
 import { checkBodyweightWorkout } from '../tests/bodyweight-workout-browser.mjs';
 import { checkSettingsLanguages } from '../tests/settings-language-browser.mjs';
 import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut-settings-browser.mjs';
@@ -213,6 +214,8 @@ try {
     const extra = '[data-action=toggle-weight]';
     assert.equal(await evaluate("document.querySelector('[data-action=toggle-weight]').closest('.session-heading').querySelector('[data-actual=weight]')"), null);
     await click(extra);
+    await click('[data-action=open-dumbbell]');
+    await click('#dumbbell-picker [data-action=manual-dumbbell]');
     const acceptsNegative = await evaluate(`Array.from(document.querySelectorAll('.session-heading'), group => {
       const weight = group.querySelector('[data-actual="weight"]');
       weight.value = '-20';
@@ -481,7 +484,13 @@ try {
     await fill('[data-plate]:last-of-type [name=platePairs]', 2);
     await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
     const equipment = (await readState()).profile;
-    assert.deepEqual(equipment, { ...before, barWeight: 15, plates: [...before.plates, { weight: .75, pairs: 2 }] });
+    const plates = [...before.plates, { weight: .75, pairs: 2 }];
+    const rackWeights = plates.map(plate => plate.weight);
+    assert.deepEqual(equipment, { ...before, barWeight: 15, plates, equipmentZones: {
+      squat: rackWeights, bench: rackWeights,
+      lb: Array.from({length:20}, (_, i) => 5 * (i + 1)),
+      kg: Array.from({length:25}, (_, i) => 2 * (i + 1)),
+    } });
     await openSetting('shortcut');
     await click('[name=shortcutEnabled]');
     await fill('[name=shortcutName]', '我的休息');
@@ -702,6 +711,7 @@ try {
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
+  const equipmentBackup = await checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting});
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture();
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");
@@ -1111,6 +1121,7 @@ try {
     assert.deepEqual(cloudFixture.rows.get(cloudFixture.accounts.a.id), ownerA);
     assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);
   });
+  await checkEquipmentSync({check, evaluate, waitFor, openSetting, click, synced, cloudFixture, readState}, equipmentBackup);
   await check('階段二假 API：登入過期仍保留本機，Supabase 回應不進離線快取', async () => {
     cloudFixture.failNext('/rest/v1/training_documents', 401);
     await click('[data-action=cloud-sync]');

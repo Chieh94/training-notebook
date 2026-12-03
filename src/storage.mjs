@@ -2,6 +2,7 @@ import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
 import { SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
+import { zoneLabels } from './plates.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
@@ -45,6 +46,7 @@ function exercise(value, version) {
   if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !bases.includes(value.weightBasis)) fail('動作設定');
   if (version >= 5) {
     bool(value.trackRack, '記架位');
+    if (Object.hasOwn(value, 'equipmentZone') && (typeof value.equipmentZone !== 'string' || !Object.hasOwn(zoneLabels, value.equipmentZone))) fail('器材分區');
     if (!isWeightBasisAllowed(value.mode, value.weightBasis)) fail('只記秒數不能使用輔助或負重');
   }
   bool(value.unilateral, '動作單側設定');
@@ -132,6 +134,16 @@ function validateDocument(state, version) {
     if (!(plate.weight > 0) || weights.has(plate.weight)) fail('槓片重量必須是相異的正數');
     if (!Number.isSafeInteger(plate.pairs) || plate.pairs < 0) fail('槓片對數');
     weights.add(plate.weight);
+  }
+  if (version >= 5 && Object.hasOwn(state.profile, 'equipmentZones')) {
+    object(state.profile.equipmentZones, '器材分區');
+    for (const [zone, list] of Object.entries(state.profile.equipmentZones)) {
+      if (!Object.hasOwn(zoneLabels, zone)) fail('器材分區');
+      array(list, '分區重量必須是相異的正數');
+      if (new Set(list).size !== list.length || list.some(weight => !Number.isFinite(weight) || weight <= 0)) {
+        fail('分區重量必須是相異的正數');
+      }
+    }
   }
   const exerciseIds = unique(state.exercises, '動作清單');
   state.exercises.forEach(move => exercise(move, version));

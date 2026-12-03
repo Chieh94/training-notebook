@@ -125,6 +125,29 @@ test('首次本機有資料：上傳為修訂 1、綁帳號；真正空的兩端
   assert.equal((await b.store.loadBundle()).sync.editSeq, 0);
 });
 
+test('格式 5 的四區清單與動作選區經 JSON 匯出匯入、實際上傳及第二台下載後保留', async () => {
+  const original = state('器材分區');
+  const zones = { squat: [20, 10, 2.5], bench: [], lb: [25, 35], kg: [12] };
+  original.profile.equipmentZones = zones;
+  const squat = original.exercises.find(move => move.name === '低背槓深蹲');
+  const incline = original.exercises.find(move => move.name === '上斜啞鈴臥推');
+  squat.equipmentZone = 'bench';
+  incline.equipmentZone = 'kg';
+  const a = setup();
+  await a.store.importJSON(exportJSON(original));
+  await a.controller.sync();
+  const b = setup({ store: memoryStore('第二台'), server: a.server });
+  await b.controller.sync();
+  assert.equal(a.server.calls.upload.length, 1);
+  assert.equal(b.controller.getSnapshot().status, '已同步');
+  for (const data of [a.server.documents.get('a').data, (await b.store.loadBundle()).state]) {
+    assert.equal(data.schemaVersion, 5);
+    assert.deepEqual(data.profile.equipmentZones, zones);
+    assert.equal(data.exercises.find(move => move.id === squat.id).equipmentZone, 'bench');
+    assert.equal(data.exercises.find(move => move.id === incline.id).equipmentZone, 'kg');
+  }
+});
+
 test('刪除已同步的訓練作為一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
   const a = setup();
   let first = state('原始紀錄');

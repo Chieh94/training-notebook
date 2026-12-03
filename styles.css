@@ -109,6 +109,12 @@ details.exercise-group {
 .session-heading { padding: 12px 20px 6px; margin: 0 0 14px; background: #fff; }
 .session-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .session-title h2 { min-width: 0; margin: 0; color: var(--green); overflow-wrap: anywhere; }
+.session-name-rest { display: flex; max-width: 100%; gap: 6px; align-items: center; }
+.rest-setting {
+  flex: 0 0 6.25em; width: 6.25em; min-height: 36px; padding: 4px; border-radius: 999px;
+  font-size: .82rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--green);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .session-tools { display: flex; align-items: center; max-width: 100%; margin-inline-start: auto; gap: 6px; }
 .session-tools button {
   min-width: 38px;
@@ -123,7 +129,9 @@ details.exercise-group {
   white-space: nowrap;
 }
 .session-tools button:hover, .session-tools button[aria-expanded="true"] { background: var(--pale); }
-.session-tools .plate-toggle { white-space: normal; overflow-wrap: anywhere; }
+.session-tools .plate-toggle {
+  width: clamp(7rem, 26vw, 12rem); height: 36px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .session-heading .exercise-note { margin: 0 0 4px; overflow-wrap: anywhere; }
 .set-grid {
   display: grid;
@@ -177,6 +185,14 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
   appearance: textfield;
 }
 .session-row.done .field input { background: transparent; }
+.dumbbell-cell > [hidden] { display: none; }
+.dumbbell-cell > button {
+  width: 100%; min-height: 38px; padding: 4px 1px; border: 0; border-radius: 8px;
+  background: #f1f1ed; font-size: .88rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.session-row.done .dumbbell-cell > button { background: transparent; }
+#plate-calculator [data-zone-field]:not(:empty), #dumbbell-picker [data-zone-field] { margin-bottom: 14px; }
+#dumbbell-picker [aria-pressed="true"] { background: var(--green); color: white; }
 .session-row .field input:focus { background: #fff; outline: 2px solid var(--green); outline-offset: 0; }
 .session-row input::-webkit-inner-spin-button, .session-row input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .session-row input::placeholder { color: #737e75; font-size: .72rem; font-weight: 400; opacity: 1; }
@@ -289,6 +305,10 @@ body:has(#rest-bar:not([hidden])) .bottom-nav { bottom: var(--viewport-bottom, 0
 body:has(#rest-bar:not([hidden])) .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 24px); }
 html:has(#rest-bar:not([hidden])) { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 8px); }
 body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
+.training-keyboard .bottom-nav { display: none; }
+.training-keyboard #rest-bar { top: var(--rest-top); bottom: auto; }
+.training-keyboard .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
+html.training-keyboard .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + 24px); }
 
 :root {
   --page-title-size: 24px;
@@ -507,3 +527,12 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .preset-row button { color: var(--muted); }
 .preset-add { margin-top: 12px; color: var(--green); }
 #preset-form .check { margin-top: 8px; }
+#plate-inventory [data-plate], .plate-line.plate-labels {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .88fr) minmax(0, .88fr) 36px;
+  column-gap: 5px; align-items: center;
+}
+.plate-labels span:nth-child(n+3) { text-align: center; overflow-wrap: anywhere; }
+.rack-membership { display: grid; place-items: center; min-height: 44px; cursor: pointer; }
+.rack-membership input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
+.dumbbell-stock { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.dumbbell-stock button { min-height: 36px; padding: 5px 9px; font-variant-numeric: tabular-nums; }

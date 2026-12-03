@@ -36,7 +36,10 @@ function mixedWorkout() {
     const move = state.exercises.find(move => move.name === names[index]);
     if (index < 2) move.weightBasis = 'added';
     move.restSeconds = 0;
-    if (move.name === '單側農夫走路') move.note = 'Grip'.repeat(55);
+    if (move.name === '單側農夫走路') {
+      move.note = 'Grip'.repeat(55);
+      move.equipmentZone = 'kg';
+    }
     item.exerciseId = move.id;
     item.sets.forEach(set => {
       set.weight = null;
@@ -226,6 +229,8 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
     const last = current.plannedItems.at(-1);
     const farmer = group(last.id);
     const initial = await rows(farmer);
+    await click(action(initial[0], 'open-dumbbell'));
+    await click('#dumbbell-picker [data-action=manual-dumbbell]');
     await fill(field(initial[0], 'weight'), 25); await saved(); await confirm(initial[0]);
     await click(action(initial[0], 'toggle-failed')); await saved();
     const badges = await evaluate(`(() => {
