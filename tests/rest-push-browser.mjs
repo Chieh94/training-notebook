@@ -130,9 +130,10 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     assert.equal(await evaluate('window.pushDeviceCalls.permission'), 0);
   });
 
-  await check('登入後開啟鎖屏推播會訂閱本機並自動關閉已儲存的 iPhone 捷徑', async () => {
+  await check('Google 登入後開啟鎖屏推播使用同帳號，並自動關閉已儲存的 iPhone 捷徑', async () => {
     await openSetting('cloud');
-    await login('b@example.test'); await synced();
+    await login('b'); await synced();
+    assert.equal(await evaluate("document.querySelector('.cloud-email').textContent"), cloudFixture.accounts.b.email);
     await openSetting('shortcut');
     if (!await evaluate("document.querySelector('[name=shortcutEnabled]').checked")) {
       await click(shortcut);
@@ -388,5 +389,26 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await waitFor("!document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
     assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
     assert.equal((await readState()).profile.shortcutEnabled, false);
+  });
+
+  await check('登出會在原帳號撤銷推播，換帳號後不繼承此裝置的推播開關', async () => {
+    const registered = rpc('register_rest_push').length;
+    await click(push);
+    await waitFor(() => rpc('register_rest_push').length === registered + 1);
+    await waitFor("document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
+    const lastDevice = rpc('register_rest_push').at(-1);
+    assert.equal(lastDevice.userId, cloudFixture.accounts.b.id);
+    await openSetting('cloud');
+    await click('[data-action=cloud-sync]'); await synced();
+    await click('[data-action=cloud-logout]');
+    await waitFor("document.querySelector('#cloud-email-form')");
+    const revoked = rpc('disable_rest_push').at(-1);
+    assert.equal(revoked.userId, lastDevice.userId);
+    assert.equal(revoked.body.p_device_id, lastDevice.body.p_device_id);
+    await login('a');
+    await waitFor("document.querySelector('#cloud-account-choice')");
+    await openSetting('shortcut');
+    assert.equal(await evaluate("document.querySelector('#rest-push-enabled').checked"), false);
+    assert.equal(rpc('register_rest_push').length, registered + 1);
   });
 }

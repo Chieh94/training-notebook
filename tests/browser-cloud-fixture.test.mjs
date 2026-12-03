@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createCloudFixture } from './browser-cloud-fixture.mjs';
 import { createState } from '../src/core.mjs';
 
@@ -7,6 +8,34 @@ const url = 'https://qdpiguoxuchtuzbdcohz.supabase.co';
 const request = (fixture, pathname, { method = 'GET', body, user = 'a' } = {}) => fixture.response({
   url: `${url}${pathname}`, method, headers: { Authorization: `Bearer access-${user}`, Origin: 'http://127.0.0.1:1234' },
   ...(body ? { postData: JSON.stringify(body) } : {}),
+});
+
+test('browser fixture：Google 授權只回本機、PKCE 配對與代碼一次性、OPTIONS 提供 CORS', () => {
+  const fixture = createCloudFixture();
+  const verifier = 'a'.repeat(43);
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const redirect = 'http://127.0.0.1:1234/';
+  const authorize = redirect_to => request(fixture, '/auth/v1/authorize?' + new URLSearchParams({
+    provider: 'google', redirect_to, code_challenge: challenge, code_challenge_method: 's256',
+  }));
+  const exchange = (auth_code, code_verifier) => request(fixture, '/auth/v1/token?grant_type=pkce', {
+    method: 'POST', body: { auth_code, code_verifier },
+  });
+  assert.equal(authorize('https://example.invalid/').status, 400);
+  const callback = authorize(redirect);
+  assert.equal(callback.status, 302);
+  const returned = new URL(callback.headers.Location);
+  assert.equal(returned.origin + returned.pathname, redirect);
+  assert.equal(exchange(returned.searchParams.get('code'), 'b'.repeat(43)).status, 400);
+  const code = new URL(authorize(redirect).headers.Location).searchParams.get('code');
+  const session = exchange(code, verifier);
+  assert.equal(session.status, 200);
+  assert.equal(session.body.user.id, fixture.accounts.a.id);
+  assert.equal(session.body.access_token, 'access-a');
+  assert.equal(exchange(code, verifier).status, 400);
+  const preflight = request(fixture, '/rest/v1/training_documents', { method: 'OPTIONS' });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers['Access-Control-Allow-Origin'], 'http://127.0.0.1:1234');
 });
 
 test('browser fixture：OTP 錯誤不登入、正確提供同帳號 token、OPTIONS 提供 CORS', () => {

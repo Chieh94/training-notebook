@@ -57,7 +57,7 @@ let sessionId;
 let cloudFixture = null;
 let workerRegistrationId;
 const heldCloudRequests = [];
-// 指定回覆由測試手動放行，穩定檢查寄碼／登入／同步的中間畫面。
+// 指定回覆由測試手動放行，穩定檢查登入與同步的中間畫面。
 const holdNextCloudRequest = (pathname, method = 'POST') => {
   let release;
   const hold = { pathname, method, received: false, resume: new Promise(resolve => { release = resolve; }) };
@@ -112,7 +112,7 @@ try {
           await send('Fetch.fulfillRequest', {
             requestId, responseCode: response.status,
             responseHeaders: Object.entries(response.headers).map(([name, value]) => ({ name, value })),
-            body: Buffer.from(response.status === 204 ? '' : JSON.stringify(response.body)).toString('base64'),
+            body: Buffer.from([204, 302].includes(response.status) ? '' : JSON.stringify(response.body)).toString('base64'),
           }, message.sessionId);
         })().catch(error => errors.push(error.message));
         return;
@@ -194,6 +194,16 @@ try {
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
       assert.equal(await evaluate(`document.body.dispatchEvent(new Event('${type}', { bubbles: true, cancelable: true }))`), false);
     }
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    const fingers = span => [{ x: 195 - span, y: 320, id: 1 }, { x: 195 + span, y: 320, id: 2 }];
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(25) });
+    for (const span of [35, 50, 75, 100, 125]) {
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(span) });
+    }
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.equal(await evaluate('visualViewport.scale'), 1);
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
   });
   await check('手機畫面沒有水平溢出', async () => {
     assert.equal(await evaluate('document.title'), '健身紀錄');
@@ -611,6 +621,24 @@ try {
       await waitFor("document.querySelector('#chart-point-dialog')?.open");
       await evaluate("document.querySelector('#chart-point-dialog').close()");
     }
+    await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const chartBox = await evaluate(`(() => {
+      const chart = document.querySelector('.chart-scroll');
+      chart.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const rect = chart.getBoundingClientRect();
+      return { x: rect.right - 30, y: rect.top + rect.height / 2, overflow: chart.scrollWidth - chart.clientWidth };
+    })()`);
+    assert.ok(chartBox.overflow >= 15, '窄螢幕可橫滑圖表');
+    const chartFinger = offset => [{ x: chartBox.x - offset, y: chartBox.y }];
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: chartFinger(0) });
+    for (const offset of [15, 35, 70, 110]) {
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: chartFinger(offset) });
+    }
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await waitFor("document.querySelector('.chart-scroll').scrollLeft >= 10");
+    assert.equal(await evaluate('visualViewport.scale'), 1);
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
     for (const [width, height, mobile] of [[390, 844, true], [1365, 950, false]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile });
       await evaluate('window.scrollTo(0,0)');
@@ -729,16 +757,19 @@ try {
   await checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   const equipmentBackup = await checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting});
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
-  cloudFixture = createCloudFixture();
+  cloudFixture = createCloudFixture(origin + '/');
   const cloudIdle = () => waitFor("document.querySelector('[data-action=cloud-sync]') && !document.querySelector('[data-action=cloud-sync]').disabled");
   const cloudProfile = () => openSetting('cloud');
   const synced = () => waitFor("document.querySelector('#cloud-status')?.textContent === '已同步' && !document.querySelector('[data-action=cloud-sync]').disabled");
-  const login = async email => {
-    await fill('#cloud-email-form [name=email]', email);
-    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
-    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
-    await fill('#cloud-code-form [name=code]', '123456');
-    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+  const googleButton = '[data-action=cloud-google]';
+  const beginGoogle = async (account = 'a') => {
+    cloudFixture.googleAccount = account;
+    await evaluate('window.beforeGoogleNavigation = true');
+    await click(googleButton);
+    await waitFor("!window.beforeGoogleNavigation && document.querySelector('#cloud-panel')");
+  };
+  const login = async account => {
+    await beginGoogle(account);
     await cloudIdle();
   };
   const saveBackground = async (text, returnToCloud = true) => {
@@ -826,32 +857,61 @@ try {
     for (const button of colors.buttons) assert.ok(contrast(button.text, button.background) >= 4.5, '選擇按鈕文字清楚');
     return colors;
   };
-  await check('階段二假 API：等待驗證碼仍可記錄、錯誤碼不登入、首次登入上傳', async () => {
-    await cloudProfile();
-    assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), true);
-    await fill('#cloud-email-form [name=email]', 'a@example.test');
-    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
-    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
-    const before = (await readState()).sessions.length;
+  await check('Google 回程在離線時從快取開啟首頁，缺少 verifier 不會變更本機資料', async () => {
+    const original = await readBundle();
+    await waitFor("navigator.serviceWorker.controller?.state === 'activated'");
+    await send('Network.clearBrowserCache');
+    await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    try {
+      await send('Page.navigate', { url: origin + '/?code=offline-callback' });
+      await waitFor("document.querySelector('#cloud-panel .cloud-error')?.textContent === 'Google 登入沒有完成，請再試一次。'");
+      assert.equal(await evaluate('location.search'), '');
+      assert.equal(await evaluate('performance.getEntriesByType("navigation")[0].workerStart > 0'), true);
+      assert.equal(await evaluate('navigator.onLine'), false);
+      await evaluate('window.offlineGooglePage = true');
+      await click(googleButton);
+      await waitFor("document.querySelector('#cloud-panel .cloud-error')?.textContent === '目前離線，資料仍保留在這台裝置。'");
+      assert.equal(await evaluate('window.offlineGooglePage && location.href'), origin + '/');
+      assert.equal(cloudFixture.calls.some(call => call.pathname === '/auth/v1/authorize'), false);
+      assert.deepEqual(await readBundle(), original);
+    } finally {
+      await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    }
+  });
+  await check('Google 按鈕使用 PKCE 回程，取消或交換失敗可重試，首次登入上傳本機訓練', async () => {
+    const errorMessage = "document.querySelector('#cloud-panel .cloud-error')?.textContent === 'Google 登入沒有完成，請再試一次。'";
+    const verifierKey = 'training-notebook-google-pkce-v1';
+    const original = await readBundle();
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#cloud-panel button'), button => button.textContent)"), ['用 Google 登入', '寄送驗證碼']);
+    assert.equal(await evaluate("document.querySelector('#cloud-email-form input').type"), 'email');
+    for (const account of [null, 'a']) {
+      if (account) cloudFixture.failNext('/auth/v1/token', 400);
+      const exchanges = cloudFixture.calls.filter(call => call.method === 'POST' && call.pathname === '/auth/v1/token').length;
+      await beginGoogle(account);
+      await waitFor(errorMessage);
+      assert.equal(cloudFixture.calls.filter(call => call.method === 'POST' && call.pathname === '/auth/v1/token').length, exchanges + Number(!!account));
+      assert.equal(await evaluate('location.search + location.hash'), '');
+      assert.equal(await evaluate("localStorage.getItem(" + JSON.stringify(verifierKey) + ")"), null);
+      assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').disabled"), false);
+      assert.deepEqual(await readBundle(), original);
+    }
+    const before = original.state.sessions.length;
     await click('[data-tab=training]');
     await fill('#start-form [name=day]', '1');
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await click('[data-action=confirm-row]'); await saved();
     assert.equal((await readState()).sessions.length, before + 1);
-    await finishCountedSession();
-    await cloudProfile();
-    await fill('#cloud-code-form [name=code]', '000000');
-    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
-    await waitFor("document.querySelector('#cloud-panel .cloud-error')?.textContent.includes('驗證碼錯誤')");
-    assert.equal(await evaluate("document.querySelector('[data-action=cloud-logout]') !== null"), false);
-    await fill('#cloud-code-form [name=code]', '123456');
-    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
-    await synced();
-    assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error') === null"), true, '成功登入清除舊驗證錯誤');
+    await finishCountedSession(); await cloudProfile();
+    await evaluate("history.replaceState(null, '', '?tab=settings#cloud')");
+    await login('a'); await synced();
+    assert.equal(await evaluate('location.search + location.hash'), '');
+    assert.equal(await evaluate("localStorage.getItem(" + JSON.stringify(verifierKey) + ")"), null);
+    assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error')"), null);
     assert.equal(cloudFixture.uploads.length, 1);
     assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).session_count, before + 1);
     const bundle = await readBundle();
     assert.equal(bundle.sync.editSeq, bundle.sync.syncedSeq);
+    assert.equal(cloudFixture.calls.some(call => ['/auth/v1/otp', '/auth/v1/verify'].includes(call.pathname)), false);
     await screenshot('desktop-cloud-synced.png');
   });
   await check('階段二假 API：寄碼、登入與同步進度及寄出回饋只在雲端同步子頁', async () => {
@@ -863,6 +923,7 @@ try {
     await waitFor(() => otp.received);
     assert.equal(await evaluate("document.querySelector('#cloud-email-form button').textContent"), '寄送中…');
     assert.equal(await evaluate("document.querySelector('#cloud-email-form button').disabled"), true);
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').disabled"), true);
     await evaluate("document.querySelector('#cloud-email-form [name=email]').focus()");
     await send('Input.insertText', { text: 'changed@example.test' });
     assert.equal(await evaluate("document.querySelector('#cloud-email-form [name=email]').value"), 'a@example.test', '寄送在途不能更改收件人');
@@ -904,30 +965,71 @@ try {
     await cloudProfile();
     firstSync.release(); await synced();
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '立即同步');
+    const row = cloudFixture.rows.get(cloudFixture.accounts.a.id);
+    assert.equal((await readBundle()).sync.accountId, row.user_id);
+    assert.deepEqual((await readState()).sessions, row.data.sessions);
+  });
+  await check('Google 重新登入與首次同步顯示進度，失敗後保留本機並可重試', async () => {
+    await click('[data-action=cloud-logout]');
+    await waitFor("document.querySelector('[data-action=cloud-google]')");
+    const priorAccount = (await readBundle()).sync.accountId;
+    const remote = structuredClone(cloudFixture.rows.get(priorAccount).data);
+    remote.profile.background = '原 Email 帳號的另一台裝置';
+    const remoteRow = cloudFixture.seed('a', remote);
+    const uploads = cloudFixture.uploads.length;
+    const exchange = holdNextCloudRequest('/auth/v1/token');
+    const firstSync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
+    await beginGoogle('a');
+    await waitFor(() => exchange.received);
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').disabled"), true);
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').textContent"), '登入中…');
+    await evaluate(`(async () => {
+      const { prepareForUpdate } = await import('./src/app.mjs');
+      window.oauthUpdateReady = false;
+      void prepareForUpdate().then(ready => { window.oauthUpdateReady = ready; });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    })()`);
+    assert.equal(await evaluate('window.oauthUpdateReady'), false, '換碼在途不能先重載 App');
+    exchange.release();
+    await waitFor('window.oauthUpdateReady === true');
+    await waitFor(() => firstSync.received);
+    assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已登入，同步中…');
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').disabled"), true);
+    const checkOutsideCloud = async () => {
+      await click('[data-tab=history]');
+      assert.equal(await evaluate("document.querySelector('#cloud-panel')"), null);
+      assert.doesNotMatch(await evaluate('document.body.innerText'), /登入中…|同步中…/);
+      assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), true);
+      await cloudProfile();
+    };
+    await checkOutsideCloud();
+    firstSync.release(); await synced();
+    const restored = await readBundle();
+    assert.equal(restored.sync.accountId, priorAccount);
+    assert.equal(restored.sync.baseRevision, remoteRow.revision);
+    assert.equal(restored.state.profile.background, remote.profile.background);
+    assert.deepEqual(restored.state.sessions, remote.sessions);
+    assert.equal(cloudFixture.uploads.length, uploads, '接回原帳號時不能覆寫雲端');
+    await click('[data-action=cloud-history]');
+    await waitFor("document.querySelector('#cloud-history [data-action=cloud-restore]')");
     const manualSync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
     await click('[data-action=cloud-sync]');
     await waitFor(() => manualSync.received);
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '同步中…');
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').disabled"), true);
-    await click('[data-tab=history]'); await noProgressOutsideProfile();
-    await cloudProfile();
+    await checkOutsideCloud();
     manualSync.release(); await synced();
     cloudFixture.failNext('/rest/v1/training_documents', 401);
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
-    await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");
-    await waitFor("document.querySelector('#cloud-code-form') !== null && !document.querySelector('#cloud-code-form button').disabled");
     const retrySync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
-    await fill('#cloud-code-form [name=code]', '123456');
-    await evaluate("document.querySelector('#cloud-code-form').requestSubmit()");
+    await beginGoogle('a');
     await waitFor(() => retrySync.received);
-    assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已登入，同步中…', '重新登入成功不殘留過期狀態');
-    await click('[data-tab=training]'); await noProgressOutsideProfile();
-    await cloudProfile();
+    assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已登入，同步中…');
     cloudFixture.failNext('/rest/v1/training_documents', 503);
     retrySync.release();
     await waitFor("document.querySelector('#cloud-status').textContent === '失敗'"); await cloudIdle();
-    assert.equal(await evaluate("document.querySelector('#cloud-panel .cloud-error') !== null"), true, '登入成功後的同步失敗仍照實顯示');
+    assert.ok(await evaluate("document.querySelector('#cloud-panel .cloud-error')?.textContent"));
     await click('[data-action=cloud-sync]'); await synced();
   });
   await check('設定保存失敗後丟棄草稿，可直接同步已存資料並匯入備份', async () => {
@@ -1105,8 +1207,8 @@ try {
   await check('階段二假 API：待同步不能改帳號、取消保留甲資料、回甲同步後乙從空白開始', async () => {
     await saveBackground('甲還沒有上傳');
     await click('[data-action=cloud-logout]');
-    await waitFor("document.querySelector('#cloud-email-form') !== null");
-    await login('b@example.test');
+    await waitFor("document.querySelector('[data-action=cloud-google]')");
+    await login('b');
     await waitFor("document.querySelector('#cloud-account-choice') !== null");
     for (const scheme of ['light', 'dark']) {
       await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:scheme }] });
@@ -1121,12 +1223,12 @@ try {
     assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);
     assert.equal((await readState()).profile.background, '甲還沒有上傳');
     await click('[data-action=cloud-account-cancel]');
-    await waitFor("document.querySelector('#cloud-email-form') !== null");
-    await login('a@example.test'); await synced();
+    await waitFor("document.querySelector('[data-action=cloud-google]')");
+    await login('a'); await synced();
     const ownerA = structuredClone(cloudFixture.rows.get(cloudFixture.accounts.a.id));
     await click('[data-action=cloud-logout]');
-    await waitFor("document.querySelector('#cloud-email-form') !== null");
-    await login('b@example.test');
+    await waitFor("document.querySelector('[data-action=cloud-google]')");
+    await login('b');
     await waitFor("document.querySelector('[data-action=cloud-account-accept]') !== null");
     await click('[data-action=cloud-account-accept]'); await cloudIdle();
     const bundle = await readBundle();
@@ -1142,7 +1244,7 @@ try {
     cloudFixture.failNext('/rest/v1/training_documents', 401);
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
-    assert.equal(await evaluate("document.querySelector('#cloud-email-form') !== null"), true);
+    assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]') !== null"), true);
     await saveBackground('登入過期仍可存');
     assert.equal((await readState()).profile.background, '登入過期仍可存');
     assert.equal(await evaluate("(async()=>{for(const name of await caches.keys()){const c=await caches.open(name);if((await c.keys()).some(r=>new URL(r.url).origin !== location.origin))return false;}return true;})()"), true);

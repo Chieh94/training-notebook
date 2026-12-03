@@ -185,7 +185,11 @@ export function createSyncController({ store, api, createDefaultState, supported
   }
   return {
     getSnapshot: () => structuredClone(view),
-    async start() { await showLocalStatus(); return sync(); },
+    async start({ syncCloud = true } = {}) {
+      await showLocalStatus();
+      if (syncCloud) return sync();
+    },
+    signInWithGoogle() { return api.signInWithGoogle(); },
     async requestOTP(email) { return api.requestOTP(email); },
     async verifyOTP(email, code) {
       const attempt = ++epoch; cancelTimer(); clearConflict(); clearSwitch();

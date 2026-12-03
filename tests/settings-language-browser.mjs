@@ -43,6 +43,12 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
         for (const page of pages) {
           await openSetting(page[0]);
           assert.equal(await evaluate("document.querySelector('#page-title').textContent"), page[index]);
+          if (page[0] === 'cloud') {
+            assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').textContent"),
+              lang === 'en' ? 'Sign in with Google' : 'Google でログイン');
+            assert.equal(await evaluate("document.querySelector('#cloud-email-form button').textContent"),
+              lang === 'en' ? 'Send code' : '認証コードを送信');
+          }
           const alignedHeader = await evaluate(`(() => {
             const back = document.querySelector('#settings-back').getBoundingClientRect();
             const status = document.querySelector('.status-area').getBoundingClientRect();

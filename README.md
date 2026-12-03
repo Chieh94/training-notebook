@@ -67,7 +67,7 @@ node tools/browser-check.mjs
 - `src/plates.mjs` 依目標總重與庫存計算左右對稱的槓片組合。
 - `src/rest.mjs` 根據截止時刻計算分頁休息倒數與捷徑參數。
 - `src/storage.mjs`：格式版本檢查、IndexedDB、JSON 與恢復副本。
-- `src/supabase.mjs`、`src/sync.mjs`：Email 驗證碼登入、修訂號與同步交錯保護。
+- 「設定 › 雲端同步」提供 Google 登入與原有的 Email 驗證碼。兩種方式共用 Supabase 登入狀態，訓練同步與休息推播都依目前的帳號 ID 運作。
 - `src/cloud-ui.mjs`：設定中的登入、衝突、帳號切換與雲端歷史。
 - `supabase/schema.sql`：使用者在指定專案 SQL Editor 執行的建表、函式及權限。
 - `src/app.mjs`、`styles.css`：手機與桌面操作。

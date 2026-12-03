@@ -9,7 +9,13 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authAction = null, formError = null;
   const action = (name, label, disabled = false) => `<button type="button" data-action="cloud-${name}" ${disabled ? 'disabled' : ''}>${esc(t(label))}</button>`;
   // 驗證成功後，首次同步完成前可能仍帶著上次的狀態文字；以這次錯誤與選擇判斷。
-  const loginSyncPending = () => authAction === 'login' && snapshot.account && !snapshot.error && !conflict && !accountSwitch;
+  const loginSyncPending = () => ['google', 'login'].includes(authAction) && snapshot.account && !snapshot.error && !conflict && !accountSwitch;
+
+  function setLoginState(pending, error = null) {
+    authAction = pending ? 'google' : null;
+    formError = error;
+    paint();
+  }
 
   function renderConflict() {
     if (!conflict || accountSwitch) return '';
@@ -32,7 +38,8 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const error = formError || (!accountSwitch?.blocked && snapshot.error);
     if (error) body += `<p class="cloud-error" role="alert">${esc(t(error))}</p>`;
     if (!snapshot.account) {
-      body += `<form id="cloud-email-form"><label class="field"><span>${t('Email')}</span><input name="email" type="email" autocomplete="email" required value="${esc(email)}" ${waiting || authAction === 'otp' ? 'readonly' : ''}></label><div class="actions"><button type="submit" ${busy ? 'disabled' : ''}>${t(authAction === 'otp' ? '寄送中…' : waiting ? '重新寄送驗證碼' : '寄送驗證碼')}</button>${waiting ? action('change-email', '更換 Email', busy) : ''}</div></form>`;
+      body += `<div class="actions"><button type="button" class="primary" data-action="cloud-google" ${busy ? 'disabled' : ''}>${t(authAction === 'google' ? '登入中…' : '用 Google 登入')}</button></div>`;
+      body += `<form id="cloud-email-form" class="space-top"><label class="field"><span>${t('Email')}</span><input name="email" type="email" autocomplete="email" required value="${esc(email)}" ${waiting || authAction === 'otp' ? 'readonly' : ''}></label><div class="actions"><button type="submit" ${busy ? 'disabled' : ''}>${t(authAction === 'otp' ? '寄送中…' : waiting ? '重新寄送驗證碼' : '寄送驗證碼')}</button>${waiting ? action('change-email', '更換 Email', busy) : ''}</div></form>`;
       if (waiting) body += `<p id="cloud-auth-message" role="status">${esc(t('驗證碼已寄到 {email}', { email }))}</p><form id="cloud-code-form" class="space-top"><label class="field"><span>${t('6 位數驗證碼')}</span><input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><div class="actions"><button type="submit" class="primary" ${busy ? 'disabled' : ''}>${t(authAction === 'login' ? '登入中…' : '登入')}</button></div></form>`;
     } else {
       body += `<p class="cloud-email">${esc(snapshot.account.email)}</p><p>${t('上次同步：')}<time>${esc(dateText(snapshot.lastSyncedAt))}</time></p><div class="actions">${action('sync', snapshot.busy || loggingIn ? '同步中…' : '立即同步', busy)}${action('history', '雲端歷史', busy || !!accountSwitch)}${action('logout', '登出')}</div>`;
@@ -87,6 +94,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     renderConflict,
     cloudNote,
     scrollToConflict,
+    setLoginState,
     onStatus(value) {
       if (snapshot.account?.id !== value.account?.id) history = null;
       snapshot = value;
@@ -98,6 +106,21 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     async handleClick(button) {
       const name = button.dataset.action;
       if (!name?.startsWith('cloud-')) return false;
+      if (name === 'cloud-google') {
+        if (authAction || snapshot.busy || snapshot.account) return true;
+        setLoginState(true);
+        try {
+          await beforeAction();
+          await getController().signInWithGoogle();
+          // 導向期間保持停用，避免重點覆寫 verifier。使用瀏覽器「上一頁」返回時恢復按鈕。
+          window.addEventListener('pageshow', event => {
+            if (event.persisted) setLoginState(false);
+          }, { once: true });
+        } catch (error) {
+          setLoginState(false, error.messageKey || 'Google 登入沒有完成，請再試一次。');
+        }
+        return true;
+      }
       try {
         await beforeAction();
         const controller = getController();
@@ -121,7 +144,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     },
     async handleSubmit(form) {
       if (!['cloud-email-form', 'cloud-code-form'].includes(form.id)) return false;
-      if (authAction) return true;
+      if (authAction || snapshot.busy || snapshot.account) return true;
       const values = new FormData(form);
       authAction = form.id === 'cloud-email-form' ? 'otp' : 'login'; formError = null;
       if (form.id === 'cloud-email-form') email = String(values.get('email')).trim();

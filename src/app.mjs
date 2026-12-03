@@ -8,7 +8,7 @@ import { enablePlanDrag } from './plan-drag.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
-import { createSupabaseClient } from './supabase.mjs';
+import { createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
 
@@ -32,6 +32,8 @@ let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview;
 let timerStorage;
 try { timerStorage = window.sessionStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
 const cloudApi = createSupabaseClient();
+const googleExchange = hasGoogleCallback(location.href) ? cloudApi.completeGoogleSignIn().then(
+  () => null, () => 'Google 登入沒有完成，請再試一次。') : null;
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
 const restTimer = createRestTimer({ storage: timerStorage, onElapsed: playRestTone });
 
@@ -784,7 +786,7 @@ function renderHistoryChart(chart, chartIndex, embedded = false) {
       </g>`;
     }).join('');
     const caption = chart.kind === 'bodyweight' ? '' : `<p class="hint">${esc(t(MODES[sample.mode]))} · ${esc(t(BASES[sample.weightBasis]))}</p>`;
-    return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width} ${height}" style="min-width:${width}px" aria-label="${esc(t('{name}歷史折線圖',{name:chart.name}))}">${lines}</svg></div><p class="chart-period">${esc(formatDate(dates[0][1]))}${dates.length > 1 ? ` — ${esc(formatDate(dates.at(-1)[1]))}` : ''}</p></section>`;
+    return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width} ${height}" width="${width}" aria-label="${esc(t('{name}歷史折線圖',{name:chart.name}))}">${lines}</svg></div><p class="chart-period">${esc(formatDate(dates[0][1]))}${dates.length > 1 ? ` — ${esc(formatDate(dates.at(-1)[1]))}` : ''}</p></section>`;
   }).join('');
   if (embedded === true) return content;
   return `<article class="card history-chart"${chart.kind === 'bodyweight' ? ' id="bodyweight-chart"' : ''}><h2>${esc(chart.name)}</h2>${content}</article>`;
@@ -1200,6 +1202,9 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
   try {
     if (button.dataset.action === 'cloud-sync' && profileHasEdits()) { notify('請先儲存這一頁'); return; }
+    if (button.dataset.action === 'cloud-google' && pendingInputMessage()) {
+      notify('請先儲存目前的修改，再用 Google 登入。', true); return;
+    }
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { if (!mayLeaveSettings()) return; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
@@ -1742,6 +1747,12 @@ async function initialize() {
     restTimer.restoreSessionId(state.sessions);
     stopRestIfSessionRemoved();
     savedProfile = state.profile;
+    if (googleExchange) {
+      tab = 'profile'; settingsPage = 'cloud';
+      cloudUI.setLoginState(true);
+    }
+    setSaveStatus('本機已存'); render();
+    const loginError = await googleExchange;
     let lastPushAccount;
     syncController = createSyncController({
       store, api: cloudApi, createDefaultState: () => core.createState(localDate()),
@@ -1766,8 +1777,9 @@ async function initialize() {
       onAccountSwitch: value => cloudUI.onAccountSwitch(value),
       onData: next => { resetViewAfterImport(next); backups = []; render(); },
     });
-    setSaveStatus('本機已存'); render();
-    syncController.start().catch(error => notify(error.message, true));
+    try { await syncController.start({ syncCloud: !loginError }); }
+    catch (error) { notify(error.message, true); }
+    finally { if (googleExchange) cloudUI.setLoginState(false, loginError); }
   } catch (error) { main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
 }
 function pendingInputMessage() {
@@ -1805,6 +1817,8 @@ document.addEventListener('visibilitychange', () => {
   }).catch(() => {});
 });
 export async function prepareForUpdate() {
+  // The callback has already consumed its verifier. Let it save the session before reloading.
+  if (googleExchange) await googleExchange;
   if (summaryDialog.open && !valid(summaryDialog)) return false;
   if (dialog.open || dumbbellDialog.open || plateDialog.open) {
     notify('請先完成動作設定，再套用更新。'); return false;

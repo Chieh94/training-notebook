@@ -4,6 +4,8 @@ import { t } from './i18n.mjs';
 export const PROJECT_URL = 'https://qdpiguoxuchtuzbdcohz.supabase.co';
 export const PUBLISHABLE_KEY = 'sb_publishable_5UqCDK-nu-to9oKW6qkPNA_FX8Jpusq';
 const SESSION_KEY = 'training-notebook-auth-v1';
+const PKCE_KEY = 'training-notebook-google-pkce-v1';
+const googleSignInError = () => new SyncRequestError('Google 登入沒有完成，請再試一次。', 'GOOGLE_SIGN_IN_FAILED');
 
 export class SyncRequestError extends Error {
   constructor(messageKey, code = 'REQUEST_FAILED', status = 0) {
@@ -22,7 +24,32 @@ function validSession(value) {
     && typeof value.user?.id === 'string' && typeof value.user?.email === 'string';
 }
 
-export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(globalThis), storage = browserStorage(), now = () => Date.now(), timeoutMs = 15000, online = () => globalThis.navigator?.onLine !== false } = {}) {
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function googleCallback(href) {
+  if (!href) return null;
+  const url = new URL(href), fragment = new URLSearchParams(url.hash.slice(1));
+  const errorFields = ['error', 'error_description', 'error_code'];
+  const fields = ['code', ...errorFields];
+  const inFragment = fields.some(key => fragment.has(key));
+  if (!inFragment && !fields.some(key => url.searchParams.has(key))) return null;
+  const code = url.searchParams.get('code') ?? fragment.get('code');
+  const failed = errorFields.some(key => url.searchParams.has(key) || fragment.has(key));
+  for (const key of fields) {
+    url.searchParams.delete(key);
+    fragment.delete(key);
+  }
+  if (inFragment) url.hash = fragment.toString();
+  return { code, failed, cleanUrl: url.href };
+}
+
+export function hasGoogleCallback(href) { return googleCallback(href) !== null; }
+
+export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(globalThis), storage = browserStorage(),
+  location = globalThis.location, history = globalThis.history, now = () => Date.now(), timeoutMs = 15000,
+  online = () => globalThis.navigator?.onLine !== false } = {}) {
   let session = null, generation = 0, refreshPromise = null;
   try { const saved = JSON.parse(storage?.getItem(SESSION_KEY) || 'null'); if (validSession(saved)) session = saved; } catch {}
   const isCurrent = (epoch, userId) => generation === epoch && (session?.user.id ?? null) === userId;
@@ -35,7 +62,11 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
     } catch { throw new SyncRequestError('無法保存登入狀態，請確認瀏覽器還有儲存空間。'); }
     session = value;
   }
-  function clearSession() { generation++; session = null; try { storage?.removeItem(SESSION_KEY); } catch {} }
+  function clearSession() {
+    generation++;
+    session = null;
+    try { storage?.removeItem(SESSION_KEY); storage?.removeItem(PKCE_KEY); } catch {}
+  }
   async function request(path, { method = 'GET', body, token, auth = false, keepalive = false } = {}) {
     if (!online()) throw new SyncRequestError('目前離線，資料仍保留在這台裝置。');
     const abort = new AbortController();
@@ -110,6 +141,53 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
   return {
     getSession: () => session ? structuredClone(session) : null,
     clearSession,
+    async signInWithGoogle() {
+      if (!online()) throw new SyncRequestError('目前離線，資料仍保留在這台裝置。');
+      try {
+        const epoch = generation;
+        const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+        if (epoch !== generation) throw new StaleRequestError();
+        // index.html 與主畫面圖示都返回同一個已登記的 App 目錄。
+        const redirect = new URL('./', location.href);
+        const authorize = new URL('/auth/v1/authorize', PROJECT_URL);
+        authorize.search = new URLSearchParams({
+          provider: 'google', redirect_to: redirect.href,
+          code_challenge: base64Url(new Uint8Array(digest)), code_challenge_method: 's256',
+        }).toString();
+        storage.setItem(PKCE_KEY, verifier);
+        try { location.assign(authorize.href); }
+        catch (error) { storage.removeItem(PKCE_KEY); throw error; }
+      } catch { throw googleSignInError(); }
+    },
+    async completeGoogleSignIn() {
+      const callback = googleCallback(location?.href);
+      if (!callback) return null;
+      let exchangeId;
+      try {
+        history.replaceState(history.state, '', callback.cleanUrl);
+        const verifier = storage?.getItem(PKCE_KEY);
+        if (!verifier || verifier.startsWith('exchange:')) throw googleSignInError();
+        if (!callback.code || callback.failed) {
+          storage?.removeItem(PKCE_KEY);
+          throw googleSignInError();
+        }
+        // 換碼前消耗 verifier。其他頁面登出或改用 Email 後，此回應也要作廢。
+        const epoch = ++generation;
+        exchangeId = 'exchange:' + crypto.randomUUID();
+        storage.setItem(PKCE_KEY, exchangeId);
+        const fresh = await request('/auth/v1/token?grant_type=pkce', {
+          method: 'POST', body: { auth_code: callback.code, code_verifier: verifier },
+        });
+        if (epoch !== generation || storage.getItem(PKCE_KEY) !== exchangeId || !validSession(fresh)) throw googleSignInError();
+        const { provider_token, provider_refresh_token, ...appSession } = fresh;
+        storeSession(appSession);
+        return structuredClone(session);
+      } catch { throw googleSignInError(); }
+      finally {
+        if (exchangeId && storage.getItem(PKCE_KEY) === exchangeId) storage.removeItem(PKCE_KEY);
+      }
+    },
     async requestOTP(email) {
       const epoch = generation;
       try {
@@ -128,6 +206,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
         const fresh = await request('/auth/v1/verify', { method: 'POST', body: { type: 'email', email: email.trim(), token } });
         if (epoch !== generation) throw new StaleRequestError();
         storeSession(fresh);
+        storage?.removeItem(PKCE_KEY);
         return structuredClone(session);
       } catch (error) {
         if (epoch !== generation) throw new StaleRequestError();

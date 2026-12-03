@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSupabaseClient, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
+import { createHash } from 'node:crypto';
+import { createSupabaseClient, hasGoogleCallback, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
 
 const storage = () => {
   const values = new Map();
@@ -9,11 +10,146 @@ const storage = () => {
 const auth = (id = 'a', expiry = 9999999999) => ({ user: { id, email: `${id}@example.test` }, access_token: `access-${id}`, refresh_token: `refresh-${id}`, expires_at: expiry });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
-function setup(handler = () => response({})) {
+function setup(handler = () => response({}), options = {}) {
   const saved = storage(), calls = [];
-  const client = createSupabaseClient({ storage: saved, now: () => 100000, fetchImpl: async (url, options) => { calls.push({ url, options }); return handler(url, options); } });
+  const client = createSupabaseClient({ ...options, storage: saved, now: () => 100000, fetchImpl: async (url, options) => { calls.push({ url, options }); return handler(url, options); } });
   return { client, saved, calls };
 }
+
+const appUrl = 'https://app.example.test/fitness/';
+const pkceKey = 'training-notebook-google-pkce-v1';
+function googleBrowser(handler) {
+  const location = { href: appUrl, assign(url) { this.href = url; } };
+  const history = { state: { tab: 'settings' }, replaceState(state, title, url) {
+    assert.deepEqual(state, { tab: 'settings' });
+    assert.equal(title, '');
+    location.href = url;
+  } };
+  return { ...setup(handler, { location, history }), location };
+}
+const googleFailed = error => error.code === 'GOOGLE_SIGN_IN_FAILED' && error.message === 'Google 登入沒有完成，請再試一次。';
+
+test('Google 登入以全頁跳轉傳 S256 challenge，verifier 留在本機，每次產生新值', async () => {
+  const { client, location, saved, calls } = googleBrowser();
+  const verifiers = new Set();
+  for (const entry of ['', 'index.html']) {
+    location.href = appUrl + entry + '?from=settings#cloud';
+    await client.signInWithGoogle();
+    const verifier = saved.getItem(pkceKey);
+    assert.match(verifier, /^[A-Za-z0-9_-]{43,128}$/);
+    verifiers.add(verifier);
+    const authorize = new URL(location.href);
+    assert.equal(authorize.origin + authorize.pathname, PROJECT_URL + '/auth/v1/authorize');
+    assert.deepEqual(Object.fromEntries(authorize.searchParams), {
+      provider: 'google', redirect_to: appUrl, code_challenge_method: 's256',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    });
+    assert.ok(!location.href.includes(verifier));
+  }
+  assert.equal(verifiers.size, 2);
+  assert.equal(calls.length, 0);
+});
+
+test('Google 回程只換一次 token，保存 App session、清理網址，重開可續用', async () => {
+  const { client, location, saved, calls } = googleBrowser(() => response({
+    ...auth(), provider_token: 'google-token', provider_refresh_token: 'google-refresh',
+  }));
+  await client.signInWithGoogle();
+  const verifier = saved.getItem(pkceKey);
+  location.href = appUrl + '?from=home&code=ticket%2B1#settings';
+  assert.ok(hasGoogleCallback(location.href));
+  assert.deepEqual(await client.completeGoogleSignIn(), auth());
+  assert.equal(saved.getItem(pkceKey), null);
+  assert.equal(location.href, appUrl + '?from=home#settings');
+  assert.equal(await client.completeGoogleSignIn(), null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, PROJECT_URL + '/auth/v1/token?grant_type=pkce');
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal(calls[0].options.headers.apikey, PUBLISHABLE_KEY);
+  assert.deepEqual(JSON.parse(calls[0].options.body), { auth_code: 'ticket+1', code_verifier: verifier });
+  assert.deepEqual(createSupabaseClient({ storage: saved }).getSession(), auth());
+  location.href = appUrl + '?code=ticket%2B1';
+  await assert.rejects(client.completeGoogleSignIn(), googleFailed);
+  assert.equal(calls.length, 1);
+  assert.equal(client.getSession().user.id, 'a');
+});
+
+test('一般開啟保留可能在途的 verifier，回程缺碼、缺 verifier 或 query/hash 錯誤皆清理而不換 token', async () => {
+  const { client, location, saved, calls } = googleBrowser();
+  location.href = appUrl + '?lang=en#settings';
+  saved.setItem(pkceKey, 'pending');
+  assert.equal(hasGoogleCallback(location.href), false);
+  assert.equal(await client.completeGoogleSignIn(), null);
+  assert.equal(saved.getItem(pkceKey), 'pending');
+  const cases = [
+    ['?code=', true, ''],
+    ['?code=ticket', false, ''],
+    ['?error=denied&error_description=private&error_code=oops#settings', true, '#settings'],
+    ['?code=ignore#error_description=private&error_code=denied', true, ''],
+    ['?lang=en#error=denied&error_description=private', true, '?lang=en'],
+  ];
+  for (const [suffix, hasVerifier, remainder] of cases) {
+    if (hasVerifier) saved.setItem(pkceKey, 'pending');
+    location.href = appUrl + suffix;
+    assert.ok(hasGoogleCallback(location.href));
+    await assert.rejects(client.completeGoogleSignIn(), googleFailed);
+    assert.equal(location.href, appUrl + remainder);
+    assert.equal(saved.getItem(pkceKey), null);
+    assert.equal(client.getSession(), null);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('Google 換碼遭拒或回傳不完整時，清理回程並保留既有登入與本機資料', async () => {
+  for (const result of [() => response({ message: 'private' }, 400), () => response(null), () => response({ expires_in: 3600 })]) {
+    const { client, location, saved } = googleBrowser(url => url.endsWith('/verify') ? response(auth()) : result());
+    await client.verifyOTP('a@example.test', '123456');
+    saved.setItem('local-data', 'keep');
+    await client.signInWithGoogle();
+    location.href = appUrl + '?code=ticket';
+    await assert.rejects(client.completeGoogleSignIn(), googleFailed);
+    assert.equal(saved.getItem(pkceKey), null);
+    assert.equal(saved.getItem('local-data'), 'keep');
+    assert.deepEqual(client.getSession(), auth());
+    assert.equal(location.href, appUrl);
+  }
+});
+
+test('Google 換碼期間登出，延遲回程無法恢復登入', async () => {
+  const pending = deferred();
+  const { client, location, saved } = googleBrowser(() => pending.promise);
+  await client.signInWithGoogle();
+  const verifier = saved.getItem(pkceKey);
+  location.href = appUrl + '?code=ticket';
+  const exchange = client.completeGoogleSignIn();
+  assert.equal(location.href, appUrl);
+  assert.notEqual(saved.getItem(pkceKey), verifier);
+  await client.signOut();
+  pending.resolve(response(auth()));
+  await assert.rejects(exchange, googleFailed);
+  assert.equal(client.getSession(), null);
+});
+
+test('另一分頁以 Email 登入或登出後，延遲的 Google 回程不能蓋掉新狀態', async () => {
+  for (const phase of ['before-callback', 'during-exchange']) {
+    for (const action of ['email', 'logout']) {
+      const pending = deferred();
+      const { client, location, saved, calls } = googleBrowser(() => pending.promise);
+      const otherTab = createSupabaseClient({ storage: saved, fetchImpl: async () => response(auth('b')) });
+      if (action === 'logout') await otherTab.verifyOTP('b@example.test', '123456');
+      await client.signInWithGoogle();
+      location.href = appUrl + '?code=ticket';
+      const inFlight = phase === 'during-exchange' ? client.completeGoogleSignIn() : null;
+      if (action === 'email') await otherTab.verifyOTP('b@example.test', '123456');
+      else await otherTab.signOut();
+      pending.resolve(response(auth('a')));
+      await assert.rejects(inFlight ?? client.completeGoogleSignIn(), googleFailed);
+      assert.equal(calls.length, phase === 'during-exchange' ? 1 : 0);
+      assert.equal(saved.getItem(pkceKey), null);
+      assert.deepEqual(createSupabaseClient({ storage: saved }).getSession(), action === 'email' ? auth('b') : null);
+    }
+  }
+});
 
 test('Email OTP 只送固定專案，publishable key 不當作 Bearer；未登入不呼叫資料 API', async () => {
   const a = setup();

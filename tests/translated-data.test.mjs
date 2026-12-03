@@ -22,20 +22,26 @@ test('英日訓練結果使用介面語言，動作名、JSON 與 Markdown 的�
   } finally { setLanguage('zh-Hant'); }
 });
 
-test('英日資料格式與驗證碼錯誤保留欄位與數值，離線回應也翻譯', async () => {
+test('英日資料格式錯誤保留欄位與數值，Google 與 Email 驗證碼登入的錯誤和離線說明採用介面語言', async () => {
   const state = fixtureState();
   state.profile.height = 300;
-  const client = createSupabaseClient({ online: () => false });
+  const client = createSupabaseClient({
+    location: { href: 'http://127.0.0.1/?error=access_denied' },
+    history: { replaceState() {} },
+    online: () => false,
+  });
   try {
-    for (const [lang, field, range, date, otp, offline] of [
-      ['en', 'Height', 'between 50 and 250', 'date', '6-digit code', 'offline'],
-      ['ja', '身長', '50〜250', '日付', '6桁の認証コード', 'オフライン'],
+    for (const [lang, field, range, date, otp, retry, offline] of [
+      ['en', 'Height', 'between 50 and 250', 'date', '6-digit code', 'Please try again', 'offline'],
+      ['ja', '身長', '50〜250', '日付', '6桁の認証コード', 'もう一度お試しください', 'オフライン'],
     ]) {
       setLanguage(lang);
       assert.throws(() => validateState(state), error => error.message.includes(field) && error.message.includes(range));
       assert.throws(() => assertDate('2026-02-30'), error => error.message.includes(date));
       await assert.rejects(client.verifyOTP('test@example.invalid', 'x'), error => error.message.includes(otp));
       await assert.rejects(client.requestOTP('test@example.invalid'), error => error.message.includes(offline));
+      await assert.rejects(client.completeGoogleSignIn(), error => error.message.includes(retry));
+      await assert.rejects(client.signInWithGoogle(), error => error.message.includes(offline));
     }
   } finally { setLanguage('zh-Hant'); }
 });

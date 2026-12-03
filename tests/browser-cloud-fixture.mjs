@@ -1,12 +1,12 @@
 // Browser check 專用的離線伺服器：由 CDP 在請求送出前 fulfill，不連真實 Supabase。
 // 這個 fixture 驗證 UI 整合流程，不能代替 schema.sql 的實際權限驗收。
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 const PROJECT = 'https://qdpiguoxuchtuzbdcohz.supabase.co';
 const clone = value => structuredClone(value);
 
-export function createCloudFixture() {
+export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
   const accounts = {
     a: { id: '11111111-1111-4111-8111-111111111111', email: 'a@example.test' },
     b: { id: '22222222-2222-4222-8222-222222222222', email: 'b@example.test' },
@@ -14,6 +14,7 @@ export function createCloudFixture() {
   const rows = new Map();
   const history = [];
   const uploads = [];
+  const authCodes = new Map();
   const calls = [];
   const pushDevices = new Map();
   const faults = [];
@@ -50,7 +51,7 @@ export function createCloudFixture() {
     return clone(row);
   }
 
-  const fixture = { accounts, rows, history, uploads, calls, faults, seed, online: true };
+  const fixture = { accounts, rows, history, uploads, calls, faults, seed, online: true, googleAccount: 'a' };
   fixture.failNext = (pathname, status = 503) => faults.push({ pathname, status });
   fixture.response = request => {
     const url = new URL(request.url);
@@ -89,6 +90,32 @@ export function createCloudFixture() {
       const owner = account(body.email);
       return owner && body.token === '123456' && body.type === 'email'
         ? send(200, session(owner)) : send(403, { error_code: 'otp_expired', msg: 'Token has expired or is invalid' });
+    }
+    if (url.pathname === '/auth/v1/authorize' && method === 'GET') {
+      const params = url.searchParams, challenge = params.get('code_challenge');
+      if (params.get('provider') !== 'google' || params.get('redirect_to') !== redirectTo
+        || params.get('code_challenge_method') !== 's256' || !/^[\w-]{43}$/.test(challenge ?? '')) {
+        return send(400, { msg: 'Invalid Google PKCE request' });
+      }
+      const callback = new URL(redirectTo);
+      const owner = account(fixture.googleAccount);
+      if (owner) {
+        const code = randomUUID();
+        authCodes.set(code, { owner, challenge });
+        callback.searchParams.set('code', code);
+      } else {
+        callback.searchParams.set('error', 'access_denied');
+        callback.searchParams.set('error_description', 'Fixture sign-in cancelled');
+      }
+      return { status: 302, body: '', headers: { Location: callback.href, 'Cache-Control': 'no-store' } };
+    }
+    if (url.pathname === '/auth/v1/token' && method === 'POST' && url.searchParams.get('grant_type') === 'pkce') {
+      const entry = authCodes.get(body.auth_code);
+      authCodes.delete(body.auth_code);
+      const verifier = body.code_verifier;
+      return entry && typeof verifier === 'string' && /^[A-Za-z0-9._~-]{43,128}$/.test(verifier)
+        && createHash('sha256').update(verifier).digest('base64url') === entry.challenge
+        ? send(200, session(entry.owner)) : send(400, { msg: 'Invalid authorization code or verifier' });
     }
     if (url.pathname === '/auth/v1/token' && method === 'POST' && url.searchParams.get('grant_type') === 'refresh_token') {
       const owner = accounts[String(body.refresh_token).replace(/^refresh-/, '')];
