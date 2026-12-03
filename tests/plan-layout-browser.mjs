@@ -52,6 +52,44 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
         })`), true);
     }
   });
+  await check('390×844 課表輸入期間儲存列隨頁面捲動，鍵盤收起後恢復固定', async () => {
+    await mobile(390);
+    await load(fixture); await click('[data-tab=plan]');
+    await evaluate("document.querySelector('[data-plan-field=value]').focus({preventScroll:true})");
+    assert.ok(await evaluate("parseFloat(getComputedStyle(document.activeElement).fontSize) >= 16"));
+    await fill('[data-plan-field=value]', 13);
+    const footerTop = () => evaluate("document.querySelector('.plan-save').getBoundingClientRect().top + scrollY");
+    const pinned = () => evaluate("Math.abs(document.querySelector('.plan-save').getBoundingClientRect().bottom - document.querySelector('.bottom-nav').getBoundingClientRect().top) < 2");
+    assert.equal(await pinned(), true);
+    try {
+      await evaluate(`Object.defineProperty(visualViewport, 'height', {configurable:true, value:465});
+        visualViewport.dispatchEvent(new Event('resize'))`);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.plan-save')).position"), 'static');
+      const start = await footerTop();
+      for (const [offset, scroll] of [[84,180],[35,320],[0,110]]) {
+        await evaluate(`Object.defineProperty(visualViewport, 'offsetTop', {configurable:true, value:${offset}});
+          window.scrollTo(0,${scroll}); visualViewport.dispatchEvent(new Event('scroll'))`);
+        assert.equal(await evaluate('scrollY'), scroll);
+        assert.ok(Math.abs(await footerTop() - start) <= 1);
+      }
+      await evaluate("window.scrollBy(0, document.querySelector('.plan-save').getBoundingClientRect().bottom - visualViewport.height + 15)");
+      const point = await evaluate(`(() => {
+        const button = document.querySelector('[data-action=save-plan]');
+        const {left,top,width,height} = button.getBoundingClientRect();
+        const x = left+width/2, y = top+height/2;
+        return {x,y,visible:y < visualViewport.height && document.elementFromPoint(x,y) === button};
+      })()`);
+      assert.equal(point.visible, true);
+      await send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, x:point.x,y:point.y});
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, x:point.x,y:point.y});
+      await saved();
+      assert.equal(currentProgram(await readState()).days[0].items[0].sets[0].value, 13);
+    } finally {
+      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
+    }
+    assert.equal(await pinned(), true);
+    await load(fixture); await click('[data-tab=plan]');
+  });
   await check('§17.9 天數只裁草稿，五日頁籤、動作選單與逐組增刪儲存', async () => {
     await fill('#day-count', 2); await click('[data-tab=history]');
     assert.equal(currentProgram(await readState()).days.length, 4);

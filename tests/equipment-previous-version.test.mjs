@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createState, currentProgram, exportWeekly, formatRow, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { createState, currentProgram, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateRow } from '../src/core.mjs';
 import { dumbbellKg, equipmentZone } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 
@@ -93,4 +93,34 @@ test('1a3afe7 與新版互讀未覆寫器材及休息的格式 5，遇到任一�
     assert.deepEqual(currentProgram(restored).days, plan);
     assert.throws(() => oldStorage.parseBackup(backup), /不支援的資料格式版本/);
   }
+});
+
+test('449bbed 的格式 6 反向划船沿用整場架位，首次記逐組孔位才升 7，舊版拒絕匯入', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '449bbed916f753c270d485e86ce5a6a15bb1acf7');
+  let legacy = oldCore.createState('2026-12-03');
+  const move = legacy.exercises.find(ex => ex.name === '反向划船（正手）');
+  const days = structuredClone(oldCore.currentProgram(legacy).days);
+  const item = days[0].items[0];
+  item.exerciseId = move.id;
+  item.restSeconds = 120;
+  legacy = oldCore.reviseProgram(legacy, days, '2026-12-03');
+  let original = oldCore.startSession(legacy, 1, '2026-12-03');
+  original = oldCore.setRackPosition(original, item.id, 8);
+  original.rows[0] = oldCore.updateRow(original.rows[0], { value: 6 }, true);
+  legacy = oldCore.saveSession(legacy, original);
+
+  const imported = parseBackup(oldStorage.exportJSON(legacy));
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(imported)), legacy);
+  const training = startSession(imported, 1, '2026-12-04');
+  assert.equal(rowRackPosition(training, training.rows[1]), 8);
+  let edited = setRowRackPosition(training, training.rows[0].id, 4);
+  edited = setRowRackPosition(edited, edited.rows[1].id, null);
+  edited.rows[0] = updateRow(edited.rows[0], { value: 7 }, true);
+  const backup = exportJSON(saveSession(imported, edited));
+  assert.throws(() => oldStorage.parseBackup(backup), /不支援的資料格式版本/);
+  const restored = parseBackup(backup);
+  assert.equal(restored.schemaVersion, 7);
+  assert.deepEqual(restored.sessions[0], legacy.sessions[0]);
+  const last = restored.sessions.at(-1);
+  assert.deepEqual(last.rows.slice(0, 3).map(row => rowRackPosition(last, row)), [4, null, 8]);
 });

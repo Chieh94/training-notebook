@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExtraRows, addSetToItem, currentProgram, previousExercise, reviseProgram, rowStatus, saveSession, sessionSummary, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, createState, currentProgram, exportWeekly, previousExercise, reviseProgram, rowRackPosition, rowStatus, saveSession, sessionSummary, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { farmerRows, fixtureState, makeRow, rowSession, WEEK } from './fixtures.mjs';
 
@@ -50,6 +50,47 @@ const squat = (value, rpe = null, options = {}) => makeRow({
   actual: { value, weight: 100, rpe }, confirmed: true, ...options,
 });
 const previous = (history, current) => previousExercise(history, current, current.rows[0].exercise);
+
+test('三種反向划船的逐組架位獨立於次數、體重與外加公斤，可清除且隨備份保留', () => {
+  const source = createState(WEEK);
+  source.bodyweights.push({ id: 'weight', date: WEEK, value: 72, createdAt: WEEK + 'T08:00:00Z' });
+  const names = ['反向划船', '反向划船（正手）', '反向划船（反手）'];
+  const items = names.map((name, index) => ({
+    id: 'row-item-' + index, exerciseId: source.exercises.find(move => move.name === name).id,
+    weightBasis: index === 1 ? 'added' : 'bodyweight',
+    sets: [8, 5].map((rackPosition, setIndex) => ({
+      id: 'row-set-' + index + '-' + setIndex, rackPosition, value: 10 - setIndex,
+      weight: index === 1 ? 5 + setIndex : null, rpe: null, warmup: false,
+    })),
+  }));
+  const revised = reviseProgram(source, [{ items }], WEEK);
+  assert.equal(revised.schemaVersion, 7);
+  let session = startSession(revised, 1, WEEK);
+  assert.deepEqual(session.rows.map(row => rowRackPosition(session, row)), [8, 5, 8, 5, 8, 5]);
+  assert.deepEqual(session.rows.map(row => row.actual.weight), [72, 72, 5, 6, 72, 72]);
+  session = setRowRackPosition(session, session.rows[0].id, null);
+  session = setRowRackPosition(session, session.rows[2].id, 3);
+  session.rows = session.rows.map(row => updateRow(row, { rpe: 8 }, true));
+  const restored = parseBackup(exportJSON(saveSession(revised, session)));
+  const last = restored.sessions.at(-1);
+  assert.deepEqual(last.rows.map(row => rowRackPosition(last, row)), [null, 5, 3, 5, 8, 5]);
+  assert.ok(last.rows.every(row => rowStatus(row).status === 'met'));
+  assert.equal(currentProgram(restored).days[0].items[1].sets[0].rackPosition, 8);
+  assert.match(exportWeekly(restored, WEEK, WEEK), /架位 3|槓位 3/);
+  const extra = addSetToItem(last, items[1].id, restored);
+  const addedRow = extra.rows.find(row => row.added);
+  const edited = setRowRackPosition(extra, addedRow.id, 0);
+  assert.equal(rowRackPosition(edited, edited.rows.find(row => row.id === addedRow.id)), 0);
+  assert.throws(() => setRowRackPosition(session, session.rows[0].id, 1.5));
+  for (const invalid of [-1, 0.5, '8']) {
+    const draft = structuredClone(currentProgram(revised).days);
+    draft[0].items[0].sets[0].rackPosition = invalid;
+    assert.throws(() => reviseProgram(revised, draft, WEEK));
+    const broken = structuredClone(restored);
+    broken.sessions.at(-1).rows[1].actual.rackPosition = invalid;
+    assert.throws(() => parseBackup(JSON.stringify(broken)));
+  }
+});
 
 test('P83 純加一組緊接指定項目，同動作重複、空項目與自訂 id 各自保留', () => {
   const original = fixtureState();

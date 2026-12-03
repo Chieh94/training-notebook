@@ -87,4 +87,65 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     assert.equal(historyText.match(/架位 7/g)?.length, 1);
     await load(stored);
   });
+  await check('反向划船徒手與額外負重可逐組設定孔位，訓練修改或清除後可重開並查閱歷史', async () => {
+    const state = createState('2026-11-22');
+    const move = state.exercises.find(exercise => exercise.name === '反向划船');
+    move.restSeconds = 0;
+    const day = currentProgram(state).days[0];
+    day.items = ['body', 'loaded'].map(id => ({
+      id, exerciseId:move.id, sets:[1, 2].map(n => ({
+        id:`${id}-${n}`, value:8, weight:null, rpe:null, warmup:false,
+      })),
+    }));
+    await load(state);
+    await click('[data-tab=plan]');
+    await click('[data-item="body"] [data-basis=bodyweight]');
+    await click('[data-item="loaded"] [data-basis=added]');
+    const holes = [4, 6, 3, 5];
+    const sets = day.items.flatMap(item => item.sets);
+    for (const [i, set] of sets.entries()) {
+      await fill(`[data-set="${set.id}"] [data-plan-field=rackPosition]`, holes[i]);
+    }
+    await fill('[data-set="loaded-1"] [data-plan-field=weight]', 5);
+    await click('[data-action=save-plan]'); await saved();
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=plan]');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-plan-field=rackPosition]'), input => Number(input.value))"), holes);
+    assert.equal(await evaluate("document.querySelector('[data-item=\"loaded\"] [data-basis=added]').getAttribute('aria-pressed')"), 'true');
+
+    await click('[data-tab=training]');
+    await fill('#start-form [name=day]', 1);
+    await fill('#start-form [name=date]', '2026-11-23');
+    await click('#start-form [type=submit]');
+    const buttons = '[data-action=edit-set-rack]';
+    const labels = () => evaluate(`Array.from(document.querySelectorAll('${buttons}'), button => button.textContent.trim())`);
+    assert.deepEqual(await labels(), ['槓位 4', '槓位 6', '槓位 3', '槓位 5']);
+    const ids = await evaluate("Array.from(document.querySelectorAll('.session-row'), row => row.dataset.row)");
+    const edit = async (id, expected, value) => {
+      await click(`[data-row="${id}"] ${buttons}`);
+      assert.equal(await evaluate("document.querySelector('#rack-form [name=rack]').value"), String(expected));
+      await fill('#rack-form [name=rack]', value);
+      await click('#rack-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
+    };
+    await edit(ids[1], 6, '');
+    await edit(ids[2], 3, 7);
+    const recorded = ['槓位 4', '槓位 —', '槓位 7', '槓位 5'];
+    assert.deepEqual(await labels(), recorded);
+    for (const id of ids) {
+      await click(`[data-row="${id}"] [data-action=confirm-row]`); await saved();
+    }
+    const session = (await readState()).sessions.at(-1);
+    assert.deepEqual(session.rows.map(row => row.target.rackPosition), holes);
+    assert.equal(session.rows[2].actual.weight, 5);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=history]');
+    await click('#history-list > summary');
+    const historyButton = `#history-list [data-action=open-session][data-id="${session.id}"]`;
+    const history = await evaluate(`document.querySelector('${historyButton}').innerText`);
+    assert.match(history, /各組槓位 4 \/ —/);
+    assert.match(history, /各組槓位 7 \/ 5/);
+    await click(historyButton);
+    assert.deepEqual(await labels(), recorded);
+    await load(stored);
+  });
 }

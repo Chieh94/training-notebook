@@ -21,8 +21,9 @@ export function enablePlanDrag(main, onDrop) {
   function autoScroll() {
     const { y, footer, card } = drag;
     if (!card.isConnected) { finish(false); return; }
-    const top = window.visualViewport?.offsetTop ?? 0;
-    const bottom = footer.getBoundingClientRect().top;
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = Math.min(footer.getBoundingClientRect().top, top + (viewport?.height ?? window.innerHeight));
     const edge = 55;
     const up = Math.max(0, top + edge - y);
     const down = Math.max(0, y - (bottom - edge));

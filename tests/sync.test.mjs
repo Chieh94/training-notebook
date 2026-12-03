@@ -178,6 +178,33 @@ test('課表覆寫器材與休息後，更新過的裝置下載同一課表，�
   assert.equal(a.server.calls.upload.length, 1);
 });
 
+test('逐組槓位隨格式 7 課表同步，格式 6 裝置先提示更新並保留本機資料', async () => {
+  const original = state('逐組孔位');
+  const move = original.exercises.find(exercise => exercise.name === '反向划船');
+  const days = structuredClone(currentProgram(original).days);
+  const item = days[0].items[0];
+  item.exerciseId = move.id;
+  item.weightBasis = 'added';
+  Object.assign(item.sets[0], { weight: 5, rackPosition: 8 });
+  Object.assign(item.sets[1], { weight: 7.5, rackPosition: 6 });
+  const changed = reviseProgram(original, days, '2026-12-03');
+  const a = setup();
+  await a.store.save(changed);
+  await a.controller.sync();
+  assert.equal(a.server.documents.get('a').schema_version, 7);
+  const store = memoryStore('第二台');
+  const before = await store.loadBundle();
+  const oldClient = setup({ server: a.server, store, supportedVersion: 6 });
+  await oldClient.controller.sync();
+  assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  oldClient.controller.dispose();
+  const updated = setup({ server: a.server, store });
+  await updated.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state, changed);
+  assert.equal(a.server.calls.upload.length, 1);
+});
+
 test('刪除已同步的訓練作為一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
   const a = setup();
   let first = state('原始紀錄');

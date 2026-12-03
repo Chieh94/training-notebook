@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, PLAN_EQUIPMENT, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { zoneLabels } from './plates.mjs';
 
@@ -42,6 +42,7 @@ function unique(items, label) {
 }
 function exercise(value, version) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
+  if (Object.hasOwn(value, 'setRack') && (version < 7 || value.setRack !== true)) fail('動作設定');
   const bases = version === 2 ? FORMAT_2_BASES : version < 5 ? FORMAT_4_BASES : Object.keys(WEIGHT_BASES);
   if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !bases.includes(value.weightBasis)) fail('動作設定');
   if (version >= 5) {
@@ -54,8 +55,10 @@ function exercise(value, version) {
   if (/[\r\n]/.test(value.note)) fail('動作備註限一行');
   if (!Number.isSafeInteger(value.restSeconds) || value.restSeconds < 0) fail('休息秒數');
 }
-function values(value, label, signedWeight) {
+function values(value, label, move, version, signedWeight = canAssist(move), allowClearedRack = false) {
   object(value, label);
+  if (Object.hasOwn(value, 'rackPosition') && (version < 7 || !supportsSetRack(move) ||
+      !(isRackPosition(value.rackPosition) || (allowClearedRack && value.rackPosition === null)))) fail('架位須為非負整數');
   number(value.value, label, false, false, '{label}主要數值');
   number(value.weight, label, false, signedWeight, '{label}重量');
   number(value.rpe, label, true, false, '{label} RPE');
@@ -105,13 +108,13 @@ function validateRackPositions(session) {
   }
   for (const [id, position] of Object.entries(session.rackPositions)) {
     if (!tracked.get(id)) fail('架位未對應記架位的訓練項目');
-    if (!Number.isSafeInteger(position) || position < 0) fail('架位須為非負整數');
+    if (!isRackPosition(position)) fail('架位須為非負整數');
   }
 }
 
 export function validateState(state) {
   const version = state?.schemaVersion;
-  if (version !== BASE_SCHEMA_VERSION && version !== SCHEMA_VERSION) fail('不支援的資料格式版本');
+  if (!Number.isInteger(version) || version < BASE_SCHEMA_VERSION || version > SCHEMA_VERSION) fail('不支援的資料格式版本');
   return validateDocument(state, version);
 }
 
@@ -165,16 +168,18 @@ function validateDocument(state, version) {
         if (itemIds.has(item.id)) fail('不同課表日的項目 id 重複');
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
-        if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' || !Object.hasOwn(PLAN_EQUIPMENT, item.weightBasis))) fail('動作設定');
+        const originalMove = moves.get(item.exerciseId);
+        if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' ||
+            !Object.hasOwn(planEquipmentChoices(originalMove), item.weightBasis) || (version < 7 && item.weightBasis === 'added'))) fail('動作設定');
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
-        const move = planExercise(moves.get(item.exerciseId), item);
+        const move = planExercise(originalMove, item);
         unique(item.sets, '計畫組');
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
           setIds.add(set.id);
           // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
           const signed = program.id !== state.currentProgramId || canAssist(move);
-          values(set, '計畫組', signed); bool(set.warmup, '計畫組熱身設定');
+          values(set, '計畫組', move, version, signed); bool(set.warmup, '計畫組熱身設定');
         }
       }
     }
@@ -198,8 +203,8 @@ function validateDocument(state, version) {
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
       if (Object.hasOwn(original, 'weightBasis') && item.exercise.weightBasis !== original.weightBasis) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
-        values(set, '計畫組快照', canAssist(item.exercise)); bool(set.warmup, '計畫組快照熱身');
-        if (['id', 'value', 'weight', 'rpe', 'warmup'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
+        values(set, '計畫組快照', item.exercise, version); bool(set.warmup, '計畫組快照熱身');
+        if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
       }
     }
     unique(session.rows, '訓練組');
@@ -213,8 +218,8 @@ function validateDocument(state, version) {
       }
       if (!exerciseIds.has(row.exercise.id)) fail('訓練引用不存在的動作');
       if (row.exercise.unilateral ? !['left', 'right'].includes(row.side) : row.side !== null) fail('單側資料');
-      values(row.target, '組目標', canAssist(row.exercise));
-      values(row.actual, '組實際', canAssist(row.exercise));
+      values(row.target, '組目標', row.exercise, version);
+      values(row.actual, '組實際', row.exercise, version, canAssist(row.exercise), true);
       bool(row.failed, '失敗標記');
       if (Object.hasOwn(row, 'confirmedBeforeTracking')) {
         bool(row.confirmedBeforeTracking, '升版前已確認');
@@ -230,7 +235,7 @@ function validateDocument(state, version) {
         const item = program.days[session.day - 1].items.find(i => i.id === row.itemId);
         const set = item?.sets.find(s => s.id === row.setId);
         if (!set || item.exerciseId !== row.exercise.id) fail('訓練組引用不存在的計畫');
-        if (['value', 'weight', 'rpe'].some(key => row.target[key] !== set[key])) fail('歷史目標與引用版本不符');
+        if (['value', 'weight', 'rpe', 'rackPosition'].some(key => row.target[key] !== set[key])) fail('歷史目標與引用版本不符');
         if (row.plannedWarmup !== set.warmup) fail('計畫熱身快照與引用版本不符');
         const snapshot = session.plannedItems.find(i => i.id === row.itemId).exercise;
         if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');

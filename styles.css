@@ -246,6 +246,12 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 .session-row.done button.confirm { border-color: var(--green); background: var(--green); }
 .session-row .row-status { grid-area: status; padding-right: 6px; text-align: right; color: var(--muted); font-size: .69rem; line-height: 1.3; }
 .session-row .row-status:empty { display: none; }
+.session-row .set-rack-button {
+  grid-row: 2; grid-column: 1 / span 3; justify-self: start; min-height: 36px; max-width: 100%;
+  margin: 2px 0; padding: 4px 10px; border-radius: 8px; color: var(--green);
+  font-size: var(--secondary-size); overflow-wrap: anywhere;
+}
+.session-row:has(.set-rack-button) .row-status { grid-row: 2; grid-column: 4 / -1; }
 .add-session-set {
   display: block;
   width: 100%;
@@ -500,8 +506,16 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plan-grid.set-editor { margin: 0; padding: 2px 0; background: transparent; border: 0; border-radius: 0; }
 .plan-grid.set-editor > span:first-child { font-weight: 700; color: var(--green); }
 .plan-grid .field > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
-.plan-grid .field input { min-height: 32px; height: 32px; text-align: center; padding: 2px; border-radius: 7px; border: 1px solid transparent; background: var(--paper); font-weight: 650; appearance: textfield; -moz-appearance: textfield; }
+.plan-grid .field input { min-height: 32px; height: 32px; text-align: center; padding: 2px; border-radius: 7px; border: 1px solid transparent; background: var(--paper); font-size: max(16px, 1em); font-weight: 650; appearance: textfield; -moz-appearance: textfield; }
 .plan-grid input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.plan-grid .set-rack-field {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; justify-self: start;
+  padding: 2px 5px 6px; color: var(--muted); font-size: var(--secondary-size);
+}
+.set-rack-field input {
+  width: 6ch; min-height: 32px; padding: 2px; text-align: center; font-size: 16px; font-weight: 650;
+  border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--paper);
+}
 .plan-grid button { min-height: 32px; padding: 0 5px; border: 0; background: transparent; color: var(--muted); }
 .plan-set-actions { gap: 5px; flex-wrap: wrap; margin-top: 6px; }
 .plan-set-actions button { font-size: var(--secondary-size); }
@@ -513,11 +527,14 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .new-plan-item { width: 100%; color: var(--green); }
 .plan-page .rpe-guide { margin-top: 8px; }
 .plan-save {
-  position: fixed; bottom: calc(var(--nav-height, 60px) + var(--viewport-bottom, 0px)); left: 50%; transform: translateX(-50%);
+  position: fixed; bottom: var(--nav-height, 60px); left: 50%; transform: translateX(-50%);
   width: min(100%, 790px); z-index: 4; padding: 6px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
   border: 0; border-radius: 0; background: var(--paper); text-align: center;
 }
 .plan-save button { width: 100%; }
+/* 鍵盤開啟時將儲存放在課表末端，不隨 iOS 可視區捲動改變位置。 */
+.soft-keyboard .plan-save { position: static; transform: none; padding-inline: 0; }
+.soft-keyboard .plan-page { padding-bottom: var(--keyboard-height); }
 .plan-item { scroll-margin: 12px 0 145px; }
 .setting-row > span { min-width: 0; overflow-wrap: anywhere; }
 .setting-row[data-action=set-language] { grid-template-columns: 1fr auto; }
