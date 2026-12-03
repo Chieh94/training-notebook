@@ -142,6 +142,10 @@ function positionRestControls(revealInput = false) {
   }
 }
 const dockObserver = new ResizeObserver(() => positionRestControls(true));
+// Safari 分頁可忽略 viewport 的縮放限制，攔截 WebKit 的雙指手勢。
+for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(type, event => event.preventDefault(), { passive: false });
+}
 dockObserver.observe(document.querySelector('.bottom-nav')); dockObserver.observe(restBar);
 window.visualViewport?.addEventListener('resize', () => positionRestControls(true));
 window.visualViewport?.addEventListener('scroll', () => positionRestControls(true));

@@ -185,6 +185,16 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `${origin}/` });
   await waitFor("document.querySelector('#start-form') !== null");
+  await check('全 App 限制雙指縮放並保留雙向捲動', async () => {
+    const directives = await evaluate("document.querySelector('meta[name=viewport]').content.split(',').map(value => value.trim())");
+    for (const directive of ['width=device-width', 'initial-scale=1', 'maximum-scale=1', 'user-scalable=no', 'viewport-fit=cover']) {
+      assert.ok(directives.includes(directive), directive);
+    }
+    assert.equal(await evaluate('getComputedStyle(document.documentElement).touchAction'), 'pan-x pan-y');
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      assert.equal(await evaluate(`document.body.dispatchEvent(new Event('${type}', { bubbles: true, cancelable: true }))`), false);
+    }
+  });
   await check('手機畫面沒有水平溢出', async () => {
     assert.equal(await evaluate('document.title'), '健身紀錄');
     assert.equal(await evaluate("document.querySelector('[name=apple-mobile-web-app-title]').content"), '健身紀錄');

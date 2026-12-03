@@ -317,6 +317,7 @@ body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-to
 .training-keyboard .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
 html.training-keyboard .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + 24px); }
 
+html { touch-action: pan-x pan-y; }
 :root {
   --page-title-size: 24px;
   --card-title-size: 17px;
