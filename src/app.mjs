@@ -1,7 +1,7 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
-import { calculatePlates } from './plates.mjs';
+import { calculatePlates, plateButtonLabel } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
@@ -358,6 +358,12 @@ function previousSetText(row) {
   return `${showWeight ? `${load}×` : ''}${value}${rpe == null ? '' : `＠${rpe}`}`;
 }
 const prBadge = () => `<small class="pr-badge" aria-label="${t('個人紀錄')}">PR</small>`;
+function renderPlateButton(itemId, formalRows) {
+  const row = formalRows.find(row => !row.confirmed) ?? formalRows.at(-1);
+  const label = plateButtonLabel(row?.actual.weight, state.profile.barWeight, state.profile.plates, t);
+  return `<button type="button" class="plate-toggle" data-action="open-plates" data-id="${esc(itemId)}"
+    data-plate-row="${esc(row?.id ?? '')}" aria-haspopup="dialog" title="${t('槓片計算機')}">${esc(label)}</button>`;
+}
 function renderSession() {
   const records = core.personalRecords(state.sessions).get(activeSession.id);
   const groups = new Map((activeSession.plannedItems || []).map(item => [item.id, []]));
@@ -382,7 +388,7 @@ function renderSession() {
     return `<section class="card session-heading ${weightLabel ? 'with-weight' : 'no-weight'}" data-item-id="${esc(itemId)}">
       <div class="session-title"><h2>${esc(move.name)}</h2><div class="session-tools">
         ${move.trackRack ? `<button type="button" data-action="edit-rack" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('架位 {value}', {value: core.rackPosition(activeSession, itemId) ?? '—'})}</button>` : ''}
-        ${move.weightBasis === 'barbell' && weightLabel ? `<button type="button" class="plate-toggle" data-action="open-plates" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('槓片')}</button>` : ''}
+        ${move.weightBasis === 'barbell' && weightLabel ? renderPlateButton(itemId, formal) : ''}
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('＋負重／輔助')}</button>` : ''}
         <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:move.name}))}">⋯</button></div></div>
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
@@ -972,9 +978,9 @@ document.addEventListener('click', async event => {
     if (action === 'extend-rest') { restTimer.add30(); refreshRest(); return; }
     if (action === 'skip-rest') { restTimer.skip(); refreshRest(); return; }
     if (action === 'open-plates') {
-      const rows = activeSession.rows.filter(row => row.itemId === id && !row.warmup);
-      const row = rows.find(row => !row.confirmed) ?? rows.at(-1);
-      plateDialog.querySelector('[name=plateTarget]').value = row?.actual.weight ?? '';
+      const card = button.closest('.session-heading');
+      const weight = card.querySelector(`[data-row="${CSS.escape(button.dataset.plateRow)}"] [data-actual="weight"]`);
+      plateDialog.querySelector('[name=plateTarget]').value = weight?.value ?? '';
       renderPlateResult(); plateDialog.showModal(); return;
     }
     if (action === 'toggle-weight') {
@@ -1266,6 +1272,12 @@ document.addEventListener('input', event => {
       card.querySelector('.plan-grid-head').children[2].textContent = hasWeight ? 'kg' : '';
     }
     updatePlanSaveNote();
+  }
+  if (input.dataset.actual === 'weight') {
+    const button = input.closest('.session-heading').querySelector('.plate-toggle');
+    if (button && button.dataset.plateRow === input.closest('[data-row]').dataset.row) {
+      button.textContent = plateButtonLabel(input.valueAsNumber, state.profile.barWeight, state.profile.plates, t);
+    }
   }
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
   if (input.dataset.sessionField === 'notes' && activeSession) { activeSession.notes = input.value; saveActive().catch(() => {}); }

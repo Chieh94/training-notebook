@@ -107,9 +107,9 @@ details.exercise-group {
 .session-progress h1 { margin: 0; font-size: 1.2rem; letter-spacing: 0; }
 #session-totals { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
 .session-heading { padding: 12px 20px 6px; margin: 0 0 14px; background: #fff; }
-.session-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.session-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .session-title h2 { min-width: 0; margin: 0; color: var(--green); overflow-wrap: anywhere; }
-.session-tools { display: flex; flex: none; align-items: center; gap: 6px; }
+.session-tools { display: flex; align-items: center; max-width: 100%; margin-inline-start: auto; gap: 6px; }
 .session-tools button {
   min-width: 38px;
   min-height: 36px;
@@ -123,6 +123,7 @@ details.exercise-group {
   white-space: nowrap;
 }
 .session-tools button:hover, .session-tools button[aria-expanded="true"] { background: var(--pale); }
+.session-tools .plate-toggle { white-space: normal; overflow-wrap: anywhere; }
 .session-heading .exercise-note { margin: 0 0 4px; overflow-wrap: anywhere; }
 .set-grid {
   display: grid;

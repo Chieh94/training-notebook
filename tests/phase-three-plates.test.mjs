@@ -1,7 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePlates } from '../src/plates.mjs';
+import { calculatePlates, plateButtonLabel } from '../src/plates.mjs';
 import { defaultProfileSettings } from '../src/core.mjs';
+
+test('槓片按鈕整合相同重量，按每邊由重到輕顯示，未達目標標記近似', () => {
+  const plates = [{ weight: 5, pairs: 1 }, { weight: 20, pairs: 2 }, { weight: 2.5, pairs: 1 }];
+  assert.equal(plateButtonLabel(70, 20, plates), '每邊 20＋5');
+  assert.equal(plateButtonLabel('110', 20, plates), '每邊 20×2＋5');
+  assert.equal(plateButtonLabel(66, 20, plates), '≈ 每邊 20＋2.5');
+  assert.equal(plateButtonLabel(20, 20, plates), '空槓');
+  assert.equal(plateButtonLabel(21, 20, plates), '≈ 空槓');
+  assert.equal(plateButtonLabel(19, 20, plates), '槓片');
+});
+
+test('目標重量未填或無效時顯示「槓片」，零重量與空白可區別', () => {
+  for (const target of [null, undefined, '', ' ', NaN]) {
+    assert.equal(plateButtonLabel(target, 0, []), '槓片');
+  }
+  assert.equal(plateButtonLabel('0', 0, []), '空槓');
+});
 
 test('102.5 kg 每邊 25＋15＋1.25，同總重先少片、再選較重片', () => {
   const { barWeight, plates } = defaultProfileSettings();

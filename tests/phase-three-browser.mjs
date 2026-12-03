@@ -294,14 +294,27 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await click('[data-tab=training]');
   });
 
-  await check('動作標題的槓片面板取第一個未確認組與個人庫存，試算保留原重量', async () => {
+  await check('390 px 臥推卡片即時顯示每邊槓片，跟隨未確認組與末組，工具列整排換行', async () => {
     const state = fixtureState();
-    state.profile.plates = [{weight:5,pairs:2}];
+    Object.assign(state.exercises[0], { name:'窄握槓鈴臥推（胸前停頓）', muscle:'胸', restSeconds:0, trackRack:true });
+    state.profile.plates = [{weight:20,pairs:2}, {weight:5,pairs:2}];
+    const item = currentProgram(state).days[0].items[0];
+    item.sets = item.sets.slice(0, 3).map((set, i) => ({ ...set, weight:[60,70,100][i] }));
     await writeState(evaluate, state);
+    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await evaluate("document.querySelector('#start-form').requestSubmit()");
-    await fill('[data-actual=weight]',43);
-    await click('.session-title [data-action=open-plates]');
+    const plateButton = '.session-title [data-action=open-plates]';
+    const label = () => evaluate(`document.querySelector('${plateButton}').textContent.trim()`);
+    assert.equal(await label(), '每邊 20');
+    await evaluate(`(() => {
+      const weight = document.querySelector('[data-actual=weight]');
+      weight.value = '43';
+      weight.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    assert.equal(await label(), '≈ 每邊 5×2');
+    assert.equal((await readState()).sessions.length, 0);
+    await click(plateButton);
     await waitFor("document.querySelector('#plate-calculator').open");
     assert.equal(await evaluate("document.querySelector('[name=plateTarget]').value"), '43');
     const result = "document.querySelector('#plate-result').textContent";
@@ -312,6 +325,38 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     assert.match(await evaluate(result), /每邊.*5/s);
     await click('[data-action=close-plates]');
     assert.equal(await evaluate("document.querySelector('[data-actual=weight]').value"), '43');
+    assert.equal(await label(), '≈ 每邊 5×2');
+
+    const rowIds = await evaluate("Array.from(document.querySelectorAll('[data-row]'), row => row.dataset.row)");
+    const confirm = async index => {
+      await click(`[data-row="${rowIds[index]}"] [data-action=confirm-row]`);
+      await saved();
+    };
+    await confirm(0);
+    assert.equal(await label(), '每邊 20＋5');
+    const layout = await evaluate(`(() => {
+      const title = document.querySelector('.session-title');
+      const name = title.querySelector('h2').getBoundingClientRect();
+      const buttons = [...title.querySelectorAll('button')];
+      const rects = buttons.map(button => button.getBoundingClientRect());
+      const bounds = title.getBoundingClientRect();
+      return {
+        belowName: rects.every(rect => rect.top >= name.bottom),
+        sameLine: Math.max(...rects.map(rect => rect.top)) < Math.min(...rects.map(rect => rect.bottom)),
+        fits: rects.every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
+          && buttons.every(button => button.scrollWidth <= button.clientWidth + 1)
+          && document.documentElement.scrollWidth <= innerWidth,
+      };
+    })()`);
+    assert.deepEqual(layout, { belowName:true, sameLine:true, fits:true });
+    await screenshot('review45-bench-plates.png');
+    await confirm(2);
+    assert.equal(await label(), '每邊 20＋5');
+    await confirm(1);
+    assert.equal(await label(), '每邊 20×2');
+    await click(plateButton);
+    assert.equal(await evaluate("document.querySelector('[name=plateTarget]').value"), '100');
+    await click('[data-action=close-plates]');
     await click('[data-action=leave-session]');
   });
 

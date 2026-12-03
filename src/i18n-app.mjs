@@ -89,6 +89,8 @@ export const appStrings = {
   "左側": ["Left", "左側"],
   "右側": ["Right", "右側"],
   "槓片": ["Plates", "プレート"],
+  "每邊 {load}": ["Per side {load}", "片側 {load}"],
+  "空槓": ["Empty bar", "バーのみ"],
   "＋負重／輔助": ["± Load", "負荷／補助"],
   "熱身": ["Warm-up", "ウォームアップ"],
   "‹ 返回": ["‹ Back", "‹ 戻る"],

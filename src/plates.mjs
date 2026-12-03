@@ -1,3 +1,5 @@
+import { sourceText } from './i18n.mjs';
+
 // 把使用者填的十進位重量轉成同一單位的整數，包括指數表示的小數。
 function decimalParts(value) {
   const [mantissa, exponent = '0'] = String(value).split('e');
@@ -82,4 +84,14 @@ export function calculatePlates(target, barWeight, plates) {
   search(0, 0n, 0n);
   const perSide = stock.flatMap((plate, i) => best[i] ? [{ weight: plate.weight, count: Number(best[i]) }] : []);
   return { total: Number(`${bar + bestLoad}e-${places}`), exact: bar + bestLoad === goal, perSide };
+}
+
+export function plateButtonLabel(target, barWeight, plates, translate = sourceText) {
+  const weight = typeof target === 'string' && target.trim() !== '' ? Number(target) : target;
+  const { total, exact, perSide } = calculatePlates(weight, barWeight, plates);
+  if (total === null) return translate('槓片');
+
+  const load = perSide.map(({ weight, count }) => count === 1 ? String(weight) : `${weight}×${count}`).join('＋');
+  const label = load ? translate('每邊 {load}', { load }) : translate('空槓');
+  return exact ? label : `≈ ${label}`;
 }
