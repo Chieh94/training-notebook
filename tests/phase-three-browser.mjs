@@ -22,6 +22,14 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     assert.equal(await evaluate("document.querySelector('.set-columns .col-weight').textContent"), '器械 kg');
     assert.equal(await evaluate("document.querySelector('[data-action=open-plates]')"), null);
+    const machineActions = await evaluate(`(() => {
+      const footer = document.querySelector('.session-card-footer');
+      const buttons = [...footer.querySelectorAll('button')];
+      return { actions: buttons.map(button => button.dataset.action),
+        leftInset: buttons[0].getBoundingClientRect().left - footer.getBoundingClientRect().left };
+    })()`);
+    assert.deepEqual(machineActions.actions, ['add-session-set']);
+    assert.ok(machineActions.leftInset <= 2, '器械卡的加組按鈕靠左');
     await click('[data-action=confirm-row]'); await saved();
     assert.equal(await evaluate("document.querySelector('[data-row] .row-status').textContent"), '達標');
     await click('[data-action=leave-session]');
@@ -308,7 +316,7 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await click('[data-tab=training]');
   });
 
-  await check('390 px 臥推卡片於 change 更新每邊槓片，跟隨未確認組與末組，長名稱下的工具列保持單行', async () => {
+  await check('臥推卡底列於 change 更新每邊槓片，跟隨未確認組與末組，試算不回寫', async () => {
     const state = fixtureState();
     Object.assign(state.exercises[0], { name:'窄握槓鈴臥推（胸前停頓）', muscle:'胸', restSeconds:0, trackRack:true });
     state.profile.plates = [{weight:20,pairs:2}, {weight:5,pairs:2}];
@@ -318,7 +326,7 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await evaluate("document.querySelector('#start-form').requestSubmit()");
-    const plateButton = '.session-title [data-action=open-plates]';
+    const plateButton = '.session-card-footer [data-action=open-plates]';
     const label = () => evaluate(`document.querySelector('${plateButton}').textContent.trim()`);
     assert.equal(await label(), '每邊 20');
     await evaluate(`(() => {
@@ -350,24 +358,6 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     };
     await confirm(0);
     assert.equal(await label(), '每邊 20＋5');
-    const layout = await evaluate(`(() => {
-      const title = document.querySelector('.session-title');
-      const name = title.querySelector('h2').getBoundingClientRect();
-      const buttons = [...title.querySelectorAll('.session-tools button')];
-      const rects = buttons.map(button => button.getBoundingClientRect());
-      const bounds = title.getBoundingClientRect();
-      return {
-        belowName: rects.every(rect => rect.top >= name.bottom),
-        sameLine: Math.max(...rects.map(rect => rect.top)) < Math.min(...rects.map(rect => rect.bottom)),
-        fits: rects.every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
-          && document.documentElement.scrollWidth <= innerWidth,
-        restBesideName: title.querySelector('.rest-setting').getBoundingClientRect().left >= name.right,
-        singleLine: getComputedStyle(title.querySelector('.plate-toggle')).whiteSpace === 'nowrap'
-          && getComputedStyle(title.querySelector('.plate-toggle')).textOverflow === 'ellipsis',
-      };
-    })()`);
-    assert.deepEqual(layout, { belowName:true, sameLine:true, fits:true, restBesideName:true, singleLine:true });
-    await screenshot('review48-bench-plates.png');
     await confirm(2);
     assert.equal(await label(), '每邊 20＋5');
     await confirm(1);
@@ -375,6 +365,76 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await click(plateButton);
     assert.equal(await evaluate("document.querySelector('[name=plateTarget]').value"), '100');
     await click('[data-action=close-plates]');
+    await click('[data-action=leave-session]');
+  });
+
+  await check('320、390 與桌面寬度可捲至訓練卡底列，左側加組、右側完整槓片試算皆可點', async () => {
+    const state = fixtureState();
+    Object.assign(state.exercises[0], { name: '窄握槓鈴臥推（胸前停頓）', trackRack: true, restSeconds: 0 });
+    const plates = [25, 20, 15, 10, 5, 2.5, 1.25, 1, 0.5, 0.25];
+    state.profile.plates = plates.map(weight => ({ weight, pairs: 1 }));
+    const target = state.profile.barWeight + 2 * plates.reduce((total, value) => total + value);
+    const item = currentProgram(state).days[0].items[0];
+    item.sets = Array.from({ length: 24 }, (_, index) => ({ ...item.sets[0], id: 'long-' + index, weight: target }));
+    await writeState(evaluate, state);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const footerSelector = '.session-card-footer';
+    const plateSelector = footerSelector + ' [data-action=open-plates]';
+    assert.equal(await evaluate("document.querySelectorAll('.session-heading [data-action=open-plates]').length"), 1);
+    assert.ok(await evaluate("['edit-rest', 'edit-rack', 'session-options'].every(action => document.querySelector('.session-title [data-action=' + action + ']'))"));
+
+    for (const [width, height, mobile] of [[320, 700, true], [390, 844, true], [1365, 950, false]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+      await send('Emulation.setTouchEmulationEnabled', { enabled: mobile });
+      await evaluate("window.scrollTo({top:0, behavior:'instant'})");
+      assert.ok(await evaluate("document.querySelector('.session-card-footer').getBoundingClientRect().top >= innerHeight"), '長卡需向下捲動');
+      await evaluate("document.querySelector('.session-card-footer').scrollIntoView({block:'center', behavior:'instant'})");
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      const measured = await evaluate(`(() => {
+        const footer = document.querySelector('.session-card-footer');
+        const card = footer.closest('.session-heading');
+        const lastRow = [...card.querySelectorAll('[data-row]')].at(-1).getBoundingClientRect();
+        const bounds = footer.getBoundingClientRect();
+        const add = footer.querySelector('[data-action=add-session-set]');
+        const plate = footer.querySelector('[data-action=open-plates]');
+        const left = add.getBoundingClientRect(), right = plate.getBoundingClientRect();
+        const center = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+        const hit = button => {
+          const { x, y } = center(button.getBoundingClientRect());
+          return button.contains(document.elementFromPoint(x, y));
+        };
+        return {
+          scrolled: scrollY > 0 && bounds.top >= lastRow.bottom - 1,
+          aligned: Math.abs(left.left - bounds.left) <= 2 && Math.abs(bounds.right - right.right) <= 2,
+          sameLine: left.right <= right.left && Math.min(left.bottom, right.bottom) > Math.max(left.top, right.top),
+          fits: bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+          clickable: hit(add) && hit(plate), add: center(left), plate: center(right),
+          truncated: plate.scrollWidth > plate.clientWidth && getComputedStyle(plate).textOverflow === 'ellipsis'
+            && getComputedStyle(plate).whiteSpace === 'nowrap',
+        };
+      })()`);
+      for (const key of ['scrolled', 'aligned', 'sameLine', 'fits', 'clickable']) assert.ok(measured[key], width + ' px ' + key);
+      if (width === 320) assert.ok(measured.truncated, '最窄畫面省略長組合，試算顯示全部槓片');
+      const tap = async point => {
+        if (mobile) {
+          await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else {
+          await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 });
+          await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
+        }
+      };
+      await tap(measured.plate);
+      await waitFor("document.querySelector('#plate-calculator').open");
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#plate-result .plate-block'), el => Number(el.dataset.weight))"), plates);
+      await click('[data-action=close-plates]');
+      const rowCount = () => evaluate("document.querySelectorAll('.session-heading [data-row]').length");
+      const before = await rowCount();
+      await tap(measured.add); await waitFor(async () => await rowCount() === before + 1);
+      assert.equal(await evaluate(`document.querySelector('${plateSelector}').textContent.trim()`), '每邊 ' + plates.join('＋'));
+      if (width === 390) await screenshot('training-card-footer-390.png');
+    }
     await click('[data-action=leave-session]');
   });
 

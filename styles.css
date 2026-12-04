@@ -116,7 +116,7 @@ details.exercise-group {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .session-tools { display: flex; align-items: center; max-width: 100%; margin-inline-start: auto; gap: 6px; }
-.session-tools button {
+.session-tools button, .plate-toggle {
   min-width: 38px;
   min-height: 36px;
   padding: 4px 10px;
@@ -128,10 +128,7 @@ details.exercise-group {
   font-weight: 600;
   white-space: nowrap;
 }
-.session-tools button:hover, .session-tools button[aria-expanded="true"] { background: var(--pale); }
-.session-tools .plate-toggle {
-  width: clamp(7rem, 26vw, 12rem); height: 36px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+.session-tools button:hover, .session-tools button[aria-expanded="true"], .plate-toggle:hover { background: var(--pale); }
 .session-heading .exercise-note { margin: 0 0 4px; overflow-wrap: anywhere; }
 .set-grid {
   display: grid;
@@ -252,10 +249,22 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
   font-size: var(--secondary-size); overflow-wrap: anywhere;
 }
 .session-row:has(.set-rack-button) .row-status { grid-row: 2; grid-column: 4 / -1; }
+.session-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.session-card-footer .plate-toggle {
+  min-width: 0;
+  min-height: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .add-session-set {
-  display: block;
-  width: 100%;
-  margin: 2px 0 0;
+  flex: none;
+  padding-inline: 8px;
   border: 0;
   background: transparent;
   color: var(--green);

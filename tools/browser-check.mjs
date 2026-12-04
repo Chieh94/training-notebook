@@ -248,7 +248,8 @@ try {
       return weight.validity.valid;
     })`);
     assert.deepEqual(acceptsNegative, [false, false, false, true]);
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.session-heading'), group => group.querySelector('.session-title [data-action=open-plates]')?.textContent.trim() ?? null)"), ['槓片', '槓片', null, null]);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.session-heading'), group => group.querySelector('[data-action=open-plates]')?.textContent.trim() ?? null)"), ['槓片', '槓片', null, null]);
+    assert.equal(await evaluate("document.querySelector('.session-title [data-action=open-plates]')"), null);
     assert.equal(await evaluate("document.querySelector('[data-row] [data-action=open-plates]')"), null);
     await click('[data-action="leave-session"]');
     assert.equal((await readState()).sessions.length, 0);
