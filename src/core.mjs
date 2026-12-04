@@ -740,11 +740,11 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
       // 課表每筆是左右共用的一組；開訓後拆成兩筆各 0.5 組，正式組數相同。
       muscles.set(move.muscle, (muscles.get(move.muscle) ?? 0) + sets.length);
       const labels = [move.muscle, MODES[move.mode], WEIGHT_BASES[move.weightBasis]];
-      if (move.unilateral) labels.push('左右共用');
+      if (move.unilateral) labels.push('單側（左右各一筆）');
       const seconds = move.restSeconds ?? DEFAULT_REST_SECONDS;
       const rest = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
       const note = move.note?.trim();
-      lines.push(`${index + 1}. ${markdownText(move.name)}（${labels.join('／')}）：${planSetText(move, sets)}；休息 ${rest}${note ? `；備註：${markdownText(note)}` : ''}`);
+      lines.push(`${index + 1}. ${markdownText(move.name)}（${labels.join('・')}）：${planSetText(move, sets)}；休息 ${rest}${note ? `；備註：${markdownText(note)}` : ''}`);
     }
   }
   lines.push('', '## 每週計畫組數（依肌群）', '', '| 主要肌群 | 計畫組數 |', '|---|---:|');

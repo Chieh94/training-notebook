@@ -10,9 +10,10 @@ test('已存課表按訓練日與動作順序列出，總組數與純計畫週�
   assert.ok(markdown.includes(state.profile.background));
   assert.match(markdown, /一週 4 練，依序循環，不綁星期。重量單位 kg。課表不設定目標 RPE，RPE 於訓練當次記錄。/);
   assert.deepEqual(markdown.match(/^\d+\. 槓鈴臥推.*$/gm), [
-    '1. 槓鈴臥推（胸／重量×次數／槓鈴總重）：4 組 × 4 下 @ 未設定；休息 3:00',
-    '1. 槓鈴臥推（胸／重量×次數／槓鈴總重）：3 組 × 6 下 @ 未設定；休息 3:00',
+    '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：4 組 × 4 下 @ 未設定；休息 3:00',
+    '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：3 組 × 6 下 @ 未設定；休息 3:00',
   ]);
+  assert.ok(markdown.includes('單側農夫走路（握力／前臂・重量×步數・單顆啞鈴・單側（左右各一筆））：'));
   for (const { muscle, planned } of weeklySummary(state, WEEK, WEEK).stats.muscles) {
     assert.ok(markdown.includes(`| ${muscle} | ${planned} |`));
   }
@@ -37,7 +38,7 @@ test('課表草稿依當下的順序與組數匯出，排除舊熱身組和逐�
   const text = exportPlan(state, { days, draft: true });
   assert.ok(text.startsWith('# 課表草稿（尚未儲存）'));
   assert.match(text, /一週 2 練/);
-  assert.match(text, /## 訓練一\n\n1\. 反向划船（背／重量×次數／額外負重／左右共用）：第 1 組 6 下 @ −10 kg（輔助），槓位 0 孔；第 2–3 組 8 下 @ \+5 kg，槓位 4 孔；休息 1:30；備註：頂端暫停 2 秒\n2\. 深蹲/);
+  assert.match(text, /## 訓練一\n\n1\. 反向划船（背・重量×次數・額外負重・單側（左右各一筆））：第 1 組 6 下 @ −10 kg（輔助），槓位 0 孔；第 2–3 組 8 下 @ \+5 kg，槓位 4 孔；休息 1:30；備註：頂端暫停 2 秒\n2\. 深蹲/);
   assert.match(text, /## 訓練二\n\n尚未安排動作。/);
   assert.match(text, /\| 背 \| 3 \|/);
   assert.match(text, /\| 股四頭 \| 4 \|/);
@@ -57,7 +58,7 @@ test('無效或留白的欄位各自標未設定，零保留，依有效的器�
     { value: 12.5, weight: 4, rackPosition: 2 },
   ] };
   const text = exportPlan(state, { days: [{ day: 1, items: [item] }], draft: true });
-  assert.match(text, /重量×秒數／單顆啞鈴/);
+  assert.match(text, /重量×秒數・單顆啞鈴/);
   assert.match(text, /第 1 組 未設定 @ 0 kg，槓位 0 孔；第 2 組 0 秒 @ 未設定，槓位未設定；第 3 組 未設定 @ 未設定，槓位未設定/);
   assert.match(text, /第 4 組 12.5 秒 @ 4 kg，槓位 1 孔；第 5 組 12.5 秒 @ 4 kg，槓位 2 孔；休息 0:00/);
 });
@@ -65,11 +66,11 @@ test('無效或留白的欄位各自標未設定，零保留，依有效的器�
 test('輸出各種主要單位、輔助及舊重量，徒手不填歷史體重', () => {
   const state = fixtureState();
   for (const [mode, basis, weight, expected] of [
-    ['steps', 'weighted', 10, '重量×步數／負重）：1 組 × 8 步 @ 10 kg'],
-    ['distance', 'assisted', 20, '重量×距離／輔助）：1 組 × 8 公尺 @ 20 kg'],
-    ['time', 'bodyweight', null, '只記秒數／徒手）：1 組 × 8 秒；休息'],
-    ['reps', 'bodyweight', 12, '重量×次數／徒手）：1 組 × 8 下（原重量目標 12 kg）'],
-    ['reps', 'bodyweight', NaN, '重量×次數／徒手）：1 組 × 8 下（原重量目標 未設定）'],
+    ['steps', 'weighted', 10, '重量×步數・負重）：1 組 × 8 步 @ 10 kg'],
+    ['distance', 'assisted', 20, '重量×距離・輔助）：1 組 × 8 公尺 @ 20 kg'],
+    ['time', 'bodyweight', null, '只記秒數・徒手）：1 組 × 8 秒；休息'],
+    ['reps', 'bodyweight', 12, '重量×次數・徒手）：1 組 × 8 下（原重量目標 12 kg）'],
+    ['reps', 'bodyweight', NaN, '重量×次數・徒手）：1 組 × 8 下（原重量目標 未設定）'],
   ]) {
     Object.assign(state.exercises[0], { mode, weightBasis: basis });
     const days = [{ day: 1, items: [{ exerciseId: 'squat', sets: [{ value: 8, weight }] }] }];
