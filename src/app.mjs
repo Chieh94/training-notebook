@@ -3,7 +3,7 @@ import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
 import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
-import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellKg, zoneLabels } from './plates.mjs';
+import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
@@ -460,7 +460,7 @@ function actualText(row) {
   // 上次明細會在成績後另標失敗；成績本身只列重量、主要值與 RPE。
   if (core.usesBodyweightReference(row) || ['assisted', 'weighted'].includes(row.exercise.weightBasis)) return core.formatRow({ ...row, failed: false }, false, t);
   const actual = row.actual;
-  const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')) : core.formatWeight(row.exercise, actual.weight, state.profile);
+  const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')) : core.formatWeight(row.exercise, actual.weight, actual.weightLb);
   return `${weight} × ${actual.value ?? '—'} ${t(UNITS[row.exercise.mode])}＠${actual.rpe ?? ''}`;
 }
 function recentText(exerciseId, excludedId = null) {
@@ -551,12 +551,14 @@ function sessionItemExercise(itemId) {
 function openSavedSession(id) {
   activeSession = clone(state.sessions.find(session => session.id === id));
   if (!activeSession.ended) {
-    // 舊客戶端續練時依動作設定選鈴。缺少分區的進行中紀錄在下次存檔一併記下。
+    // 續練時同步共用動作的最新分區；課表覆寫為啞鈴的項目沿用本場選區。
     for (const entry of [...activeSession.plannedItems, ...activeSession.rows]) {
       const move = entry.exercise;
-      if (move.weightBasis !== 'dumbbell' || ['kg', 'lb'].includes(move.equipmentZone)) continue;
+      if (move.weightBasis !== 'dumbbell') continue;
       const equipment = sessionEquipment(move, entry.itemId ?? entry.id);
-      move.equipmentZone = equipment ? equipmentZone(equipment) : 'kg';
+      const unit = equipment ? equipmentZone(equipment) : snapshotDumbbellZone(move);
+      move.equipmentZone = unit;
+      move.recordedDumbbellUnit = unit;
     }
   }
   weightColumns.clear();
@@ -564,14 +566,14 @@ function openSavedSession(id) {
   render();
   window.scrollTo({ top: 0 });
 }
-function displayDumbbell(kg, zone) {
-  return dumbbellDisplayWeight(kg, zone, dumbbellWeights(state.profile, zone));
+function displayDumbbell(values, zone) {
+  return dumbbellDisplayWeight(values.weight, zone, values.weightLb);
 }
 function previousSetText(row, zone) {
   const { weight, value, rpe } = row.actual;
   const showWeight = row.exercise.mode !== 'time' && row.exercise.weightBasis !== 'bodyweight';
   const load = weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填'))
-    : zone ? `${displayDumbbell(weight, zone)} ${zone}` : weight;
+    : zone ? `${displayDumbbell(row.actual, zone)} ${zone}` : weight;
   return `${showWeight ? `${load}×` : ''}${value}${rpe == null ? '' : `＠${rpe}`}`;
 }
 const prBadge = () => `<small class="pr-badge" aria-label="${t('個人紀錄')}">PR</small>`;
@@ -619,7 +621,7 @@ function renderSession() {
         <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:move.name}))}">⋯</button></div></div>
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
       ${rows.map(row => row.warmup
-        ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t, true, state.profile))}</p>` : '')
+        ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t))}</p>` : '')
         : renderSessionRow(row, setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), dumbbellZone)).join('')}
       <footer class="session-card-footer">
         <button type="button" class="add-session-set" data-action="add-session-set" data-id="${esc(itemId)}">${t('＋ 加一組')}</button>
@@ -664,13 +666,13 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, dumbbe
   if (core.usesBodyweightReference(row)) {
     weight = `<output class="col-weight" data-bodyweight-reference="${id}" aria-live="off" aria-label="${t('自動帶入體重（kg）')}">${esc(row.actual.weight ?? '—')}</output>`;
   } else if (weightLabel && dumbbellZone && !activeSession.ended) {
-    const value = displayDumbbell(row.actual.weight, dumbbellZone);
+    const value = displayDumbbell(row.actual, dumbbellZone);
     const text = value == null ? t('重量未填') : `${value} ${dumbbellZone}`;
     weight = `<div class="col-weight dumbbell-cell">
       <button type="button" data-action="open-dumbbell" data-id="${id}" aria-haspopup="dialog" aria-label="${esc(weightLabel + ' · ' + text)}">${esc(text)}</button>
       <label class="field" hidden><span>${esc(weightLabel)}</span><input type="number" name="weight" inputmode="decimal" min="0" step="any" data-actual="weight" data-unit="${dumbbellZone}" value="${esc(value)}"></label></div>`;
   } else if (weightLabel && row.exercise.weightBasis !== 'bodyweight') {
-    const value = dumbbellZone ? displayDumbbell(row.actual.weight, dumbbellZone) : row.actual.weight;
+    const value = dumbbellZone ? displayDumbbell(row.actual, dumbbellZone) : row.actual.weight;
     const unitAttribute = dumbbellZone ? `data-unit="${dumbbellZone}"` : '';
     weight = `<div class="col-weight">${weightField(weightLabel, value, row.exercise,
       `data-actual="weight" ${unitAttribute} aria-label="${esc(weightLabel)} · ${row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')}" placeholder="${t(row.exercise.weightBasis === 'added' ? 'session.weight.bodyweight' : 'session.weight.blank')}"`)}</div>`;
@@ -737,7 +739,7 @@ function renderPlanItem(item, index, count) {
     <span>${t(sessionUnits[move.mode])}</span><span>${weightLabel}</span></div>
     ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight, weightUnit)).join('')}` : '';
   const warmups = item.sets.filter(set => set.warmup).map(set =>
-    `<p class="hint">${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t, false, state.profile) }))}</p>`).join('');
+    `<p class="hint">${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t, false) }))}</p>`).join('');
   return `<section class="card plan-item" data-item="${id}" tabindex="-1">
     <div class="plan-item-heading">
       <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: move.name }))}">≡</span>
@@ -754,7 +756,7 @@ function renderPlanItem(item, index, count) {
 }
 function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
   const label = t('{name} 第 {number} 組', { name: move.name, number: position });
-  const weight = weightUnit === 'lb' ? displayDumbbell(set.weight, weightUnit) : set.weight;
+  const weight = displayDumbbell(set, weightUnit);
   return `<div class="plan-grid set-editor" data-set="${esc(set.id)}"><span>${position}${move.unilateral ? ` <small class="shared-sides">${t('左右共用')}</small>` : ''}</span>
     ${numeric(t('{set} 目標{unit}', { set: label, unit: t(UNITS[move.mode]) }), 'value', set.value, 'data-plan-field="value"')}
     ${needsWeight || set.weight != null ? weightField(t('{set} 目標重量 {unit}', { set: label, unit: weightUnit }), weight, move, `data-plan-field="weight" data-unit="${weightUnit}"`) : '<span aria-hidden="true"></span>'}
@@ -808,7 +810,7 @@ function renderExerciseDetail(move) {
   const best = core.statistics(sessions).best.map(({ mode, weightBasis, side, row }) => {
     const labels = [t(MODES[mode]), t(BASES[weightBasis])];
     if (side) labels.push(side === 'left' ? t('左') : t('右'));
-    return `<li><span>${esc(labels.join(' · '))}</span><strong>${esc(core.formatRow(row, false, t, true, state.profile))}</strong></li>`;
+    return `<li><span>${esc(labels.join(' · '))}</span><strong>${esc(core.formatRow(row, false, t))}</strong></li>`;
   }).join('');
   return `<article class="exercise-detail" aria-labelledby="page-title">
     ${frames ? `<div class="exercise-frames">${frames}</div>` : ''}
@@ -842,7 +844,7 @@ function renderHistory() {
 }
 
 function chartPointText(chart, point) {
-  return chart.kind === 'bodyweight' ? `${point.value} kg` : core.formatRow(point.row, false, t, true, state.profile);
+  return chart.kind === 'bodyweight' ? `${point.value} kg` : core.formatRow(point.row, false, t);
 }
 function equipmentZoneField(move) {
   const selected = equipmentZone(move);
@@ -854,7 +856,7 @@ function equipmentZoneField(move) {
 function renderDumbbellPicker(row) {
   const zone = snapshotDumbbellZone(row.exercise);
   const choices = dumbbellWeights(state.profile, zone);
-  const selected = dumbbellDisplayWeight(row.actual.weight, zone, choices);
+  const selected = displayDumbbell(row.actual, zone);
   dumbbellDialog.querySelector('[data-zone-field]').innerHTML = equipmentZoneField({ ...row.exercise, equipmentZone: zone });
   dumbbellDialog.querySelector('[data-weight-choices]').innerHTML = choices.map(weight =>
     `<button type="button" data-action="choose-dumbbell" data-weight="${weight}" aria-pressed="${weight === selected}">${weight} ${zone}</button>`).join('');
@@ -1201,7 +1203,10 @@ function withDumbbellZone(session, exerciseId, zone, itemId = null) {
   const draft = clone(session);
   for (const entry of [...draft.plannedItems, ...draft.rows]) {
     if (entry.exercise.id === exerciseId && entry.exercise.weightBasis === 'dumbbell' &&
-        (itemId === null || (entry.itemId ?? entry.id) === itemId)) entry.exercise.equipmentZone = zone;
+        (itemId === null || (entry.itemId ?? entry.id) === itemId)) {
+      entry.exercise.equipmentZone = zone;
+      entry.exercise.recordedDumbbellUnit = zone;
+    }
   }
   return draft;
 }
@@ -1297,7 +1302,7 @@ async function applySessionEdit(next) {
 function durationText(minutes) { return minutes == null ? '—' : t('{minutes} 分',{minutes}); }
 function showSessionSummary(summary) {
   const records = summary.prRows.map(row =>
-    `<li>${esc(core.recordSetLabel(activeSession, row, t))} · ${esc(core.formatRow(row, false, t, true, state.profile))}</li>`);
+    `<li>${esc(core.recordSetLabel(activeSession, row, t))} · ${esc(core.formatRow(row, false, t))}</li>`);
   summaryDialog.innerHTML = `<h2 id="summary-title">${dayName(activeSession.day)} · ${t('結束摘要')}</h2>
     <p>${t('時長')} <strong id="summary-duration">${durationText(summary.duration)}</strong></p>
     ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `placeholder="${t('自動')}"`)}
@@ -1317,7 +1322,7 @@ function readRowActual(element, row, changedInput) {
   element.querySelectorAll('[data-actual]').forEach(input => {
     // 沒編輯啞鈴重量時保留原公斤值，避免確認或改次數時把顯示的磅數再次取整。
     if (input.dataset.unit) {
-      if (input === changedInput) result.weight = dumbbellKg(number(input.value), input.dataset.unit);
+      if (input === changedInput) Object.assign(result, dumbbellWeightFields(number(input.value), input.dataset.unit));
     } else {
       result[input.dataset.actual] = number(input.value);
     }
@@ -1513,8 +1518,8 @@ document.addEventListener('click', async event => {
         const input = cell.querySelector('input');
         input.focus(); input.select(); return;
       }
-      const weight = dumbbellKg(Number(button.dataset.weight), snapshotDumbbellZone(row.exercise));
-      const updated = core.updateRow(row, { weight }, row.confirmed);
+      const weights = dumbbellWeightFields(Number(button.dataset.weight), snapshotDumbbellZone(row.exercise));
+      const updated = core.updateRow(row, weights, row.confirmed);
       dumbbellDialog.inert = true;
       try {
         await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === rowId ? updated : item) });
@@ -1663,8 +1668,8 @@ document.addEventListener('click', async event => {
       if (action === 'use-previous') {
         const previous = core.previousExercise(state.sessions, activeSession, row.exercise)?.byRowId.get(id);
         if (!previous) return;
-        const { value, weight } = previous.actual;
-        activeSession.rows[index] = core.updateRow(row, { value, weight }, false);
+        const { value, weight, weightLb } = previous.actual;
+        activeSession.rows[index] = core.updateRow(row, { value, weight, weightLb }, false);
       } else {
         activeSession.rows[index] = { ...row, failed: !row.failed };
       }
@@ -1722,7 +1727,7 @@ main.addEventListener('focusout', event => {
   const button = input.closest('.dumbbell-cell').querySelector('button');
   const row = activeSession?.rows.find(item => item.id === button.dataset.id);
   if (!row) return;
-  const weight = displayDumbbell(row.actual.weight, input.dataset.unit);
+  const weight = displayDumbbell(row.actual, input.dataset.unit);
   input.value = weight ?? '';
   const label = weight == null ? t('重量未填') : `${weight} ${input.dataset.unit}`;
   button.textContent = label;
@@ -1867,8 +1872,12 @@ document.addEventListener('input', event => {
     const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === card.dataset.item);
     const set = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
     if (input.dataset.planField === 'rackPosition' && !input.value) delete set.rackPosition;
-    else if (input.dataset.planField === 'weight') set.weight = dumbbellKg(number(input.value), input.dataset.unit);
-    else set[input.dataset.planField] = number(input.value);
+    else if (input.dataset.planField === 'weight') {
+      const weights = dumbbellWeightFields(number(input.value), input.dataset.unit);
+      set.weight = weights.weight;
+      if (weights.weightLb == null) delete set.weightLb;
+      else set.weightLb = weights.weightLb;
+    } else set[input.dataset.planField] = number(input.value);
     const hint = card.querySelector('.old-weight-hint');
     if (input.dataset.planField === 'weight' && hint) {
       const hasWeight = item.sets.some(set => !set.warmup && set.weight != null);

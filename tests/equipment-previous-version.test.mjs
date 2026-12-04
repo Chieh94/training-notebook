@@ -5,13 +5,13 @@ import { mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createState, currentProgram, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateRow } from '../src/core.mjs';
-import { dumbbellKg, equipmentZone } from '../src/plates.mjs';
+import { createState, currentProgram, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { dumbbellWeightFields, equipmentZone } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 
-async function loadRelease(t, release) {
+async function loadRelease(t, release, extraFiles = []) {
   const dir = await mkdtemp(join(tmpdir(), 'training-notebook-release-'));
-  const files = ['core', 'storage', 'plates', 'library', 'i18n', 'i18n-app', 'i18n-settings', 'i18n-cloud', 'i18n-plan', 'exercise-figures'];
+  const files = ['core', 'storage', 'plates', 'library', 'i18n', 'i18n-app', 'i18n-settings', 'i18n-cloud', 'i18n-plan', 'exercise-figures', ...extraFiles];
   t.after(async () => {
     await Promise.all(files.map(name => rm(join(dir, name + '.mjs'), { force: true })));
     await rmdir(dir);
@@ -26,6 +26,64 @@ async function loadRelease(t, release) {
   };
 }
 
+test('3154c83 在訓練中從磅切到公斤的舊紀錄沿用實際公斤，開訓設定不能代表最後使用分區', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '3154c83', ['rest-bell']);
+  let state = oldCore.createState('2026-12-01');
+  const move = state.exercises.find(exercise => exercise.name === '上斜啞鈴臥推');
+  state = oldCore.updateExercise(state, move.id, { equipmentZone: 'lb' });
+  const session = oldCore.startSession(state, 2, '2026-12-02');
+  state = oldCore.updateExercise(state, move.id, { equipmentZone: 'kg' });
+  const index = session.rows.findIndex(row => row.exercise.id === move.id);
+  session.rows[index] = oldCore.updateRow(session.rows[index], { weight: 12, value: 5 }, true);
+  session.ended = true;
+  const imported = parseBackup(oldStorage.exportJSON(oldCore.saveSession(state, session)));
+  const row = imported.sessions[0].rows[index];
+  assert.equal(row.exercise.equipmentZone, 'lb');
+  assert.equal(row.actual.weight, 12);
+  assert.match(formatRow(row), /^12 kg/);
+});
+
+test('3154c83 可重存 25 lb 課表；12.25 lb 須用格式 8，後續處理逐組槓位仍保留格式 8', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '3154c83', ['rest-bell']);
+  const date = '2026-12-02';
+  let state = createState(date);
+  const days = structuredClone(currentProgram(state).days);
+  const db = state.exercises.find(move => move.name === '上斜啞鈴臥推');
+  const set = days[1].items.find(item => item.exerciseId === db.id).sets[0];
+  Object.assign(set, dumbbellWeightFields(25, 'lb'));
+  state = reviseProgram(state, days, date);
+  assert.equal(state.schemaVersion, 5);
+  let legacy = oldStorage.parseBackup(exportJSON(state));
+  const oldDays = structuredClone(oldCore.currentProgram(legacy).days);
+  oldDays[0].items[0].sets[0].value = 9;
+  legacy = oldCore.reviseProgram(legacy, oldDays, date);
+  const restored = parseBackup(oldStorage.exportJSON(legacy));
+  const oldSet = currentProgram(restored).days[1].items.find(item => item.exerciseId === db.id).sets[0];
+  assert.equal(oldSet.weightLb, undefined);
+  assert.equal(oldSet.weight, 11.34);
+  assert.match(exportPlan(restored), /上斜啞鈴臥推[^\n]*25 lb/);
+
+  Object.assign(set, dumbbellWeightFields(12.25, 'lb'));
+  state = reviseProgram(state, days, date);
+  const json = exportJSON(state);
+  assert.equal(state.schemaVersion, 8);
+  assert.match(exportPlan(parseBackup(json)), /上斜啞鈴臥推[^\n]*12\.25 lb/);
+  assert.throws(() => oldStorage.parseBackup(json), /不支援的資料格式版本/);
+  assert.throws(() => parseBackup(JSON.stringify({ ...state, schemaVersion: 7 })), /不支援的資料格式版本/);
+
+  const rack = state.exercises.find(move => move.name === '反向划船（正手）');
+  Object.assign(set, dumbbellWeightFields(null, 'lb'));
+  days[0].items[0].exerciseId = rack.id;
+  days[0].items[0].sets[0].rackPosition = 4;
+  state = reviseProgram(state, days, date);
+  assert.equal(state.schemaVersion, 8);
+  state = updateExercise(state, rack.id, { name: '反向划船自訂' });
+  assert.equal(state.schemaVersion, 8);
+  const session = startSession(state, 1, date);
+  session.rows[0] = updateRow(session.rows[0], { value: 5 }, true);
+  assert.equal(saveSession(state, session).schemaVersion, 8);
+});
+
 test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組，再由新版重開保持分區及公斤數', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '72bceb8b85499bf9c1b0002090c85410f17bbe06');
   const fromPrevious = parseBackup(oldStorage.exportJSON(oldCore.createState('2026-12-01')));
@@ -38,7 +96,7 @@ test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組�
   move.equipmentZone = 'lb';
   const first = startSession(fromPrevious, 2, '2026-12-02');
   const index = first.rows.findIndex(row => row.exercise.id === move.id);
-  const actual = { weight: dumbbellKg(25, 'lb'), value: 7, rpe: 8 };
+  const actual = { ...dumbbellWeightFields(25.01, 'lb'), value: 7, rpe: 8 };
   first.rows[index] = updateRow(first.rows[index], actual, true);
   const newBackup = exportJSON(saveSession(fromPrevious, first));
 
@@ -62,8 +120,14 @@ test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組�
   assert.equal(edited.restSeconds, 90);
   for (const session of reopened.sessions) assert.deepEqual(session.rows[index].actual, actual);
   assert.equal(reopened.sessions[1].rows[addedIndex].actual.weight, 12);
-  assert.match(formatRow(reopened.sessions[0].rows[index]), /25 lb/);
-  assert.match(exportWeekly(reopened, '2026-12-03', '2026-12-03'), /25 lb/);
+  assert.match(formatRow(reopened.sessions[0].rows[index]), /25\.01 lb/);
+  assert.match(exportWeekly(reopened, '2026-12-03', '2026-12-03'), /25\.01 lb/);
+
+  const oldSession = legacy.sessions[0];
+  oldSession.rows[index] = oldCore.updateRow(oldSession.rows[index], { weight: 12 });
+  const overwritten = parseBackup(oldStorage.exportJSON(oldCore.saveSession(legacy, oldSession)));
+  assert.equal(overwritten.sessions[0].rows[index].actual.weightLb, 25.01);
+  assert.match(formatRow(overwritten.sessions[0].rows[index]), /26\.46 lb/);
 });
 
 test('1a3afe7 與新版互讀未覆寫器材及休息的格式 5，遇到任一覆寫的格式 6 會拒絕匯入', async t => {

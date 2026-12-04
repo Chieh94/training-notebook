@@ -755,7 +755,7 @@ try {
   await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
   });
-  await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot });
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, withOfflineFigures });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });

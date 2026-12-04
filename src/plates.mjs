@@ -12,10 +12,10 @@ export function equipmentZone(exercise) {
   return null;
 }
 
-// 舊訓練只保存公斤數，沒有分區快照時沿用當時的顯示單位。
+// 舊版的 equipmentZone 只代表開訓時的設定，當時可能已換區。
 export function snapshotDumbbellZone(exercise) {
   if (exercise.weightBasis !== 'dumbbell') return null;
-  return exercise.equipmentZone === 'lb' ? 'lb' : 'kg';
+  return exercise.recordedDumbbellUnit === 'lb' ? 'lb' : 'kg';
 }
 
 export function plateInventory(profile, zone) {
@@ -36,17 +36,30 @@ export function dumbbellKg(value, zone) {
   return Number((value * kgPerLb).toFixed(2));
 }
 
-export function dumbbellDisplayWeight(kg, zone, weights = []) {
+export function dumbbellWeightFields(value, zone) {
+  return { weight: dumbbellKg(value, zone), weightLb: zone === 'lb' ? value : null };
+}
+
+export function matchesDumbbellKg(weightLb, kg) {
+  return Number.isFinite(weightLb) && weightLb >= 0 && dumbbellKg(weightLb, 'lb') === kg;
+}
+
+export function dumbbellDisplayWeight(kg, zone, weightLb) {
   if (kg == null || zone !== 'lb') return kg;
-  const stocked = weights.find(weight => dumbbellKg(weight, zone) === kg);
-  if (stocked !== undefined) return stocked;
-  // 公斤已四捨五入，手打的 27 lb 存成 12.25 kg。先找可還原此公斤數的簡短磅數。
+  if (matchesDumbbellKg(weightLb, kg)) return weightLb;
+  // 舊紀錄只存兩位公斤，使用固定換算，避免調整器材清單改變歷史數字。
   const pounds = kg / kgPerLb;
   for (const decimals of [0, 1]) {
     const candidate = Number(pounds.toFixed(decimals));
     if (dumbbellKg(candidate, zone) === kg) return candidate;
   }
   return Number(pounds.toFixed(2));
+}
+
+// 舊版重存課表會移除 weightLb。可從公斤還原的磅數仍可與舊版共用。
+export function needsExactPlanPounds(set) {
+  return matchesDumbbellKg(set.weightLb, set.weight) &&
+    dumbbellDisplayWeight(set.weight, 'lb') !== set.weightLb;
 }
 
 // 把使用者填的十進位重量轉成同一單位的整數，包括指數表示的小數。

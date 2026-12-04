@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExtraRows, exportPlan, exportWeekly, formatRow, startSession, updateRow, saveSession } from '../src/core.mjs';
-import { dumbbellKg } from '../src/plates.mjs';
+import { addExtraRows, exportPlan, exportWeekly, formatRow, reviseProgram, startSession, updateRow, saveSession } from '../src/core.mjs';
+import { dumbbellWeightFields } from '../src/plates.mjs';
 import { parseBackup } from '../src/storage.mjs';
 import { asV6Backup, fixtureState, WEEK, AFTER_WEEK } from './fixtures.mjs';
 
@@ -42,11 +42,13 @@ test('上斜啞鈴臥推的目標、實際、最佳與 PR 按當時分區顯示�
   assert.equal(first.plannedItems[0].exercise.equipmentZone, 'lb');
   assert.equal(addExtraRows(first, move).rows.at(-1).exercise.equipmentZone, 'lb');
   first.rows[0] = updateRow(first.rows[0], { weight: 11.34 }, true);
-  first.rows[1] = updateRow(first.rows[1], { weight: dumbbellKg(27.01, 'lb') }, true);
+  first.rows[1] = updateRow(first.rows[1], dumbbellWeightFields(27.01, 'lb'), true);
   state = saveSession(state, first);
   move.equipmentZone = 'kg';
   assert.match(exportPlan(state), /單顆啞鈴（kg）.*5 下 @ 11\.34 kg/);
   const text = report(state);
+  state.profile.equipmentZones.lb = [27, 27.01];
+  assert.equal(report(state), text);
   assert.match(text, /單顆啞鈴（lb） \| 雙側 \| 25 lb × 5 下 \| 27\.01 lb × 5 下＠ \| 達標/);
   assert.match(text, /### 最佳結果\n[^\n]*\n.*單顆啞鈴（lb）.*27\.01 lb × 5 下/);
   assert.match(prLines(text)[0], /27\.01 lb × 5 下/);
@@ -54,7 +56,31 @@ test('上斜啞鈴臥推的目標、實際、最佳與 PR 按當時分區顯示�
   assert.equal(state.sessions[0].rows[0].actual.weight, 11.34);
   const legacy = structuredClone(first.rows[0]);
   delete legacy.exercise.equipmentZone;
+  delete legacy.exercise.recordedDumbbellUnit;
   assert.match(formatRow(legacy), /11\.34 kg × 5 下/);
+});
+
+test('手填磅數可帶入課表、目標與實際，改次數保留，改公斤或清空移除原始磅數', () => {
+  let state = fixtureState();
+  state.exercises[0].weightBasis = 'dumbbell';
+  const days = structuredClone(state.programs[0].days);
+  const set = days[0].items[0].sets[0];
+  Object.assign(set, dumbbellWeightFields(12.25, 'lb'));
+  state = reviseProgram(state, days, WEEK);
+  assert.match(exportPlan(state), /5 下 @ 12\.25 lb/);
+  const session = startSession(state, 1, WEEK);
+  const row = session.rows[0];
+  for (const values of [session.plannedItems[0].sets[0], row.target, row.actual]) {
+    assert.equal(values.weight, 5.56);
+    assert.equal(values.weightLb, 12.25);
+  }
+  const confirmed = updateRow(row, { value: 6 }, true);
+  assert.match(formatRow(confirmed), /12\.25 lb × 6/);
+  for (const edit of [{ weight: 5.56 }, { weight: null }, { weight: 5.56, weightLb: '12.25' }]) {
+    assert.ok(!Object.hasOwn(updateRow(confirmed, edit).actual, 'weightLb'));
+  }
+  const replaced = updateRow(confirmed, dumbbellWeightFields(12.75, 'lb'));
+  assert.match(formatRow(replaced), /12\.75 lb/);
 });
 
 test('週報對應每次時長與每個 PR，使用跨週基準、同日場次順序和手動時長', () => {

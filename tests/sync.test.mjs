@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createState, currentProgram, reviseProgram, startSession, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
 import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
+import { dumbbellWeightFields } from '../src/plates.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
 
@@ -199,6 +200,30 @@ test('逐組槓位隨格式 7 課表同步，格式 6 裝置先提示更新並�
   assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
   assert.deepEqual(await store.loadBundle(), before);
   oldClient.controller.dispose();
+  const updated = setup({ server: a.server, store });
+  await updated.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state, changed);
+  assert.equal(a.server.calls.upload.length, 1);
+});
+
+test('無法從公斤還原的課表磅數以格式 8 同步，格式 7 裝置保留本機資料並提示更新', async () => {
+  const original = state('精確磅數');
+  const days = structuredClone(currentProgram(original).days);
+  const move = original.exercises.find(exercise => exercise.name === '上斜啞鈴臥推');
+  const item = days[1].items.find(entry => entry.exerciseId === move.id);
+  Object.assign(item.sets[0], dumbbellWeightFields(12.25, 'lb'));
+  const changed = reviseProgram(original, days, '2026-12-03');
+  const a = setup();
+  await a.store.save(changed);
+  await a.controller.sync();
+  assert.equal(a.server.documents.get('a').schema_version, 8);
+  const store = memoryStore('舊裝置');
+  const before = await store.loadBundle();
+  const older = setup({ server: a.server, store, supportedVersion: 7 });
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  older.controller.dispose();
   const updated = setup({ server: a.server, store });
   await updated.controller.sync();
   assert.deepEqual((await store.loadBundle()).state, changed);

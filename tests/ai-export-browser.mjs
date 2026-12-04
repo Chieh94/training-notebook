@@ -81,6 +81,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('[data-tab=profile]');
   });
   await check('器材設定、兩種週報入口、空週返回與體重補記', async () => {
+    await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
       ['空槓', '槓片', '啞鈴（單顆）']);

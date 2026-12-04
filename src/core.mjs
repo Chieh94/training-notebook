@@ -1,7 +1,7 @@
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises } from './library.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
-import { dumbbellDisplayWeight, dumbbellWeights, equipmentZone, snapshotDumbbellZone } from './plates.mjs';
+import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone } from './plates.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
 export const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
@@ -10,7 +10,8 @@ export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴',
 export const PLAN_EQUIPMENT = { barbell: '槓片', dumbbell: '啞鈴', bodyweight: '徒手' };
 export const STATUS_LABELS = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'unknown-weight': '重量未填，無法判定', 'no-target': '無目標' };
 export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公尺', 'time': '秒' };
-export const SCHEMA_VERSION = 7;
+export const EXACT_PLAN_POUNDS_VERSION = 8;
+export const SCHEMA_VERSION = EXACT_PLAN_POUNDS_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -85,6 +86,7 @@ function validateValues(values, exercise, allowClearedRack = true) {
       throw new Error(t('請填有效數值，只有額外負重可填負數'));
     }
   }
+  if (!matchesDumbbellKg(result.weightLb, result.weight)) delete result.weightLb;
   if (result.rpe !== null && (result.rpe < 6 || result.rpe > 10 || result.rpe * 2 % 1 !== 0)) throw new Error(t('RPE 請填 6–10，間隔 0.5，或留白'));
   if (Object.hasOwn(result, 'rackPosition') && (!supportsSetRack(exercise) ||
       !(isRackPosition(result.rackPosition) || (allowClearedRack && result.rackPosition === null)))) throw new Error(t('架位須為非負整數'));
@@ -92,7 +94,7 @@ function validateValues(values, exercise, allowClearedRack = true) {
 }
 
 function setTargets(set, exercise) {
-  const targets = { value: set.value, weight: set.weight, rpe: null };
+  const targets = { value: set.value, weight: set.weight, weightLb: set.weightLb, rpe: null };
   if (Object.hasOwn(set, 'rackPosition')) targets.rackPosition = set.rackPosition;
   return validateValues(targets, exercise, false);
 }
@@ -174,7 +176,7 @@ export function updateExercise(state, exerciseId, patch, planDraft = []) {
     ((item.weightBasis ?? updated.weightBasis) !== 'added' || updated.mode === 'time')))) {
     throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
   }
-  return { ...state, schemaVersion: updated.setRack ? SCHEMA_VERSION : state.schemaVersion,
+  return { ...state, schemaVersion: updated.setRack ? Math.max(state.schemaVersion, 7) : state.schemaVersion,
     exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
 }
 
@@ -192,7 +194,9 @@ export function deleteExercise(state, exerciseId, drafts) {
 }
 
 function withDumbbellZone(exercise) {
-  return exercise.weightBasis === 'dumbbell' ? { ...exercise, equipmentZone: equipmentZone(exercise) } : exercise;
+  if (exercise.weightBasis !== 'dumbbell') return exercise;
+  const unit = equipmentZone(exercise);
+  return { ...exercise, equipmentZone: unit, recordedDumbbellUnit: unit };
 }
 
 export function planExercise(exercise, item) {
@@ -232,7 +236,8 @@ export function reviseProgram(state, days, date) {
         if (setIds.has(setId)) throw new Error(t('課表組 ID 重複'));
         setIds.add(setId);
         const target = setTargets(set, exercise);
-        if (Object.hasOwn(target, 'rackPosition')) schemaVersion = 7;
+        if (Object.hasOwn(target, 'rackPosition')) schemaVersion = Math.max(schemaVersion, 7);
+        if (needsExactPlanPounds(target)) schemaVersion = Math.max(schemaVersion, EXACT_PLAN_POUNDS_VERSION);
         return { id: setId, ...target, warmup: Boolean(set.warmup) };
       }) };
     }),
@@ -257,6 +262,7 @@ export function weightInterpretation(exercise, actual) {
 
 export function updateRow(row, actual, confirmed = row.confirmed, at) {
   const input = { ...row.actual, ...actual };
+  if (actual && Object.hasOwn(actual, 'weight') && !Object.hasOwn(actual, 'weightLb')) delete input.weightLb;
   // 帶入上次只複製表現；本場的徒手公斤由體重紀錄或本場量測決定。
   if (usesBodyweightReference(row)) input.weight = row.actual.weight;
   const values = validateValues(input, row.exercise);
@@ -464,7 +470,7 @@ export function saveSession(state, session) {
   if (index < 0) sessions.push(saved);
   else sessions[index] = saved;
   const hasSetRack = saved.rows.some(row => Object.hasOwn(row.actual, 'rackPosition') || Object.hasOwn(row.target, 'rackPosition'));
-  return { ...state, programs, currentProgramId, sessions, schemaVersion: hasSetRack ? SCHEMA_VERSION : state.schemaVersion,
+  return { ...state, programs, currentProgramId, sessions, schemaVersion: hasSetRack ? Math.max(state.schemaVersion, 7) : state.schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
 
@@ -501,20 +507,23 @@ export function previousExercise(sessions, current, exercise) {
   return null;
 }
 
-export function formatWeight(exercise, kg, profile) {
+export function formatWeight(exercise, kg, weightLb) {
   if (!filled(kg)) return '';
   if (snapshotDumbbellZone(exercise) === 'lb') {
-    return `${dumbbellDisplayWeight(kg, 'lb', dumbbellWeights(profile ?? {}, 'lb'))} lb`;
+    return `${dumbbellDisplayWeight(kg, 'lb', weightLb)} lb`;
   }
   return `${kg < 0 ? '−' + Math.abs(kg) : kg} kg`;
 }
 
 function exportWeightBasis(exercise) {
   const basis = WEIGHT_BASES[exercise.weightBasis];
-  return exercise.weightBasis === 'dumbbell' ? `${basis}（${snapshotDumbbellZone(exercise)}）` : basis;
+  if (exercise.weightBasis === 'dumbbell' && ['kg', 'lb'].includes(exercise.recordedDumbbellUnit)) {
+    return `${basis}（${exercise.recordedDumbbellUnit}）`;
+  }
+  return basis;
 }
 
-export function formatRow(row, planned = false, translate = sourceText, includeRpe = true, profile) {
+export function formatRow(row, planned = false, translate = sourceText, includeRpe = true) {
   const values = planned ? row.target : row.actual;
   const withRpe = result => includeRpe ? translate('{result}＠{rpe}', { result, rpe: values.rpe ?? '' }) : result;
   const failed = !planned && row.failed && rowStatus(row).done;
@@ -532,7 +541,7 @@ export function formatRow(row, planned = false, translate = sourceText, includeR
   }
   const labels = { machine: '器械 {weight} kg', assisted: '輔助 {weight} kg', weighted: '負重 {weight} kg' };
   const label = labels[row.exercise.weightBasis];
-  const weightLabel = label ? translate(label, { weight }) : formatWeight(row.exercise, values.weight, profile);
+  const weightLabel = label ? translate(label, { weight }) : formatWeight(row.exercise, values.weight, values.weightLb);
   const load = planned && !filled(weight) ? translate('重量未設') : interpretation.loadKind === 'bodyweight' ? translate('徒手') : filled(weight) ? weightLabel : translate('重量未填');
   const showWeight = row.exercise.mode !== 'time' && !(planned && row.exercise.weightBasis === 'bodyweight' && !filled(values.weight));
   return withRpe(showWeight ? `${load} × ${value}` : value);
@@ -716,7 +725,7 @@ function markdownText(value) {
   return String(value ?? '').replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r\n', '\n').replaceAll('\n', '<br>');
 }
 
-function planTargetText(move, set, profile) {
+function planTargetText(move, set) {
   let text = Number.isFinite(set.value) && set.value >= 0 ? `${set.value} ${UNITS[move.mode]}` : '未設定';
   const usesWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight';
   if (usesWeight || filled(set.weight)) {
@@ -724,7 +733,7 @@ function planTargetText(move, set, profile) {
     let weight = '未設定';
     if (Number.isFinite(set.weight) && (signed || set.weight >= 0)) {
       const sign = signed && set.weight > 0 ? '+' : set.weight < 0 ? '−' : '';
-      const load = usesWeight ? formatWeight(move, Math.abs(set.weight), profile) : `${set.weight} kg`;
+      const load = usesWeight ? formatWeight(move, Math.abs(set.weight), set.weightLb) : `${set.weight} kg`;
       weight = `${sign}${load}${set.weight < 0 ? '（輔助）' : ''}`;
     }
     text += usesWeight ? ` @ ${weight}` : `（原重量目標 ${weight}）`;
@@ -733,11 +742,11 @@ function planTargetText(move, set, profile) {
   return text;
 }
 
-function planSetText(move, sets, profile) {
+function planSetText(move, sets) {
   if (!sets.length) return '尚未設定正式組數';
   const groups = [];
   for (const [index, set] of sets.entries()) {
-    const text = planTargetText(move, set, profile);
+    const text = planTargetText(move, set);
     const previous = groups.at(-1);
     if (previous?.text === text) previous.end = index + 1;
     else groups.push({ start: index + 1, end: index + 1, text });
@@ -765,7 +774,7 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
       const seconds = move.restSeconds ?? DEFAULT_REST_SECONDS;
       const rest = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
       const note = move.note?.trim();
-      lines.push(`${index + 1}. ${markdownText(move.name)}（${labels.join('・')}）：${planSetText(move, sets, state.profile)}；休息 ${rest}${note ? `；備註：${markdownText(note)}` : ''}`);
+      lines.push(`${index + 1}. ${markdownText(move.name)}（${labels.join('・')}）：${planSetText(move, sets)}；休息 ${rest}${note ? `；備註：${markdownText(note)}` : ''}`);
     }
   }
   lines.push('', '## 每週計畫組數（依肌群）', '', '| 主要肌群 | 計畫組數 |', '|---|---:|');
@@ -782,7 +791,7 @@ function bestLoadLabel(result) {
   return result.loadKind === 'bodyweight' ? '徒手' : '加重';
 }
 
-function rowTable(session, profile, plannedOnly = false) {
+function rowTable(session, plannedOnly = false) {
   const rows = session.rows.filter(row => !row.warmup);
   if (!rows.length) return ['無。'];
   const includePlanRpe = session.planIncludesRpe !== false;
@@ -800,8 +809,8 @@ function rowTable(session, profile, plannedOnly = false) {
     const key = `${row.itemId}\u0000${row.setId}`;
     if (!setNumbers.has(key)) setNumbers.set(key, [...setNumbers.keys()].filter(value => value.startsWith(`${row.itemId}\u0000`)).length + 1);
     const status = rowStatus(row);
-    let planned = formatRow(row, true, sourceText, includePlanRpe, profile);
-    let actual = plannedOnly ? '—' : `${formatRow(row, false, sourceText, true, profile)}${!row.confirmed ? '（預填／未確認）' : ''}`;
+    let planned = formatRow(row, true, sourceText, includePlanRpe);
+    let actual = plannedOnly ? '—' : `${formatRow(row)}${!row.confirmed ? '（預填／未確認）' : ''}`;
     let rack = '';
     if (withSetRack.has(row.itemId)) {
       if (row.target.rackPosition != null) planned += `（架位 ${row.target.rackPosition}）`;
@@ -881,7 +890,6 @@ export function exportWeekly(state, date, asOf) {
   const hasLb = [...summary.sessions, ...summary.missingSessions].some(session =>
     session.rows.some(row => !row.warmup && snapshotDumbbellZone(row.exercise) === 'lb') ||
     session.plannedItems?.some(item => !item.sets.length && snapshotDumbbellZone(item.exercise) === 'lb'));
-  const actualText = row => formatRow(row, false, sourceText, true, state.profile);
   const lines = [
     '# 每週訓練記錄', '', '## 訓練背景', '', state.profile.background, '', hasLb ? '重量單位：磅啞鈴用 lb，其餘重量用 kg' : '重量單位：kg', '',
     ...weeklyBodyData(state, summary),
@@ -903,10 +911,10 @@ export function exportWeekly(state, date, asOf) {
     lines.push(`### ${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
       `時長 ${duration === null ? '—' : `${duration} 分`}`, '',
       `計畫 ${totals.planned} 組；實際 ${totals.actual} 組；未完成 ${totals.incomplete} 組；未達標 ${totals.unmet} 組；加做 ${totals.added} 組。`, '',
-      ...rowTable(session, state.profile), '', ...emptyPlannedItems(session, session.rackPositions), '');
+      ...rowTable(session), '', ...emptyPlannedItems(session, session.rackPositions), '');
   }
   for (const missing of summary.missingSessions) {
-    lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, state.profile, true), '', ...emptyPlannedItems(missing), '');
+    lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
   }
   lines.push('## 體重與備註', '');
   if (!summary.sessions.length) lines.push('無訓練記錄。', '');
@@ -918,12 +926,12 @@ export function exportWeekly(state, date, asOf) {
   lines.push('', '### 單側左右對照', '');
   if (!summary.stats.sides.length) lines.push('無單側動作。');
   for (const side of summary.stats.sides) {
-    const best = side.best.map(result => `${bestLoadLabel(result)}：${actualText(result.row)}`).join('；') || '無可比較記錄';
+    const best = side.best.map(result => `${bestLoadLabel(result)}：${formatRow(result.row)}`).join('；') || '無可比較記錄';
     lines.push(`- ${markdownText(side.name)}（${MODES[side.mode]}／${WEIGHT_BASES[side.weightBasis]}）：${sideLabel(side.side)}組數 ${side.sets}；平均 RPE ${rpeText(side.rpe)}；最佳 ${markdownText(best)}。`);
   }
   lines.push('', '### 最佳結果', '');
   if (!summary.stats.best.length) lines.push('無可比較的有做正式組。');
-  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${exportWeightBasis(result.row.exercise)}／${sideLabel(result.side)}／${bestLoadLabel(result)}）：${markdownText(actualText(result.row))}。`);
+  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${exportWeightBasis(result.row.exercise)}／${sideLabel(result.side)}／${bestLoadLabel(result)}）：${markdownText(formatRow(result.row))}。`);
   lines.push('', '### 同肌群相隔天數', '');
   if (!summary.intervals.length) lines.push('資料不足：本週沒有有做正式組的肌群訓練日。');
   for (const interval of summary.intervals) lines.push(`- ${interval.date} ${markdownText(interval.muscle)}：${interval.days === null ? '資料不足' : `相隔 ${interval.days} 天`}。`);
@@ -935,7 +943,7 @@ export function exportWeekly(state, date, asOf) {
     const sameDay = summary.sessions.filter(other => other.date === session.date);
     const order = sameDay.length > 1 ? `（同日第 ${sameDay.indexOf(session) + 1} 場）` : '';
     for (const row of session.rows) {
-      if (marked.has(row.id)) weeklyPRs.push(`- ${session.date} ${trainingDayLabel(session.day)}${order} · ${markdownText(recordSetLabel(session, row))}：${actualText(row)}`);
+      if (marked.has(row.id)) weeklyPRs.push(`- ${session.date} ${trainingDayLabel(session.day)}${order} · ${markdownText(recordSetLabel(session, row))}：${formatRow(row)}`);
     }
   }
   if (weeklyPRs.length) lines.push('', '### 本週 PR', '', ...weeklyPRs);

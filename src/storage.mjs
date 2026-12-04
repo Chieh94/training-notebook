@@ -1,8 +1,8 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
-import { zoneLabels } from './plates.mjs';
+import { needsExactPlanPounds, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -182,6 +182,7 @@ function validateDocument(state, version) {
           // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
           const signed = program.id !== state.currentProgramId || canAssist(move);
           values(set, '計畫組', move, version, signed); bool(set.warmup, '計畫組熱身設定');
+          if (version < EXACT_PLAN_POUNDS_VERSION && needsExactPlanPounds(set)) fail('不支援的資料格式版本');
         }
       }
     }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePlates, dumbbellDisplayWeight, dumbbellKg, dumbbellWeights, equipmentZone, plateButtonLabel, plateInventory } from '../src/plates.mjs';
+import { calculatePlates, dumbbellDisplayWeight, dumbbellKg, dumbbellWeightFields, dumbbellWeights, equipmentZone, plateButtonLabel, plateInventory } from '../src/plates.mjs';
 import { createState, defaultProfileSettings } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 
@@ -44,17 +44,25 @@ test('磅啞鈴選項換算到兩位公斤，公斤選項保留原值，留白�
   assert.deepEqual(lbs, [25, 45]);
   assert.deepEqual(dumbbellWeights(profile, 'kg'), []);
   assert.equal(dumbbellKg(25, 'lb'), 11.34);
-  assert.equal(dumbbellDisplayWeight(11.34, 'lb', lbs), 25);
-  assert.equal(dumbbellDisplayWeight(dumbbellKg(45, 'lb'), 'lb', lbs), 45);
-  assert.equal(dumbbellDisplayWeight(dumbbellKg(27, 'lb'), 'lb', lbs), 27);
-  assert.equal(dumbbellDisplayWeight(dumbbellKg(27.4, 'lb'), 'lb', lbs), 27.4);
-  assert.equal(dumbbellDisplayWeight(dumbbellKg(27.01, 'lb'), 'lb', [27.01]), 27.01);
+  assert.equal(dumbbellDisplayWeight(11.34, 'lb'), 25);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(45, 'lb'), 'lb'), 45);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(27, 'lb'), 'lb'), 27);
+  assert.equal(dumbbellDisplayWeight(dumbbellKg(27.4, 'lb'), 'lb'), 27.4);
+  for (const weightLb of [0, 12.25, 12.75, 27.01]) {
+    const values = dumbbellWeightFields(weightLb, 'lb');
+    assert.equal(dumbbellDisplayWeight(values.weight, 'lb', values.weightLb), weightLb);
+  }
+  for (const invalid of ['27.01', -27.01, NaN, 50]) {
+    assert.equal(dumbbellDisplayWeight(12.25, 'lb', invalid), 27);
+  }
+  assert.deepEqual(dumbbellWeightFields(12, 'kg'), { weight: 12, weightLb: null });
+  assert.deepEqual(dumbbellWeightFields(null, 'lb'), { weight: null, weightLb: null });
   assert.equal(dumbbellKg(12, 'kg'), 12);
   assert.equal(dumbbellDisplayWeight(12, 'kg'), 12);
-  assert.equal(dumbbellDisplayWeight(12, 'lb', lbs), 26.46);
+  assert.equal(dumbbellDisplayWeight(12, 'lb'), 26.46);
   for (const value of [0, null]) {
     assert.equal(dumbbellKg(value, 'lb'), value);
-    assert.equal(dumbbellDisplayWeight(value, 'lb', lbs), value);
+    assert.equal(dumbbellDisplayWeight(value, 'lb'), value);
   }
 });
 
