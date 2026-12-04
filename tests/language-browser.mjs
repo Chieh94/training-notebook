@@ -26,6 +26,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
     };
     const weekly = async () => {
       await click('[data-tab=history]'); await fill('#week-date','2026-11-30');
+      await click('[data-action=open-history-ai]');
       await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedWeekly=value}}})");
       await click('[data-action=copy-week]'); return evaluate('window.copiedWeekly');
     };

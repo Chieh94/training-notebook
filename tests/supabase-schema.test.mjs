@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { checkPermissions, permissionCases, PROJECT_URL } from '../tools/check-supabase-permissions.mjs';
 
-const sql = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+const sql = (await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 
 test('SQL：兩表 user_id 外鍵以可重貼的交易改成 ON DELETE CASCADE', () => {
   for (const table of ['training_documents', 'training_history']) {

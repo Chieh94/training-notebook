@@ -4,10 +4,8 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
   const pages = [
     ['cloud', 'Cloud sync', 'クラウド同期'],
     ['body', 'Body measurements', '身体データ'],
-    ['background', 'Training background', 'トレーニング背景'],
-    ['question', 'Export closing question', 'エクスポート時の質問'],
-    ['preferences', 'Training preferences', 'トレーニング設定'],
-    ['equipment', 'Equipment', '器具'],
+    ['ai', 'Discuss with AI', 'AIに相談'],
+    ['equipment', 'Barbells, plates & dumbbells', 'バーベル・プレート・ダンベル'],
     ['shortcut', 'Rest timer and shortcut', '休憩タイマーとショートカット'],
     ['backups', 'Backup and restore', 'バックアップと復元'],
     ['language', 'Language', '言語'],
@@ -40,6 +38,10 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
         await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
         await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
         assert.equal(await evaluate("document.querySelector('[data-section=language] .setting-detail').textContent"), lang === 'en' ? 'English' : '日本語');
+        await click('[data-section=exercises]');
+        assert.equal(await evaluate("document.querySelector('#page-title').textContent"), lang === 'en' ? 'Exercise library' : '種目一覧');
+        await click('#settings-back');
+        assert.ok(await evaluate("document.querySelector('.settings-list')"));
         for (const page of pages) {
           await openSetting(page[0]);
           assert.equal(await evaluate("document.querySelector('#page-title').textContent"), page[index]);
@@ -65,11 +67,16 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
           })()`);
           if (lang === 'en') assert.doesNotMatch(fixedText, /\p{Script=Han}/u, page[0]);
           else assert.doesNotMatch(fixedText, /匯出|檢查更新|捷徑名稱|對數|槓片|刪除這筆|儲存|訓練背景/, page[0]);
-          if (['background', 'question'].includes(page[0])) {
-            const fieldLabel = page[0] === 'background'
-              ? (lang === 'en' ? 'Training background included in weekly exports' : '週間エクスポートに含めるトレーニング背景') : page[index];
-            assert.equal(await evaluate("document.querySelector('textarea').getAttribute('aria-label')"), fieldLabel);
-            assert.equal(await evaluate("document.querySelector('#profile-form textarea').value"), profile[page[0]]);
+          if (page[0] === 'ai') {
+            for (const field of ['background', 'question']) {
+              const input = `textarea[name="${field}"]`;
+              const { label, value } = await evaluate(`(() => {
+                const el = document.querySelector('${input}');
+                return {label: el.getAttribute('aria-label') || el.labels[0]?.textContent.trim(), value: el.value};
+              })()`);
+              assert.ok(label, field);
+              assert.equal(value, profile[field]);
+            }
           }
           if (page[0] === 'shortcut') {
             assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), profile.shortcutName);

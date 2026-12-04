@@ -6,8 +6,8 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
-  cloud: '雲端同步', body: '身體資料', background: '訓練背景', question: '匯出結尾提問',
-  preferences: '訓練偏好', equipment: '器材', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
+  cloud: '雲端同步', body: '身體資料', ai: '與 AI 討論',
+  exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
 };
 
 const languages = { 'zh-Hant': '繁體中文', en: 'English', ja: '日本語' };
@@ -30,8 +30,8 @@ export function settingsList(profile, latestWeight, cloudNote, pushEnabled = fal
   const body = [latestWeight == null ? '' : `${latestWeight} kg`, profile.height == null ? '' : `${profile.height} cm`].filter(Boolean).join(' · ');
   const groups = [
     settingRow('cloud', '', cloudNote),
-    settingRow('body', body || t('未填')) + settingRow('background', '', `<small>${t('匯出時帶上')}</small>`) + settingRow('question'),
-    settingRow('preferences') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
+    settingRow('body', body || t('未填')) + settingRow('ai'),
+    settingRow('exercises') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
     settingRow('language', languages[getLanguage()]) + settingRow('backups') + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
   return `<div class="settings-list">${groups.map(html => `<div class="settings-group">${html}</div>`).join('')}</div>`;
@@ -50,11 +50,6 @@ export function plateFields(plate, zones) {
     <button type="button" class="quiet" data-action="remove-plate" aria-label="${t('移除此種槓片')}">✕</button></div>`;
 }
 
-export function presetRow({ sets, reps }) {
-  return `<div class="preset-row" data-sets="${sets}" data-reps="${reps}">
-    <span>${sets} × ${reps}</span><button type="button" class="quiet" data-action="remove-preset"
-      aria-label="${t('移除 {sets}×{reps}', { sets, reps })}">${t('移除')}</button></div>`;
-}
 export function profileZones(profile) {
   return {
     squat: plateInventory(profile, 'squat').map(plate => plate.weight),
@@ -69,7 +64,7 @@ function dumbbellChip(weight, zone) {
 }
 
 function dumbbellZoneFields(weights, zone) {
-  return `<section class="card" data-dumbbell-zone="${zone}"><h2>${t(zoneLabels[zone])}</h2>
+  return `<section data-dumbbell-zone="${zone}"><h3>${zone}</h3>
     <div class="dumbbell-stock">${weights.map(weight => dumbbellChip(weight, zone)).join('')}</div>
     <div class="row"><label class="setting-field"><span>${t('新增重量')}</span>
       <span class="setting-value"><input type="number" name="newDumbbell" inputmode="decimal" min="0" step="any"> ${zone}</span></label>
@@ -92,11 +87,12 @@ export function addDumbbellInput(section) {
 
 function equipmentFields(profile) {
   const zones = profileZones(profile);
-  return `<section class="card">${numberSetting('槓重', 'barWeight', profile.barWeight, 'min="0" step="any" required', 'kg')}</section>
-    <section class="card"><h2>${t('可用槓片')}</h2><div class="plate-line plate-labels"><span>kg</span><span>${t('對數')}</span><span>${t(zoneLabels.squat)}</span><span>${t(zoneLabels.bench)}</span></div>
+  return `<section class="card"><h2>${t('空槓')}</h2>${numberSetting('槓重', 'barWeight', profile.barWeight, 'min="0" step="any" required', 'kg')}</section>
+    <section class="card"><h2>${t('槓片')}</h2><div class="plate-line plate-labels"><span>kg</span><span>${t('對數')}</span><span>${t(zoneLabels.squat)}</span><span>${t(zoneLabels.bench)}</span></div>
     <div id="plate-inventory">${profile.plates.map(plate => plateFields(plate, zones)).join('')}</div>
     <button type="button" class="quiet" data-action="add-plate">${t('＋ 加一種槓片')}</button></section>
-    ${dumbbellZoneFields(zones.lb, 'lb')}${dumbbellZoneFields(zones.kg, 'kg')}`;
+    <section class="card"><h2>${t('啞鈴（單顆）')}</h2>
+      ${dumbbellZoneFields(zones.lb, 'lb')}${dumbbellZoneFields(zones.kg, 'kg')}</section>`;
 }
 
 function bodyFields(profile) {
@@ -107,13 +103,38 @@ function bodyFields(profile) {
     ${numberSetting('體脂（選填）', 'bodyFat', profile.bodyFat, 'min="1" max="70" step="0.1"', '%')}</section>`;
 }
 
+export function exportPreview(kind, markdown) {
+  const week = kind === 'week';
+  const label = week ? '匯出內容' : '課表匯出內容';
+  return `<details id="${week ? 'week-export' : 'plan-export'}" class="disclosure">
+    <summary>${t(label)}</summary><textarea id="${week ? 'weekly-markdown' : 'plan-markdown'}" class="export"
+    aria-label="${t(week ? '可選取的匯出文字' : label)}" readonly spellcheck="false">${escapeHTML(markdown)}</textarea></details>`;
+}
+
+function aiTextForm(section, label, value) {
+  return `<form class="card ai-text-form" data-ai-text data-section="${section}">
+    <div class="row between"><label id="ai-${section}-label" for="ai-${section}">${t(label)}</label>
+    <button id="save-${section}" type="submit" class="small" aria-labelledby="save-${section} ai-${section}-label">${t('儲存')}</button></div>
+    <div class="field"><textarea id="ai-${section}" name="${section}" rows="3">
+${escapeHTML(value)}</textarea></div></form>`;
+}
+
+export function renderAiSettings({ weekPicker, weightSummary, profile, drafts, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
+  return `<section class="card week-card ai-week">
+    <div class="row between"><h2 class="no-margin">${t('週報')}</h2>${weekPicker}</div>
+    <button type="button" class="primary" data-action="copy-week">${t('複製週報')}</button>
+    <button type="button" class="setting-row" data-action="open-ai-body"><span>${escapeHTML(weightSummary)}</span><span aria-hidden="true">›</span></button>
+    </section>
+    ${aiTextForm('background', '訓練背景', drafts.background ?? profile.background)}
+    ${aiTextForm('question', '結尾提問', drafts.question ?? profile.question)}
+    <section class="card ai-exports"><button type="button" data-action="copy-plan">${t('複製目前課表')}</button>
+    ${hasPlanEdits ? `<p class="hint">${t('課表頁有未儲存的修改，這裡複製已儲存版本')}</p>` : ''}
+    ${exportPreview('plan', planMarkdown)}${exportPreview('week', weeklyMarkdown)}</section>`;
+}
+
 export function renderSettingForm(page, profile, extra = '') {
   let fields;
-  if (page === 'preferences') {
-    fields = `<section class="card"><h2>${t('快捷組數 × 次數')}</h2>
-      <div id="set-presets">${profile.setPresets.map(presetRow).join('')}</div>
-      <button type="button" class="preset-add" data-action="add-preset">${t('＋ 新增快捷')}</button></section>`;
-  } else if (page === 'equipment') fields = equipmentFields(profile);
+  if (page === 'equipment') fields = equipmentFields(profile);
   else if (page === 'body') fields = bodyFields(profile) + extra;
   else if (page === 'shortcut') {
     fields = `<section class="card"><label class="field"><span>${t('App 內休息提示音')}</span>
@@ -126,10 +147,7 @@ export function renderSettingForm(page, profile, extra = '') {
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
       <p class="hint">${t('想在鎖屏時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。')}</p>
       <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></section>`;
-  } else {
-    const label = page === 'background' ? '每週匯出會帶上這段背景' : settingTitles[page];
-    fields = `<section class="card"><textarea aria-label="${t(label)}" name="${page}" rows="${page === 'question' ? 4 : 8}">${escapeHTML(profile[page])}</textarea></section>`;
-  }
+  } else throw new Error(t('找不到這一頁的設定。'));
   return `<form id="profile-form" data-section="${page}">${fields}
     <div class="setting-save"><button type="submit" class="primary">${t('儲存')}</button></div></form>`;
 }
@@ -138,10 +156,6 @@ export function readProfilePatch(form) {
   const inputs = form.elements;
   const num = input => input.value === '' ? null : Number(input.value);
   switch (form.dataset.section) {
-    case 'preferences':
-      return { setPresets: [...form.querySelectorAll('.preset-row')].map(row => ({
-        sets: Number(row.dataset.sets), reps: Number(row.dataset.reps),
-      })) };
     case 'body':
       return { height: num(inputs.height), sex: inputs.sex.value || null, birthYear: num(inputs.birthYear), bodyFat: num(inputs.bodyFat) };
     case 'equipment': {

@@ -34,6 +34,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal(await evaluate("document.querySelector('[data-row] .row-status').textContent"), '達標');
     await click('[data-action=leave-session]');
     await click('[data-tab=history]'); await fill('#week-date', WEEK);
+    await click('[data-action=open-history-ai]');
     assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /器械 100 kg × 10/);
     await click('[data-tab=training]');
   });
@@ -53,7 +54,12 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
     await fill('#week-date', WEEK);
-    const report = () => evaluate("document.querySelector('#weekly-markdown').value");
+    const report = async () => {
+      await click('[data-action=open-history-ai]');
+      const text = await evaluate("document.querySelector('#weekly-markdown').value");
+      await click('#settings-back');
+      return text;
+    };
     const oldReport = await report();
     assert.ok(oldReport.includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
     await click('#history-list > summary');
@@ -205,7 +211,9 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       assert.equal(await evaluate("document.querySelectorAll('#session-summary li').length"), expected);
       await click('[data-action=close-summary]');
       await click('[data-tab=history]'); await fill('#week-date', WEEK);
+      await click('[data-action=open-history-ai]');
       const report = await evaluate("document.querySelector('#weekly-markdown').value");
+      await click('#settings-back');
       const pr = report.slice(report.indexOf('本週 PR')).split(/\n(?=#)/)[0];
       assert.match(pr, expected ? /105 kg/ : /無/);
     };
@@ -281,6 +289,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
     assert.equal((await readState()).sessions.length, 3);
     await click('[data-tab=history]'); await fill('#week-date', WEEK);
+    await click('[data-action=open-history-ai]');
     assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /時長\s*100\s*分/);
     await click('[data-tab=training]');
   });

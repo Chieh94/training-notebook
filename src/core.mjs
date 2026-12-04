@@ -696,6 +696,62 @@ function markdownText(value) {
   return String(value ?? '').replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r\n', '\n').replaceAll('\n', '<br>');
 }
 
+function planTargetText(move, set) {
+  let text = Number.isFinite(set.value) && set.value >= 0 ? `${set.value} ${UNITS[move.mode]}` : '未設定';
+  const usesWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight';
+  if (usesWeight || filled(set.weight)) {
+    const signed = usesWeight && move.weightBasis === 'added';
+    let weight = '未設定';
+    if (Number.isFinite(set.weight) && (signed || set.weight >= 0)) {
+      const sign = signed && set.weight > 0 ? '+' : set.weight < 0 ? '−' : '';
+      weight = `${sign}${Math.abs(set.weight)} kg${set.weight < 0 ? '（輔助）' : ''}`;
+    }
+    text += usesWeight ? ` @ ${weight}` : `（原重量目標 ${weight}）`;
+  }
+  if (supportsSetRack(move)) text += isRackPosition(set.rackPosition) ? `，槓位 ${set.rackPosition} 孔` : '，槓位未設定';
+  return text;
+}
+
+function planSetText(move, sets) {
+  if (!sets.length) return '尚未設定正式組數';
+  const groups = [];
+  for (const [index, set] of sets.entries()) {
+    const text = planTargetText(move, set);
+    const previous = groups.at(-1);
+    if (previous?.text === text) previous.end = index + 1;
+    else groups.push({ start: index + 1, end: index + 1, text });
+  }
+  if (groups.length === 1) return `${sets.length} 組 × ${groups[0].text}`;
+  return groups.map(({ start, end, text }) => `第 ${start === end ? start : `${start}–${end}`} 組 ${text}`).join('；');
+}
+
+export function exportPlan(state, { days = currentProgram(state).days, draft = false } = {}) {
+  const title = draft ? '課表草稿（尚未儲存）' : `目前課表（自 ${currentProgram(state).effectiveDate} 起）`;
+  const lines = [`# ${title}`, '', '## 訓練背景', '', state.profile.background, '',
+    `一週 ${days.length} 練，依序循環，不綁星期。重量單位 ${state.profile.unit}。課表不設定目標 RPE，RPE 於訓練當次記錄。`];
+  const muscles = new Map();
+  const exercises = new Map(state.exercises.map(move => [move.id, move]));
+  for (const day of days) {
+    lines.push('', `## ${trainingDayLabel(day.day)}`, '');
+    if (!day.items.length) lines.push('尚未安排動作。');
+    for (const [index, item] of day.items.entries()) {
+      const move = planExercise(exercises.get(item.exerciseId), item);
+      const sets = item.sets.filter(set => !set.warmup);
+      // 課表每筆是左右共用的一組；開訓後拆成兩筆各 0.5 組，正式組數相同。
+      muscles.set(move.muscle, (muscles.get(move.muscle) ?? 0) + sets.length);
+      const labels = [move.muscle, MODES[move.mode], WEIGHT_BASES[move.weightBasis]];
+      if (move.unilateral) labels.push('左右共用');
+      const seconds = move.restSeconds ?? DEFAULT_REST_SECONDS;
+      const rest = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      const note = move.note?.trim();
+      lines.push(`${index + 1}. ${markdownText(move.name)}（${labels.join('／')}）：${planSetText(move, sets)}；休息 ${rest}${note ? `；備註：${markdownText(note)}` : ''}`);
+    }
+  }
+  lines.push('', '## 每週計畫組數（依肌群）', '', '| 主要肌群 | 計畫組數 |', '|---|---:|');
+  for (const [muscle, sets] of muscles) lines.push(`| ${markdownText(muscle)} | ${sets} |`);
+  return lines.join('\n');
+}
+
 const sideLabel = side => side === 'left' ? '左' : side === 'right' ? '右' : '雙側';
 function numberText(value) { return value === null ? '—' : Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))); }
 function rpeText(rpe) { return `${numberText(rpe.average)}（${rpe.count} 筆）`; }
@@ -761,21 +817,25 @@ export function bodyweightPoints(state) {
   return [...daily.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+export function weeklyBodyweights(state, start, end, asOf) {
+  const cutoff = end < asOf ? end : asOf;
+  const points = bodyweightPoints(state).filter(point => point.date <= cutoff);
+  const week = points.filter(point => point.date >= start);
+  const mean = week.length ? week.reduce((sum, point) => sum + point.value, 0) / week.length : null;
+  return { latest: points.at(-1), count: week.length, average: mean === null ? null : Number(mean.toFixed(2)) };
+}
+
 function weeklyBodyData(state, summary) {
   const { height, sex, birthYear, bodyFat } = state.profile;
   const sexes = { male: '男', female: '女', other: '其他' };
   const age = birthYear == null ? '年齡 未填' : `年齡約 ${Number(summary.asOf.slice(0, 4)) - birthYear}（出生年 ${birthYear}）`;
-  const cutoff = summary.end < summary.asOf ? summary.end : summary.asOf;
-  const points = bodyweightPoints(state).filter(point => point.date <= cutoff);
-  const week = points.filter(point => point.date >= summary.start);
-  const latest = points.at(-1);
+  const { latest, count, average } = weeklyBodyweights(state, summary.start, summary.end, summary.asOf);
   let weight = '本週體重：無紀錄。';
   if (latest) {
     const [, month, day] = latest.date.split('-');
     const latestDate = `${Number(month)}/${Number(day)}`;
-    if (week.length) {
-      const mean = week.reduce((sum, point) => sum + point.value, 0) / week.length;
-      weight = `本週體重：${latest.value} kg（${latestDate}，最近一筆）；本週共 ${week.length} 筆，平均 ${numberText(mean)} kg。`;
+    if (count) {
+      weight = `本週體重：${latest.value} kg（${latestDate}，最近一筆）；本週共 ${count} 筆，平均 ${average} kg。`;
     } else {
       weight = `本週體重：無紀錄（最近一筆 ${latest.value} kg，${latestDate}）。`;
     }
@@ -788,7 +848,7 @@ function weeklyBodyData(state, summary) {
   if (hasBodyweightRows) loadNote = '徒手動作的公斤數為記錄體重，依次數、秒數等主要數值比較表現。' +
     (hasNewLoad ? loadNote : '舊額外負重口徑以負數記輔助，不含體重。');
   return [
-    '## 身體資料', '',
+    summary.start === weekStart(summary.asOf) ? '## 身體資料' : '## 身體資料（目前資料）', '',
     `身高 ${height == null ? '未填' : height + ' cm'}；性別 ${sexes[sex] ?? '未填'}；${age}；體脂 ${bodyFat == null ? '未填' : bodyFat + '%'}。`,
     weight,
     loadNote, '',

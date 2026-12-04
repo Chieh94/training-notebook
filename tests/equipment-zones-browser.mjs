@@ -112,7 +112,9 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await waitFor("document.querySelector('#session-summary').open");
     await click('[data-action=close-summary]');
     await click('[data-tab=history]'); await fill('#week-date', date);
+    await click('[data-action=open-history-ai]');
     const report = await evaluate("document.querySelector('#weekly-markdown').value");
+    await click('#settings-back');
     assert.match(report, /11\.34 kg/);
     assert.match(report, /12 kg/);
     assert.doesNotMatch(report, /25 lb/);

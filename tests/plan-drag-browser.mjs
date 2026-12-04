@@ -91,6 +91,13 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     assert.deepEqual(await order(), reordered);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), false);
     assert.deepEqual(currentProgram(await readState()).days, days);
+    await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text => { window.copiedPlan = text; }}})");
+    await click('[data-action=copy-plan]');
+    const copied = await evaluate('window.copiedPlan');
+    const names = days[0].items.map(item => fixture.exercises.find(move => move.id === item.exerciseId).name);
+    assert.match(copied, /^# 課表草稿（尚未儲存）/);
+    assert.deepEqual(copied.split('## 訓練二')[0].match(/^\d+\. [^（]+/gm),
+      [names[2], names[0], names[1], names[3]].map((name, index) => (index + 1) + '. ' + name));
     const moved = `[data-item="${ids[2]}"]`;
     await click(moved + ' summary');
     await click(moved + ' [data-action=plan-exercise-settings]');
@@ -108,15 +115,27 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
   await check('P105 桌面滑鼠跨卡排序，儲存重開及開始訓練沿用新順序，其他訓練日維持原序', async () => {
     await send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await send('Emulation.setDeviceMetricsOverride', { width: 1365, height: 950, deviceScaleFactor: 1, mobile: false });
+    await load(fixture);
+    await click('[data-tab=plan]');
     await top();
+    // Both handles must be above the fixed export/save controls for a real mouse drag.
+    await evaluate(`(() => {
+      const bottom = document.querySelector('${thirdHandle}').getBoundingClientRect().bottom;
+      const footer = document.querySelector('.plan-save').getBoundingClientRect().top;
+      window.scrollBy({ top: Math.max(0, bottom + 35 - footer), behavior: 'instant' });
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
     const start = await point(thirdHandle);
     const end = await point(firstHandle);
+    assert.equal(await evaluate(`document.elementFromPoint(${start.x}, ${start.y}).closest('.plan-drag-handle') === document.querySelector('${thirdHandle}')`), true);
     const mouse = (type, position, pressed) => send('Input.dispatchMouseEvent', {
       type, ...position, button: type === 'mouseMoved' ? 'none' : 'left', buttons: pressed ? 1 : 0, clickCount: 1,
     });
+    await mouse('mouseMoved', start, false);
     await mouse('mousePressed', start, true);
-    await mouse('mouseMoved', end, true);
+    await mouse('mouseMoved', { x: start.x, y: start.y - 16 }, true);
     await waitFor("document.querySelector('.plan-item.is-dragging')");
+    await mouse('mouseMoved', end, true);
     await mouse('mouseReleased', end, false);
     assert.deepEqual(await order(), reordered);
     const movedCard = `[data-item="${ids[2]}"]`;

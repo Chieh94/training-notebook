@@ -436,6 +436,13 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .week-card > .primary { width: 100%; margin: 8px 0; }
 .week-card > details { border-top: 1px solid var(--line); }
 .week-card > details > summary { padding: 12px 0; cursor: pointer; }
+.ai-week .setting-row { grid-template-columns: 1fr auto; gap: 5px; padding-inline: 0; font-size: .9rem; }
+.ai-text-form label { font-size: 1rem; font-weight: 650; }
+.ai-text-form textarea { min-height: 72px; margin-top: 6px; }
+.ai-exports > button { width: 100%; }
+.ai-exports details { margin-top: 8px; border-top: 1px solid var(--line); }
+.ai-exports details > summary, .plan-page > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
+.plan-page > details { margin-top: 8px; }
 .dialog-help-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-right: 32px; }
 .inline-help > summary { list-style: none; cursor: pointer; text-align: center; width: 28px; height: 28px; line-height: 26px; border-radius: 50%; border: 1px solid var(--line); }
 .inline-help > summary::-webkit-details-marker { display: none; }
@@ -481,7 +488,8 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .setting-row.update-check > .setting-detail { font-size: inherit; }
 #bodyweight-chart [data-action=add-bodyweight] { color: var(--green); background: var(--pale); border: 0; }
 
-.plan-page { margin: 0 auto; max-width: 790px; padding-bottom: 72px; }
+.app-shell:has(.plan-page) { padding-bottom: calc(var(--nav-height, 70px) + 16px); }
+.plan-page { margin: 0 auto; max-width: 790px; padding-bottom: 112px; }
 .plan-day-row, .plan-item-heading, .plan-set-actions {
   display: flex; align-items: center; gap: 6px; justify-content: space-between;
 }
@@ -570,10 +578,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .plan-grid { --set-width: clamp(52px, 16vw, 82px); }
 .plan-grid .shared-sides { display: block; font-size: .71rem; font-weight: 500; line-height: 1.2; color: var(--muted); }
 .plan-grid-head { line-height: 1.25; padding-bottom: 4px; }
-.preset-row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--line); }
-.preset-row span { font-variant-numeric: tabular-nums; font-weight: 650; }
-.preset-row button { color: var(--muted); }
-.preset-add { margin-top: 12px; color: var(--green); }
 #plate-inventory [data-plate], .plate-line.plate-labels {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .88fr) minmax(0, .88fr) 36px;
   column-gap: 5px; align-items: center;

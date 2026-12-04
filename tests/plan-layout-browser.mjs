@@ -369,27 +369,5 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await edit(2, 180, 'restSeconds', 100);
     await verify([75, 150, 100, 100], 100);
   });
-  await check('§18 既有訓練偏好可刪增、去重與儲存', async () => {
-    await load(fixture);
-    const preferences = async () => { await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=preferences]')"); await click('[data-section=preferences]'); };
-    const enter = async (sets, reps) => {
-      await fill('#preset-form [name=sets]', sets); await fill('#preset-form [name=reps]', reps);
-    };
-    const submit = async () => { await click('#preset-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open"); };
-    await preferences();
-    await click('[data-action=add-preset]'); await enter(11, 0);
-    assert.equal(await evaluate("document.querySelector('#preset-form').checkValidity()"), false);
-    await enter(4, 8); await submit();
-    await click('[data-action=add-preset]'); await enter(4, 8); await submit();
-    assert.equal(await evaluate("document.querySelectorAll('.preset-row').length"), 4);
-    await click('#profile-form [type=submit]'); await saved();
-    assert.deepEqual((await readState()).profile.setPresets, [...fixture.profile.setPresets, { sets:4, reps:8 }]);
-    await send('Page.reload'); await waitFor("document.querySelector('#start-form')"); await preferences();
-    await screenshot('v74-presets.png');
-    await click('.preset-row[data-sets="4"][data-reps="4"] [data-action=remove-preset]');
-    await click('#profile-form [type=submit]'); await saved();
-    assert.ok(!(await readState()).profile.setPresets.some(preset => preset.sets === 4 && preset.reps === 4));
-    assert.deepEqual(currentProgram(await readState()).days, days);
-  });
   await load(stored);
 }

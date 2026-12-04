@@ -95,7 +95,7 @@ test('沒有新功能資料的週，扣除身體資料、時長與 PR 後保留 
   const session = workout(state, WEEK, [{ rpe: 8 }]);
   const text = report(parseBackup(JSON.stringify(asV6Backup(session))));
   const noBodyData = [
-    '## 身體資料', '',
+    '## 身體資料（目前資料）', '',
     '身高 未填；性別 未填；年齡 未填；體脂 未填。',
     '本週體重：無紀錄。',
     '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。', '', '',

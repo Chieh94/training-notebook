@@ -21,6 +21,7 @@ import { checkPlanDrag } from '../tests/plan-drag-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
+import { checkAiExport } from '../tests/ai-export-browser.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 隔離測試副本路徑較長時可指定短路徑，避免 Windows CacheStorage 路徑上限。
@@ -221,6 +222,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
+  await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
@@ -359,6 +361,7 @@ try {
   await check('週報完整且複製失敗時選取純文字', async () => {
     await click('[data-tab="history"]');
     await assertSimplifiedPage();
+    await click('[data-action=open-history-ai]');
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.match(markdown, /低背槓深蹲/); assert.match(markdown, /尚未設定組數/);
     assert.match(markdown, /訓練一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
@@ -578,7 +581,8 @@ try {
     await click('[data-tab="history"]');
     await fill('#week-date', '2026-11-25');
     assert.equal(await evaluate("document.querySelectorAll('#week-muscles th').length"), 3);
-    assert.equal(await evaluate("document.querySelector('#week-export').open || document.querySelector('#week-muscles').open"), false);
+    assert.equal(await evaluate("document.querySelector('#week-export')"), null);
+    assert.equal(await evaluate("document.querySelector('#week-muscles').open"), false);
     const charts = await evaluate(String.raw`Array.from(document.querySelectorAll('article.history-chart'), chart => ({
       name: chart.querySelector('h2').textContent.trim(),
       series: Array.from(chart.querySelectorAll('g.chart-series'), series => ({
@@ -651,6 +655,7 @@ try {
     assert.equal(stored.sessions.flatMap(session => session.rows).filter(row => row.warmup).length, 1, '舊熱身資料仍保存');
     await click('[data-tab="history"]');
     await fill('#week-date', '2026-11-23');
+    await click('[data-action=open-history-ai]');
     const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.doesNotMatch(markdown, /熱身|999\s*kg/, '使用者裁定：Markdown 不顯示舊熱身組');
     assert.match(markdown, /訓練一/);
@@ -774,9 +779,9 @@ try {
     await cloudIdle();
   };
   const saveBackground = async (text, returnToCloud = true) => {
-    await openSetting('background');
-    await fill('#profile-form [name=background]', text);
-    await evaluate("document.querySelector('#profile-form').requestSubmit()"); await saved();
+    await openSetting('ai');
+    await fill('[name=background]', text);
+    await click('form[data-section=background] [type=submit]'); await saved();
     if (returnToCloud) await cloudProfile();
   };
   const readBundle = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const result=await s.loadBundle();s.close();return result;})()");
@@ -1035,10 +1040,10 @@ try {
   });
   await check('設定保存失敗後丟棄草稿，可直接同步已存資料並匯入備份', async () => {
     const original = await readState();
-    await openSetting('background');
+    await openSetting('ai');
     await fill('[name=background]', '不應存入的設定');
     await abortNextDocumentWrite(evaluate);
-    await click('#profile-form [type=submit]');
+    await click('form[data-section=background] [type=submit]');
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
     await click('#settings-back');
     await cloudProfile();
@@ -1091,7 +1096,7 @@ try {
     await fill('[data-plan-field=weight]', originalWeight);
     await cloudProfile();
     await saveBackground('S3 儲存回饋', false);
-    await savedFeedback('#profile-form button[type=submit]', '儲存');
+    await savedFeedback('form[data-section=background] button[type=submit]', '儲存');
     await cloudProfile();
     await synced();
 
