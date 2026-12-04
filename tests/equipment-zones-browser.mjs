@@ -22,18 +22,24 @@ async function importFile(evaluate, waitFor, openSetting, backup) {
 export async function checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting}) {
   const initial = await readState();
   const legacy = createState(date);
-  const moves = ['低背槓深蹲', '槓鈴臥推', '上斜啞鈴臥推'].map(name => legacy.exercises.find(move => move.name === name));
-  const [squat, bench, db] = ['squat48', 'bench48', 'db48'].map(item);
-  currentProgram(legacy).days[0].items = moves.map((move, index) => {
+  const exercises = [
+    {id:'squat48', name:'低背槓深蹲', weights:[100, 100]},
+    {id:'bench48', name:'槓鈴臥推', weights:[100, 100]},
+    {id:'db48', name:'胸靠划船', weights:[null, null]},
+    {id:'incline48', name:'上斜啞鈴臥推', weights:[9.07, 11.34], zone:'lb'},
+  ];
+  const [squat, bench, db, incline] = exercises.map(({id}) => item(id));
+  currentProgram(legacy).days[0].items = exercises.map(({id, name, weights, zone}) => {
+    const move = legacy.exercises.find(exercise => exercise.name === name);
     move.restSeconds = 0;
-    const id = ['squat48', 'bench48', 'db48'][index];
-    return {id, exerciseId:move.id, sets:[1, 2].map(n => ({
-      id:`${id}-${n}`, weight:index === 2 ? null : 100, value:5, rpe:null, warmup:false,
+    if (zone) move.equipmentZone = zone;
+    return {id, exerciseId:move.id, sets:weights.map((weight, n) => ({
+      id:`${id}-${n + 1}`, weight, value:5, rpe:null, warmup:false,
     }))};
   });
   const content = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent.trim()`);
   const weights = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), el => Number(el.dataset.weight))`);
-  const dbRows = () => evaluate(`Array.from(document.querySelectorAll('${db} [data-row]'), el => el.dataset.row)`);
+  const rowSelectors = card => evaluate(`Array.from(document.querySelectorAll('${card} [data-row]'), el => '[data-row="' + el.dataset.row + '"]')`);
   let exported;
   await check('舊格式 5 匯入後使用預設架區，器材勾選與動作設定立即套用到訓練卡和試算', async () => {
     await importFile(evaluate, waitFor, openSetting, legacy);
@@ -79,9 +85,16 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await click('[data-tab=training]');
     assert.equal(await content(squat + plate), '每邊 20×2＋2.5');
   });
-  await check('啞鈴清單與手打按所選分區顯示，25 lb 保存 11.34 kg、12 kg 原值往返歷史及週報', async () => {
-    const rows = (await dbRows()).map(id => `[data-row="${id}"]`);
+  await check('上斜啞鈴臥推以磅顯示，另一動作可切公斤，結束摘要、歷史及週報依各自訓練分區顯示', async () => {
+    const rows = await rowSelectors(db);
+    const inclineRows = await rowSelectors(incline);
     const pick = ' [data-action=open-dumbbell]';
+    assert.equal(await content(incline + ' .set-columns .col-weight'), '單顆 lb');
+    assert.equal(await content(inclineRows[0] + pick), '20 lb');
+    assert.equal(await content(inclineRows[1] + pick), '25 lb');
+    for (const row of inclineRows) {
+      await click(row + ' [data-action=confirm-row]'); await saved();
+    }
     await click(rows[0] + pick);
     assert.equal(await evaluate(`document.querySelector('${sheet} [name=equipmentZone]').value`), 'lb');
     assert.ok(!(await weights(sheet + ' [data-action=choose-dumbbell]')).includes(30));
@@ -90,7 +103,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     assert.equal(await content(rows[0] + pick), '25 lb');
     await click(rows[0] + ' [data-action=confirm-row]'); await saved();
     const actual = async () => (await readState()).sessions.at(-1).rows
-      .filter(row => row.exercise.id === moves[2].id).map(row => row.actual.weight);
+      .filter(row => row.itemId === 'db48').map(row => row.actual.weight);
     assert.deepEqual(await actual(), [11.34, null]);
     await click(rows[1] + pick);
     await fill(sheet + ' [name=equipmentZone]', 'kg');
@@ -110,18 +123,38 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await waitFor(`!document.querySelector('${sheet}').open`);
     await click('[data-action=end-session]');
     await waitFor("document.querySelector('#session-summary').open");
+    const summary = await content('#session-summary');
+    assert.match(summary, /上斜啞鈴臥推.*25 lb/);
+    assert.match(summary, /胸靠划船.*12 kg/);
     await click('[data-action=close-summary]');
+    await click('[data-tab=plan]');
+    await click('[data-item="incline48"] .plan-menu summary');
+    await click('[data-item="incline48"] [data-action=plan-exercise-settings]');
+    await fill('#exercise-form [name=equipmentZone]', 'kg');
+    await click('#exercise-form [type=submit]');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.equal((await readState()).exercises.find(move => move.name === '上斜啞鈴臥推').equipmentZone, 'kg');
     await click('[data-tab=history]'); await fill('#week-date', date);
     await click('[data-action=open-history-ai]');
     const report = await evaluate("document.querySelector('#weekly-markdown').value");
     await click('#settings-back');
-    assert.match(report, /11\.34 kg/);
-    assert.match(report, /12 kg/);
-    assert.doesNotMatch(report, /25 lb/);
+    assert.match(report, /胸靠划船[^\n]*11\.34 kg/);
+    assert.match(report, /胸靠划船[^\n]*12 kg/);
+    assert.match(report, /上斜啞鈴臥推[^\n]*20 lb/);
+    assert.match(report, /上斜啞鈴臥推[^\n]*25 lb/);
     await click('#history-list > summary');
     await click('#history-list [data-action=open-session]');
     assert.equal(await content(db + ' .set-columns .col-weight'), '單顆 kg');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${db} [data-actual=weight]'), e => e.valueAsNumber)`), [11.34, 12]);
+    assert.equal(await content(incline + ' .set-columns .col-weight'), '單顆 lb');
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${incline} [data-actual=weight]'), e => e.valueAsNumber)`), [20, 25]);
+    await fill(inclineRows[1] + ' [data-actual=value]', 6); await saved();
+    const inclineKg = async () => (await readState()).sessions.at(-1).rows.filter(row => row.itemId === 'incline48').map(row => row.actual.weight);
+    assert.deepEqual(await inclineKg(), [9.07, 11.34]);
+    await fill(inclineRows[1] + ' [data-actual=weight]', 27); await saved();
+    assert.deepEqual(await inclineKg(), [9.07, 12.25]);
+    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /上斜啞鈴臥推[^\n]*27 lb/);
     await openSetting('backups');
     // 讀取正式匯出按鈕建立的 Blob，保留測試在隔離的瀏覽器內。
     exported = await evaluate(`(async () => {
@@ -139,8 +172,22 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
       return JSON.parse(await backupFile.text());
     })()`);
     assert.equal(exported.schemaVersion, 5);
-    assert.equal(exported.exercises.find(move => move.id === moves[2].id).equipmentZone, 'kg');
+    assert.equal(exported.exercises.find(move => move.name === '胸靠划船').equipmentZone, 'kg');
     assert.deepEqual(exported.profile.equipmentZones.squat, [20,10,5,2.5]);
+  });
+  await check('舊版未結束的啞鈴訓練沿用可選分區，續練存檔後保留磅數', async () => {
+    const backup = structuredClone(exported);
+    const session = backup.sessions.at(-1);
+    session.ended = false;
+    backup.exercises.find(move => move.name === '上斜啞鈴臥推').equipmentZone = 'lb';
+    for (const entry of [...session.plannedItems, ...session.rows]) delete entry.exercise.equipmentZone;
+    await importFile(evaluate, waitFor, openSetting, backup);
+    await click('[data-tab=training]'); await click('.resume-card');
+    assert.equal(await content(db + ' .set-columns .col-weight'), '單顆 kg');
+    assert.equal(await content(incline + ' .set-columns .col-weight'), '單顆 lb');
+    await click(incline + ' [data-action=confirm-row]'); await saved();
+    const recorded = (await readState()).sessions.at(-1).rows.filter(row => row.itemId === 'incline48');
+    assert.deepEqual(recorded.map(row => [row.exercise.equipmentZone, row.actual.weight]), [['lb', 9.07], ['lb', 12.25]]);
     await importFile(evaluate, waitFor, openSetting, initial);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
   });

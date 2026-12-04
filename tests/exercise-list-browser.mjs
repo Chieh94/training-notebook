@@ -15,7 +15,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   const bench = byName('槓鈴臥推');
   const extra = byName(customName);
   squat.note = '握距：兩手食指對齊槓上刻線。';
-  const earlier = addExtraRows(startSession(fixture, 2, '2026-11-24'), { ...extra, weightBasis: 'dumbbell' });
+  const earlier = addExtraRows(startSession(fixture, 2, '2026-11-24'), { ...extra, weightBasis: 'dumbbell', equipmentZone: 'kg' });
   earlier.rows[0] = updateRow(earlier.rows[0], { value: 5, weight: 60, rpe: 8 }, true);
   earlier.rows[earlier.rows.length - 1] = updateRow(earlier.rows.at(-1), { value: 8, weight: 22 }, true);
   earlier.ended = true;

@@ -204,6 +204,43 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(await evaluate(`document.querySelector('${card} .old-weight-hint')`), null);
     assert.equal(await evaluate(`document.querySelector('${card} [data-action=custom-sets]')`), null);
   });
+  await check('上斜啞鈴臥推依分區編輯單顆重量，課表草稿、存檔與重新開啟可往返磅數', async () => {
+    const state = structuredClone(fixture);
+    const move = state.exercises.find(move => move.name === '上斜啞鈴臥推');
+    const item = currentProgram(state).days[0].items[0];
+    item.exerciseId = move.id;
+    item.sets[0].weight = 11.34;
+    item.sets[1].weight = 16.123;
+    item.sets.push({ ...item.sets[0], id:'incline-warmup', weight:4.54, warmup:true });
+    await load(state); await click('[data-tab=plan]');
+    const card = selectItem(item.id);
+    const weight = card + ' [data-plan-field=weight]';
+    const value = () => evaluate(`document.querySelector('${weight}').value`);
+    const header = () => evaluate(`document.querySelector('${card} .plan-grid-head').children[2].textContent`);
+    assert.equal(await header(), '單顆 lb');
+    assert.equal(await value(), '25');
+    assert.match(await evaluate(`document.querySelector('${weight}').labels[0].textContent`), /目標重量 lb/);
+    assert.match(await evaluate(`document.querySelector('${card} .hint').textContent`), /10 lb/);
+    await fill(weight, 27);
+    await click('#plan-export summary');
+    await waitFor("document.querySelector('#plan-markdown').value.includes('27 lb')");
+    await click('[data-action=save-plan]'); await saved();
+    const savedSets = currentProgram(await readState()).days[0].items[0].sets;
+    assert.equal(savedSets[0].weight, 12.25);
+    assert.equal(savedSets[1].weight, 16.123);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=plan]');
+    assert.equal(await value(), '27');
+    await click(card + ' .plan-menu summary'); await click(card + ' [data-action=plan-exercise-settings]');
+    await fill('#exercise-form [name=equipmentZone]', 'kg');
+    await evaluate('window.confirm = () => true');
+    await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.equal(await header(), '單顆 kg');
+    assert.equal(await value(), '12.25');
+    await fill(weight, 12);
+    await click('[data-action=save-plan]'); await saved();
+    assert.equal(currentProgram(await readState()).days[0].items[0].sets[0].weight, 12);
+  });
   await check('§18 課表動作設定提示一次，四天共用改動，訓練快照維持原口徑', async () => {
     const state = structuredClone(fixture);
     const row = moveNamed('單手啞鈴划船');
@@ -224,7 +261,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal((await readState()).sessions[0].plannedItems[0].exercise.weightBasis, 'dumbbell');
     assert.equal((await readState()).exercises.find(move => move.id === 'other-row-with-same-name').weightBasis, 'dumbbell');
     await click('[data-tab=training]');
-    assert.equal(await evaluate("document.querySelector('.set-columns .col-weight').textContent"), '單顆 kg');
+    assert.equal(await evaluate("document.querySelector('.set-columns .col-weight').textContent"), '單顆 lb');
   });
   await check('§18 有負數的草稿拒改槓鈴，純計時選單排除輔助和負重', async () => {
     const state = structuredClone(fixture);

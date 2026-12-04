@@ -62,8 +62,8 @@ test('與正式版 72bceb8 互讀：舊版編輯動作、帶入上次、加組�
   assert.equal(edited.restSeconds, 90);
   for (const session of reopened.sessions) assert.deepEqual(session.rows[index].actual, actual);
   assert.equal(reopened.sessions[1].rows[addedIndex].actual.weight, 12);
-  assert.match(formatRow(reopened.sessions[0].rows[index]), /11\.34 kg/);
-  assert.match(exportWeekly(reopened, '2026-12-03', '2026-12-03'), /11\.34 kg/);
+  assert.match(formatRow(reopened.sessions[0].rows[index]), /25 lb/);
+  assert.match(exportWeekly(reopened, '2026-12-03', '2026-12-03'), /25 lb/);
 });
 
 test('1a3afe7 與新版互讀未覆寫器材及休息的格式 5，遇到任一覆寫的格式 6 會拒絕匯入', async t => {

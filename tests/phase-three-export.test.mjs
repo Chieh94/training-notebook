@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exportWeekly, startSession, updateRow, saveSession } from '../src/core.mjs';
+import { addExtraRows, exportPlan, exportWeekly, formatRow, startSession, updateRow, saveSession } from '../src/core.mjs';
+import { dumbbellKg } from '../src/plates.mjs';
 import { parseBackup } from '../src/storage.mjs';
 import { asV6Backup, fixtureState, WEEK, AFTER_WEEK } from './fixtures.mjs';
 
@@ -26,6 +27,34 @@ test('舊深蹲首場 100×5、隔天 105×3：重算 PR，列入週報；兩次
   const lines = prLines(text);
   assert.equal(lines.length, 1);
   assert.match(lines[0], /2026-11-24.*深蹲.*第 1 組.*105 kg × 3/);
+});
+
+test('上斜啞鈴臥推的目標、實際、最佳與 PR 按當時分區顯示每顆重量', () => {
+  let state = fixtureState();
+  const move = state.exercises[0];
+  Object.assign(move, { name: '上斜啞鈴臥推', weightBasis: 'dumbbell' });
+  state.profile.equipmentZones = { lb: [25, 27.01] };
+  const sets = state.programs[0].days[0].items[0].sets;
+  sets.forEach(set => { set.weight = 11.34; });
+  assert.match(exportPlan(state), /單顆啞鈴（lb）.*5 下 @ 25 lb/);
+  const first = startSession(state, 1, WEEK);
+  assert.equal(first.rows[0].exercise.equipmentZone, 'lb');
+  assert.equal(first.plannedItems[0].exercise.equipmentZone, 'lb');
+  assert.equal(addExtraRows(first, move).rows.at(-1).exercise.equipmentZone, 'lb');
+  first.rows[0] = updateRow(first.rows[0], { weight: 11.34 }, true);
+  first.rows[1] = updateRow(first.rows[1], { weight: dumbbellKg(27.01, 'lb') }, true);
+  state = saveSession(state, first);
+  move.equipmentZone = 'kg';
+  assert.match(exportPlan(state), /單顆啞鈴（kg）.*5 下 @ 11\.34 kg/);
+  const text = report(state);
+  assert.match(text, /單顆啞鈴（lb） \| 雙側 \| 25 lb × 5 下 \| 27\.01 lb × 5 下＠ \| 達標/);
+  assert.match(text, /### 最佳結果\n[^\n]*\n.*單顆啞鈴（lb）.*27\.01 lb × 5 下/);
+  assert.match(prLines(text)[0], /27\.01 lb × 5 下/);
+  assert.match(text, /訓練二：本週沒做[\s\S]*?單顆啞鈴（kg） \| 雙側 \| 100 kg/);
+  assert.equal(state.sessions[0].rows[0].actual.weight, 11.34);
+  const legacy = structuredClone(first.rows[0]);
+  delete legacy.exercise.equipmentZone;
+  assert.match(formatRow(legacy), /11\.34 kg × 5 下/);
 });
 
 test('週報對應每次時長與每個 PR，使用跨週基準、同日場次順序和手動時長', () => {

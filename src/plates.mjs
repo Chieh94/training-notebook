@@ -12,6 +12,12 @@ export function equipmentZone(exercise) {
   return null;
 }
 
+// 舊訓練只保存公斤數，沒有分區快照時沿用當時的顯示單位。
+export function snapshotDumbbellZone(exercise) {
+  if (exercise.weightBasis !== 'dumbbell') return null;
+  return exercise.equipmentZone === 'lb' ? 'lb' : 'kg';
+}
+
 export function plateInventory(profile, zone) {
   const selected = profile.equipmentZones?.[zone];
   return selected ? profile.plates.filter(plate => selected.includes(plate.weight)) : profile.plates;

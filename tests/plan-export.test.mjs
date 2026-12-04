@@ -8,12 +8,12 @@ test('已存課表按訓練日與動作順序列出，總組數與純計畫週�
   const markdown = exportPlan(state);
   assert.ok(markdown.startsWith(`# 目前課表（自 ${WEEK} 起）`));
   assert.ok(markdown.includes(state.profile.background));
-  assert.match(markdown, /一週 4 練，依序循環，不綁星期。重量單位 kg。課表不設定目標 RPE，RPE 於訓練當次記錄。/);
+  assert.match(markdown, /一週 4 練，依序循環，不綁星期。重量依器材以 kg 或 lb 表示。課表不設定目標 RPE，RPE 於訓練當次記錄。/);
   assert.deepEqual(markdown.match(/^\d+\. 槓鈴臥推.*$/gm), [
     '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：4 組 × 4 下 @ 未設定；休息 3:00',
     '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：3 組 × 6 下 @ 未設定；休息 3:00',
   ]);
-  assert.ok(markdown.includes('單側農夫走路（握力／前臂・重量×步數・單顆啞鈴・單側（左右各一筆））：'));
+  assert.ok(markdown.includes('單側農夫走路（握力／前臂・重量×步數・單顆啞鈴（lb）・單側（左右各一筆））：'));
   for (const { muscle, planned } of weeklySummary(state, WEEK, WEEK).stats.muscles) {
     assert.ok(markdown.includes(`| ${muscle} | ${planned} |`));
   }
@@ -59,8 +59,8 @@ test('無效或留白的欄位各自標未設定，零保留，依有效的器�
   ] };
   const text = exportPlan(state, { days: [{ day: 1, items: [item] }], draft: true });
   assert.match(text, /重量×秒數・單顆啞鈴/);
-  assert.match(text, /第 1 組 未設定 @ 0 kg，槓位 0 孔；第 2 組 0 秒 @ 未設定，槓位未設定；第 3 組 未設定 @ 未設定，槓位未設定/);
-  assert.match(text, /第 4 組 12.5 秒 @ 4 kg，槓位 1 孔；第 5 組 12.5 秒 @ 4 kg，槓位 2 孔；休息 0:00/);
+  assert.match(text, /第 1 組 未設定 @ 0 lb，槓位 0 孔；第 2 組 0 秒 @ 未設定，槓位未設定；第 3 組 未設定 @ 未設定，槓位未設定/);
+  assert.match(text, /第 4 組 12.5 秒 @ 8.82 lb，槓位 1 孔；第 5 組 12.5 秒 @ 8.82 lb，槓位 2 孔；休息 0:00/);
 });
 
 test('輸出各種主要單位、輔助及舊重量，徒手不填歷史體重', () => {
@@ -69,6 +69,7 @@ test('輸出各種主要單位、輔助及舊重量，徒手不填歷史體重',
     ['steps', 'weighted', 10, '重量×步數・負重）：1 組 × 8 步 @ 10 kg'],
     ['distance', 'assisted', 20, '重量×距離・輔助）：1 組 × 8 公尺 @ 20 kg'],
     ['time', 'bodyweight', null, '只記秒數・徒手）：1 組 × 8 秒；休息'],
+    ['time', 'dumbbell', 12, '只記秒數・單顆啞鈴（lb））：1 組 × 8 秒（原重量目標 12 kg）'],
     ['reps', 'bodyweight', 12, '重量×次數・徒手）：1 組 × 8 下（原重量目標 12 kg）'],
     ['reps', 'bodyweight', NaN, '重量×次數・徒手）：1 組 × 8 下（原重量目標 未設定）'],
   ]) {
