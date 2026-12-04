@@ -1,4 +1,12 @@
 export const settingsStrings = {
+  'App 內休息提示音': ['In-app rest sound', 'アプリ内の休憩終了音'],
+  '拳擊鈴': ['Boxing bell', 'ボクシングのゴング'],
+  '電子嗶聲': ['Electronic beeps', '電子ビープ音'],
+  '雙音提示': ['Two-tone alert', '2音のチャイム'],
+  '試聽': ['Preview sound', '試聴'],
+  '無法播放音效，請再按一次試聽。': ['Could not play the sound. Try the preview again.', '音を再生できませんでした。もう一度試聴してください。'],
+  '鎖屏推播使用 iPhone 的系統提示聲。可在「設定 → 音效與觸覺回饋」調整音量，或在「預設提示」選音。這也會影響其他使用預設聲音的 App。': ['Lock screen notifications use the iPhone system alert. In Settings → Sounds & Haptics, adjust the volume or change Default Alerts. Other apps using the system alert are affected too.', 'ロック画面の通知にはiPhoneの通知音を使います。「設定 → サウンドと触覚」で音量や「デフォルトの通知音」を変更すると、同じ通知音を使うほかのアプリにも反映されます。'],
+  '想在鎖屏時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。': ['For a built-in timer sound on the Lock Screen, choose one in Clock → Timers → When Timer Ends, then try the 5-second shortcut test.', 'ロック中に内蔵のタイマー音を使うには、「時計 → タイマー → タイマー終了時」で音を選び、ショートカットの5秒テストで確認してください。'],
   '鎖屏推播提醒': ['Lock screen rest notifications', 'ロック画面の休憩通知'],
   '休息結束時，在這台 iPhone 顯示通知。': ['Show a notification on this iPhone when rest ends.', '休憩終了時にこのiPhoneに通知を表示します。'],
   '已開啟鎖屏推播，iPhone 計時器捷徑已關閉。': ['Lock screen notifications are on. The iPhone timer shortcut is off.', 'ロック画面の通知をオンにしました。iPhoneタイマーのショートカットはオフです。'],

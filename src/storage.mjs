@@ -3,6 +3,7 @@ import { t } from './i18n.mjs';
 import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { zoneLabels } from './plates.mjs';
+import { REST_SOUND_IDS } from './rest-bell.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
@@ -131,6 +132,7 @@ function validateDocument(state, version) {
   if (state.profile.barWeight === null) fail('槓重');
   bool(state.profile.shortcutEnabled, '捷徑開關');
   string(state.profile.shortcutName, '捷徑名稱');
+  if (Object.hasOwn(state.profile, 'restSound') && !REST_SOUND_IDS.includes(state.profile.restSound)) fail('App 內休息提示音');
   array(state.profile.plates, '槓片庫存');
   const weights = new Set();
   for (const plate of state.profile.plates) {

@@ -1,5 +1,6 @@
 import { t, getLanguage } from './i18n.mjs';
 import { dumbbellWeights, plateInventory, zoneLabels } from './plates.mjs';
+import { DEFAULT_REST_SOUND, REST_SOUND_IDS } from './rest-bell.mjs';
 
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -10,6 +11,7 @@ export const settingTitles = {
 };
 
 const languages = { 'zh-Hant': '繁體中文', en: 'English', ja: '日本語' };
+const restSoundNames = { boxing: '拳擊鈴', beeps: '電子嗶聲', 'two-tone': '雙音提示' };
 
 export function languageSettings() {
   return `<div class="settings-group">${Object.entries(languages).map(([lang, label]) =>
@@ -114,10 +116,15 @@ export function renderSettingForm(page, profile, extra = '') {
   } else if (page === 'equipment') fields = equipmentFields(profile);
   else if (page === 'body') fields = bodyFields(profile) + extra;
   else if (page === 'shortcut') {
-    fields = `<section class="card"><label class="check"><input type="checkbox" id="rest-push-enabled" aria-describedby="rest-push-hint">${t('鎖屏推播提醒')}</label>
+    fields = `<section class="card"><label class="field"><span>${t('App 內休息提示音')}</span>
+        <select name="restSound">${REST_SOUND_IDS.map(id => `<option value="${id}" ${id === (profile.restSound ?? DEFAULT_REST_SOUND) ? 'selected' : ''}>${t(restSoundNames[id])}</option>`).join('')}</select></label>
+      <button type="button" data-action="preview-rest-sound">${t('試聽')}</button></section>
+      <section class="card"><label class="check"><input type="checkbox" id="rest-push-enabled" aria-describedby="rest-push-hint">${t('鎖屏推播提醒')}</label>
+      <p class="hint">${t('鎖屏推播使用 iPhone 的系統提示聲。可在「設定 → 音效與觸覺回饋」調整音量，或在「預設提示」選音。這也會影響其他使用預設聲音的 App。')}</p>
       <p id="rest-push-hint" class="hint" role="status"></p></section>
       <section class="card"><div id="shortcut-actions" class="row">${extra}</div>
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
+      <p class="hint">${t('想在鎖屏時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。')}</p>
       <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></section>`;
   } else {
     const label = page === 'background' ? '每週匯出會帶上這段背景' : settingTitles[page];
@@ -153,7 +160,7 @@ export function readProfilePatch(form) {
       return { barWeight: num(inputs.barWeight), plates, equipmentZones };
     }
     case 'shortcut':
-      return { shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };
+      return { restSound: inputs.restSound.value, shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };
     case 'background': return { background: inputs.background.value };
     case 'question': return { question: inputs.question.value };
     default: throw new Error(t('找不到這一頁的設定。'));

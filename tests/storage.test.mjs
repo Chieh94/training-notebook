@@ -4,6 +4,19 @@ import { createState, startSession, saveSession, updateRow, reviseProgram, addEx
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
 import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 
+test('舊備份保留原本欄位，已選音效可匯出再匯入', () => {
+  const state = createState('2026-12-04');
+  assert.equal(state.profile.restSound, 'boxing');
+  delete state.profile.restSound;
+  assert.deepEqual(parseBackup(exportJSON(state)).profile, state.profile);
+  for (const sound of ['beeps', 'two-tone']) {
+    state.profile.restSound = sound;
+    assert.equal(parseBackup(exportJSON(state)).profile.restSound, sound);
+  }
+  state.profile.restSound = {};
+  assert.throws(() => parseBackup(JSON.stringify(state)), /App 內休息提示音/);
+});
+
 function recordedState() {
   let state = createState('2026-11-23');
   const days = structuredClone(state.programs[0].days);

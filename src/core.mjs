@@ -1,5 +1,6 @@
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises } from './library.mjs';
+import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
 export const MUSCLES = ['胸', '背', '肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
@@ -15,7 +16,7 @@ export const DEFAULT_REST_SECONDS = 180;
 export function defaultProfileSettings() {
   return {
     barWeight: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25].map(weight => ({ weight, pairs: 20 })),
-    shortcutEnabled: false, shortcutName: '健身休息',
+    shortcutEnabled: false, shortcutName: '健身休息', restSound: DEFAULT_REST_SOUND,
     setPresets: [{ sets: 3, reps: 5 }, { sets: 4, reps: 4 }, { sets: 5, reps: 3 }],
   };
 }

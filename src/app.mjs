@@ -1,7 +1,7 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
-import { playRestBell } from './rest-bell.mjs';
+import { DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellKg, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
@@ -28,27 +28,29 @@ const plateDialog = document.querySelector('#plate-calculator');
 const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const weightDialog = document.querySelector('#bodyweight-dialog');
 const restBar = document.querySelector('#rest-bar');
-let soundContext, lastSoundedDeadline, restRefresh;
+let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview;
 let timerStorage;
 try { timerStorage = window.sessionStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
 const cloudApi = createSupabaseClient();
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
 const restTimer = createRestTimer({ storage: timerStorage, onElapsed: playRestTone });
 
-function prepareRestTone() {
+async function prepareRestTone() {
   // Request mixing with music where supported. Audio can still work without it.
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
   try {
     const AudioContext = window.AudioContext ?? window.webkitAudioContext;
     if (!AudioContext) return;
     if (!soundContext || soundContext.state === 'closed') soundContext = new AudioContext();
-    if (soundContext.state !== 'running') soundContext.resume().catch(() => {});
+    if (soundContext.state !== 'running') await soundContext.resume();
+    return soundContext;
   } catch { /* 音效不可用時仍顯示到時狀態。 */ }
 }
 function playRestTone(endsAt) {
   if (document.hidden || soundContext?.state !== 'running' || lastSoundedDeadline === endsAt) return;
   try {
-    playRestBell(soundContext);
+    stopSoundPreview?.();
+    playRestBell(soundContext, savedProfile?.restSound);
     lastSoundedDeadline = endsAt;
     void restPush.foregroundSounded(endsAt);
   } catch { /* Keep the system notification audible if Web Audio could not start. */ }
@@ -319,6 +321,7 @@ function renderPageHeader(detail) {
   }
 }
 function render() {
+  if (settingsPage !== 'shortcut') stopSoundPreview?.();
   if (tab !== 'plan') discardDragOrders();
   const detail = tab === 'plan' && exerciseList?.detailId ? exercise(exerciseList.detailId) : null;
   renderPageHeader(detail);
@@ -867,9 +870,10 @@ async function toggleRestPush(enable) {
 function profileHasEdits() {
   const form = main.querySelector('#profile-form');
   if (!form) return false;
+  const saved = { restSound: DEFAULT_REST_SOUND, ...savedProfile };
   return Boolean(form.querySelector(':invalid')) || Object.entries(readProfilePatch(form))
     .filter(([key]) => key !== 'shortcutEnabled' || !restPush.status().enabled)
-    .some(([key, value]) => JSON.stringify(value) !== JSON.stringify(key === 'equipmentZones' ? profileZones(savedProfile) : savedProfile[key]));
+    .some(([key, value]) => JSON.stringify(value) !== JSON.stringify(key === 'equipmentZones' ? profileZones(savedProfile) : saved[key]));
 }
 function mayLeaveSettings() {
   return !profileHasEdits() || confirm(t('請先儲存這一頁。要放棄修改並離開嗎？'));
@@ -1204,6 +1208,15 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'set-language') { setLanguage(button.dataset.lang); return; }
+    if (action === 'preview-rest-sound') {
+      const sound = button.form.elements.restSound.value;
+      const context = await prepareRestTone();
+      if (!button.isConnected || document.hidden || button.form.elements.restSound.value !== sound) return;
+      if (context?.state !== 'running') { notify('無法播放音效，請再按一次試聽。', true); return; }
+      stopSoundPreview?.();
+      stopSoundPreview = playRestBell(context, sound);
+      return;
+    }
     if (action === 'open-setting' || action === 'close-setting') {
       if (!mayLeaveSettings()) return;
       settingsPage = action === 'close-setting' ? null : button.dataset.section;
@@ -1771,7 +1784,7 @@ document.querySelector('#sync-alert').addEventListener('click', async () => {
 window.addEventListener('online', () => { void restPush.refresh(); syncController?.sync(); });
 window.addEventListener('offline', refreshPushSettings);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearTimeout(restRefresh);
+  if (document.hidden) { clearTimeout(restRefresh); stopSoundPreview?.(); }
   else {
     // A rest that ended while locked already belongs to the system notification.
     const endsAt = restTimer.endsAt;

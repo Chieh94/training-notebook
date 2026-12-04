@@ -33,28 +33,28 @@ function mockPushDevice() {
 
 function observeRestAudio() {
   const originalOscillator = BaseAudioContext.prototype.createOscillator;
-  window.restAudioStarts = 0;
+  window.restAudioNotes = [];
   BaseAudioContext.prototype.createOscillator = function (...args) {
     const node = originalOscillator.apply(this, args);
     const start = node.start;
     node.start = function (...times) {
       start.apply(this, times);
-      window.restAudioStarts++;
+      window.restAudioNotes.push(node.frequency.value);
     };
     return node;
   };
   window.restoreRestAudio = () => {
     BaseAudioContext.prototype.createOscillator = originalOscillator;
-    delete window.restAudioStarts;
+    delete window.restAudioNotes;
     delete window.restoreRestAudio;
   };
 }
 
-async function measureRestBell() {
+async function measureRestBell(sound) {
   const { playRestBell } = await import('./src/rest-bell.mjs');
   const sampleRate = 48000, frameSize = 480;
   const context = new OfflineAudioContext(1, sampleRate * 3, sampleRate);
-  playRestBell(context);
+  playRestBell(context, sound);
   const rendered = await context.startRendering();
   const samples = rendered.getChannelData(0), frames = [];
   for (let i = 0; i < samples.length; i += frameSize) {
@@ -75,8 +75,26 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
   const rpc = name => cloudFixture.calls.filter(call => call.method === 'POST' && call.pathname === '/rest/v1/rpc/' + name);
   const schedules = () => rpc('set_rest_push_schedule');
   const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
-  await check('實際渲染的拳擊鈴有三個分開的敲擊與衰減尾音，每擊都比舊提示音大且保留峰值餘裕', async () => {
-    const frames = await evaluate('(' + measureRestBell.toString() + ')()');
+  let savedPreviewNotes;
+  await check('三種提示音有可區別的節奏且保留峰值餘裕，預設拳擊鈴比上版響亮', async () => {
+    const render = sound => evaluate('(' + measureRestBell.toString() + ')(' + JSON.stringify(sound) + ')');
+    const frames = await render('boxing');
+    const defaultFrames = await render();
+    assert.equal(defaultFrames.length, frames.length);
+    assert.ok(defaultFrames.every((frame, i) => Math.abs(frame.rms - frames[i].rms) < 0.002),
+      '預設聲音應有相同的拳擊鈴包絡，容許音訊渲染的微小誤差');
+    const patterns = [frames, await render('beeps'), await render('two-tone')];
+    const energies = patterns.map(pattern => pattern.reduce((sum, frame) => sum + frame.rms ** 2, 0));
+    for (const [index, pattern] of patterns.entries()) {
+      const peak = Math.max(...pattern.map(frame => frame.peak));
+      assert.ok(peak > 0.48 && peak < 0.99, '每種聲音都有足夠輸出且保留數位峰值餘裕');
+      for (let other = 0; other < index; other++) {
+        const overlap = pattern.reduce((sum, frame, i) => sum + frame.rms * patterns[other][i].rms, 0);
+        assert.ok(overlap / Math.sqrt(energies[index] * energies[other]) < 0.95, '正規化後的音量包絡可區別兩種節奏');
+      }
+    }
+    // At 48 kHz, the previous three-strike boxing bell had integrated energy 0.04227.
+    assert.ok(energies[0] * 0.01 > 0.04227 * 10 ** 0.1, '整段拳擊鈴的音訊能量比上版至少高 1 dB');
     const maxRms = Math.max(...frames.map(frame => frame.rms));
     const attacks = [];
     let lastLoudFrame = -Infinity;
@@ -86,7 +104,6 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       lastLoudFrame = frame.time;
     }
     assert.equal(attacks.length, 3, '三次清楚分開的起音');
-    assert.ok(Math.max(...frames.map(frame => frame.peak)) < 0.99, '混合後的訊號峰值保留餘裕');
     for (const [index, start] of attacks.entries()) {
       const strike = frames.filter(frame => frame.time >= start && frame.time < start + 0.12);
       const tail = frames.filter(frame => frame.time >= start + 0.16 && frame.time < start + 0.26);
@@ -136,6 +153,45 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await waitFor("document.querySelector('#notice').hidden");
     await evaluate('window.scrollTo({top:0,behavior:"instant"})');
     await screenshot('mobile-rest-push.png');
+  });
+
+  await check('試聽採用當前選項，離開會捨棄草稿，儲存後再進入會保留選擇', async () => {
+    const select = '[name=restSound]';
+    const selected = () => evaluate("document.querySelector('[name=restSound]').value");
+    assert.equal(await selected(), 'boxing');
+    assert.deepEqual(await evaluate("Array.from(document.querySelector('[name=restSound]').options, option => option.value).sort()"),
+      ['beeps', 'boxing', 'two-tone']);
+    const beforeSchedules = schedules().length;
+    const timer = () => evaluate("sessionStorage.getItem('fitness.active-rest')");
+    const beforeTimer = await timer();
+    const previews = [];
+    await evaluate('(' + observeRestAudio.toString() + ')()');
+    try {
+      for (const sound of ['boxing', 'beeps', 'two-tone']) {
+        await fill(select, sound);
+        await evaluate('window.restAudioNotes.length = 0');
+        const pressed = await send('Runtime.evaluate', { userGesture: true,
+          expression: "document.querySelector('[data-action=preview-rest-sound]').click()" });
+        assert.equal(pressed.exceptionDetails, undefined);
+        await waitFor('window.restAudioNotes.length > 0');
+        previews.push(await evaluate('window.restAudioNotes'));
+      }
+    } finally {
+      await evaluate('window.restoreRestAudio()');
+    }
+    assert.equal(new Set(previews.map(notes => JSON.stringify(notes))).size, 3, '三個選項分別試聽到不同聲音');
+    assert.equal(await timer(), beforeTimer, '試聽沒有啟動倒數');
+    assert.equal(schedules().length, beforeSchedules, '試聽沒有新增推播排程');
+    assert.equal((await readState()).profile.restSound, 'boxing', '試聽時只變更草稿');
+    await click('#settings-back');
+    await openSetting('shortcut');
+    assert.equal(await selected(), 'boxing', '離開後捨棄未儲存的選擇');
+    await fill(select, 'two-tone');
+    await click('#profile-form button[type=submit]'); await saved();
+    await waitFor(async () => (await readState()).profile.restSound === 'two-tone');
+    await openSetting('shortcut');
+    assert.equal(await selected(), 'two-tone');
+    savedPreviewNotes = previews.at(-1);
   });
 
   await check('先開啟推播再確認一組，手機快取未完成時仍送出排程，兩者完成才顯示已排程', async () => {
@@ -254,7 +310,7 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       assert.equal(await inWorker('self.pushCalls.length'), 1, '略過後遲到的版本無效');
     });
 
-    await check('已排程的三秒倒數在前景只播三聲；同版本推播仍顯示，但不再響第二次', async () => {
+    await check('三秒倒數到時採用已儲存的雙音鈴，同版本推播與倒數收起均不重播', async () => {
       await send('Page.bringToFront');
       await waitFor("document.visibilityState === 'visible' && document.hasFocus()");
       await click('[data-action=edit-rest]');
@@ -278,14 +334,14 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
         const confirmed = (await readState()).sessions.at(-1).rows.find(item => item.id === rowId);
         assert.equal(Date.parse(current.p_deadline) - Date.parse(confirmed.confirmedAt), 3000);
         await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程'");
-        await waitFor('window.restAudioStarts > 0');
-        const initialStarts = await evaluate('window.restAudioStarts');
+        await waitFor('window.restAudioNotes.length > 0');
+        assert.deepEqual(await evaluate('window.restAudioNotes'), savedPreviewNotes, '倒數真正響起的音色與選擇時試聽相同');
         const beforePush = await inWorker('self.pushCalls.length');
         await deliver(current);
         assert.equal(await inWorker('self.pushCalls.length'), beforePush + 1);
         assert.deepEqual(await inWorker('self.pushCalls.slice(-1).map(call => [call.title, call.silent])'), [['休息結束', true]]);
         await waitFor("document.querySelector('#rest-bar').hidden");
-        assert.equal(await evaluate('window.restAudioStarts'), initialStarts, '同版推播和倒數列收起都不會再啟動鈴聲');
+        assert.deepEqual(await evaluate('window.restAudioNotes'), savedPreviewNotes, '同版推播和倒數列收起都不會再啟動鈴聲');
       } finally {
         await evaluate('window.restoreRestAudio()');
       }
