@@ -447,6 +447,7 @@ export function saveSession(state, session) {
       const program = clone(source);
       program.id = id('program', programs.map(entry => entry.id));
       program.effectiveDate = session.date;
+      program.autoClearedRpe = true;
       for (const set of programSets(program)) set.rpe = null;
       saved.programId = program.id;
       programs = [...programs, program];
@@ -684,7 +685,8 @@ export function weeklySummary(state, date, asOf) {
     ...totals, start, end, asOf, actualCount: sessions.length, expectedCount: program.days.length,
     missingDays, nextDay: nextDay(state), missingLabel: asOf > end ? '本週沒做' : '本週尚未做',
     sessions, missingSessions,
-    changes: state.programs.filter((entry, index) => index > 0 && entry.effectiveDate >= start && entry.effectiveDate <= end && entry.effectiveDate <= asOf),
+    changes: state.programs.filter((entry, index) => index > 0 && entry.autoClearedRpe !== true
+      && entry.effectiveDate >= start && entry.effectiveDate <= end && entry.effectiveDate <= asOf),
     stats: statistics([...sessions, ...missingSessions]),
     intervals: muscleIntervals(state.sessions).filter(entry => entry.date >= start && entry.date <= end && entry.date <= asOf),
   };

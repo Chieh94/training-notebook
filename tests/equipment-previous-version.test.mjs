@@ -127,6 +127,25 @@ test('449bbed 的格式 6 反向划船沿用整場架位，首次記逐組孔位
   assert.deepEqual(last.rows.slice(0, 3).map(row => rowRackPosition(last, row)), [4, null, 8]);
 });
 
+test('P157 週報排除自動清 RPE 的日期，保留同日或另日的手動改課日期', () => {
+  const legacy = createState('2026-11-29');
+  currentProgram(legacy).days[0].items[0].sets[0].rpe = 8;
+  const trainingDate = '2026-12-01';
+  const session = startSession(legacy, 1, trainingDate);
+  session.rows[0] = updateRow(session.rows[0], { weight: 80 }, true);
+  const restored = parseBackup(exportJSON(saveSession(legacy, session)));
+  assert.equal(restored.programs.length, legacy.programs.length + 1);
+  assert.equal(restored.schemaVersion, legacy.schemaVersion);
+  assert.doesNotMatch(exportWeekly(restored, trainingDate, trainingDate), /本週課表改動日期/);
+
+  const days = structuredClone(currentProgram(restored).days);
+  days[0].items[0].sets[0].value += 1;
+  for (const editDate of [trainingDate, '2026-12-02']) {
+    const edited = reviseProgram(restored, days, editDate);
+    assert.ok(exportWeekly(edited, trainingDate, editDate).includes(`本週課表改動日期：${editDate}。`));
+  }
+});
+
 test('P151 與 3724dc2 雙向讀寫格式 5、6、7，保留舊計畫、歷史及週報', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '3724dc28517ce1426f70994bbb1d314c79db6609');
   const oldDate = '2026-12-01', newDate = '2026-12-02';
