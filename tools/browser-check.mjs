@@ -1254,7 +1254,8 @@ try {
   await checkRestPush({ check, evaluate, waitFor, send, click, fill, saved, openSetting, login, synced,
     screenshot, readState, cloudFixture, origin, getRegistrationId: () => workerRegistrationId });
   assert.deepEqual(errors, [], '瀏覽器執行錯誤');
-  await writeFile(path.join(output, 'results.json'), JSON.stringify({ origin, results, errors }, null, 2));
+  assert.deepEqual(workerErrors, [], 'Service Worker 執行錯誤');
+  await writeFile(path.join(output, 'results.json'), JSON.stringify({ origin, results, errors, workerErrors }, null, 2));
   console.log(`證據：${output}`);
   await send('Browser.close', {}, null);
 } finally {

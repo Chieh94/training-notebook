@@ -282,7 +282,14 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
           if (this.type === 'push') promise = Promise.resolve(promise).then(() => { self.pushCompleted++; });
           return realWaitUntil.call(this, promise);
         };
-        self.registration.showNotification = async (title, options) => { self.pushCalls.push({title, ...options}); }; true`);
+        self.registration.showNotification = async (title, options) => {
+          const replaced = self.pushCalls.find(call => !call.closed && call.tag === options.tag);
+          if (replaced) replaced.close();
+          self.pushCalls.push({ title, ...options, closed: false, close() { this.closed = true; } });
+        };
+        self.registration.getNotifications = async ({ tag } = {}) =>
+          self.pushCalls.filter(call => !call.closed && (!tag || call.tag === tag));
+        true`);
     let sent = 0;
     const deliver = async body => {
       sent++;
@@ -290,7 +297,7 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
         data: JSON.stringify({ type: 'rest-ended', deviceId: body.p_device_id, version: body.p_version }) });
       await waitFor(async () => (await inWorker('self.pushCompleted')) === sent);
     };
-    await check('+30 秒取代舊版本；前景尚未響鈴時通知要求系統聲音，略過後擋舊通知', async () => {
+    await check('延長或略過後，遲到推播會靜音顯示並關閉，已送達的有效提醒仍保留', async () => {
       const first = schedules().at(-1).body;
       await click('[data-tab=training]');
       await click('[data-action=extend-rest]');
@@ -300,15 +307,17 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       assert.equal(Date.parse(extended.p_deadline), Date.parse(first.p_deadline) + 30000);
       assert.equal(Date.parse(extended.p_deadline), await deadline());
       await deliver(first);
-      assert.equal(await inWorker('self.pushCalls.length'), 0, '延長後原版推播無效');
+      const notices = () => inWorker('self.pushCalls.map(call => [call.title, call.silent, call.closed])');
+      const expired = ['休息提醒已更新', true, true];
+      const current = ['休息結束', false, false];
+      assert.deepEqual(await notices(), [expired]);
       await deliver(extended);
-      assert.deepEqual(await inWorker('self.pushCalls.map(call => call.title)'), ['休息結束']);
-      assert.equal(await inWorker('self.pushCalls[0].silent'), false);
+      assert.deepEqual(await notices(), [expired, current]);
       await click('[data-action=skip-rest]');
       await waitFor(() => schedules().at(-1).body.p_deadline === null);
       assert.ok(schedules().at(-1).body.p_version > extended.p_version);
       await deliver(extended);
-      assert.equal(await inWorker('self.pushCalls.length'), 1, '略過後遲到的版本無效');
+      assert.deepEqual(await notices(), [expired, current, expired]);
     });
 
     await check('三秒倒數到時採用已儲存的雙音鈴，同版本推播與倒數收起均不重播', async () => {

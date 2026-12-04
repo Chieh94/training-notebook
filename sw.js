@@ -43,6 +43,15 @@ self.addEventListener('push', event => {
       if (receipt?.deviceId === reminder.deviceId && receipt.version === reminder.version &&
           Number.isFinite(receipt.deadline)) return receipt;
     }
+    async function dismissStaleReminder() {
+      // A late duplicate must never replace or close a valid rest-ended notification.
+      const tag = `stale-rest-${reminder.deviceId}-${reminder.version}`;
+      await self.registration.showNotification('休息提醒已更新', { tag, silent: true });
+      const notices = await self.registration.getNotifications({ tag });
+      for (const notice of notices) {
+        if (notice.tag === tag) notice.close();
+      }
+    }
     const isForeground = client => client?.visibilityState === 'visible' && client.focused === true;
     function askForegroundPage(deadline) {
       return new Promise(resolve => {
@@ -74,10 +83,10 @@ self.addEventListener('push', event => {
       });
     }
     const current = await readReceipt();
-    if (!current) return;
+    if (!current) return dismissStaleReminder();
     const silent = await askForegroundPage(current.deadline);
     const latest = await readReceipt();
-    if (latest?.deadline !== current.deadline) return;
+    if (latest?.deadline !== current.deadline) return dismissStaleReminder();
     await self.registration.showNotification('休息結束', {
       icon: new URL('./icons/icon-192.png', self.registration.scope).href,
       tag: `rest-${reminder.deviceId}-${reminder.version}`,

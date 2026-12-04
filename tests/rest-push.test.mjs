@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { createRestPush } from '../src/rest-push.mjs';
 import { createSupabaseClient } from '../src/supabase.mjs';
 
@@ -40,6 +42,38 @@ function fixture(onChange) {
   const makeClient = () => createRestPush({ storage, api, env, onChange, now: () => clock.ms });
   return { client: makeClient(), makeClient, env, api, manager, storage, clock, calls, receipts, login(id) { owner = id; } };
 }
+
+test('a changed receipt deadline during the foreground check shows and closes a silent notification', async () => {
+  const source = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+  const receipt = { deviceId: 'device-1', version: 7, deadline: 4000 };
+  const calls = [];
+  let pushListener, delivered, shownTag;
+  const self = {
+    addEventListener(type, listener) { if (type === 'push') pushListener = listener; },
+    clients: { async matchAll() { receipt.deadline += 30000; return []; } },
+    registration: {
+      scope: home,
+      async showNotification(title, { tag, silent }) {
+        calls.push(['show', title, silent]);
+        shownTag = tag;
+      },
+      async getNotifications({ tag }) {
+        assert.ok(tag);
+        assert.equal(tag, shownTag);
+        return [{ tag, close() { calls.push(['close']); } }];
+      },
+    },
+  };
+  const cache = { match: async () => Response.json(receipt) };
+  runInNewContext(source, { self, caches: { open: async () => cache }, URL, setTimeout, clearTimeout });
+  pushListener({
+    data: { json: () => ({ type: 'rest-ended', deviceId: receipt.deviceId, version: receipt.version }) },
+    waitUntil(promise) { delivered = promise; },
+  });
+  await delivered;
+  assert.equal(receipt.deadline, 34000);
+  assert.deepEqual(calls, [['show', '休息提醒已更新', true], ['close']]);
+});
 
 test('push defaults off, requires signed-in iOS home screen, explicit permission, and a successful registration', async () => {
   const { client, env, api, calls, login } = fixture();
