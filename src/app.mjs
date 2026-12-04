@@ -1,6 +1,7 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
+import { playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellKg, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
@@ -47,20 +48,7 @@ function prepareRestTone() {
 function playRestTone(endsAt) {
   if (document.hidden || soundContext?.state !== 'running' || lastSoundedDeadline === endsAt) return;
   try {
-    const oscillator = soundContext.createOscillator();
-    const gain = soundContext.createGain();
-    const at = soundContext.currentTime;
-    oscillator.frequency.value = 740;
-    for (const offset of [0, 0.27, 0.54]) {
-      const start = at + offset;
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(0.48, start + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
-      gain.gain.linearRampToValueAtTime(0, start + 0.16);
-    }
-    oscillator.connect(gain); gain.connect(soundContext.destination);
-    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
-    oscillator.start(at); oscillator.stop(at + 0.71);
+    playRestBell(soundContext);
     lastSoundedDeadline = endsAt;
     void restPush.foregroundSounded(endsAt);
   } catch { /* Keep the system notification audible if Web Audio could not start. */ }

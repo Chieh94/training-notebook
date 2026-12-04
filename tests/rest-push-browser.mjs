@@ -32,39 +32,40 @@ function mockPushDevice() {
 }
 
 function observeRestAudio() {
-  const originalGain = BaseAudioContext.prototype.createGain;
   const originalOscillator = BaseAudioContext.prototype.createOscillator;
-  const audio = { gains: [], starts: 0 };
-  window.restAudio = audio;
-  BaseAudioContext.prototype.createGain = function (...args) {
-    const node = originalGain.apply(this, args);
-    const events = [];
-    audio.gains.push(events);
-    for (const name of ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime']) {
-      const original = node.gain[name];
-      node.gain[name] = function (value, time) {
-        const result = original.call(this, value, time);
-        events.push({ value, time });
-        return result;
-      };
-    }
-    return node;
-  };
+  window.restAudioStarts = 0;
   BaseAudioContext.prototype.createOscillator = function (...args) {
     const node = originalOscillator.apply(this, args);
     const start = node.start;
     node.start = function (...times) {
       start.apply(this, times);
-      audio.starts++;
+      window.restAudioStarts++;
     };
     return node;
   };
   window.restoreRestAudio = () => {
-    BaseAudioContext.prototype.createGain = originalGain;
     BaseAudioContext.prototype.createOscillator = originalOscillator;
-    delete window.restAudio;
+    delete window.restAudioStarts;
     delete window.restoreRestAudio;
   };
+}
+
+async function measureRestBell() {
+  const { playRestBell } = await import('./src/rest-bell.mjs');
+  const sampleRate = 48000, frameSize = 480;
+  const context = new OfflineAudioContext(1, sampleRate * 3, sampleRate);
+  playRestBell(context);
+  const rendered = await context.startRendering();
+  const samples = rendered.getChannelData(0), frames = [];
+  for (let i = 0; i < samples.length; i += frameSize) {
+    let peak = 0, power = 0;
+    for (const sample of samples.subarray(i, i + frameSize)) {
+      peak = Math.max(peak, Math.abs(sample));
+      power += sample * sample;
+    }
+    frames.push({ time: i / sampleRate, peak, rms: Math.sqrt(power / frameSize) });
+  }
+  return frames;
 }
 
 export async function checkRestPush({ check, evaluate, waitFor, send, click, fill, saved, openSetting,
@@ -74,6 +75,31 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
   const rpc = name => cloudFixture.calls.filter(call => call.method === 'POST' && call.pathname === '/rest/v1/rpc/' + name);
   const schedules = () => rpc('set_rest_push_schedule');
   const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
+  await check('實際渲染的拳擊鈴有三個分開的敲擊與衰減尾音，每擊都比舊提示音大且保留峰值餘裕', async () => {
+    const frames = await evaluate('(' + measureRestBell.toString() + ')()');
+    const maxRms = Math.max(...frames.map(frame => frame.rms));
+    const attacks = [];
+    let lastLoudFrame = -Infinity;
+    for (const frame of frames) {
+      if (frame.rms < maxRms * 0.6) continue;
+      if (frame.time - lastLoudFrame > 0.18) attacks.push(frame.time);
+      lastLoudFrame = frame.time;
+    }
+    assert.equal(attacks.length, 3, '三次清楚分開的起音');
+    assert.ok(Math.max(...frames.map(frame => frame.peak)) < 0.99, '混合後的訊號峰值保留餘裕');
+    for (const [index, start] of attacks.entries()) {
+      const strike = frames.filter(frame => frame.time >= start && frame.time < start + 0.12);
+      const tail = frames.filter(frame => frame.time >= start + 0.16 && frame.time < start + 0.26);
+      const strikeRms = Math.max(...strike.map(frame => frame.rms));
+      const tailRms = Math.max(...tail.map(frame => frame.rms));
+      assert.ok(Math.max(...strike.map(frame => frame.peak)) > 0.48, '每一擊的實際數位峰值高於舊音');
+      assert.ok(tailRms > strikeRms * 0.01 && tailRms < strikeRms * 0.85, '敲擊後仍有逐漸變弱的鈴聲');
+      if (index > 0) {
+        const interval = start - attacks[index - 1];
+        assert.ok(interval >= 0.38 && interval <= 0.60, '相鄰兩次敲鈴約隔半秒');
+      }
+    }
+  });
 
   await check('主畫面未登入時，鎖屏推播預設關閉且說明登入條件', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -252,28 +278,14 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
         const confirmed = (await readState()).sessions.at(-1).rows.find(item => item.id === rowId);
         assert.equal(Date.parse(current.p_deadline) - Date.parse(confirmed.confirmedAt), 3000);
         await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程'");
-        await waitFor('window.restAudio.starts > 0');
+        await waitFor('window.restAudioStarts > 0');
+        const initialStarts = await evaluate('window.restAudioStarts');
         const beforePush = await inWorker('self.pushCalls.length');
         await deliver(current);
         assert.equal(await inWorker('self.pushCalls.length'), beforePush + 1);
         assert.deepEqual(await inWorker('self.pushCalls.slice(-1).map(call => [call.title, call.silent])'), [['休息結束', true]]);
         await waitFor("document.querySelector('#rest-bar').hidden");
-        const audio = await evaluate('window.restAudio');
-        assert.equal(audio.starts, 1, '倒數到期、收到推播及倒數列收起時，同一組只啟動一次音源');
-        assert.equal(audio.gains.length, 1);
-        const events = audio.gains[0];
-        const threshold = Math.max(...events.map(event => event.value)) * 0.7;
-        const pulses = events.filter((event, index) => event.value >= threshold && (!index || events[index - 1].value < threshold));
-        assert.equal(pulses.length, 3, '音量從低到高有三次獨立脈衝');
-        for (const pulse of pulses) {
-          const increaseDb = 20 * Math.log10(pulse.value / 0.15);
-          assert.ok(increaseDb >= 9 && increaseDb <= 11, '每一聲的數位峰值比原版約高 10 dB');
-          assert.ok(pulse.value < 1, '單一正弦音源的峰值保留削波前的餘裕');
-        }
-        for (let i = 1; i < pulses.length; i++) {
-          const interval = pulses[i].time - pulses[i - 1].time;
-          assert.ok(interval > 0.1 && interval < 1, '三聲相隔可辨識，並且接連播放');
-        }
+        assert.equal(await evaluate('window.restAudioStarts'), initialStarts, '同版推播和倒數列收起都不會再啟動鈴聲');
       } finally {
         await evaluate('window.restoreRestAudio()');
       }
