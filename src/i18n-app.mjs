@@ -21,6 +21,7 @@ export const appStrings = {
   "{name} 第 {frame} 格": ["{name}, frame {frame}", "{name}・{frame}コマ目"],
   "回課表": ["Back to plan", "プランに戻る"],
   "休息結束": ["Rest complete", "休憩終了"],
+  "組間休息": ["Rest between sets", "セット間休憩"],
   "休息": ["Rest", "休憩"],
   "鎖屏提醒排程中": ["Scheduling lock screen alert…", "ロック画面の通知を予約中"],
   "鎖屏提醒已排程": ["Lock screen alert scheduled", "ロック画面の通知を予約済み"],

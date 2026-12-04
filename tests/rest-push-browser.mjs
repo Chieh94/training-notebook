@@ -50,6 +50,49 @@ function observeRestAudio() {
   };
 }
 
+// Observe the signal sent to the real-time output, including silence before a scheduled note.
+function monitorRestOutput() {
+  const connect = AudioNode.prototype.connect;
+  const meter = window.restOutput = { loudAt: [] };
+  const outputs = new Map();
+  AudioNode.prototype.connect = function (destination, ...ports) {
+    if (destination !== this.context.destination) return connect.call(this, destination, ...ports);
+    meter.context = this.context;
+    if (!outputs.has(this.context)) {
+      const analyser = this.context.createAnalyser();
+      analyser.fftSize = 1024;
+      connect.call(analyser, destination);
+      outputs.set(this.context, { analyser, frame: new Float32Array(analyser.fftSize) });
+    }
+    connect.call(this, outputs.get(this.context).analyser, ...ports);
+    return destination;
+  };
+  const poll = setInterval(() => {
+    for (const { analyser, frame } of outputs.values()) {
+      analyser.getFloatTimeDomainData(frame);
+      if (frame.some(value => Math.abs(value) > 0.02)) meter.loudAt.push(Date.now());
+    }
+  }, 16);
+  meter.interrupt = async reportsRunning => {
+    // Simulate an audio route which cannot be resumed until the next user gesture.
+    meter.context.resume = () => Promise.reject(new DOMException('Audio interrupted', 'NotAllowedError'));
+    if (reportsRunning) Object.defineProperty(meter.context, 'state', { configurable: true, value: 'running' });
+    await meter.context.suspend();
+  };
+  meter.allowResume = () => {
+    if (!meter.context) return;
+    delete meter.context.resume;
+    delete meter.context.state;
+  };
+  meter.restore = () => {
+    meter.allowResume();
+    clearInterval(poll);
+    AudioNode.prototype.connect = connect;
+    for (const { analyser } of outputs.values()) analyser.disconnect();
+    delete window.restOutput;
+  };
+}
+
 async function measureRestBell(sound) {
   const { playRestBell } = await import('./src/rest-bell.mjs');
   const sampleRate = 48000, frameSize = 480;
@@ -320,13 +363,7 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       assert.deepEqual(await notices(), [expired, current, expired]);
     });
 
-    await check('三秒倒數到時採用已儲存的雙音鈴，同版本推播與倒數收起均不重播', async () => {
-      await send('Page.bringToFront');
-      await waitFor("document.visibilityState === 'visible' && document.hasFocus()");
-      await click('[data-action=edit-rest]');
-      await fill('#session-options-form [name=restSeconds]', 3);
-      await click('#session-options-form [type=submit]');
-      await waitFor("!document.querySelector('#exercise-dialog').open");
+    const addRestRow = async () => {
       const rowCount = await evaluate("document.querySelector('.session-heading').querySelectorAll('[data-row]').length");
       await click('[data-action=add-session-set]');
       await waitFor(`document.querySelector('.session-heading').querySelectorAll('[data-row]').length > ${rowCount}`);
@@ -334,18 +371,46 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       const row = '[data-row=' + JSON.stringify(rowId) + ']';
       await fill(row + ' [data-actual=value]', 5);
       await saved();
+      return rowId;
+    };
+    const tapConfirm = async rowId => {
+      const selector = '[data-row=' + JSON.stringify(rowId) + '] [data-action=confirm-row]';
+      const pressed = await send('Runtime.evaluate', { userGesture: true,
+        expression: 'document.querySelector(' + JSON.stringify(selector) + ').click()' });
+      assert.equal(pressed.exceptionDetails, undefined);
+    };
+    const confirmRestRow = async rowId => {
+      const before = schedules().length;
+      await tapConfirm(rowId);
+      await waitFor(() => schedules().length > before);
+      const reminder = schedules().at(-1).body;
+      await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程'");
+      return reminder;
+    };
+    const assertBellAt = async deadline => {
+      await waitFor('window.restOutput.loudAt.length > 0');
+      const first = await evaluate('window.restOutput.loudAt[0]');
+      const offset = first - Date.parse(deadline);
+      assert.ok(offset >= -150 && offset <= 750, `第一個有聲波形相對於截止時間為 ${offset} 毫秒`);
+    };
+    await evaluate('(' + monitorRestOutput.toString() + ')()');
+    await check('三秒到期前保持安靜，前景無須再點擊便輸出所選雙音鈴，同版推播不重播', async () => {
+      await send('Page.bringToFront');
+      await waitFor("document.visibilityState === 'visible' && document.hasFocus()");
+      await click('[data-action=edit-rest]');
+      await fill('#session-options-form [name=restSeconds]', 3);
+      await click('#session-options-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      const rowId = await addRestRow();
       await evaluate('(' + observeRestAudio.toString() + ')()');
       try {
-        const beforeSchedules = schedules().length;
-        const pressed = await send('Runtime.evaluate', { expression: 'document.querySelector(' + JSON.stringify(row + ' [data-action=confirm-row]') + ').click()', userGesture: true });
-        assert.equal(pressed.exceptionDetails, undefined);
-        await waitFor(() => schedules().length > beforeSchedules);
-        const current = schedules().at(-1).body;
+        const current = await confirmRestRow(rowId);
         const confirmed = (await readState()).sessions.at(-1).rows.find(item => item.id === rowId);
         assert.equal(Date.parse(current.p_deadline) - Date.parse(confirmed.confirmedAt), 3000);
-        await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程'");
         await waitFor('window.restAudioNotes.length > 0');
-        assert.deepEqual(await evaluate('window.restAudioNotes'), savedPreviewNotes, '倒數真正響起的音色與選擇時試聽相同');
+        assert.ok(await evaluate('Date.now()') < Date.parse(current.p_deadline), '鈴聲在截止前已排入音訊時間軸');
+        assert.deepEqual(await evaluate('window.restAudioNotes'), savedPreviewNotes, '到時音符與儲存的雙音試聽一致');
+        await assertBellAt(current.p_deadline);
         const beforePush = await inWorker('self.pushCalls.length');
         await deliver(current);
         assert.equal(await inWorker('self.pushCalls.length'), beforePush + 1);
@@ -356,6 +421,29 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
         await evaluate('window.restoreRestAudio()');
       }
     });
+    for (const reportedState of ['suspended', 'running']) {
+      await check(`前景音訊時鐘停住且狀態為 ${reportedState} 時通知有聲，下一組只在新截止時間響鈴`, async () => {
+        await waitFor("document.querySelector('#rest-bar').hidden");
+        await evaluate('window.restOutput.loudAt.length = 0');
+        const stalledRow = await addRestRow();
+        const nextRow = await addRestRow();
+        const stalled = await confirmRestRow(stalledRow);
+        const end = Date.parse(stalled.p_deadline);
+        await waitFor(`window.restOutput.context && Date.now() >= ${end - 900}`);
+        await evaluate(`window.restOutput.interrupt(${reportedState === 'running'})`);
+        const frozenTime = await evaluate('window.restOutput.context.currentTime');
+        assert.ok(await evaluate('Date.now()') < end, '音訊時鐘在倒數期間停住');
+        await waitFor(`Date.now() > ${end + 100}`);
+        assert.equal(await evaluate('window.restOutput.context.currentTime'), frozenTime);
+        await deliver(stalled);
+        assert.deepEqual(await inWorker('self.pushCalls.slice(-1).map(call => [call.title, call.silent])'), [['休息結束', false]]);
+        assert.deepEqual(await evaluate('window.restOutput.loudAt'), []);
+        await evaluate('window.restOutput.allowResume()');
+        const next = await confirmRestRow(nextRow);
+        assert.ok(next.p_version > stalled.p_version);
+        await assertBellAt(next.p_deadline);
+      });
+    }
     await check('舊版前景已響收據在鎖屏、無視窗或失去焦點時仍要求系統通知音', async () => {
       const current = schedules().at(-1).body;
       await inWorker(`(async () => {
@@ -386,7 +474,40 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
         await inWorker('delete self.clients.matchAll; delete self.clients.get; delete self.soundTestPage; true');
       }
     });
+    await check('零秒休息在儲存後才取得可用音訊時，仍立即輸出一次所選鈴聲', async () => {
+      await waitFor("document.querySelector('#rest-bar').hidden");
+      await click('[data-action=edit-rest]');
+      await fill('#session-options-form [name=restSeconds]', 0);
+      await click('#session-options-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      const rowId = await addRestRow();
+      await evaluate('(' + observeRestAudio.toString() + ')()');
+      await evaluate(`(async () => {
+        const audio = window.restOutput.context;
+        window.restOutput.loudAt.length = 0;
+        const resume = audio.resume.bind(audio);
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        audio.resume = () => gate.then(resume);
+        window.releaseZeroRestAudio = () => { delete audio.resume; release(); };
+        await audio.suspend();
+      })()`);
+      try {
+        await tapConfirm(rowId);
+        await waitFor("document.querySelector('#rest-bar.finished:not([hidden])')");
+        const endedAt = await deadline();
+        assert.equal((await readState()).sessions.at(-1).rows.find(row => row.id === rowId).confirmed, true);
+        assert.deepEqual(await evaluate('window.restOutput.loudAt'), []);
+        await evaluate('window.releaseZeroRestAudio()');
+        await assertBellAt(new Date(endedAt).toISOString());
+        await waitFor("document.querySelector('#rest-bar').hidden");
+        assert.deepEqual(await evaluate('window.restAudioNotes'), savedPreviewNotes);
+      } finally {
+        await evaluate('window.releaseZeroRestAudio(); delete window.releaseZeroRestAudio; window.restoreRestAudio()');
+      }
+    });
   } finally {
+    await evaluate('window.restOutput?.restore()');
     await send('Target.detachFromTarget', { sessionId }, null);
   }
 

@@ -31,38 +31,83 @@ const sounds = {
 export const DEFAULT_REST_SOUND = 'boxing';
 export const REST_SOUND_IDS = Object.freeze(Object.keys(sounds));
 
-export function playRestBell(context, sound = DEFAULT_REST_SOUND) {
+function scheduleBell(context, sound, firstStrike) {
   const pattern = REST_SOUND_IDS.includes(sound) ? sounds[sound] : sounds[DEFAULT_REST_SOUND];
-  const firstStrike = context.currentTime;
-  const active = new Set();
-  for (const strike of pattern.strikes) {
-    for (const { hz, peak, decay, offset = 0 } of pattern.notes) {
-      const start = firstStrike + strike + offset;
-      const tone = context.createOscillator();
-      const gain = context.createGain();
-      tone.frequency.value = hz;
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(peak, start + pattern.attack);
-      gain.gain.exponentialRampToValueAtTime(peak * pattern.bodyLevel, start + decay * pattern.bodyFraction);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + decay);
-      gain.gain.linearRampToValueAtTime(0, start + decay + 0.01);
-      tone.connect(gain);
-      gain.connect(context.destination);
-      active.add(tone);
-      tone.onended = () => {
-        active.delete(tone);
-        tone.disconnect();
-        gain.disconnect();
-      };
-      tone.start(start);
-      tone.stop(start + decay + 0.01);
-    }
-  }
-  return () => {
-    for (const tone of active) {
+  const active = new Map();
+  let renderedNote = false;
+  function cancel() {
+    for (const [tone, gain] of active) {
+      tone.onended = null;
       tone.disconnect();
-      tone.stop(context.currentTime);
+      gain.disconnect();
+      try { tone.stop(context.currentTime); } catch { /* Scheduling may have failed before start(). */ }
     }
     active.clear();
-  };
+  }
+  try {
+    for (const strike of pattern.strikes) {
+      for (const { hz, peak, decay, offset = 0 } of pattern.notes) {
+        const start = firstStrike + strike + offset;
+        const tone = context.createOscillator();
+        const gain = context.createGain();
+        active.set(tone, gain);
+        tone.frequency.value = hz;
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(peak, start + pattern.attack);
+        gain.gain.exponentialRampToValueAtTime(peak * pattern.bodyLevel, start + decay * pattern.bodyFraction);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + decay);
+        gain.gain.linearRampToValueAtTime(0, start + decay + 0.01);
+        tone.connect(gain);
+        gain.connect(context.destination);
+        tone.onended = () => {
+          renderedNote = true;
+          active.delete(tone);
+          tone.disconnect();
+          gain.disconnect();
+        };
+        tone.start(start);
+        tone.stop(start + decay + 0.01);
+      }
+    }
+  } catch (error) {
+    cancel();
+    throw error;
+  }
+  return { cancel, get renderedNote() { return renderedNote; } };
+}
+
+export function playRestBell(context, sound = DEFAULT_REST_SOUND, firstStrike = context.currentTime) {
+  return scheduleBell(context, sound, firstStrike).cancel;
+}
+
+export function createRestAlarm() {
+  let alarm;
+  function cancel() {
+    alarm?.bell.cancel();
+    alarm = undefined;
+  }
+  function arm(context, sound = DEFAULT_REST_SOUND, endsAt, nowMs = Date.now()) {
+    if (alarm && alarm.context === context && alarm.endsAt === endsAt && alarm.sound === sound && context.state === 'running') return true;
+    cancel();
+    if (context?.state !== 'running' || !Number.isFinite(endsAt) || !Number.isFinite(nowMs) || endsAt < nowMs) return false;
+    const onset = context.currentTime + (endsAt - nowMs) / 1000;
+    try {
+      alarm = { context, sound, endsAt, onset, bell: scheduleBell(context, sound, onset) };
+      return true;
+    } catch { return false; }
+  }
+  function hasStarted(endsAt) {
+    if (!alarm || alarm.endsAt !== endsAt) return false;
+    const { context, onset, bell } = alarm;
+    if (context.state !== 'running' || context.currentTime <= onset) return false;
+    try {
+      const stamp = context.getOutputTimestamp?.();
+      const outputTime = stamp?.contextTime;
+      // Both fields are zero before an output device reports its first frame.
+      if (Number.isFinite(outputTime) && (outputTime > 0 || stamp.performanceTime > 0)) return outputTime > onset;
+    } catch { /* Some outputs do not expose the hardware timestamp. */ }
+    // Without an output clock, wait for the first naturally completed note.
+    return bell.renderedNote;
+  }
+  return { arm, cancel, hasStarted, get endsAt() { return alarm?.endsAt; } };
 }

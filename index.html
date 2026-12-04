@@ -31,8 +31,11 @@
     <div id="notice" class="notice" role="status" hidden></div>
     <main id="main" tabindex="-1"><p class="empty" data-i18n="正在開啟健身紀錄…">正在開啟健身紀錄…</p></main>
     <aside id="rest-bar" data-i18n-aria="休息計時" aria-label="休息計時" hidden>
-      <div class="rest-summary"><strong><span id="rest-label">休息</span> <span id="rest-time" role="timer"></span></strong>
-        <small id="rest-push-state" role="status" hidden></small></div>
+      <div class="rest-summary">
+        <strong id="rest-time" role="timer"></strong>
+        <div><strong id="rest-label">組間休息</strong>
+          <small id="rest-push-state" role="status" hidden></small></div>
+      </div>
       <button type="button" data-action="extend-rest" data-i18n="+30 秒">+30 秒</button>
       <button type="button" data-action="skip-rest" data-i18n="略過">略過</button>
     </aside>

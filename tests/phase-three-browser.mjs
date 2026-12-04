@@ -559,12 +559,27 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
       await afterPaint();
     };
     const navVisible = () => evaluate("document.querySelector('.bottom-nav').offsetHeight > 0");
+    const assertRestPanel = async () => {
+      const panel = await evaluate(`(() => {
+        const bar = document.querySelector('#rest-bar');
+        const time = bar.querySelector('#rest-time');
+        const [extend, skip] = Array.from(bar.querySelectorAll('button'), b => b.getBoundingClientRect());
+        const bounds = bar.getBoundingClientRect();
+        return { height:bounds.height, font:getComputedStyle(time).fontSize, label:bar.querySelector('#rest-label').textContent,
+          lowerRow:time.getBoundingClientRect().bottom <= extend.top && extend.top === skip.top && extend.right < skip.left,
+          targets:extend.height >= 46 && skip.height >= 46 && Math.abs(extend.width - skip.width) <= 1,
+          fits:bounds.left >= 0 && bounds.right <= innerWidth && bar.scrollWidth === bar.clientWidth };
+      })()`);
+      assert.deepEqual(panel, {height:128, font:'48px', label:'組間休息', lowerRow:true, targets:true, fits:true});
+    };
+    await assertRestPanel();
     await evaluate("window.scrollTo(0,0)");
     await focus('[data-session-field=manualDuration]');
     assert.equal(await navVisible(), true);
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom > 465'));
     await keyboard(true);
     await waitFor("document.querySelector('.bottom-nav').offsetHeight === 0");
+    await assertRestPanel();
     const geometry = () => evaluate(`(() => {
       const input = document.activeElement;
       const rect = input.getBoundingClientRect();
@@ -637,10 +652,13 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await keyboard(false);
     assert.equal(await navVisible(), true);
     assert.ok(await evaluate("Math.abs(document.querySelector('#rest-bar').getBoundingClientRect().bottom - document.querySelector('.bottom-nav').getBoundingClientRect().top) <= 1"));
+    await send('Emulation.setDeviceMetricsOverride', {width:320,height:844,deviceScaleFactor:1,mobile:true});
     await keyboard(true);
+    await assertRestPanel();
     await tap('[data-action=skip-rest]');
     assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
     await keyboard(false);
+    await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
     await click('[data-action=leave-session]');
   });
 
@@ -693,6 +711,7 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), deadline + 30000);
     await evaluate(`window.restOffset = ${deadline + 30000} - Date.now() + 100; document.dispatchEvent(new Event('visibilitychange'))`);
     await waitFor("document.querySelector('#rest-bar').classList.contains('finished')");
+    assert.deepEqual(await evaluate("['#rest-time', '#rest-label'].map(id => document.querySelector(id).textContent)"), ['0:00', '休息結束']);
     await click('[data-action=skip-rest]');
     assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
     await send('Page.removeScriptToEvaluateOnNewDocument', {identifier:clock.identifier});

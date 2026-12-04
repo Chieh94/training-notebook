@@ -1,7 +1,7 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
-import { DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
+import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellKg, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
@@ -28,46 +28,100 @@ const plateDialog = document.querySelector('#plate-calculator');
 const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const weightDialog = document.querySelector('#bodyweight-dialog');
 const restBar = document.querySelector('#rest-bar');
-let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview;
+const bellStartGraceMs = 1000;
+let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview, pendingImmediateSound;
 let timerStorage;
 try { timerStorage = window.sessionStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
 const cloudApi = createSupabaseClient();
 const googleExchange = hasGoogleCallback(location.href) ? cloudApi.completeGoogleSignIn().then(
   () => null, () => 'Google 登入沒有完成，請再試一次。') : null;
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
-const restTimer = createRestTimer({ storage: timerStorage, onElapsed: playRestTone });
+const restAlarm = createRestAlarm();
+const restTimer = createRestTimer({ storage: timerStorage, onElapsed: ringIfUnscheduled });
 
-async function prepareRestTone() {
+function armUpcomingRest() {
+  const endsAt = restTimer.endsAt, now = Date.now();
+  if (!document.hidden && endsAt > now && soundContext?.state === 'running') {
+    restAlarm.arm(soundContext, savedProfile?.restSound, endsAt, now);
+  }
+}
+function recordRestSound() {
+  const endsAt = restAlarm.endsAt;
+  if (document.hidden || !(endsAt <= Date.now()) || lastSoundedDeadline === endsAt || !restAlarm.hasStarted(endsAt)) return;
+  lastSoundedDeadline = endsAt;
+  void restPush.foregroundSounded(endsAt);
+}
+function discardExpiredSound() {
+  if (!(restTimer.endsAt <= Date.now())) return;
+  recordRestSound();
+  restTimer.read({ notifyElapsed: false });
+  restAlarm.cancel();
+}
+async function prepareRestTone(fromGesture = true) {
+  if (document.hidden) return;
+  if (fromGesture) pendingImmediateSound = undefined;
+  // A gesture may resume a stalled audio clock. Remove expired voices first.
+  discardExpiredSound();
   // Request mixing with music where supported. Audio can still work without it.
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
   try {
     const AudioContext = window.AudioContext ?? window.webkitAudioContext;
     if (!AudioContext) return;
-    if (!soundContext || soundContext.state === 'closed') soundContext = new AudioContext();
-    if (soundContext.state !== 'running') await soundContext.resume();
-    return soundContext;
+    if (!soundContext || soundContext.state === 'closed') {
+      soundContext = new AudioContext();
+      soundContext.addEventListener('statechange', event => {
+        if (event.target !== soundContext) return;
+        if (soundContext.state === 'running') armUpcomingRest();
+        else {
+          restAlarm.cancel();
+          if (['suspended', 'interrupted'].includes(soundContext.state) && restTimer.endsAt > Date.now() && !document.hidden) {
+            void prepareRestTone(false);
+          }
+        }
+      });
+    }
+    const context = soundContext;
+    if (context.state !== 'running') restAlarm.cancel();
+    const resuming = context.state !== 'running' ? context.resume() : undefined;
+    if (fromGesture) {
+      // Start the output during the tap without adding an audible confirmation beep.
+      const primer = context.createBufferSource();
+      primer.buffer = context.createBuffer(1, 1, context.sampleRate);
+      primer.connect(context.destination);
+      primer.onended = () => primer.disconnect();
+      primer.start();
+    }
+    await resuming;
+    armUpcomingRest();
+    return context;
   } catch { /* 音效不可用時仍顯示到時狀態。 */ }
 }
-function playRestTone(endsAt) {
-  if (document.hidden || soundContext?.state !== 'running' || lastSoundedDeadline === endsAt) return;
-  try {
-    stopSoundPreview?.();
-    playRestBell(soundContext, savedProfile?.restSound);
-    lastSoundedDeadline = endsAt;
-    void restPush.foregroundSounded(endsAt);
-  } catch { /* Keep the system notification audible if Web Audio could not start. */ }
+function ringIfUnscheduled(endsAt) {
+  // A zero-second rest can reach its deadline during the save itself.
+  stopSoundPreview?.();
+  if (!document.hidden && soundContext?.state === 'running' && restAlarm.endsAt !== endsAt && lastSoundedDeadline !== endsAt) {
+    restAlarm.arm(soundContext, savedProfile?.restSound, endsAt, endsAt);
+  }
 }
 
 // The push may arrive between two timer ticks. Only confirm sound for this
 // installation and deadline, once the foreground audio has actually started.
-navigator.serviceWorker?.addEventListener('message', event => {
+navigator.serviceWorker?.addEventListener('message', async event => {
   const message = event.data;
   const reply = event.ports?.[0];
   if (message?.type !== 'rest-notification-sound' || !reply) return;
-  const matches = document.visibilityState === 'visible' && document.hasFocus() &&
+  const matches = () => document.visibilityState === 'visible' && document.hasFocus() &&
     restPush.matchesDelivery(message.deviceId, message.version, message.deadline);
-  if (matches && restTimer.endsAt === message.deadline && message.deadline <= Date.now()) refreshRest();
-  reply.postMessage(matches && lastSoundedDeadline === message.deadline);
+  if (matches() && restTimer.endsAt === message.deadline && message.deadline <= Date.now()) {
+    refreshRest();
+    if (lastSoundedDeadline !== message.deadline && restAlarm.endsAt === message.deadline) {
+      // The worker allows 250 ms. Give the first strike time to reach the output.
+      await new Promise(resolve => setTimeout(resolve, 215));
+      recordRestSound();
+    }
+    if (matches() && restAlarm.endsAt === message.deadline && lastSoundedDeadline !== message.deadline) restAlarm.cancel();
+  }
+  reply.postMessage(matches() && lastSoundedDeadline === message.deadline);
 });
 function restClock(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -82,20 +136,37 @@ function refreshRestPushState() {
 }
 function refreshRest(options) {
   clearTimeout(restRefresh);
+  recordRestSound();
   const timer = restTimer.read(options);
   restBar.hidden = !timer;
-  if (!timer) { delete restBar.dataset.endsAt; return; }
+  if (!timer) { restAlarm.cancel(); delete restBar.dataset.endsAt; return; }
+  if (!timer.finished) armUpcomingRest();
+  else if (lastSoundedDeadline !== timer.endsAt && Date.now() - timer.endsAt >= bellStartGraceMs) restAlarm.cancel();
   if (restBar.dataset.endsAt !== String(timer.endsAt) || restBar.classList.contains('finished') !== timer.finished) refreshRestPushState();
   restBar.dataset.endsAt = String(timer.endsAt);
   restBar.classList.toggle('finished', timer.finished);
-  restBar.querySelector('#rest-label').textContent = timer.finished ? t('休息結束') : t('休息');
+  restBar.querySelector('#rest-label').textContent = timer.finished ? t('休息結束') : t('組間休息');
   restBar.querySelector('#rest-time').textContent = restClock(timer.remaining);
   if (!document.hidden) restRefresh = setTimeout(refreshRest, 250);
 }
-function startRestAfterSave(row, sessionId) {
+function startRestAfterSave(row, sessionId, soundReady) {
   const seconds = row.exercise.restSeconds;
+  pendingImmediateSound = undefined;
+  restAlarm.cancel();
   lastSoundedDeadline = undefined;
   const timer = restTimer.start(seconds, Date.parse(row.confirmedAt), sessionId);
+  // On the first tap the database can finish before audio unlocks. Only this
+  // confirmation may complete its zero-second cue, while it is still timely.
+  if (seconds === 0 && timer?.finished && restAlarm.endsAt !== timer.endsAt) {
+    pendingImmediateSound = soundReady;
+    soundReady.then(context => {
+      if (pendingImmediateSound !== soundReady) return;
+      pendingImmediateSound = undefined;
+      if (context?.state === 'running' && restTimer.endsAt === timer.endsAt && Date.now() - timer.endsAt < bellStartGraceMs) {
+        ringIfUnscheduled(timer.endsAt);
+      }
+    });
+  }
   if (timer && !timer.finished) void restPush.schedule(timer.endsAt);
   else void restPush.cancel();
   refreshRest();
@@ -112,6 +183,8 @@ function stopRestIfSessionRemoved() {
   }
 }
 function skipRest() {
+  pendingImmediateSound = undefined;
+  restAlarm.cancel();
   if (restTimer.endsAt !== undefined) void restPush.cancel(restTimer.endsAt);
   restTimer.skip();
   refreshRest();
@@ -174,6 +247,12 @@ restBar.addEventListener('pointerdown', event => {
   if (document.documentElement.classList.contains('training-keyboard')) event.preventDefault();
 });
 window.addEventListener('pageshow', refreshRest);
+function pauseRestAudio() {
+  pendingImmediateSound = undefined;
+  restAlarm.cancel();
+  stopSoundPreview?.();
+}
+window.addEventListener('pagehide', pauseRestAudio);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
 let savedProfile, settingsPage = null;
@@ -1218,6 +1297,13 @@ function download(text, filename, type) {
 }
 function resetViewAfterImport(next) { state = next; stopRestIfSessionRemoved(); savedProfile = next.profile; activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1; setSaveStatus('本機已存'); }
 
+// Touch can wake the audio output before the later click handler runs.
+document.addEventListener('pointerdown', event => {
+  if (restTimer.endsAt <= Date.now() && event.target.closest('[data-action="confirm-row"]') && !restAlarm.hasStarted(restTimer.endsAt)) {
+    pendingImmediateSound = undefined;
+    discardExpiredSound();
+  }
+}, { capture: true, passive: true });
 document.addEventListener('click', async event => {
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
   try {
@@ -1474,10 +1560,10 @@ document.addEventListener('click', async event => {
       const row = activeSession.rows.find(item => item.id === id);
       const updated = core.updateRow(row, readRowActual(element, row), true);
       const beginRest = firstEffectiveConfirmation(row, updated);
-      if (beginRest) prepareRestTone();
+      const soundReady = beginRest ? prepareRestTone() : null;
       await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === id ? updated : item) });
       if (!core.rowStatus(updated).done) notify('主要數值尚未填寫，這組不算有做。');
-      if (beginRest) startRestAfterSave(updated, sessionId);
+      if (beginRest) startRestAfterSave(updated, sessionId, soundReady);
       render();
     }
     if (action === 'delete-session') await deleteActiveSession();
@@ -1820,12 +1906,13 @@ document.querySelector('#sync-alert').addEventListener('click', async () => {
 window.addEventListener('online', () => { void restPush.refresh(); syncController?.sync(); });
 window.addEventListener('offline', refreshPushSettings);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearTimeout(restRefresh); stopSoundPreview?.(); }
+  if (document.hidden) { clearTimeout(restRefresh); pauseRestAudio(); }
   else {
     // A rest that ended while locked already belongs to the system notification.
     const endsAt = restTimer.endsAt;
     const endedWithPush = endsAt <= Date.now() && restPush.deliveryStatus(endsAt) === 'ready';
     refreshRest({ notifyElapsed: !endedWithPush });
+    if (endsAt > Date.now()) void prepareRestTone(false);
     void restPush.refresh();
   }
   // 背景只盡力嘗試一次，沒有背景服務或重試迴圈。
