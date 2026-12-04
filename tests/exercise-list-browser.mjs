@@ -42,6 +42,10 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     return { src:new URL(img.currentSrc).pathname, alt:img.alt, text:caption.textContent,
       left, right, top, below:caption.getBoundingClientRect().top >= bottom - 1 };
   })))()`);
+  const cachedFigureStatuses = files => evaluate(`Promise.all(${JSON.stringify(files)}.map(async path => {
+    const response = await caches.match(path, { cacheName:'training-notebook-figures-v1' });
+    return response?.status ?? null;
+  }))`);
 
   await check('新動作清單背部 17 項、其餘 10 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
     await evaluate(`(async () => {
@@ -152,11 +156,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     await click(detailButton(dumbbell.id));
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), dumbbell.name);
     assert.deepEqual((await readFrames()).map(frame => frame.src), files);
-    const cached = await evaluate(`Promise.all(${JSON.stringify(files)}.map(async path => {
-      const response = await caches.match(path, { cacheName:'training-notebook-figures-v1' });
-      return response?.status;
-    }))`);
-    assert.deepEqual(cached, [200, 200, 200]);
+    assert.deepEqual(await cachedFigureStatuses(files), [200, 200, 200]);
     await screenshot('dumbbell-bench-press-390x844.png');
 
     await withOfflineFigures(async () => {
@@ -165,6 +165,43 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
       await click(detailButton(dumbbell.id));
       assert.deepEqual((await readFrames()).map(frame => frame.src), files);
     });
+    await click(back);
+  });
+
+  await check('背部展開顯示 17 張縮圖，單手啞鈴划船三格首次讀取後可離線重開，反向划船（反手）顯示專屬三格', async () => {
+    await openList();
+    const group = 'details.exercise-group[data-muscle="背"]';
+    await click(group + ' > summary');
+    assert.equal((await visibleNames()).length, 17);
+    const thumbs = await evaluate(`(async () => {
+      const images = document.querySelectorAll('${group}[open] img.exercise-thumb');
+      await Promise.all(Array.from(images, img => img.decode()));
+      return images.length;
+    })()`);
+    assert.equal(thumbs, 17);
+    await screenshot('back-exercise-list-390x844.png');
+
+    const row = byName('單手啞鈴划船');
+    const files = [1, 2, 3].map(n => `/figures/one-arm-dumbbell-row-${n}.svg`);
+    assert.deepEqual(await cachedFigureStatuses(['/figures/one-arm-dumbbell-row-thumb.svg', ...files]), [200, null, null, null]);
+    await click(detailButton(row.id));
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), row.name);
+    assert.deepEqual((await readFrames()).map(frame => frame.src), files);
+    assert.deepEqual(await cachedFigureStatuses(files), [200, 200, 200]);
+    await withOfflineFigures(async () => {
+      await openList();
+      await fill('#exercise-search', row.name);
+      await click(detailButton(row.id));
+      assert.deepEqual((await readFrames()).map(frame => frame.src), files);
+    });
+    await click(back);
+
+    const inverted = byName('反向划船（反手）');
+    await fill('#exercise-search', inverted.name);
+    await click(detailButton(inverted.id));
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"), inverted.name);
+    assert.deepEqual((await readFrames()).map(frame => frame.src), [1, 2, 3].map(n => `/figures/inverted-row-underhand-${n}.svg`));
+    await screenshot('inverted-row-underhand-390x844.png');
     await click(back);
   });
 

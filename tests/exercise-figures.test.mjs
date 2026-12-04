@@ -23,12 +23,20 @@ const chestSlugs = {
   蝴蝶機夾胸: 'pec-deck-fly', '滑輪夾胸（高到低）': 'high-to-low-cable-fly',
   低滑輪上胸夾胸: 'low-to-high-cable-fly', 暫停臥推: 'bench-press',
 };
+const backSlugs = {
+  反手引體向上: 'chin-up', 反向划船: 'inverted-row', 槓鈴划船: 'barbell-row',
+  潘德雷划船: 'pendlay-row', 'T 槓划船': 't-bar-row', 架上拉: 'rack-pull',
+  單手啞鈴划船: 'one-arm-dumbbell-row', 滑輪下拉: 'lat-pulldown',
+  窄握滑輪下拉: 'close-grip-lat-pulldown', 單手滑輪下拉: 'single-arm-lat-pulldown',
+  坐姿滑輪划船: 'seated-cable-row', 機械划船: 'machine-row', 直臂滑輪下壓: 'straight-arm-pulldown',
+  '反向划船（正手）': 'inverted-row-overhand', '反向划船（反手）': 'inverted-row-underhand',
+};
 
 function frameFiles(slug) {
   return [1, 2, 3, 'thumb'].map(frame => slug + '-' + frame + '.svg');
 }
 
-test('圖稿名稱都在動作庫或預設課表，預設與胸部動作均對應定稿代號', () => {
+test('圖稿名稱都在動作庫或預設課表，預設、胸部與背部動作均對應定稿代號', () => {
   const state = createState('2026-12-03');
   const ids = new Set(state.programs[0].days.flatMap(day => day.items.map(item => item.exerciseId)));
   const defaults = state.exercises.filter(move => ids.has(move.id)).map(move => move.name);
@@ -36,7 +44,7 @@ test('圖稿名稱都在動作庫或預設課表，預設與胸部動作均對�
   const knownNames = new Set(state.exercises.map(move => move.name));
   const mappedNames = new Set(exerciseFigureNames);
   for (const name of mappedNames) assert.ok(knownNames.has(name), name);
-  for (const [name, slug] of Object.entries({ ...defaultSlugs, ...chestSlugs })) {
+  for (const [name, slug] of Object.entries({ ...defaultSlugs, ...chestSlugs, ...backSlugs })) {
     assert.ok(mappedNames.has(name), name);
     assert.equal(exerciseFigure(name).slug, slug, name);
   }

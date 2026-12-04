@@ -136,6 +136,81 @@ const figures = [
     ['肘微彎，雙手由下向前上方畫弧', 'With your elbows slightly bent, sweep your hands forward and up in an arc', '肘を軽く曲げ、両手で下から斜め前上方へ弧を描く'],
     ['把手在上胸前靠近，鋼索連到兩側低處', 'Bring the handles close together in front of your upper chest, with the cables running down to either side', '胸の上部の前でハンドルを近づけ、ケーブルはそこから左右の低い位置につながる'],
   ]],
+  ['反手引體向上', 'chin-up', [
+    ['雙手約與肩同寬，掌心朝自己握槓懸吊', 'Hang from the bar with your hands about shoulder-width apart and your palms facing you', '手幅を肩幅ほどにして、手のひらを自分に向けてバーにぶら下がる'],
+    ['雙肘朝下拉，讓身體向上升', 'Pull both elbows down to lift your body', '両肘を下に引いて体を引き上げる'],
+    ['下巴越過槓，雙肘收在身側', 'Bring your chin above the bar with your elbows tucked by your sides', 'あごがバーを越えるまで上がり、両肘を体の横に引き寄せる'],
+  ]],
+  ['反向划船', 'inverted-row', [
+    ['躺在低槓下方，伸臂握槓，雙腳跟著地', 'Lie under a low bar and grip it with straight arms and both heels on the floor', '低いバーの下にあおむけになり、両腕を伸ばしてバーを握り、両かかとを床につける'],
+    ['雙肘往後拉，胸與髖一起向上', 'Draw both elbows back to raise your chest and hips together', '両肘を後ろに引き、胸と腰を一緒に引き上げる'],
+    ['下胸靠近低槓，頭、髖與腳踝仍成一直線', 'Bring your lower chest close to the bar, keeping your head, hips and ankles in a straight line', '頭から腰、足首までを一直線に保ち、胸の下部をバーに近づける'],
+  ]],
+  ['槓鈴划船', 'barbell-row', [
+    ['屈髖俯身，雙臂伸長持槓', 'Hinge forward at the hips and hold the bar with straight arms', '股関節から上体を前に倒し、両腕を伸ばしてバーを持つ'],
+    ['軀幹維持前傾，向後拉肘', 'Keep your torso inclined and pull your elbows back', '上体を前傾させたまま、両肘を後ろに引く'],
+    ['槓貼近上腹，雙肘收向身後', 'Bring the bar close to your upper abdomen with your elbows drawn behind you', 'バーをお腹の上部に引き寄せ、両肘を体の後ろに引く'],
+  ]],
+  ['潘德雷划船', 'pendlay-row', [
+    ['背接近水平，伸臂握住地上的槓', 'Keep your back nearly horizontal and reach down to grip the bar on the floor', '背中を床とほぼ平行にし、両腕を伸ばして床のバーを握る'],
+    ['維持背部角度，將槓拉離地面', 'Keep your back at the same angle and pull the bar off the floor', '背中の角度を保ったまま、床からバーを引き上げる'],
+    ['槓拉至下胸，放回地面再做下一次', 'Pull the bar to your lower chest, then set it back on the floor before the next rep', 'バーを胸の下部まで引き、床に戻してから次の反復に入る'],
+  ]],
+  ['T 槓划船', 't-bar-row', [
+    ['跨站槓身兩側，俯身握住平行把手', 'Stand astride the bar, lean forward and grip the parallel handles', 'バーをまたいで立ち、上体を前に倒して平行なハンドルを握る'],
+    ['屈肘向後拉，掛片端繞固定端上升', 'Bend your elbows and pull them back so the loaded end arcs up around the fixed end', '肘を曲げて後ろに引き、固定端を支点にプレート側を弧を描くように引き上げる'],
+    ['把手靠近腹部，掛片端抬起', 'Bring the handles close to your abdomen with the loaded end raised', 'プレート側を持ち上げ、ハンドルをお腹に引き寄せる'],
+  ]],
+  ['架上拉', 'rack-pull', [
+    ['槓在膝下的保護桿上，伸臂握槓', 'Grip the bar with straight arms as it rests on the safety bars below knee height', '膝より低い位置のセーフティーバーに載せたバーベルを、両腕を伸ばして握る'],
+    ['腳踩地，伸髖伸膝把槓拉離架', 'Press your feet into the floor and extend your hips and knees to lift the bar off the rack', '両足で床を押し、股関節と膝を伸ばしてバーをラックから持ち上げる'],
+    ['站直持槓在大腿前，雙臂伸長', 'Stand upright with your arms straight and the bar in front of your thighs', 'まっすぐに立ち、両腕を伸ばしたまま太ももの前でバーを持つ'],
+  ]],
+  ['單手啞鈴划船', 'one-arm-dumbbell-row', [
+    ['左手與左膝撐椅，右手在肩下提鈴', 'Support yourself on the bench with your left hand and knee, holding the dumbbell below your right shoulder', '左手と左膝をベンチにつき、右手でダンベルを右肩の真下に持つ'],
+    ['將右肘沿身側向髖部拉', 'Draw your right elbow along your side toward your hip', '右肘を体の側面に沿って腰の方へ引く'],
+    ['啞鈴到腰側，左手與左膝仍撐椅', 'Bring the dumbbell beside your waist, keeping your left hand and knee on the bench', '左手と左膝をベンチにつけたまま、ダンベルを腰の横まで引く'],
+  ]],
+  ['滑輪下拉', 'lat-pulldown', [
+    ['面向滑輪坐穩，握距略寬於肩', 'Sit facing the pulley and grip the bar slightly wider than shoulder width', 'プーリーに正対して安定した姿勢で座り、肩幅より少し広めにバーを握る'],
+    ['雙肘同步往下拉，槓經過頭部前方', 'Pull both elbows down together so the bar passes in front of your head', '両肘を同時に引き下げ、バーを頭の前に通す'],
+    ['槓到上胸前，兩肘落在身體兩側', 'Bring the bar in front of your upper chest with your elbows down by your sides', 'バーを胸の上部の前まで下ろし、両肘を体の両脇に引き下げる'],
+  ]],
+  ['窄握滑輪下拉', 'close-grip-lat-pulldown', [
+    ['坐穩，掌心相對握住頭上窄把', 'Sit securely and grip the narrow overhead handle with your palms facing each other', '安定した姿勢で座り、手のひらを向かい合わせて頭上の幅の狭いハンドルを握る'],
+    ['兩肘朝下，窄把從面前下降', 'Draw both elbows down as the narrow handle descends in front of your face', '両肘を下に引き、幅の狭いハンドルを顔の前に下ろす'],
+    ['窄把收至上胸前，雙肘貼近肋側', 'Pull the narrow handle in front of your upper chest with your elbows close to your ribs', 'ハンドルを胸の上部の前まで引き下ろし、両肘を肋骨に近づける'],
+  ]],
+  ['單手滑輪下拉', 'single-arm-lat-pulldown', [
+    ['右膝跪地，右手向上握住單把', 'Kneel on your right knee and reach up with your right hand to grip the handle', '右膝を床につき、右手を上に伸ばして片手用のハンドルを握る'],
+    ['左手扶住前腿，右肘向下拉', 'Rest your left hand on your front leg and draw your right elbow down', '前に出した脚に左手を添え、右肘を下に引く'],
+    ['右肘收在肋旁，把手落在右肩前', 'Tuck your right elbow beside your ribs with the handle in front of your right shoulder', '右肘を肋骨の横に引き寄せ、ハンドルを右肩の前まで下ろす'],
+  ]],
+  ['坐姿滑輪划船', 'seated-cable-row', [
+    ['雙腳抵穩踏板，雙臂向前握把', 'Brace both feet against the footplates and reach forward to grip the handle', '両足をフットプレートにしっかり当て、両腕を前に伸ばしてハンドルを握る'],
+    ['雙肘沿身側向後，握把靠近腹部', 'Draw your elbows back along your sides and bring the handle toward your abdomen', '両肘を体の側面に沿って後ろに引き、ハンドルをお腹に近づける'],
+    ['握把收到上腹前，軀幹仍直立', 'Pull the handle in front of your upper abdomen, keeping your torso upright', '上体を立てたまま、ハンドルをお腹の上部の前まで引く'],
+  ]],
+  ['機械划船', 'machine-row', [
+    ['胸靠墊坐穩，伸臂握住兩側把手', 'Sit with your chest against the pad and extend your arms to grip the handles on either side', '胸をパッドにつけて安定した姿勢で座り、両腕を伸ばして左右のハンドルを握る'],
+    ['屈肘後拉，兩側機械臂轉動', 'Bend your elbows and pull back so both machine arms pivot', '肘を曲げて後ろに引き、左右のマシンアームを回転させる'],
+    ['把手收至肋旁，胸仍靠墊', 'Draw the handles beside your ribs, keeping your chest against the pad', '胸をパッドにつけたまま、ハンドルを肋骨の横まで引く'],
+  ]],
+  ['直臂滑輪下壓', 'straight-arm-pulldown', [
+    ['微屈髖向前傾，雙臂伸向高滑輪', 'Hinge slightly at the hips and reach both arms toward the high pulley', '股関節から上体を少し前に傾け、両腕を高い位置のプーリーに向けて伸ばす'],
+    ['維持肘微彎，長槓向下畫弧', 'Keep a slight bend in your elbows and sweep the long bar down in an arc', '肘を軽く曲げたまま、弧を描くように長いバーを引き下ろす'],
+    ['長槓降到大腿前，軀幹維持前傾', 'Lower the long bar in front of your thighs, keeping your torso inclined', '上体を前傾させたまま、長いバーを太ももの前まで下ろす'],
+  ]],
+  ['反向划船（正手）', 'inverted-row-overhand', [
+    ['手背朝自己握低槓，伸臂、腳跟著地', 'Grip the low bar with the backs of your hands facing you, arms straight and heels on the floor', '手の甲を自分に向けて低いバーを握り、両腕を伸ばしてかかとを床につける'],
+    ['屈肘把胸口拉向槓，髖部一起升高', 'Bend your elbows to pull your chest toward the bar, raising your hips with it', '肘を曲げて胸をバーに引き寄せ、腰も一緒に引き上げる'],
+    ['下胸靠近槓，維持正握與身體直線', 'Bring your lower chest close to the bar, keeping your overhand grip and your body straight', '順手の握りと体の一直線の姿勢を保ち、胸の下部をバーに近づける'],
+  ]],
+  ['反向划船（反手）', 'inverted-row-underhand', [
+    ['掌心朝自己反握低槓，雙腳跟著地', 'Grip the low bar with your palms facing you and both heels on the floor', '手のひらを自分に向けて低いバーを逆手で握り、両かかとを床につける'],
+    ['讓雙肘沿身側拉，身體一起升高', 'Draw both elbows back along your sides, lifting your body as one unit', '両肘を体の側面に沿って引き、体全体を一緒に引き上げる'],
+    ['下胸靠近槓，雙肘靠近肋側', 'Bring your lower chest close to the bar with your elbows near your ribs', '胸の下部をバーに近づけ、両肘を肋骨の近くに保つ'],
+  ]],
 ];
 
 const byName = new Map();
