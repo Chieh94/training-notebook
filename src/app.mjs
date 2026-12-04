@@ -729,7 +729,7 @@ function renderPlanSet(item, move, set, position, needsWeight) {
 function exerciseListButton(move) {
   const figure = exerciseFigure(move.name);
   const thumb = figure
-    ? `<img class="exercise-thumb" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: move.name, frame: 3 }))}" width="44" height="54">`
+    ? `<img class="exercise-thumb" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: move.name, frame: figure.thumbFrame }))}" width="44" height="54">`
     : `<span class="exercise-thumb" aria-hidden="true">${esc(t(move.muscle)[0])}</span>`;
   return `<button type="button" class="exercise-button" data-action="${exerciseList.selecting ? 'pick-exercise' : 'exercise-detail'}" data-id="${esc(move.id)}">
     ${thumb}<span><strong>${esc(move.name)}</strong><small>${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small></span>

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { addExtraRows, createState, currentProgram, MUSCLES, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { addExercise, addExtraRows, createState, currentProgram, MUSCLES, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { exerciseFigure } from '../src/exercise-figures.mjs';
 
 export async function checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, withOfflineFigures }) {
-  let fixture = createState('2026-11-23');
+  const library = createState('2026-11-23');
+  const customName = '自訂三頭臥推';
+  let fixture = addExercise(structuredClone(library), { name: customName, muscle: '三頭', mode: 'reps', weightBasis: 'barbell' });
   const byName = name => fixture.exercises.find(move => move.name === name);
   const archived = byName('槓鈴站姿肩推');
   const days = structuredClone(currentProgram(fixture).days);
@@ -10,7 +13,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   fixture = reviseProgram(fixture, days, '2026-11-24');
   const squat = byName('低背槓深蹲');
   const bench = byName('槓鈴臥推');
-  const extra = byName('窄握臥推');
+  const extra = byName(customName);
   squat.note = '握距：兩手食指對齊槓上刻線。';
   const earlier = addExtraRows(startSession(fixture, 2, '2026-11-24'), { ...extra, weightBasis: 'dumbbell' });
   earlier.rows[0] = updateRow(earlier.rows[0], { value: 5, weight: 60, rpe: 8 }, true);
@@ -47,13 +50,17 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     return response?.status ?? null;
   }))`);
 
-  await check('新動作清單背部 17 項、其餘 10 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
+  const loadList = async state => {
     await evaluate(`(async () => {
       const store = await (await import('./src/storage.mjs')).openStore();
-      try { await store.save(${JSON.stringify(fixture)}); } finally { store.close(); }
+      try { await store.save(${JSON.stringify(state)}); } finally { store.close(); }
     })()`);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await openList();
+  };
+
+  await check('新動作清單背部 17 項、其餘 10 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
+    await loadList(library);
     const titles = await evaluate(`${groups}.map(group => group.querySelector('summary').textContent.trim())`);
     assert.equal(titles.length, 11);
     for (const muscle of MUSCLES) {
@@ -64,7 +71,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
 
     for (const word of ['滑輪', '划船']) {
       await fill('#exercise-search', word);
-      const expected = fixture.exercises.filter(move => move.name.includes(word)).map(move => move.name).sort();
+      const expected = library.exercises.filter(move => move.name.includes(word)).map(move => move.name).sort();
       assert.deepEqual((await visibleNames()).sort(), expected);
     }
     await fill('#exercise-search', '沒有這個動作名稱');
@@ -80,8 +87,67 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     assert.deepEqual(await evaluate(`${groups}.filter(group => group.open).map(group => group.querySelector('summary').textContent)`), opened);
   });
 
+  const setMobileHeight = height => send('Emulation.setDeviceMetricsOverride', { width:390, height, deviceScaleFactor:1, mobile:true });
+  await check('第 3 至 11 批九部位各展開 15 個動作，逐項核對縮圖、替代文字並截取完整清單', async () => {
+    await setMobileHeight(844);
+    await openList();
+    const muscles = ['肩', '二頭', '三頭', '股四頭', '膕繩', '臀', '小腿', '核心', '握力／前臂'];
+    try {
+      for (const [index, muscle] of muscles.entries()) {
+        const group = `details.exercise-group[data-muscle="${muscle}"]`;
+        await click(group + ' > summary');
+        const moves = library.exercises.filter(move => move.muscle === muscle);
+        assert.equal(moves.length, 15, muscle);
+        const thumbs = await evaluate(`Promise.all(Array.from(document.querySelectorAll('${group}[open] .exercise-button'), async row => {
+          const img = row.querySelector('img.exercise-thumb');
+          await img.decode();
+          const {width, height} = img.getBoundingClientRect();
+          return [row.dataset.id, row.querySelector('strong').textContent, new URL(img.currentSrc).pathname, img.alt, width, height];
+        }))`);
+        assert.deepEqual(thumbs, moves.map(({ id, name }) => {
+          const { slug, thumbFrame } = exerciseFigure(name);
+          return [id, name, `/figures/${slug}-thumb.svg`, `${name} 第 ${thumbFrame} 格`, 44, 54];
+        }), muscle);
+        const height = await evaluate(`Math.ceil(document.querySelector('${group}').getBoundingClientRect().height
+          + document.querySelector('.bottom-nav').getBoundingClientRect().height + 12)`);
+        await setMobileHeight(height);
+        await evaluate(`document.querySelector('${group}').scrollIntoView({block:'start', behavior:'instant'})`);
+        await waitFor(`(() => {
+          const rect = document.querySelector('${group}').getBoundingClientRect();
+          return innerWidth === 390 && rect.top >= -1 && rect.bottom <= document.querySelector('.bottom-nav').getBoundingClientRect().top;
+        })()`);
+        await screenshot(`batch-${String(index + 3).padStart(2, '0')}-list.png`);
+        await click(group + ' > summary');
+      }
+    } finally {
+      await setMobileHeight(844);
+    }
+  });
+
+  await check('啞鈴側平舉詳情首次載入三格和修訂圖說，離線重開仍可讀取', async () => {
+    const lateral = byName('啞鈴側平舉');
+    const files = [1, 2, 3].map(n => `/figures/dumbbell-lateral-raise-${n}.svg`);
+    await fill('#exercise-search', lateral.name);
+    const openLateral = async () => {
+      await click(detailButton(lateral.id));
+      assert.equal(await evaluate("document.querySelector('#page-title').textContent"), lateral.name);
+      const frames = await readFrames();
+      assert.deepEqual(frames.map(frame => frame.src), files);
+      assert.deepEqual(frames.map(frame => frame.text), ['雙肘微彎，持鈴站穩', '雙肘帶動，向外略向前抬', '肘近肩高，手腕略低於肘']);
+    };
+    assert.deepEqual(await cachedFigureStatuses(['/figures/dumbbell-lateral-raise-thumb.svg', ...files]), [200, null, null, null]);
+    await openLateral();
+    assert.deepEqual(await cachedFigureStatuses(files), [200, 200, 200]);
+    await withOfflineFigures(async () => {
+      await openList();
+      await fill('#exercise-search', lateral.name);
+      await openLateral();
+    });
+    await click(back);
+  });
+
   await check('390×844 動作清單並列縮圖與肌群首字，詳情三格同列、圖說、備註及最近紀錄', async () => {
-    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+    await loadList(fixture);
     await fill('#exercise-search', '臥推');
     await evaluate('window.scrollTo(0,0)');
     const readThumb = move => evaluate(`(async () => {

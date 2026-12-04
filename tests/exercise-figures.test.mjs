@@ -36,15 +36,21 @@ function frameFiles(slug) {
   return [1, 2, 3, 'thumb'].map(frame => slug + '-' + frame + '.svg');
 }
 
-test('圖稿名稱都在動作庫或預設課表，預設、胸部與背部動作均對應定稿代號', () => {
+test('全部 167 個內建動作均有圖，沿用與共用的動作對應各自的定稿代號', () => {
   const state = createState('2026-12-03');
   const ids = new Set(state.programs[0].days.flatMap(day => day.items.map(item => item.exerciseId)));
   const defaults = state.exercises.filter(move => ids.has(move.id)).map(move => move.name);
   assert.deepEqual(defaults.sort(), Object.keys(defaultSlugs).sort());
   const knownNames = new Set(state.exercises.map(move => move.name));
   const mappedNames = new Set(exerciseFigureNames);
-  for (const name of mappedNames) assert.ok(knownNames.has(name), name);
-  for (const [name, slug] of Object.entries({ ...defaultSlugs, ...chestSlugs, ...backSlugs })) {
+  assert.equal(knownNames.size, 167);
+  assert.deepEqual(mappedNames, knownNames);
+  assert.equal(new Set(exerciseFigureNames.map(name => exerciseFigure(name).slug)).size, 161);
+  const shared = {
+    停頓硬舉: 'deadlift', 停頓羅馬尼亞硬舉: 'romanian-deadlift', 俯臥腿彎舉: 'leg-curl',
+    手提箱走路: 'single-arm-farmer-carry', 壺鈴倒提走: 'single-arm-kb-rack-carry',
+  };
+  for (const [name, slug] of Object.entries({ ...defaultSlugs, ...chestSlugs, ...backSlugs, ...shared })) {
     assert.ok(mappedNames.has(name), name);
     assert.equal(exerciseFigure(name).slug, slug, name);
   }
@@ -80,23 +86,25 @@ test('暫停臥推共用槓鈴臥推圖檔及前兩格圖說，末格標示停�
   assert.match(dictionaries.ja[caption], /[1１一]\s*秒/);
 });
 
-test('每個代號都有三張 SVG 與一張只裁切第三格 viewBox 的縮圖', async () => {
-  const slugs = [...new Set(exerciseFigureNames.map(name => exerciseFigure(name).slug))];
-  const expected = slugs.flatMap(frameFiles).sort();
+test('每個代號都有三張 SVG，縮圖只裁切替代文字所指格次的 viewBox', async () => {
+  const expected = [...new Set(exerciseFigureNames.flatMap(name => frameFiles(exerciseFigure(name).slug)))].sort();
   assert.deepEqual((await readdir(directory)).sort(), expected);
   const viewBox = /viewBox="([^"]+)"/;
-  for (const slug of slugs) {
-    const [first, second, third, thumb] = await Promise.all(frameFiles(slug).map(file =>
+  for (const name of exerciseFigureNames) {
+    const { slug, thumbFrame } = exerciseFigure(name);
+    const images = await Promise.all(frameFiles(slug).map(file =>
       readFile(new URL(file, directory), 'utf8')));
-    for (const svg of [first, second, third, thumb]) {
+    for (const svg of images) {
       assert.match(svg, /<svg\b/);
       assert.doesNotMatch(svg, /<metadata\b/);
     }
+    assert.ok([1, 2, 3].includes(thumbFrame), name);
+    const source = images[thumbFrame - 1], thumb = images[3];
     const crop = thumb.match(viewBox)[1];
     const [, , width, height] = crop.split(/\s+/).map(Number);
     assert.ok(width > 0 && height > 0 && Math.abs(width / height - 44 / 54) < 0.0001, slug);
-    assert.notEqual(third.match(viewBox)[1], crop, slug);
-    assert.equal(thumb, third.replace(viewBox, 'viewBox="' + crop + '"'), slug);
+    assert.notEqual(source.match(viewBox)[1], crop, slug);
+    assert.equal(thumb, source.replace(viewBox, 'viewBox="' + crop + '"'), slug);
   }
 });
 
