@@ -54,7 +54,7 @@ function playRestTone(endsAt) {
     for (const offset of [0, 0.27, 0.54]) {
       const start = at + offset;
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(0.15, start + 0.012);
+      gain.gain.linearRampToValueAtTime(0.48, start + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
       gain.gain.linearRampToValueAtTime(0, start + 0.16);
     }
@@ -72,9 +72,9 @@ navigator.serviceWorker?.addEventListener('message', event => {
   const message = event.data;
   const reply = event.ports?.[0];
   if (message?.type !== 'rest-notification-sound' || !reply) return;
-  const matches = !document.hidden && restTimer.endsAt === message.deadline &&
+  const matches = document.visibilityState === 'visible' && document.hasFocus() &&
     restPush.matchesDelivery(message.deviceId, message.version, message.deadline);
-  if (matches && message.deadline <= Date.now()) refreshRest();
+  if (matches && restTimer.endsAt === message.deadline && message.deadline <= Date.now()) refreshRest();
   reply.postMessage(matches && lastSoundedDeadline === message.deadline);
 });
 function restClock(seconds) {

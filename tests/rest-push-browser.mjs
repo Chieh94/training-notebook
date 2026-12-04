@@ -229,6 +229,8 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     });
 
     await check('已排程的三秒倒數在前景只播三聲；同版本推播仍顯示，但不再響第二次', async () => {
+      await send('Page.bringToFront');
+      await waitFor("document.visibilityState === 'visible' && document.hasFocus()");
       await click('[data-action=edit-rest]');
       await fill('#session-options-form [name=restSeconds]', 3);
       await click('#session-options-form [type=submit]');
@@ -263,13 +265,47 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
         const threshold = Math.max(...events.map(event => event.value)) * 0.7;
         const pulses = events.filter((event, index) => event.value >= threshold && (!index || events[index - 1].value < threshold));
         assert.equal(pulses.length, 3, '音量從低到高有三次獨立脈衝');
-        assert.ok(threshold > 0);
+        for (const pulse of pulses) {
+          const increaseDb = 20 * Math.log10(pulse.value / 0.15);
+          assert.ok(increaseDb >= 9 && increaseDb <= 11, '每一聲的數位峰值比原版約高 10 dB');
+          assert.ok(pulse.value < 1, '單一正弦音源的峰值保留削波前的餘裕');
+        }
         for (let i = 1; i < pulses.length; i++) {
           const interval = pulses[i].time - pulses[i - 1].time;
           assert.ok(interval > 0.1 && interval < 1, '三聲相隔可辨識，並且接連播放');
         }
       } finally {
         await evaluate('window.restoreRestAudio()');
+      }
+    });
+    await check('舊版前景已響收據在鎖屏、無視窗或失去焦點時仍要求系統通知音', async () => {
+      const current = schedules().at(-1).body;
+      await inWorker(`(async () => {
+        const cache = await caches.open('fitness-rest-push-delivery-v1');
+        const key = new URL('./.rest-push/current', self.registration.scope);
+        const receipt = await (await cache.match(key)).json();
+        await cache.put(key, Response.json({ ...receipt, foregroundSounded: true }));
+        self.soundTestPage = { id: 'sound-test-window', visibilityState: 'visible', focused: true,
+          postMessage(message, ports) {
+            this.focused = false;
+            this.visibilityState = 'hidden';
+            ports[0].postMessage(true);
+          } };
+        self.clients.matchAll = async () => self.soundTestPage ? [self.soundTestPage] : [];
+        self.clients.get = async id => self.soundTestPage?.id === id ? self.soundTestPage : undefined;
+      })()`);
+      try {
+        for (const visibility of ['locked-after-reply', 'unfocused', 'locked', 'closed']) {
+          if (visibility === 'unfocused') await inWorker("self.soundTestPage.focused = false; self.soundTestPage.visibilityState = 'visible'");
+          if (visibility === 'locked') await inWorker("self.soundTestPage.visibilityState = 'hidden'");
+          if (visibility === 'closed') await inWorker('self.soundTestPage = null');
+          const before = await inWorker('self.pushCalls.length');
+          await deliver(current);
+          assert.equal(await inWorker('self.pushCalls.length'), before + 1);
+          assert.equal(await inWorker('self.pushCalls.at(-1).silent'), false, visibility);
+        }
+      } finally {
+        await inWorker('delete self.clients.matchAll; delete self.clients.get; delete self.soundTestPage; true');
       }
     });
   } finally {

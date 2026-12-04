@@ -100,8 +100,8 @@ test('failed register or local save revokes the new browser subscription and cle
   }
 });
 
-test('foreground sound marks only the current account, device, version and elapsed deadline', async () => {
-  const { client, makeClient, calls, clock, receipts, login } = fixture();
+test('foreground audio preserves the acknowledged schedule and its delivery receipt', async () => {
+  const { client, makeClient, calls, clock, storage, receipts, login } = fixture();
   await client.enable();
   await client.schedule(2000);
   const receipt = receipts.get(gateKey);
@@ -119,8 +119,10 @@ test('foreground sound marks only the current account, device, version and elaps
   assert.deepEqual(receipts.get(gateKey), receipt);
 
   login('one');
+  const deviceBefore = storage.getItem('fitness.rest-push.v1');
   await makeClient().foregroundSounded(deadline);
-  assert.deepEqual(receipts.get(gateKey), { ...receipt, foregroundSounded: true });
+  assert.equal(storage.getItem('fitness.rest-push.v1'), deviceBefore);
+  assert.equal(receipts.get(gateKey), receipt);
   assert.equal(calls.filter(([action]) => action === 'schedule').length, 1);
 
   await client.schedule(3000);
@@ -133,23 +135,20 @@ test('foreground sound marks only the current account, device, version and elaps
   assert.equal(receipts.has(gateKey), false);
 });
 
-test('a queued sound receipt does not mark a replacement when the cache opens late', async () => {
-  const { client, env, clock, receipts } = fixture();
+test('refreshing an older installation rewrites its current receipt without the old mute marker', async () => {
+  const { client, makeClient, storage, receipts } = fixture();
   await client.enable();
   await client.schedule(2000);
-  clock.ms = 2000;
-  const cache = await env.caches.open();
-  const opened = Promise.withResolvers(), release = Promise.withResolvers();
-  env.caches.open = () => { opened.resolve(); return release.promise; };
-  const mark = client.foregroundSounded(2000);
-  await opened.promise;
-  const next = client.schedule(3000);
-  release.resolve(cache);
-  await mark;
-  await next;
   const receipt = receipts.get(gateKey);
-  assert.equal(receipt.deadline, 3000);
-  assert.equal(receipt.foregroundSounded, undefined);
+  const key = 'fitness.rest-push.v1';
+  const oldDevice = JSON.parse(storage.getItem(key));
+  storage.setItem(key, JSON.stringify({ ...oldDevice, foregroundSoundedVersion: receipt.version, dirty: true, acknowledged: false }));
+  receipts.set(gateKey, { ...receipt, foregroundSounded: true });
+  const restored = makeClient();
+  await restored.refresh();
+  assert.equal(restored.deliveryStatus(2000), 'ready');
+  assert.deepEqual(receipts.get(gateKey), receipt);
+  assert.deepEqual(JSON.parse(storage.getItem(key)), oldDevice);
 });
 
 test('failed register cleanup leaves a newer registration and a switched account untouched', async () => {

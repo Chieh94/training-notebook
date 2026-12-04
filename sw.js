@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-f6ed38799225d1b366efc92959a7274523c4043cc6813f5810212088e5f408d3';
+const CACHE_NAME = 'training-notebook-b282de838814e79812e95a99f9ec98bccb8da9968705de17b045b84eca77dbe5';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
@@ -43,7 +43,8 @@ self.addEventListener('push', event => {
       if (receipt?.deviceId === reminder.deviceId && receipt.version === reminder.version &&
           Number.isFinite(receipt.deadline)) return receipt;
     }
-    function askVisiblePage(deadline) {
+    const isForeground = client => client?.visibilityState === 'visible' && client.focused === true;
+    function askForegroundPage(deadline) {
       return new Promise(resolve => {
         let channel, finished = false;
         const finish = played => {
@@ -55,10 +56,17 @@ self.addEventListener('push', event => {
         };
         const timeout = setTimeout(() => finish(false), 250);
         Promise.resolve().then(() => self.clients.matchAll({ type: 'window' })).then(windows => {
-          const page = windows.find(client => client.visibilityState === 'visible');
+          const page = windows.find(isForeground);
           if (finished || !page) return finish(false);
           channel = new MessageChannel();
-          channel.port1.onmessage = event => finish(event.data === true);
+          channel.port1.onmessage = async event => {
+            if (finished || event.data !== true) return finish(false);
+            try {
+              // The user may lock the phone or leave the app during the exchange.
+              const latest = await self.clients.get(page.id);
+              finish(isForeground(latest) && latest.id === page.id);
+            } catch { finish(false); }
+          };
           channel.port1.onmessageerror = () => finish(false);
           page.postMessage({ type: 'rest-notification-sound', deviceId: reminder.deviceId,
             version: reminder.version, deadline }, [channel.port2]);
@@ -67,13 +75,9 @@ self.addEventListener('push', event => {
     }
     const current = await readReceipt();
     if (!current) return;
-    let silent = current.foregroundSounded === true;
-    if (!silent) {
-      const played = await askVisiblePage(current.deadline);
-      const latest = await readReceipt();
-      if (latest?.deadline !== current.deadline) return;
-      silent = played || latest.foregroundSounded === true;
-    }
+    const silent = await askForegroundPage(current.deadline);
+    const latest = await readReceipt();
+    if (latest?.deadline !== current.deadline) return;
     await self.registration.showNotification('休息結束', {
       icon: new URL('./icons/icon-192.png', self.registration.scope).href,
       tag: `rest-${reminder.deviceId}-${reminder.version}`,

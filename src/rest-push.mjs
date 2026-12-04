@@ -40,7 +40,11 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   function load() {
     try { return JSON.parse(storage?.getItem(storageKey) || 'null'); } catch { return null; }
   }
-  function save(device) { storage.setItem(storageKey, JSON.stringify(device)); }
+  function save(device) {
+    // Drop the old foreground-audio marker when rewriting an existing installation.
+    const { foregroundSoundedVersion: _obsolete, ...savedDevice } = device;
+    storage.setItem(storageKey, JSON.stringify(savedDevice));
+  }
   function ownDevice() {
     const device = load();
     return device && device.owner === account() ? device : null;
@@ -56,7 +60,6 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       const device = ownDevice();
       if (!device?.enabled || !device.delivery || !device.deadline) return cache.delete(key);
       const receipt = { deviceId: device.id, version: device.version, deadline: device.deadline };
-      if (device.foregroundSoundedVersion === device.version) receipt.foregroundSounded = true;
       return cache.put(key, new Response(JSON.stringify(receipt)));
     };
     deliveryWrite = deliveryWrite.catch(() => {}).then(write);
@@ -253,16 +256,9 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   }
   async function foregroundSounded(endsAt) {
     const device = ownDevice();
-    if (!device?.enabled || !Number.isFinite(endsAt) || device.deadline !== endsAt || endsAt > now()) return;
-    if (!device.acknowledged) {
-      // A late RPC or reconnect must not re-arm a local alarm that already rang.
-      await update(null, endsAt);
-      return;
-    }
-    try {
-      save({ ...device, foregroundSoundedVersion: device.version });
-      await publishDelivery();
-    } catch { /* If the receipt cannot be updated, keep the system sound available. */ }
+    if (!device?.enabled || device.acknowledged || !Number.isFinite(endsAt) || device.deadline !== endsAt || endsAt > now()) return;
+    // A late RPC or reconnect must not re-arm a local alarm that already rang.
+    await update(null, endsAt);
   }
 
   async function refresh() {
