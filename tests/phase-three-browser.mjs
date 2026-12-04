@@ -542,21 +542,25 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await click('[data-action=leave-session]');
   });
 
-  await check('390×844 鍵盤開啟時休息列貼齊工具列、可延長或略過，輸入格完整可見', async () => {
+  await check('390×844 鍵盤開啟時聚焦欄位可見，上下滑動時休息列固定且可延長或略過', async () => {
     const state = fixtureState();
     await writeState(evaluate, state);
     await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await click('[data-action=confirm-row]'); await saved();
-    const focus = async () => evaluate("document.querySelector('[data-session-field=manualDuration]').focus({preventScroll:true})");
-    const keyboard = open => evaluate(`(() => {
-      ${open ? "Object.defineProperty(visualViewport, 'height', { configurable:true, value:465 });" : "delete visualViewport.height;"}
+    const focus = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true})`);
+    const afterPaint = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const keyboard = async open => {
+      await evaluate(`
+      ${open ? "Object.defineProperty(visualViewport, 'height', { configurable:true, value:465 });" : "delete visualViewport.height; delete visualViewport.offsetTop;"}
       visualViewport.dispatchEvent(new Event('resize'));
-    })()`);
+      `);
+      await afterPaint();
+    };
     const navVisible = () => evaluate("document.querySelector('.bottom-nav').offsetHeight > 0");
     await evaluate("window.scrollTo(0,0)");
-    await focus();
+    await focus('[data-session-field=manualDuration]');
     assert.equal(await navVisible(), true);
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom > 465'));
     await keyboard(true);
@@ -576,6 +580,50 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
         visibleTop:visualViewport.offsetTop, visibleHeight:visualViewport.height, scrollY})`));
     const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
     const started = await deadline();
+    const dock = () => evaluate(`(() => {
+      const bar = document.querySelector('#rest-bar').getBoundingClientRect();
+      const toolbar = document.querySelector('.session-toolbar').getBoundingClientRect();
+      return { top:bar.top - visualViewport.offsetTop, gap:bar.top - toolbar.bottom };
+    })()`);
+    const anchor = (await dock()).top;
+    const assertDock = async () => {
+      const { top, gap } = await dock();
+      assert.ok(Math.abs(top - anchor) <= 1 && Math.abs(gap) <= 1, `休息列位置 ${top}，原位置 ${anchor}，工具列間距 ${gap}`);
+    };
+    const pan = async (y, offset, height) => {
+      await evaluate(`window.scrollTo(0, ${y});
+        Object.defineProperty(visualViewport, 'offsetTop', {configurable:true, value:${offset}});
+        visualViewport.dispatchEvent(new Event('scroll'));`);
+      if (height) await evaluate(`Object.defineProperty(visualViewport, 'height', {configurable:true, value:${height}});
+        visualViewport.dispatchEvent(new Event('resize'));`);
+      await afterPaint();
+      assert.equal(await evaluate('scrollY'), y, '手動捲離焦點後仍保留捲動位置');
+      await assertDock();
+    };
+    await focus('[data-actual=value]');
+    await afterPaint();
+    await send('Emulation.setTouchEmulationEnabled', {enabled:true});
+    const finger = y => [{ x:195, y }];
+    try {
+      const before = await evaluate('scrollY');
+      await evaluate("document.addEventListener('scrollend', () => { window.restSwipeFinished = true; }, {once:true})");
+      await send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:finger(360)});
+      for (const y of [335, 300, 265, 230]) await send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:finger(y)});
+      await send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+      await waitFor(`window.restSwipeFinished && scrollY > ${before + 20}`);
+      await assertDock();
+    } finally {
+      await send('Emulation.setTouchEmulationEnabled', {enabled:false});
+    }
+    const deepScroll = await evaluate('document.scrollingElement.scrollHeight - innerHeight - 110');
+    await pan(deepScroll, 72, 450);
+    assert.equal(await evaluate('document.activeElement.name'), 'value');
+    assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom < visualViewport.offsetTop'));
+    await focus('[data-session-field=notes]');
+    await pan(0, 18, 465);
+    assert.equal(await evaluate('document.activeElement.name'), 'notes');
+    assert.ok(await evaluate('document.activeElement.getBoundingClientRect().top > visualViewport.offsetTop + visualViewport.height'));
+    assert.equal(await deadline(), started);
     const tap = async selector => {
       const point = await evaluate(`(() => { const r=document.querySelector('${selector}').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
       await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...point});
@@ -584,6 +632,7 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
     await tap('[data-action=extend-rest]');
     assert.equal(await deadline(), started + 30000);
     assert.equal(await navVisible(), false);
+    assert.equal(await evaluate('document.activeElement.name'), 'notes');
     await screenshot('review48-keyboard-rest.png');
     await keyboard(false);
     assert.equal(await navVisible(), true);

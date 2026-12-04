@@ -116,45 +116,59 @@ function skipRest() {
   restTimer.skip();
   refreshRest();
 }
-function positionRestControls(revealInput = false) {
+function updateViewportOffsets() {
   const root = document.documentElement;
   const viewport = window.visualViewport;
   const bottom = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop) : 0;
   root.style.setProperty('--viewport-bottom', `${bottom}px`);
   root.style.setProperty('--viewport-top', `${viewport?.offsetTop ?? 0}px`);
+}
+let keyboardField = null;
+let lastEditingViewportHeight = null;
+function positionRestControls(viewportResized = false) {
+  updateViewportOffsets();
+  const root = document.documentElement;
+  const viewport = window.visualViewport;
   const input = document.activeElement;
   // 以可視高度辨識鍵盤，排除單純聚焦（實體鍵盤）與雙指縮放。
   const keyboardHeight = viewport ? root.clientHeight - viewport.height * viewport.scale : 0;
   const keyboardOpen = keyboardHeight > 80;
   root.classList.toggle('soft-keyboard', keyboardOpen);
   root.style.setProperty('--keyboard-height', `${keyboardOpen ? keyboardHeight : 0}px`);
-  const editing = keyboardOpen && input?.matches('.session-card input[type="number"]');
-  root.classList.toggle('training-keyboard', editing);
+  const field = keyboardOpen && input?.matches('.session-card input, .session-card textarea') ? input : null;
+  const newFocus = field !== keyboardField;
+  keyboardField = field;
+  root.classList.toggle('training-keyboard', Boolean(field));
   root.style.setProperty('--nav-height', `${document.querySelector('.bottom-nav').offsetHeight}px`);
   root.style.setProperty('--rest-height', `${restBar.offsetHeight}px`);
-  if (!editing) return;
-  const toolbarBottom = main.querySelector('.session-toolbar').getBoundingClientRect().bottom;
-  root.style.setProperty('--rest-top', `${toolbarBottom}px`);
-  if (revealInput) {
-    const rect = input.getBoundingClientRect();
-    const top = toolbarBottom + restBar.offsetHeight + 6;
-    const limit = viewport.offsetTop + viewport.height - 6;
-    if (rect.top < top) window.scrollBy(0, rect.top - top);
-    else if (rect.bottom > limit) window.scrollBy(0, rect.bottom - limit);
-  }
+  if (!field) return;
+  const toolbar = main.querySelector('.session-toolbar');
+  root.style.setProperty('--toolbar-height', `${toolbar.offsetHeight}px`);
+  // 聚焦時讓出輸入空間。鍵盤繼續升高只照顧原本可見的格子，捲走後保留閱讀位置。
+  const previousHeight = lastEditingViewportHeight;
+  if (!newFocus && (!viewportResized || previousHeight === null)) return;
+  lastEditingViewportHeight = viewport.height;
+  if (!newFocus && viewport.height >= previousHeight) return;
+  const rect = field.getBoundingClientRect();
+  const top = toolbar.getBoundingClientRect().bottom + restBar.offsetHeight + 6;
+  const limit = viewport.offsetTop + viewport.height - 6;
+  if (!newFocus && (rect.top < top || rect.bottom > viewport.offsetTop + previousHeight - 5)) return;
+  if (rect.top < top) window.scrollBy(0, rect.top - top);
+  else if (rect.bottom > limit) window.scrollBy(0, rect.bottom - limit);
 }
-const dockObserver = new ResizeObserver(() => positionRestControls(true));
+const dockObserver = new ResizeObserver(() => positionRestControls());
 // Safari 分頁可忽略 viewport 的縮放限制，攔截 WebKit 的雙指手勢。
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(type, event => event.preventDefault(), { passive: false });
 }
 dockObserver.observe(document.querySelector('.bottom-nav')); dockObserver.observe(restBar);
 window.visualViewport?.addEventListener('resize', () => positionRestControls(true));
-window.visualViewport?.addEventListener('scroll', () => positionRestControls(true));
-window.addEventListener('scroll', () => {
-  if (document.documentElement.classList.contains('training-keyboard')) positionRestControls();
-}, { passive: true });
-document.addEventListener('focusin', () => positionRestControls(true));
+window.visualViewport?.addEventListener('scroll', updateViewportOffsets);
+// 手勢開始捲頁後，鍵盤或瀏覽器工具列再改變高度也不拉回焦點。
+for (const type of ['touchmove', 'wheel']) {
+  window.addEventListener(type, () => { lastEditingViewportHeight = null; }, { capture: true, passive: true });
+}
+document.addEventListener('focusin', () => positionRestControls());
 document.addEventListener('focusout', () => requestAnimationFrame(() => positionRestControls()));
 restBar.addEventListener('pointerdown', event => {
   if (document.documentElement.classList.contains('training-keyboard')) event.preventDefault();

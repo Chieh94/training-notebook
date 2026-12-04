@@ -274,7 +274,7 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 .chart-right .pr-star { fill: #976033; }
 
 @media (max-width: 680px) {
-  .app-shell:has(.session-toolbar) { padding-inline: 12px; }
+  .app-shell:has(.session-toolbar) { --session-gutter: 12px; padding-inline: var(--session-gutter); }
   .app-shell:has(.session-toolbar) .app-header { padding-block: 9px; margin-bottom: 10px; }
   .session-toolbar { gap: 4px; padding: 3px 8px; margin-bottom: 10px; }
   .session-progress { gap: 7px; }
@@ -317,13 +317,15 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 #rest-bar.finished button { color: #493108; background: #ffefc9; border-color: #b19446; }
 #rest-bar.finished { background: #f8e4ad; color: #493108; border-color: #b19446; }
 body:has(#rest-bar:not([hidden])) .bottom-nav { bottom: var(--viewport-bottom, 0px); }
-body:has(#rest-bar:not([hidden])) .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 24px); }
-html:has(#rest-bar:not([hidden])) { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 8px); }
+html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 24px); }
+html:not(.training-keyboard):has(#rest-bar:not([hidden])) { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 52px) + 8px); }
 body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
 .training-keyboard .bottom-nav { display: none; }
-.training-keyboard #rest-bar { top: var(--rest-top); bottom: auto; }
-.training-keyboard .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
-html.training-keyboard .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + 24px); }
+.training-keyboard { --training-top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
+.training-keyboard #rest-bar { top: calc(var(--training-top) + var(--toolbar-height)); bottom: auto; }
+.training-keyboard .session-toolbar { position: fixed; top: var(--training-top); inset-inline: var(--session-gutter, 28px); }
+.training-keyboard .session-card { padding-top: calc(var(--toolbar-height) + var(--rest-height) + 10px); }
+html.training-keyboard .app-shell { padding-bottom: calc(var(--keyboard-height) + 24px); }
 
 html { touch-action: pan-x pan-y; }
 :root {
