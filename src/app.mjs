@@ -27,7 +27,7 @@ const plateDialog = document.querySelector('#plate-calculator');
 const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const weightDialog = document.querySelector('#bodyweight-dialog');
 const restBar = document.querySelector('#rest-bar');
-let soundContext, restRefresh;
+let soundContext, lastSoundedDeadline, restRefresh;
 let timerStorage;
 try { timerStorage = window.sessionStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
 const cloudApi = createSupabaseClient();
@@ -35,26 +35,48 @@ const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings }
 const restTimer = createRestTimer({ storage: timerStorage, onElapsed: playRestTone });
 
 function prepareRestTone() {
+  // Request mixing with music where supported. Audio can still work without it.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
   try {
     const AudioContext = window.AudioContext ?? window.webkitAudioContext;
     if (!AudioContext) return;
-    if (navigator.audioSession) navigator.audioSession.type = 'ambient';
-    soundContext ??= new AudioContext();
-    if (soundContext.state === 'suspended') soundContext.resume().catch(() => {});
+    if (!soundContext || soundContext.state === 'closed') soundContext = new AudioContext();
+    if (soundContext.state !== 'running') soundContext.resume().catch(() => {});
   } catch { /* 音效不可用時仍顯示到時狀態。 */ }
 }
 function playRestTone(endsAt) {
-  if (soundContext?.state !== 'running' || document.hidden || restPush.shouldSilence(endsAt)) return;
-  const oscillator = soundContext.createOscillator();
-  const gain = soundContext.createGain();
-  const at = soundContext.currentTime;
-  oscillator.frequency.value = 740;
-  gain.gain.setValueAtTime(0.075, at);
-  gain.gain.exponentialRampToValueAtTime(0.001, at + 0.16);
-  oscillator.connect(gain); gain.connect(soundContext.destination);
-  oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
-  oscillator.start(at); oscillator.stop(at + 0.17);
+  if (document.hidden || soundContext?.state !== 'running' || lastSoundedDeadline === endsAt) return;
+  try {
+    const oscillator = soundContext.createOscillator();
+    const gain = soundContext.createGain();
+    const at = soundContext.currentTime;
+    oscillator.frequency.value = 740;
+    for (const offset of [0, 0.27, 0.54]) {
+      const start = at + offset;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.15, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
+      gain.gain.linearRampToValueAtTime(0, start + 0.16);
+    }
+    oscillator.connect(gain); gain.connect(soundContext.destination);
+    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+    oscillator.start(at); oscillator.stop(at + 0.71);
+    lastSoundedDeadline = endsAt;
+    void restPush.foregroundSounded(endsAt);
+  } catch { /* Keep the system notification audible if Web Audio could not start. */ }
 }
+
+// The push may arrive between two timer ticks. Only confirm sound for this
+// installation and deadline, once the foreground audio has actually started.
+navigator.serviceWorker?.addEventListener('message', event => {
+  const message = event.data;
+  const reply = event.ports?.[0];
+  if (message?.type !== 'rest-notification-sound' || !reply) return;
+  const matches = !document.hidden && restTimer.endsAt === message.deadline &&
+    restPush.matchesDelivery(message.deviceId, message.version, message.deadline);
+  if (matches && message.deadline <= Date.now()) refreshRest();
+  reply.postMessage(matches && lastSoundedDeadline === message.deadline);
+});
 function restClock(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
@@ -66,9 +88,9 @@ function refreshRestPushState() {
   label.hidden = status === 'off';
   label.textContent = label.hidden ? '' : t(messages[status]);
 }
-function refreshRest() {
+function refreshRest(options) {
   clearTimeout(restRefresh);
-  const timer = restTimer.read();
+  const timer = restTimer.read(options);
   restBar.hidden = !timer;
   if (!timer) { delete restBar.dataset.endsAt; return; }
   if (restBar.dataset.endsAt !== String(timer.endsAt) || restBar.classList.contains('finished') !== timer.finished) refreshRestPushState();
@@ -80,6 +102,7 @@ function refreshRest() {
 }
 function startRestAfterSave(row, sessionId) {
   const seconds = row.exercise.restSeconds;
+  lastSoundedDeadline = undefined;
   const timer = restTimer.start(seconds, Date.parse(row.confirmedAt), sessionId);
   if (timer && !timer.finished) void restPush.schedule(timer.endsAt);
   else void restPush.cancel();
@@ -1217,7 +1240,10 @@ document.addEventListener('click', async event => {
     if (action === 'extend-rest') {
       const previous = restTimer.endsAt;
       const timer = restTimer.add30();
-      if (timer && !timer.finished) void restPush.schedule(timer.endsAt, previous);
+      if (timer && !timer.finished) {
+        prepareRestTone();
+        void restPush.schedule(timer.endsAt, previous);
+      }
       refreshRest(); return;
     }
     if (action === 'skip-rest') { skipRest(); return; }
@@ -1758,7 +1784,13 @@ window.addEventListener('online', () => { void restPush.refresh(); syncControlle
 window.addEventListener('offline', refreshPushSettings);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(restRefresh);
-  else { void restPush.refresh(); refreshRest(); }
+  else {
+    // A rest that ended while locked already belongs to the system notification.
+    const endsAt = restTimer.endsAt;
+    const endedWithPush = endsAt <= Date.now() && restPush.deliveryStatus(endsAt) === 'ready';
+    refreshRest({ notifyElapsed: !endedWithPush });
+    void restPush.refresh();
+  }
   // 背景只盡力嘗試一次，沒有背景服務或重試迴圈。
   if (!document.hidden) syncController?.sync();
   else saveQueue.then(async () => {

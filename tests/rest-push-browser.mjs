@@ -31,6 +31,42 @@ function mockPushDevice() {
   };
 }
 
+function observeRestAudio() {
+  const originalGain = BaseAudioContext.prototype.createGain;
+  const originalOscillator = BaseAudioContext.prototype.createOscillator;
+  const audio = { gains: [], starts: 0 };
+  window.restAudio = audio;
+  BaseAudioContext.prototype.createGain = function (...args) {
+    const node = originalGain.apply(this, args);
+    const events = [];
+    audio.gains.push(events);
+    for (const name of ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime']) {
+      const original = node.gain[name];
+      node.gain[name] = function (value, time) {
+        const result = original.call(this, value, time);
+        events.push({ value, time });
+        return result;
+      };
+    }
+    return node;
+  };
+  BaseAudioContext.prototype.createOscillator = function (...args) {
+    const node = originalOscillator.apply(this, args);
+    const start = node.start;
+    node.start = function (...times) {
+      start.apply(this, times);
+      audio.starts++;
+    };
+    return node;
+  };
+  window.restoreRestAudio = () => {
+    BaseAudioContext.prototype.createGain = originalGain;
+    BaseAudioContext.prototype.createOscillator = originalOscillator;
+    delete window.restAudio;
+    delete window.restoreRestAudio;
+  };
+}
+
 export async function checkRestPush({ check, evaluate, waitFor, send, click, fill, saved, openSetting,
   login, synced, screenshot, readState, cloudFixture, origin, getRegistrationId }) {
   const push = '#rest-push-enabled';
@@ -145,56 +181,100 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     assert.equal(await deadline(), originalDeadline);
   });
 
-  await check('+30 秒送同裝置的新截止版本，SW 只顯示目前版本的假推播，略過後擋舊通知', async () => {
-    const first = schedules().at(-1).body;
-    await click('[data-tab=training]');
-    await click('[data-action=extend-rest]');
-    await waitFor(() => schedules().at(-1).body.p_version > first.p_version);
-    const extended = schedules().at(-1).body;
-    assert.equal(extended.p_device_id, first.p_device_id);
-    assert.equal(Date.parse(extended.p_deadline), Date.parse(first.p_deadline) + 30000);
-    assert.equal(Date.parse(extended.p_deadline), await deadline());
-
-    // CDP 直接對本機已啟用的 SW 投遞 push，只有系統顯示動作改成記錄呼叫。
-    await send('ServiceWorker.startWorker', { scopeURL: origin + '/' });
-    const targets = (await send('Target.getTargets', {}, null)).targetInfos;
-    const worker = targets.find(info => info.type === 'service_worker' && info.url === origin + '/sw.js');
-    assert.ok(worker, '目前實際執行的 SW');
-    const { sessionId } = await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }, null);
-    const inWorker = async expression => {
-      const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
-      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-      return result.result.value;
-    };
-    try {
-      await inWorker(`self.pushCalls = []; self.pushCompleted = 0;
+  // CDP 直接對本機已啟用的 SW 投遞 push，只有系統顯示動作改成記錄呼叫。
+  await send('ServiceWorker.startWorker', { scopeURL: origin + '/' });
+  const targets = (await send('Target.getTargets', {}, null)).targetInfos;
+  const worker = targets.find(info => info.type === 'service_worker' && info.url === origin + '/sw.js');
+  assert.ok(worker, '目前實際執行的 SW');
+  const { sessionId } = await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }, null);
+  const inWorker = async expression => {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
+  try {
+    await inWorker(`self.pushCalls = []; self.pushCompleted = 0;
         const realWaitUntil = ExtendableEvent.prototype.waitUntil;
         ExtendableEvent.prototype.waitUntil = function (promise) {
           if (this.type === 'push') promise = Promise.resolve(promise).then(() => { self.pushCompleted++; });
           return realWaitUntil.call(this, promise);
         };
         self.registration.showNotification = async (title, options) => { self.pushCalls.push({title, ...options}); }; true`);
-      let sent = 0;
-      const deliver = async body => {
-        sent++;
-        await send('ServiceWorker.deliverPushMessage', { origin, registrationId: getRegistrationId(),
-          data: JSON.stringify({ type: 'rest-ended', deviceId: body.p_device_id, version: body.p_version }) });
-        await waitFor(async () => (await inWorker('self.pushCompleted')) === sent);
-      };
+    let sent = 0;
+    const deliver = async body => {
+      sent++;
+      await send('ServiceWorker.deliverPushMessage', { origin, registrationId: getRegistrationId(),
+        data: JSON.stringify({ type: 'rest-ended', deviceId: body.p_device_id, version: body.p_version }) });
+      await waitFor(async () => (await inWorker('self.pushCompleted')) === sent);
+    };
+    await check('+30 秒取代舊版本；前景尚未響鈴時通知要求系統聲音，略過後擋舊通知', async () => {
+      const first = schedules().at(-1).body;
+      await click('[data-tab=training]');
+      await click('[data-action=extend-rest]');
+      await waitFor(() => schedules().at(-1).body.p_version > first.p_version);
+      const extended = schedules().at(-1).body;
+      assert.equal(extended.p_device_id, first.p_device_id);
+      assert.equal(Date.parse(extended.p_deadline), Date.parse(first.p_deadline) + 30000);
+      assert.equal(Date.parse(extended.p_deadline), await deadline());
       await deliver(first);
       assert.equal(await inWorker('self.pushCalls.length'), 0, '延長後原版推播無效');
       await deliver(extended);
       assert.deepEqual(await inWorker('self.pushCalls.map(call => call.title)'), ['休息結束']);
-      assert.notEqual(await inWorker('self.pushCalls[0].silent'), true);
+      assert.equal(await inWorker('self.pushCalls[0].silent'), false);
       await click('[data-action=skip-rest]');
       await waitFor(() => schedules().at(-1).body.p_deadline === null);
       assert.ok(schedules().at(-1).body.p_version > extended.p_version);
       await deliver(extended);
       assert.equal(await inWorker('self.pushCalls.length'), 1, '略過後遲到的版本無效');
-    } finally {
-      await send('Target.detachFromTarget', { sessionId }, null);
-    }
-  });
+    });
+
+    await check('已排程的三秒倒數在前景只播三聲；同版本推播仍顯示，但不再響第二次', async () => {
+      await click('[data-action=edit-rest]');
+      await fill('#session-options-form [name=restSeconds]', 3);
+      await click('#session-options-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      const rowCount = await evaluate("document.querySelector('.session-heading').querySelectorAll('[data-row]').length");
+      await click('[data-action=add-session-set]');
+      await waitFor(`document.querySelector('.session-heading').querySelectorAll('[data-row]').length > ${rowCount}`);
+      const rowId = await evaluate("Array.from(document.querySelector('.session-heading').querySelectorAll('[data-row]')).at(-1).dataset.row");
+      const row = '[data-row=' + JSON.stringify(rowId) + ']';
+      await fill(row + ' [data-actual=value]', 5);
+      await saved();
+      await evaluate('(' + observeRestAudio.toString() + ')()');
+      try {
+        const beforeSchedules = schedules().length;
+        const pressed = await send('Runtime.evaluate', { expression: 'document.querySelector(' + JSON.stringify(row + ' [data-action=confirm-row]') + ').click()', userGesture: true });
+        assert.equal(pressed.exceptionDetails, undefined);
+        await waitFor(() => schedules().length > beforeSchedules);
+        const current = schedules().at(-1).body;
+        const confirmed = (await readState()).sessions.at(-1).rows.find(item => item.id === rowId);
+        assert.equal(Date.parse(current.p_deadline) - Date.parse(confirmed.confirmedAt), 3000);
+        await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程'");
+        await waitFor('window.restAudio.starts > 0');
+        const beforePush = await inWorker('self.pushCalls.length');
+        await deliver(current);
+        assert.equal(await inWorker('self.pushCalls.length'), beforePush + 1);
+        assert.deepEqual(await inWorker('self.pushCalls.slice(-1).map(call => [call.title, call.silent])'), [['休息結束', true]]);
+        await waitFor("document.querySelector('#rest-bar').hidden");
+        const audio = await evaluate('window.restAudio');
+        assert.equal(audio.starts, 1, '倒數到期、收到推播及倒數列收起時，同一組只啟動一次音源');
+        assert.equal(audio.gains.length, 1);
+        const events = audio.gains[0];
+        const threshold = Math.max(...events.map(event => event.value)) * 0.7;
+        const pulses = events.filter((event, index) => event.value >= threshold && (!index || events[index - 1].value < threshold));
+        assert.equal(pulses.length, 3, '音量從低到高有三次獨立脈衝');
+        assert.ok(threshold > 0);
+        for (let i = 1; i < pulses.length; i++) {
+          const interval = pulses[i].time - pulses[i - 1].time;
+          assert.ok(interval > 0.1 && interval < 1, '三聲相隔可辨識，並且接連播放');
+        }
+      } finally {
+        await evaluate('window.restoreRestAudio()');
+      }
+    });
+  } finally {
+    await send('Target.detachFromTarget', { sessionId }, null);
+  }
 
   await check('關閉鎖屏推播後捷徑維持關閉', async () => {
     await openSetting('shortcut');

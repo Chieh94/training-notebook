@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-46e493e106ddd65f19b969fbb8d5cf2e1770f6b83981aafc6aa449d126909f2a';
+const CACHE_NAME = 'training-notebook-f6ed38799225d1b366efc92959a7274523c4043cc6813f5810212088e5f408d3';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
@@ -36,13 +36,48 @@ self.addEventListener('push', event => {
       !Number.isSafeInteger(reminder.version) || reminder.version <= 0) return;
   event.waitUntil((async () => {
     const cache = await caches.open('fitness-rest-push-delivery-v1');
-    const response = await cache.match(new URL('./.rest-push/current', self.registration.scope));
-    const current = response && await response.json();
-    if (current?.deviceId !== reminder.deviceId || current.version !== reminder.version ||
-        !Number.isFinite(current.deadline)) return;
+    const key = new URL('./.rest-push/current', self.registration.scope);
+    async function readReceipt() {
+      const response = await cache.match(key);
+      const receipt = response && await response.json();
+      if (receipt?.deviceId === reminder.deviceId && receipt.version === reminder.version &&
+          Number.isFinite(receipt.deadline)) return receipt;
+    }
+    function askVisiblePage(deadline) {
+      return new Promise(resolve => {
+        let channel, finished = false;
+        const finish = played => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timeout);
+          channel?.port1.close();
+          resolve(played);
+        };
+        const timeout = setTimeout(() => finish(false), 250);
+        Promise.resolve().then(() => self.clients.matchAll({ type: 'window' })).then(windows => {
+          const page = windows.find(client => client.visibilityState === 'visible');
+          if (finished || !page) return finish(false);
+          channel = new MessageChannel();
+          channel.port1.onmessage = event => finish(event.data === true);
+          channel.port1.onmessageerror = () => finish(false);
+          page.postMessage({ type: 'rest-notification-sound', deviceId: reminder.deviceId,
+            version: reminder.version, deadline }, [channel.port2]);
+        }).catch(() => finish(false));
+      });
+    }
+    const current = await readReceipt();
+    if (!current) return;
+    let silent = current.foregroundSounded === true;
+    if (!silent) {
+      const played = await askVisiblePage(current.deadline);
+      const latest = await readReceipt();
+      if (latest?.deadline !== current.deadline) return;
+      silent = played || latest.foregroundSounded === true;
+    }
     await self.registration.showNotification('休息結束', {
       icon: new URL('./icons/icon-192.png', self.registration.scope).href,
       tag: `rest-${reminder.deviceId}-${reminder.version}`,
+      silent,
     });
   })());
 });

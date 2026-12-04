@@ -33,14 +33,14 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
     return null;
   }
 
-  function read() {
+  function read({ notifyElapsed = true } = {}) {
     if (!active) return null;
     const difference = active.endsAt - now();
     if (difference <= -finishedDisplayMs) return skip();
     if (difference <= 0 && !active.notified) {
       active.notified = true;
       persist();
-      onElapsed(active.endsAt);
+      if (notifyElapsed) onElapsed(active.endsAt);
     }
     return { endsAt: active.endsAt, remaining: Math.max(0, Math.ceil(difference / 1000)), finished: difference <= 0 };
   }

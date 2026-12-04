@@ -64,7 +64,7 @@ test('push defaults off, requires signed-in iOS home screen, explicit permission
   assert.equal(await client.schedule(3000), false);
 });
 
-test('schedule, extend, replace and skip use one device, increasing versions and only the current deadline silences foreground audio', async () => {
+test('schedule, extend, replace and skip use one device, increasing versions and only the current deadline shows ready', async () => {
   const { client, makeClient, calls, receipts } = fixture();
   const activation = client.enable();
   assert.deepEqual(calls, [['permission']]);
@@ -72,16 +72,16 @@ test('schedule, extend, replace and skip use one device, increasing versions and
   const id = calls[1][2];
   for (const end of [31000, 61000, 41000]) {
     const request = client.schedule(end);
-    assert.equal(client.shouldSilence(end), false);
+    assert.equal(client.deliveryStatus(end), 'pending');
     assert.equal(await request, true);
-    assert.equal(client.shouldSilence(end), true);
-    assert.equal(makeClient().shouldSilence(end), true);
+    assert.equal(client.deliveryStatus(end), 'ready');
+    assert.equal(makeClient().deliveryStatus(end), 'ready');
   }
-  assert.equal(client.shouldSilence(61000), false);
+  assert.equal(client.deliveryStatus(61000), 'fallback');
   assert.deepEqual(receipts.get(gateKey), { deviceId: id, version: 1002, deadline: 41000 });
   assert.equal(await client.cancel(), true);
   assert.equal(receipts.has(gateKey), false);
-  assert.equal(makeClient().shouldSilence(41000), false);
+  assert.equal(makeClient().deliveryStatus(41000), 'fallback');
   assert.deepEqual(calls.filter(([name]) => name === 'schedule'), [31000,61000,41000,null].map((end,i) =>
     ['schedule', id, 1000 + i, end === null ? null : new Date(end).toISOString()]));
 });
@@ -98,6 +98,58 @@ test('failed register or local save revokes the new browser subscription and cle
     assert.equal(await manager.getSubscription(), null);
     assert.equal(client.status().enabled, false);
   }
+});
+
+test('foreground sound marks only the current account, device, version and elapsed deadline', async () => {
+  const { client, makeClient, calls, clock, receipts, login } = fixture();
+  await client.enable();
+  await client.schedule(2000);
+  const receipt = receipts.get(gateKey);
+  const { deviceId, version, deadline } = receipt;
+  assert.equal(client.matchesDelivery(deviceId, version, deadline), true);
+  assert.equal(client.matchesDelivery('another-device', version, deadline), false);
+  assert.equal(client.matchesDelivery(deviceId, version + 1, deadline), false);
+  assert.equal(client.matchesDelivery(deviceId, version, deadline + 1), false);
+  await client.foregroundSounded(deadline);
+  clock.ms = deadline;
+  await client.foregroundSounded(deadline - 1);
+  login('two');
+  assert.equal(client.matchesDelivery(deviceId, version, deadline), false);
+  await client.foregroundSounded(deadline);
+  assert.deepEqual(receipts.get(gateKey), receipt);
+
+  login('one');
+  await makeClient().foregroundSounded(deadline);
+  assert.deepEqual(receipts.get(gateKey), { ...receipt, foregroundSounded: true });
+  assert.equal(calls.filter(([action]) => action === 'schedule').length, 1);
+
+  await client.schedule(3000);
+  await client.foregroundSounded(deadline);
+  assert.deepEqual(receipts.get(gateKey), { deviceId, version: 2000, deadline: 3000 });
+  assert.equal(client.matchesDelivery(deviceId, version, deadline), false);
+  await client.cancel(3000);
+  clock.ms = 3000;
+  await client.foregroundSounded(3000);
+  assert.equal(receipts.has(gateKey), false);
+});
+
+test('a queued sound receipt does not mark a replacement when the cache opens late', async () => {
+  const { client, env, clock, receipts } = fixture();
+  await client.enable();
+  await client.schedule(2000);
+  clock.ms = 2000;
+  const cache = await env.caches.open();
+  const opened = Promise.withResolvers(), release = Promise.withResolvers();
+  env.caches.open = () => { opened.resolve(); return release.promise; };
+  const mark = client.foregroundSounded(2000);
+  await opened.promise;
+  const next = client.schedule(3000);
+  release.resolve(cache);
+  await mark;
+  await next;
+  const receipt = receipts.get(gateKey);
+  assert.equal(receipt.deadline, 3000);
+  assert.equal(receipt.foregroundSounded, undefined);
 });
 
 test('failed register cleanup leaves a newer registration and a switched account untouched', async () => {
@@ -131,7 +183,7 @@ test('system subscription key rotation even at the same endpoint invalidates the
   await restored.refresh();
   assert.equal(restored.status().needsRenewal, true);
   assert.equal(restored.status().enabled, false);
-  assert.equal(restored.shouldSilence(9000), false);
+  assert.equal(restored.deliveryStatus(9000), 'fallback');
   assert.equal(receipts.has(gateKey), false);
   assert.equal(await manager.getSubscription(), live);
   assert.equal(calls.at(-1)[0], 'disable');
@@ -144,7 +196,7 @@ test('offline extension and cancellation replace cached delivery and reconcile o
   env.navigator.onLine = false;
   assert.equal(await client.schedule(32500), false);
   assert.equal(receipts.has(gateKey), false);
-  assert.equal(client.shouldSilence(32500), false);
+  assert.equal(client.deliveryStatus(32500), 'fallback');
   await client.cancel();
   assert.equal(calls.filter(([name]) => name === 'schedule').length, 1);
   env.navigator.onLine = true;
@@ -162,7 +214,7 @@ test('server errors keep fallback audio and suppress delayed pushes after the fo
   assert.equal(await client.schedule(2500), false);
   assert.equal(receipts.has(gateKey), false);
   clock.ms = 2500;
-  assert.equal(client.shouldSilence(2500), false);
+  await client.foregroundSounded(2500);
   api.setRestPushSchedule = send;
   await client.refresh();
   assert.equal(calls.at(-1).at(-1), null);
@@ -180,7 +232,6 @@ test('a slow service-worker cache does not delay the schedule RPC; ready require
   const scheduled = client.schedule(4000);
   assert.equal(calls.at(-1)[0], 'schedule');
   assert.equal(client.deliveryStatus(4000), 'pending');
-  assert.equal(client.shouldSilence(4000), false);
   cacheOpened.resolve(await open());
   assert.equal(await scheduled, true);
   assert.equal(changes.at(-1), 'ready');
@@ -259,7 +310,7 @@ test('a persistent gate failure or rejected RPC keeps fallback until a retry pub
     assert.equal(await client.schedule(4000), false);
     assert.ok(writes <= 2);
     assert.equal(changes.at(-1), 'fallback');
-    assert.equal(client.shouldSilence(4000), false);
+    assert.equal(client.deliveryStatus(4000), 'fallback');
     assert.equal(receipts.has(gateKey), false);
     cache.put = put;
     api.setRestPushSchedule = async (...args) => { sent.push(args); return true; };
@@ -267,7 +318,7 @@ test('a persistent gate failure or rejected RPC keeps fallback until a retry pub
     assert.deepEqual(sent, [sent[0], sent[0]]);
     assert.equal(receipts.get(gateKey).version, sent[0][1]);
     assert.equal(changes.at(-1), 'ready');
-    assert.equal(client.shouldSilence(4000), true);
+    assert.equal(client.deliveryStatus(4000), 'ready');
   }
 });
 
@@ -293,7 +344,6 @@ test('a failed overlapping send cannot revoke a successful retry of the same ver
       await first;
     }
     assert.equal(client.deliveryStatus(4000), 'ready');
-    assert.equal(client.shouldSilence(4000), true);
     assert.equal(receipts.get(gateKey).deadline, 4000);
   }
 });
@@ -312,7 +362,7 @@ test('out-of-order acknowledgements cannot restore a skipped, replaced or disabl
     else await client[next]();
     ack.resolve(true);
     assert.equal(await first, false);
-    assert.equal(client.shouldSilence(32000), false);
+    assert.equal(client.deliveryStatus(32000), next === 'disable' ? 'off' : 'fallback');
     assert.equal(receipts.get(gateKey)?.deadline, next === 'replace' ? 56000 : undefined);
   }
 });
@@ -327,7 +377,7 @@ test('a missed acknowledgement at the foreground deadline invalidates the pendin
   await sent.promise;
   api.setRestPushSchedule = normal;
   clock.ms = 1600;
-  assert.equal(client.shouldSilence(1600), false);
+  await client.foregroundSounded(1600);
   ack.resolve(true);
   assert.equal(await request, false);
   await client.refresh();
@@ -343,7 +393,7 @@ test('extending or skipping a replaced timer in another window leaves the latest
   assert.equal(await client.schedule(33500, 3500), false);
   assert.equal(await client.cancel(3500), false);
   assert.equal(receipts.get(gateKey).deadline, 8000);
-  assert.equal(second.shouldSilence(8000), true);
+  assert.equal(second.deliveryStatus(8000), 'ready');
 });
 
 test('expired server subscriptions turn the switch off, prompt renewal after reload and rotate the endpoint', async () => {
@@ -357,7 +407,7 @@ test('expired server subscriptions turn the switch off, prompt renewal after rel
   assert.equal(restored.status().needsRenewal, true);
   assert.match(restored.status().reason, /重新開啟/);
   assert.equal(await restored.schedule(4500), false);
-  assert.equal(restored.shouldSilence(3500), false);
+  assert.equal(restored.deliveryStatus(3500), 'fallback');
   await restored.enable();
   assert.equal(restored.status().needsRenewal, false);
   const endpoints = calls.filter(([name]) => name === 'register').map(call => call[3]);
@@ -380,7 +430,7 @@ test('sign-out or another login cannot inherit the device preference, late ackno
   await client.enable();
   ack.resolve(true);
   assert.equal(await first, false);
-  assert.equal(client.shouldSilence(4500), false);
+  assert.equal(client.deliveryStatus(4500), 'fallback');
   const registrations = calls.filter(([name]) => name === 'register');
   assert.notEqual(registrations[0][2], registrations[1][2]);
   assert.notEqual(registrations[0][3], registrations[1][3]);

@@ -56,6 +56,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       const device = ownDevice();
       if (!device?.enabled || !device.delivery || !device.deadline) return cache.delete(key);
       const receipt = { deviceId: device.id, version: device.version, deadline: device.deadline };
+      if (device.foregroundSoundedVersion === device.version) receipt.foregroundSounded = true;
       return cache.put(key, new Response(JSON.stringify(receipt)));
     };
     deliveryWrite = deliveryWrite.catch(() => {}).then(write);
@@ -201,7 +202,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       if (!latest) return false;
       if (!latest.dirty) return true;
       // Another attempt at this version may have cleared the gate while this RPC
-      // was in flight. Restore the receipt before muting the foreground alarm.
+      // was in flight. Restore the receipt before reporting the schedule as ready.
       if (hasDeadline && !latest.delivery) {
         save({ ...latest, delivery: true });
         await writeGate();
@@ -245,14 +246,23 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
     if (device.acknowledged) return 'ready';
     return device.dirty && device.delivery ? 'pending' : 'fallback';
   }
-  function shouldSilence(endsAt) {
+  function matchesDelivery(deviceId, version, endsAt) {
     const device = ownDevice();
-    if (!device?.enabled || device.deadline !== endsAt) return false;
-    if (device.acknowledged && !unavailable() && env.Notification.permission === 'granted') return true;
-    // The foreground timer is ringing. A delayed reply or reconnection must not
-    // resurrect this deadline after the local fallback has already played.
-    if (endsAt <= now()) void update(null);
-    return false;
+    return Boolean(device?.enabled && device.delivery && device.id === deviceId &&
+      device.version === version && Number.isFinite(endsAt) && device.deadline === endsAt);
+  }
+  async function foregroundSounded(endsAt) {
+    const device = ownDevice();
+    if (!device?.enabled || !Number.isFinite(endsAt) || device.deadline !== endsAt || endsAt > now()) return;
+    if (!device.acknowledged) {
+      // A late RPC or reconnect must not re-arm a local alarm that already rang.
+      await update(null, endsAt);
+      return;
+    }
+    try {
+      save({ ...device, foregroundSoundedVersion: device.version });
+      await publishDelivery();
+    } catch { /* If the receipt cannot be updated, keep the system sound available. */ }
   }
 
   async function refresh() {
@@ -295,5 +305,5 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       }
     } catch { /* A temporary outage is not a revoked subscription. */ }
   }
-  return { status, enable, disable, refresh, schedule, cancel: endsAt => update(null, endsAt), deliveryStatus, shouldSilence };
+  return { status, enable, disable, refresh, schedule, cancel: endsAt => update(null, endsAt), deliveryStatus, matchesDelivery, foregroundSounded };
 }

@@ -57,6 +57,16 @@ test('深蹲休息 180 秒，背景 60 秒回來顯示 120 秒，重新開啟沿
   assert.equal(fixture.alerts(), 0);
 });
 
+test('鎖屏到期交給系統提醒，解鎖後顯示結束並保留已提醒狀態', () => {
+  const fixture = timerFixture();
+  const timer = fixture.open();
+  timer.start(5);
+  fixture.advance(5500);
+  assert.equal(timer.read({ notifyElapsed: false }).finished, true);
+  assert.equal(fixture.open().read().finished, true);
+  assert.equal(fixture.alerts(), 0);
+});
+
 test('頁內 +30 秒延長原截止時刻；略過立即收起，重載也不再倒數', () => {
   const fixture = timerFixture();
   const timer = fixture.open();
