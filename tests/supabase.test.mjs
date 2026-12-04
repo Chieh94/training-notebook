@@ -48,6 +48,26 @@ test('驗證碼錯誤/過期回應保留中文可操作訊息、不保存登入'
   }
 });
 
+test('建立與取消鎖屏推播排程會要求背景傳送，訓練上傳維持一般請求', async () => {
+  const a = setup(url => url.endsWith('/verify') ? response(auth()) : response(true));
+  await a.client.verifyOTP('a@example.test', '123456');
+  const deadline = '2026-12-04T01:46:00.000Z';
+  await a.client.setRestPushSchedule('device', 1, deadline);
+  await a.client.setRestPushSchedule('device', 2, null);
+  await a.client.upload(0, {}, 'upload-id');
+
+  const [login, scheduled, cancelled, uploaded] = a.calls;
+  for (const [call, version, end] of [[scheduled, 1, deadline], [cancelled, 2, null]]) {
+    assert.ok(call.url.endsWith('/rpc/set_rest_push_schedule'));
+    assert.equal(call.options.method, 'POST');
+    assert.equal(call.options.keepalive, true);
+    assert.equal(call.options.headers.Authorization, 'Bearer access-a');
+    assert.deepEqual(JSON.parse(call.options.body), { p_device_id: 'device', p_version: version, p_deadline: end });
+  }
+  assert.equal(login.options.keepalive, undefined);
+  assert.equal(uploaded.options.keepalive, undefined);
+});
+
 test('登入驗證途中登出，舊驗證回應不得恢復登入', async () => {
   const pending = deferred(), a = setup(() => pending.promise);
   const request = a.client.verifyOTP('a@example.test', '123456');

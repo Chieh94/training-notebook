@@ -36,6 +36,8 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
   const push = '#rest-push-enabled';
   const shortcut = '[name=shortcutEnabled]';
   const rpc = name => cloudFixture.calls.filter(call => call.method === 'POST' && call.pathname === '/rest/v1/rpc/' + name);
+  const schedules = () => rpc('set_rest_push_schedule');
+  const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
 
   await check('主畫面未登入時，鎖屏推播預設關閉且說明登入條件', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -74,7 +76,7 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await screenshot('mobile-rest-push.png');
   });
 
-  await check('有效確認與 +30 秒送同裝置的新截止版本，SW 只顯示目前版本的假推播，略過後擋舊通知', async () => {
+  await check('先開啟推播再確認一組，手機快取未完成時仍送出排程，兩者完成才顯示已排程', async () => {
     await click('[data-tab=training]');
     await fill('#start-form [name=day]', 1);
     await evaluate("document.querySelector('#start-form').requestSubmit()");
@@ -82,14 +84,70 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await fill('#session-options-form [name=restSeconds]', 137);
     await click('#session-options-form [type=submit]');
     await waitFor("!document.querySelector('#exercise-dialog').open");
-    await click('[data-action=confirm-row]'); await saved();
-    const schedules = () => rpc('set_rest_push_schedule');
-    const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
-    await waitFor(() => schedules().some(call => call.body.p_deadline));
+    await evaluate(`(() => {
+      const originalPut = Cache.prototype.put;
+      let release;
+      const pending = new Promise(resolve => { release = resolve; });
+      const receiptURL = new URL('./.rest-push/current', document.baseURI).href;
+      Cache.prototype.put = async function (request, response) {
+        const url = request instanceof Request ? request.url : new URL(request, document.baseURI).href;
+        if (url === receiptURL) {
+          window.pushReceiptHeld = true;
+          await pending;
+        }
+        return originalPut.call(this, request, response);
+      };
+      window.releasePushReceipt = () => {
+        Cache.prototype.put = originalPut;
+        release();
+        delete window.pushReceiptHeld;
+        delete window.releasePushReceipt;
+      };
+    })()`);
+    try {
+      await click('[data-action=confirm-row]'); await saved();
+      await waitFor('window.pushReceiptHeld === true');
+      await waitFor(() => schedules().some(call => call.body.p_deadline));
+      await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒排程中' && !document.querySelector('#rest-push-state').hidden");
+    } finally {
+      await evaluate('window.releasePushReceipt()');
+    }
+    await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程' && !document.querySelector('#rest-push-state').hidden");
     const first = schedules().at(-1).body;
     assert.equal(Date.parse(first.p_deadline), await deadline());
     const row = (await readState()).sessions.at(-1).rows.find(item => item.confirmed);
     assert.equal(Date.parse(first.p_deadline), Date.parse(row.confirmedAt) + 137000);
+  });
+
+  await check('延長倒數時，伺服器回 HTTP 200 但回傳 false 會顯示鎖屏提醒未就緒', async () => {
+    const first = schedules().at(-1).body;
+    cloudFixture.faults.push({ pathname: '/rest/v1/rpc/set_rest_push_schedule', method: 'POST', status: 200, body: false });
+    await click('[data-action=extend-rest]');
+    await waitFor(() => schedules().at(-1).body.p_version > first.p_version);
+    assert.equal(Date.parse(schedules().at(-1).body.p_deadline), Date.parse(first.p_deadline) + 30000);
+    await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒未就緒' && !document.querySelector('#rest-push-state').hidden");
+  });
+
+  await check('倒數中重新開啟鎖屏推播，會用新訂閱送出原截止並顯示已排程', async () => {
+    const originalDeadline = await deadline();
+    const previousDevice = schedules().at(-1).body.p_device_id;
+    await openSetting('shortcut');
+    await click(push);
+    await waitFor("!document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
+    const schedulesBeforeEnable = schedules().length;
+    await click(push);
+    await waitFor(() => rpc('register_rest_push').length === 2 && schedules().length > schedulesBeforeEnable);
+    const resumed = schedules().at(-1).body;
+    assert.notEqual(resumed.p_device_id, previousDevice);
+    assert.equal(resumed.p_device_id, rpc('register_rest_push').at(-1).body.p_device_id);
+    assert.equal(Date.parse(resumed.p_deadline), originalDeadline);
+    await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程' && !document.querySelector('#rest-push-state').hidden");
+    assert.equal(await deadline(), originalDeadline);
+  });
+
+  await check('+30 秒送同裝置的新截止版本，SW 只顯示目前版本的假推播，略過後擋舊通知', async () => {
+    const first = schedules().at(-1).body;
+    await click('[data-tab=training]');
     await click('[data-action=extend-rest]');
     await waitFor(() => schedules().at(-1).body.p_version > first.p_version);
     const extended = schedules().at(-1).body;
@@ -140,8 +198,9 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
 
   await check('關閉鎖屏推播後捷徑維持關閉', async () => {
     await openSetting('shortcut');
+    const disableCount = rpc('disable_rest_push').length;
     await click(push);
-    await waitFor(() => rpc('disable_rest_push').length > 0);
+    await waitFor(() => rpc('disable_rest_push').length > disableCount);
     await waitFor("!document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
     assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
     assert.equal((await readState()).profile.shortcutEnabled, false);

@@ -36,7 +36,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
     session = value;
   }
   function clearSession() { generation++; session = null; try { storage?.removeItem(SESSION_KEY); } catch {} }
-  async function request(path, { method = 'GET', body, token, auth = false } = {}) {
+  async function request(path, { method = 'GET', body, token, auth = false, keepalive = false } = {}) {
     if (!online()) throw new SyncRequestError('目前離線，資料仍保留在這台裝置。');
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeoutMs);
@@ -45,6 +45,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       response = await fetchImpl(`${PROJECT_URL}${path}`, {
         method, headers: { apikey: PUBLISHABLE_KEY, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: abort.signal,
+        ...(keepalive ? { keepalive: true } : {}),
         cache: 'no-store', credentials: 'omit', redirect: 'error',
       });
       let data = null;
@@ -150,7 +151,10 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       return authenticated('/rest/v1/rpc/disable_rest_push', { method: 'POST', body: { p_device_id: deviceId } });
     },
     setRestPushSchedule(deviceId, version, deadline) {
-      return authenticated('/rest/v1/rpc/set_rest_push_schedule', { method: 'POST', body: { p_device_id: deviceId, p_version: version, p_deadline: deadline } });
+      return authenticated('/rest/v1/rpc/set_rest_push_schedule', {
+        method: 'POST', keepalive: true,
+        body: { p_device_id: deviceId, p_version: version, p_deadline: deadline },
+      });
     },
     upload(baseRevision, data, uploadId, device = '') {
       return authenticated('/rest/v1/rpc/upload_training', { method: 'POST', body: { p_base_revision: baseRevision, p_data: data, p_upload_id: uploadId, p_device: device.slice(0, 200) } });

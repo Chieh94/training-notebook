@@ -58,11 +58,20 @@ function playRestTone(endsAt) {
 function restClock(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
+function refreshRestPushState() {
+  const label = restBar.querySelector('#rest-push-state');
+  const endsAt = restTimer.endsAt;
+  const status = endsAt > Date.now() ? restPush.deliveryStatus(endsAt) : 'off';
+  const messages = { pending: '鎖屏提醒排程中', ready: '鎖屏提醒已排程', fallback: '鎖屏提醒未就緒' };
+  label.hidden = status === 'off';
+  label.textContent = label.hidden ? '' : t(messages[status]);
+}
 function refreshRest() {
   clearTimeout(restRefresh);
   const timer = restTimer.read();
   restBar.hidden = !timer;
   if (!timer) { delete restBar.dataset.endsAt; return; }
+  if (restBar.dataset.endsAt !== String(timer.endsAt) || restBar.classList.contains('finished') !== timer.finished) refreshRestPushState();
   restBar.dataset.endsAt = String(timer.endsAt);
   restBar.classList.toggle('finished', timer.finished);
   restBar.querySelector('#rest-label').textContent = timer.finished ? t('休息結束') : t('休息');
@@ -797,6 +806,7 @@ function renderShortcutActions(profile) {
   return share + test;
 }
 function refreshPushSettings() {
+  refreshRestPushState();
   const { enabled, available, reason, needsRenewal } = restPush.status();
   if (needsRenewal && !renewalShown) notify('推播訂閱已失效，請重新開啟鎖屏推播提醒。');
   renewalShown = Boolean(needsRenewal);
@@ -824,6 +834,11 @@ async function toggleRestPush(enable) {
       } catch (error) {
         await restPush.disable();
         throw error;
+      }
+      // Enabling or renewing during a rest must keep the original deadline.
+      const endsAt = restTimer.endsAt;
+      if (endsAt > Date.now() && state.sessions.some(s => s.id === restTimer.sessionId && !s.ended)) {
+        void restPush.schedule(endsAt, null);
       }
       notify('已開啟鎖屏推播，iPhone 計時器捷徑已關閉。');
     } else {
@@ -1406,8 +1421,8 @@ document.addEventListener('click', async event => {
       if (beginRest) prepareRestTone();
       await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === id ? updated : item) });
       if (!core.rowStatus(updated).done) notify('主要數值尚未填寫，這組不算有做。');
-      render();
       if (beginRest) startRestAfterSave(updated, sessionId);
+      render();
     }
     if (action === 'delete-session') await deleteActiveSession();
     if (action === 'end-session' && activeSession) {
@@ -1780,6 +1795,7 @@ function translateShell() {
   const notice = document.querySelector('#notice');
   if (!notice.hidden && noticeMessage) notice.textContent = t(noticeMessage.key, noticeMessage.values);
   refreshRest();
+  refreshRestPushState();
 }
 window.addEventListener('ui-language-change', () => {
   translateShell();

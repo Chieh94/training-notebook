@@ -5,7 +5,7 @@ import { createSupabaseClient } from '../src/supabase.mjs';
 
 const home = 'https://fitness.example/app/index.html';
 const gateKey = 'https://fitness.example/app/.rest-push/current';
-function fixture() {
+function fixture(onChange) {
   const values = new Map(), receipts = new Map(), calls = [];
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   const cache = { async put(key, value) { receipts.set(key, await value.json()); }, delete: key => receipts.delete(key) };
@@ -37,7 +37,7 @@ function fixture() {
     async readRestPush() { return { active: true, last_version: 0 }; },
     async setRestPushSchedule(...args) { calls.push(['schedule', ...args]); return true; },
   };
-  const makeClient = () => createRestPush({ storage, api, env, now: () => clock.ms });
+  const makeClient = () => createRestPush({ storage, api, env, onChange, now: () => clock.ms });
   return { client: makeClient(), makeClient, env, api, manager, storage, clock, calls, receipts, login(id) { owner = id; } };
 }
 
@@ -167,6 +167,135 @@ test('server errors keep fallback audio and suppress delayed pushes after the fo
   await client.refresh();
   assert.equal(calls.at(-1).at(-1), null);
   assert.equal(receipts.has(gateKey), false);
+});
+
+test('a slow service-worker cache does not delay the schedule RPC; ready requires both receipts', async t => {
+  const changes = [];
+  const { client, env, calls, receipts } = fixture(() => changes.push(client.deliveryStatus(4000)));
+  assert.equal(client.deliveryStatus(4000), 'off');
+  await client.enable();
+  t.mock.method(Response, 'json', () => { throw Error('static Response.json unavailable'); });
+  const open = env.caches.open, cacheOpened = Promise.withResolvers();
+  env.caches.open = () => cacheOpened.promise;
+  const scheduled = client.schedule(4000);
+  assert.equal(calls.at(-1)[0], 'schedule');
+  assert.equal(client.deliveryStatus(4000), 'pending');
+  assert.equal(client.shouldSilence(4000), false);
+  cacheOpened.resolve(await open());
+  assert.equal(await scheduled, true);
+  assert.equal(changes.at(-1), 'ready');
+  assert.equal(receipts.get(gateKey).deadline, 4000);
+  assert.equal(client.deliveryStatus(5000), 'fallback');
+  env.navigator.onLine = false;
+  assert.equal(client.deliveryStatus(4000), 'fallback');
+  env.navigator.onLine = true;
+  env.Notification.permission = 'denied';
+  assert.equal(client.deliveryStatus(4000), 'fallback');
+});
+
+test('a replaced deadline sends immediately while the old gate is blocked, and only the replacement survives', async () => {
+  const { client, env, calls, receipts } = fixture();
+  await client.enable();
+  const cache = await env.caches.open(), put = cache.put;
+  const writing = Promise.withResolvers(), release = Promise.withResolvers();
+  const writes = [];
+  cache.put = async (key, value) => {
+    const receipt = await value.clone().json();
+    writes.push(receipt.deadline);
+    if (receipt.deadline === 4000) {
+      writing.resolve();
+      await release.promise;
+      throw Error('stale cache write');
+    }
+    return put(key, value);
+  };
+  const original = client.schedule(4000);
+  await writing.promise;
+  const replacement = client.schedule(5500);
+  assert.deepEqual(calls.filter(([action]) => action === 'schedule').map(call => call[2]), [1000, 1001]);
+  release.resolve();
+  assert.equal(await original, false);
+  assert.equal(await replacement, true);
+  assert.deepEqual(writes, [4000, 5500]);
+  assert.equal(receipts.get(gateKey).deadline, 5500);
+  assert.equal(client.deliveryStatus(4000), 'fallback');
+  assert.equal(client.deliveryStatus(5500), 'ready');
+});
+
+test('a transient gate failure retries the cache once without repeating the RPC', async () => {
+  const { client, env, calls, receipts } = fixture();
+  await client.enable();
+  const cache = await env.caches.open(), put = cache.put;
+  let attempts = 0;
+  cache.put = async (...args) => {
+    if (++attempts === 1) throw Error('cache unavailable');
+    return put(...args);
+  };
+  assert.equal(await client.schedule(4000), true);
+  assert.equal(attempts, 2);
+  assert.equal(calls.filter(([action]) => action === 'schedule').length, 1);
+  assert.equal(receipts.get(gateKey).deadline, 4000);
+  assert.equal(client.deliveryStatus(4000), 'ready');
+});
+
+test('a persistent gate failure or rejected RPC keeps fallback until a retry publishes the same version', async () => {
+  for (const failure of ['cache', 'rejected', 'offline']) {
+    const changes = [];
+    const { client, env, api, receipts } = fixture(() => changes.push(client.deliveryStatus(4000)));
+    await client.enable();
+    const cache = await env.caches.open(), put = cache.put;
+    let writes = 0;
+    cache.put = async (...args) => {
+      writes++;
+      if (failure === 'cache') throw Error('cache unavailable');
+      return put(...args);
+    };
+    const sent = [];
+    api.setRestPushSchedule = async (...args) => {
+      sent.push(args);
+      if (failure === 'offline') throw Error('lost connection');
+      return failure === 'cache';
+    };
+    assert.equal(await client.schedule(4000), false);
+    assert.ok(writes <= 2);
+    assert.equal(changes.at(-1), 'fallback');
+    assert.equal(client.shouldSilence(4000), false);
+    assert.equal(receipts.has(gateKey), false);
+    cache.put = put;
+    api.setRestPushSchedule = async (...args) => { sent.push(args); return true; };
+    await client.refresh();
+    assert.deepEqual(sent, [sent[0], sent[0]]);
+    assert.equal(receipts.get(gateKey).version, sent[0][1]);
+    assert.equal(changes.at(-1), 'ready');
+    assert.equal(client.shouldSilence(4000), true);
+  }
+});
+
+test('a failed overlapping send cannot revoke a successful retry of the same version', async () => {
+  for (const firstFailsLast of [true, false]) {
+    const { client, api, receipts } = fixture();
+    await client.enable();
+    const firstResult = Promise.withResolvers(), secondResult = Promise.withResolvers(), retryStarted = Promise.withResolvers();
+    api.setRestPushSchedule = () => firstResult.promise;
+    const first = client.schedule(4000);
+    api.setRestPushSchedule = () => { retryStarted.resolve(); return secondResult.promise; };
+    const second = client.refresh();
+    await retryStarted.promise;
+    if (firstFailsLast) {
+      secondResult.resolve(true);
+      await second;
+      firstResult.reject(Error('old failure'));
+      await first;
+    } else {
+      secondResult.resolve(false);
+      await second;
+      firstResult.resolve(true);
+      await first;
+    }
+    assert.equal(client.deliveryStatus(4000), 'ready');
+    assert.equal(client.shouldSilence(4000), true);
+    assert.equal(receipts.get(gateKey).deadline, 4000);
+  }
 });
 
 test('out-of-order acknowledgements cannot restore a skipped, replaced or disabled schedule', async () => {

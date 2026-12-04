@@ -35,6 +35,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   const registration = () => env.navigator?.serviceWorker?.getRegistration();
   let settingChange = 0;
   let deliveryWrite = Promise.resolve();
+  let sendAttempt = 0;
 
   function load() {
     try { return JSON.parse(storage?.getItem(storageKey) || 'null'); } catch { return null; }
@@ -47,14 +48,15 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   function isCurrent(device) { return Boolean(device && ownDevice()?.id === device.id); }
 
   // Service workers cannot read localStorage. Publish only the current delivery
-  // identity, before sending a schedule and even when cancelling offline.
+  // identity, including when cancelling offline.
   function publishDelivery() {
     const write = async () => {
       const key = new URL('./.rest-push/current', env.document.baseURI).href;
       const cache = await env.caches.open('fitness-rest-push-delivery-v1');
       const device = ownDevice();
       if (!device?.enabled || !device.delivery || !device.deadline) return cache.delete(key);
-      return cache.put(key, Response.json({ deviceId: device.id, version: device.version, deadline: device.deadline }));
+      const receipt = { deviceId: device.id, version: device.version, deadline: device.deadline };
+      return cache.put(key, new Response(JSON.stringify(receipt)));
     };
     deliveryWrite = deliveryWrite.catch(() => {}).then(write);
     return deliveryWrite;
@@ -166,20 +168,54 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   }
 
   async function send(device) {
-    try {
-      await publishDelivery();
-      if (!online() || !isCurrent(device) || !ownDevice().enabled || ownDevice().version !== device.version) return false;
-      const accepted = await api.setRestPushSchedule(device.id, device.version, device.deadline === null ? null : new Date(device.deadline).toISOString());
+    function currentVersion() {
       const current = ownDevice();
-      if (current?.id !== device.id || !current.enabled || current.version !== device.version) return false;
-      if (accepted !== true) throw new Error(failed);
-      save({ ...current, acknowledged: device.deadline !== null, delivery: device.deadline !== null, dirty: false });
-      if (!current.delivery && device.deadline !== null) await publishDelivery();
+      return current?.enabled && current.owner === device.owner && current.id === device.id && current.version === device.version ? current : null;
+    }
+    const current = currentVersion();
+    if (!current?.dirty) return false;
+    const attempt = ++sendAttempt;
+    const hasDeadline = device.deadline !== null;
+    const delivery = hasDeadline && !unavailable() && env.Notification.permission === 'granted';
+    if (current.delivery !== delivery) save({ ...current, delivery });
+    if (!online() || (hasDeadline && !delivery)) {
+      onChange();
+      await publishDelivery().catch(() => {});
+      return false;
+    }
+    async function writeGate() {
+      try { await publishDelivery(); }
+      catch (error) {
+        if (attempt !== sendAttempt || !currentVersion()?.dirty) throw error;
+        await publishDelivery();
+      }
+    }
+    async function sendSchedule() {
+      const deadline = hasDeadline ? new Date(device.deadline).toISOString() : null;
+      if (await api.setRestPushSchedule(device.id, device.version, deadline) !== true) throw new Error(failed);
+    }
+    try {
+      // Start the request in the timer action, even if WebKit suspends a cache write.
+      await Promise.all([sendSchedule(), writeGate()]);
+      let latest = currentVersion();
+      if (!latest) return false;
+      if (!latest.dirty) return true;
+      // Another attempt at this version may have cleared the gate while this RPC
+      // was in flight. Restore the receipt before muting the foreground alarm.
+      if (hasDeadline && !latest.delivery) {
+        save({ ...latest, delivery: true });
+        await writeGate();
+        latest = currentVersion();
+        if (!latest?.delivery) return false;
+      }
+      save({ ...latest, acknowledged: hasDeadline, dirty: false });
+      onChange();
       return true;
     } catch {
-      const current = ownDevice();
-      if (current?.id === device.id && current.enabled && current.version === device.version && current.dirty) {
+      const current = currentVersion();
+      if (attempt === sendAttempt && current?.dirty) {
         save({ ...current, delivery: false });
+        onChange();
         await publishDelivery().catch(() => {});
       }
       return false;
@@ -195,14 +231,19 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       const eligible = !unavailable() && env.Notification.permission === 'granted';
       const next = { ...device, version, deadline, dirty: true, acknowledged: false, delivery: deadline !== null && eligible };
       save(next);
-      // Even offline, persist the newest intent before awaiting any RPC.
-      if (deadline !== null && !eligible) { await publishDelivery(); return false; }
       return await send(next);
     } catch { return false; }
   }
   function schedule(endsAt, expectedEndsAt) {
     if (!Number.isFinite(endsAt) || endsAt <= now()) return update(null, expectedEndsAt);
     return update(endsAt, expectedEndsAt);
+  }
+  function deliveryStatus(endsAt) {
+    const device = ownDevice();
+    if (!device?.enabled) return device?.needsRenewal ? 'fallback' : 'off';
+    if (!Number.isFinite(endsAt) || device.deadline !== endsAt || unavailable() || env.Notification.permission !== 'granted') return 'fallback';
+    if (device.acknowledged) return 'ready';
+    return device.dirty && device.delivery ? 'pending' : 'fallback';
   }
   function shouldSilence(endsAt) {
     const device = ownDevice();
@@ -250,12 +291,9 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       }
       if (current.dirty) {
         if (current.deadline !== null && current.deadline <= now()) await update(null);
-        else {
-          save({ ...current, delivery: current.deadline !== null });
-          await send(current);
-        }
+        else await send(current);
       }
     } catch { /* A temporary outage is not a revoked subscription. */ }
   }
-  return { status, enable, disable, refresh, schedule, cancel: endsAt => update(null, endsAt), shouldSilence };
+  return { status, enable, disable, refresh, schedule, cancel: endsAt => update(null, endsAt), deliveryStatus, shouldSilence };
 }

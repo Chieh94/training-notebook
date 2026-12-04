@@ -302,7 +302,8 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
   border: 1px solid var(--green); border-radius: 13px; background: var(--green); color: #fff;
   padding: 3px 8px; box-shadow: 0 -2px 12px #19382c13;
 }
-#rest-bar strong { margin-right: auto; font-variant-numeric: tabular-nums; }
+.rest-summary { margin-right: auto; font-variant-numeric: tabular-nums; }
+#rest-push-state:not([hidden]) { display: block; line-height: 1.2; }
 #rest-bar button { min-height: 44px; padding: 4px 12px; color: #fff; background: #365f4f; border-color: #608070; }
 #rest-bar button:hover { background: #456f5e; }
 #rest-bar.finished button { color: #493108; background: #ffefc9; border-color: #b19446; }
