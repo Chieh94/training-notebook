@@ -35,8 +35,13 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
   const base = defaults ?? progressionDefaults();
   const selected = item?.progression?.role || 'off';
   const machineStep = ['machine', 'assisted'].includes(move?.weightBasis) ? move.machineStep : null;
-  const sections = Object.keys(roles).map(role => ruleFields(role, machineStep != null || move?.machineUnit === 'lb' ? { ...base[role], step: machineStep } : base[role],
-    item ? selected === role ? item.progression.overrides ?? {} : {} : null, Boolean(item && selected !== role)));
+  const startingValues = selected === 'off' && move?.name === '槓鈴站姿肩推' && move.weightBasis === 'barbell' && move.mode === 'reps'
+    ? { increment: 1 } : {};
+  const sections = Object.keys(roles).map(role => {
+    const roleDefaults = machineStep != null || move?.machineUnit === 'lb' ? { ...base[role], step: machineStep } : base[role];
+    const values = selected === role ? item.progression.overrides ?? {} : startingValues;
+    return ruleFields(role, roleDefaults, item ? values : null, Boolean(item && selected !== role));
+  });
   return `<h2 id="exercise-dialog-title">${item ? escapedName + ' · ' + t('升降重規則') : t('全域升降重規則')}</h2>
     <form id="progression-form" class="stack">
     ${item ? `<label class="field"><span>${t('此課表項目的角色')}</span><select name="progressionRole">

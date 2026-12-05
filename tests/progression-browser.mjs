@@ -69,6 +69,62 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.deepEqual(currentProgram(await readState()).days[0].items[0].progression.overrides, {});
     });
 
+    await check('槓鈴站姿肩推首次啟用預填 1 kg，可取消、自訂或恢復全域', async () => {
+      await load(fixture);
+      await click('[data-tab=plan]');
+      await click('[data-action=select-plan-day][data-day="4"]');
+      const [bench, press] = currentProgram(fixture).days[3].items;
+      const openRule = async item => {
+        await click(`[data-item="${item.id}"] .plan-menu summary`);
+        await click(itemButton(item.id, 'progression-item'));
+      };
+      const saveRule = async () => {
+        await click('#progression-form [type=submit]');
+        await click(trigger('save-plan'));
+        await saved();
+      };
+      const increment = '#progression-form [data-rule-field=increment]:enabled';
+      const fieldValue = () => evaluate(`document.querySelector('${increment}').value`);
+      const cancel = '#progression-form [data-action=close-dialog]';
+
+      await openRule(bench);
+      await fill('[name=progressionRole]', 'main');
+      assert.equal(await fieldValue(), '');
+      await click(cancel);
+      const basis = itemButton(press.id, 'plan-weight-basis');
+      await click(basis + '[data-basis=dumbbell]');
+      await openRule(press);
+      await fill('[name=progressionRole]', 'main');
+      assert.equal(await fieldValue(), '');
+      await click(cancel);
+      await click(basis + '[data-basis=barbell]');
+      await openRule(press);
+      await fill('[name=progressionRole]', 'accessory');
+      assert.equal(await fieldValue(), '1');
+      await click(cancel);
+      assert.deepEqual((await readState()).programs, fixture.programs);
+
+      await openRule(press);
+      await fill('[name=progressionRole]', 'main');
+      assert.equal(await fieldValue(), '1');
+      await saveRule();
+      await click('[data-tab=history]');
+      await click(trigger('open-history-ai'));
+      assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /加重幅度 1 kg/);
+      await click('[data-tab=plan]');
+      await openRule(press);
+      await fill(increment, 3);
+      await saveRule();
+      await openRule(press);
+      assert.equal(await fieldValue(), '3');
+      await click(trigger('inherit-progression'));
+      await saveRule();
+      await openRule(press);
+      assert.equal(await fieldValue(), '');
+      assert.equal(await evaluate(`document.querySelector('${increment}').placeholder`), '2.5');
+      await click(cancel);
+    });
+
     await check('器械與輔助機選 lb 時級距必填且須為正數，補填後可儲存', async () => {
       for (const basis of ['machine', 'assisted']) {
         await load(fixture); await click('[data-tab=plan]');

@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-481bda62db6f5cfb76e889e94fc7079e09bd97919686efdc6e13d2bf91b51e5d';
+const CACHE_NAME = 'training-notebook-2e93a2c625f02cdc1acec04d6d0f15689c5d672bef948022e3257cde1a3a6644';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
