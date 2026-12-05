@@ -31,7 +31,7 @@ function ruleFields(role, base, overrides, hidden) {
     <legend>${t(roles[role])}</legend><div class="form-grid">${inputs.join('')}</div></fieldset>`;
 }
 
-export function ruleEditor(defaults, item, escapedName = '', move = null) {
+export function ruleEditor(defaults, item, escapedName = '', move = null, fromSettings = false) {
   const base = defaults ?? progressionDefaults();
   const selected = item?.progression?.role || 'off';
   const machineStep = ['machine', 'assisted'].includes(move?.weightBasis) ? move.machineStep : null;
@@ -47,7 +47,7 @@ export function ruleEditor(defaults, item, escapedName = '', move = null) {
     ${item ? `<button type="button" data-action="inherit-progression" ${selected === 'off' ? 'hidden' : ''}>${t('恢復全域預設')}</button>` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
-    <button class="primary" type="submit">${t('更新課表草稿')}</button></div></form>`;
+    <button class="primary" type="submit">${t(fromSettings ? '前往課表儲存' : '更新課表草稿')}</button></div></form>`;
 }
 
 export function changeRuleRole(form) {

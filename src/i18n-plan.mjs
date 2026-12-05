@@ -27,6 +27,7 @@ export const planStrings = {
   '留白沿用欄位顯示的預設值。輸入數值即可覆寫。': ['Leave a field blank to use the displayed default, or enter a value to override it.', '空欄では表示中の既定値を使用します。上書きする項目だけ入力してください。'],
   '恢復全域預設': ['Restore inherited defaults', '共通の既定値に戻す'],
   '更新課表草稿': ['Update plan draft', 'プランの下書きに反映'],
+  '前往課表儲存': ['Continue to plan to save', 'プラン画面に進んで保存'],
   '查看升降重結果': ['View progression result', '負荷調整の結果を確認'],
   '升降重結果': ['Progression result', '負荷調整の結果'],
   '此項目的規則或處方已編輯，請先儲存後重新計算。': ['This item or its rules have draft edits. Save the plan to recalculate.', 'この項目の設定または処方に変更があります。プランを保存して再計算してください。'],

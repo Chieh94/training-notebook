@@ -14,6 +14,34 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
   const fixture = createState('2026-11-01');
   const [first, second] = currentProgram(fixture).days[0].items;
   try {
+    await check('設定可直接開啟全域升降重規則，取消留在設定，確認後回課表儲存既有草稿', async () => {
+      await load(fixture);
+      await click('[data-tab=profile]');
+      await click(trigger('progression-defaults'));
+      assert.equal(await evaluate("document.querySelector('#progression-form [type=submit]').textContent"), '前往課表儲存');
+      await fill('[name="main.increment"]', 4);
+      await click('#progression-form [type=submit]');
+      const draftReps = `[data-item="${first.id}"] [data-plan-field=value]`;
+      await fill(draftReps, 14);
+      await click('[data-tab=profile]');
+      await click(trigger('progression-defaults'));
+      await fill('[name="main.increment"]', 6);
+      await click('#progression-form [data-action=close-dialog]');
+      assert.ok(await evaluate("!!document.querySelector('.settings-list')"));
+      await click(trigger('progression-defaults'));
+      assert.equal(await evaluate(`document.querySelector('[name="main.increment"]').valueAsNumber`), 4);
+      await fill('[name="main.increment"]', 5);
+      await click('#progression-form [type=submit]');
+      assert.equal(await evaluate("document.querySelector('[data-tab=plan]').getAttribute('aria-current')"), 'page');
+      assert.equal(await evaluate('document.activeElement.dataset.action'), 'save-plan');
+      assert.equal(await evaluate(`document.querySelector('${draftReps}').valueAsNumber`), 14);
+      assert.deepEqual((await readState()).programs, fixture.programs);
+      await click(trigger('save-plan')); await saved();
+      const result = currentProgram(await readState());
+      assert.equal(result.progressionDefaults.main.increment, 5);
+      assert.equal(result.days[0].items[0].sets[0].value, 14);
+    });
+
     await check('升降重全域與卡片覆寫可留在草稿、還原及儲存；只套用到指定訓練日', async () => {
       await load(fixture); await click('[data-tab=plan]');
       await click(trigger('progression-defaults'));

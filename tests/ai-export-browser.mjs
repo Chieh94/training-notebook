@@ -53,7 +53,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await waitFor("document.querySelector('.settings-list')");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
-      ['cloud'], ['ai'], ['exercises', 'equipment', 'shortcut'], ['language', 'backups', 'check-update'],
+      ['cloud'], ['ai'], ['exercises', 'progression-defaults', 'equipment', 'shortcut'], ['language', 'backups', 'check-update'],
     ]);
     assert.match(await text('[data-section=equipment]'), /槓鈴・槓片・啞鈴.*槓 20 kg/s);
     await screenshot('ai-export-settings.png');

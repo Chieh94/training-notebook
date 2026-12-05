@@ -27,10 +27,12 @@ function settingRow(page, detail = '', note = '') {
 }
 
 export function settingsList(profile, cloudNote, pushEnabled = false) {
+  const progression = `<button type="button" class="setting-row" data-action="progression-defaults" aria-haspopup="dialog">
+    <span>${t('全域升降重規則')}</span><span class="setting-detail"></span><span aria-hidden="true">›</span></button>`;
   const groups = [
     settingRow('cloud', '', cloudNote),
     settingRow('ai'),
-    settingRow('exercises') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
+    settingRow('exercises') + progression + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
     settingRow('language', languages[getLanguage()]) + settingRow('backups') + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
   return `<div class="settings-list">${groups.map(html => `<div class="settings-group">${html}</div>`).join('')}</div>`;

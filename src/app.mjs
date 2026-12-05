@@ -1728,13 +1728,14 @@ document.addEventListener('click', async event => {
     if (action === 'select-plan-day') { selectedPlanDay = Number(button.dataset.day); render(); }
     if (['progression-item', 'progression-defaults', 'progression-preview'].includes(action)) {
       if (!validPlan()) return;
+      ensureDraft();
       const item = action === 'progression-defaults' ? null : planItem(planDraft, selectedPlanDay, id);
       if (button.closest('details')) button.closest('details').open = false;
       if (action === 'progression-preview') showProgressionPreview(selectedPlanDay, id);
       else {
         modalContext = { type: 'progression-rule', item };
         const move = item ? core.planExercise(exercise(item.exerciseId), item) : null;
-        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(move?.name), move);
+        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(move?.name), move, tab === 'profile');
         dialog.showModal();
       }
       return;
@@ -1933,7 +1934,11 @@ document.addEventListener('submit', async event => {
       if (!item) progressionDraft = config;
       else if (config) item.progression = config;
       else delete item.progression;
-      dialog.close(); render(); return;
+      const fromSettings = tab === 'profile';
+      if (fromSettings) tab = 'plan';
+      dialog.close(); render();
+      if (fromSettings) main.querySelector('[data-action="save-plan"]').focus();
+      return;
     }
     if (form.id === 'progression-apply-form') { await applyProgressionPreview(form); return; }
     if (form.id === 'start-form') { weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
