@@ -183,6 +183,7 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 }
 .session-row.done .field input { background: transparent; }
 .dumbbell-cell > [hidden] { display: none; }
+[data-machine-setting][hidden] { display: none; }
 .dumbbell-cell > button {
   width: 100%; min-height: 38px; padding: 4px 1px; border: 0; border-radius: 8px;
   background: #f1f1ed; font-size: .88rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
@@ -451,6 +452,13 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .ai-exports details { margin-top: 8px; border-top: 1px solid var(--line); }
 .ai-exports details > summary, .plan-page > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
 .plan-page > details { margin-top: 8px; }
+.progression-fields { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.progression-fields legend { padding: 0 5px; font-weight: 650; }
+.plan-edit-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.progression-fields .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.progression-fields .field input { width: 100%; min-width: 0; }
+#progression-apply-form .data-table { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
+#progression-apply-form .data-table th:first-child { width: 14%; }
 .dialog-help-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-right: 32px; }
 .inline-help > summary { list-style: none; cursor: pointer; text-align: center; width: 28px; height: 28px; line-height: 26px; border-radius: 50%; border: 1px solid var(--line); }
 .inline-help > summary::-webkit-details-marker { display: none; }

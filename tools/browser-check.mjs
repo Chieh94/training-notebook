@@ -22,6 +22,7 @@ import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
+import { checkProgression } from '../tests/progression-browser.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 隔離測試副本路徑較長時可指定短路徑，避免 Windows CacheStorage 路徑上限。
@@ -222,6 +223,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
+  await checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState });
   await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });

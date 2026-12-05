@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { createState, currentProgram, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { dumbbellWeightFields, equipmentZone } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
+import { progressionDefaults } from '../src/progression.mjs';
 
 async function loadRelease(t, release, extraFiles = []) {
   const dir = await mkdtemp(join(tmpdir(), 'training-notebook-release-'));
@@ -25,6 +26,22 @@ async function loadRelease(t, release, extraFiles = []) {
     oldStorage: await import(pathToFileURL(join(dir, 'storage.mjs'))),
   };
 }
+
+test('正式前版 93d9548 保留原資料，拒絕重存格式 9 的規則或格式 10 的器械原始磅數', async t => {
+  const { oldStorage } = await loadRelease(t, '93d9548', ['rest-bell']);
+  const date = '2026-12-05';
+  const initial = createState(date);
+  const legacy = oldStorage.exportJSON(initial);
+  const withRules = reviseProgram(initial, currentProgram(initial).days, date, progressionDefaults());
+  const machine = initial.exercises.find(exercise => exercise.weightBasis === 'machine');
+  const withPounds = updateExercise(initial, machine.id, { machineUnit: 'lb' });
+  for (const [state, version] of [[withRules, 9], [withPounds, 10]]) {
+    const json = exportJSON(state);
+    assert.equal(parseBackup(json).schemaVersion, version);
+    assert.throws(() => oldStorage.parseBackup(json), /不支援的資料格式版本/);
+  }
+  assert.equal(oldStorage.exportJSON(initial), legacy);
+});
 
 test('3154c83 在訓練中從磅切到公斤的舊紀錄沿用實際公斤，開訓設定不能代表最後使用分區', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '3154c83', ['rest-bell']);

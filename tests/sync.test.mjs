@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, currentProgram, reviseProgram, startSession, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
+import { createState, currentProgram, reviseProgram, startSession, updateExercise, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
 import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
-import { dumbbellWeightFields } from '../src/plates.mjs';
+import { dumbbellWeightFields, nativeWeightFields } from '../src/plates.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
 
@@ -228,6 +228,33 @@ test('無法從公斤還原的課表磅數以格式 8 同步，格式 7 裝置�
   await updated.controller.sync();
   assert.deepEqual((await store.loadBundle()).state, changed);
   assert.equal(a.server.calls.upload.length, 1);
+});
+
+test('P178 尚無升降重規則的輔助機原始磅數同步至新版，格式 9 裝置保留原資料並拒絕覆寫', async () => {
+  let source = updateExercise(state('無規則輔助機原始磅數'), 'exercise-11', { weightBasis: 'assisted', machineUnit: 'lb', machineStep: 5 });
+  const session = startSession(source, 3, '2026-12-03');
+  const index = session.rows.findIndex(row => row.exercise.id === 'exercise-11');
+  session.rows[index] = updateRow(session.rows[index], { ...nativeWeightFields(12.25, 'lb', 'assisted'), value: 8 }, true);
+  source = saveSession(source, session);
+  const first = setup();
+  await first.store.save(source);
+  await first.controller.sync();
+  const remote = first.server.documents.get('a');
+  assert.equal(remote.schema_version, 10);
+  assert.equal(currentProgram(remote.data).progressionDefaults, undefined);
+  const store = memoryStore('舊裝置');
+  const before = await store.loadBundle();
+  const oldClient = setup({ server: first.server, store, supportedVersion: 9 });
+  await oldClient.controller.sync();
+  assert.equal(oldClient.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  oldClient.controller.dispose();
+  const second = setup({ server: first.server, store });
+  await second.controller.sync();
+  const latest = (await store.loadBundle()).state;
+  assert.deepEqual(latest.sessions[0], source.sessions[0]);
+  assert.equal(latest.sessions[0].rows[index].actual.weightLb, 12.25);
+  assert.equal(first.server.calls.upload.length, 1);
 });
 
 test('刪除已同步的訓練作為一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {

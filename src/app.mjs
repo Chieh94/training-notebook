@@ -3,8 +3,9 @@ import * as core from './core.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
 import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
-import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
+import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
+import { ruleEditor, changeRuleRole, readRuleEditor } from './progression-ui.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
@@ -301,6 +302,7 @@ const weightColumns = new Map();
 let localEditVersion = 0;
 let displayedCharts = [];
 let savedPlan = null;
+let progressionDraft;
 const saveFeedback = new WeakMap();
 let syncController;
 const cloudUI = createCloudUI({
@@ -349,7 +351,10 @@ function showSaved(button) {
   saveFeedback.set(button, { label, timer });
 }
 function planHasEdits() {
-  return Boolean(planDraft && (JSON.stringify(planDraft) !== savedPlan || main.querySelector('[data-plan-field]:invalid')));
+  return Boolean(planDraft && (planFingerprint(planDraft, progressionDraft) !== savedPlan || main.querySelector('[data-plan-field]:invalid')));
+}
+function planFingerprint(days, defaults) {
+  return JSON.stringify([days, defaults ?? null]);
 }
 function visiblePlanMarkdown() {
   const invalid = main.querySelectorAll('[data-plan-field]:invalid');
@@ -383,17 +388,18 @@ function validPlan() {
   if (invalid) { invalid.reportValidity(); return false; }
   return true;
 }
-function persist(next, { profilePatch, updateBodyweights } = {}) {
+function persist(next, { profilePatch, updateBodyweights, expectedState } = {}) {
   const editVersion = ++localEditVersion;
   const nextState = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
-  if (!profilePatch && !updateBodyweights) state = nextState;
+  if (!profilePatch && !updateBodyweights && !expectedState) state = nextState;
   const snapshot = clone(nextState);
   setSaveStatus('正在保存…');
   const saving = saveQueue.catch(() => {}).then(async () => {
     // 分頁只合併最後成功寫入的欄位，連續儲存也不會帶回被丟棄的草稿。
     snapshot.profile = profilePatch ? { ...savedProfile, ...profilePatch } : savedProfile;
     snapshot.bodyweights = updateBodyweights ? updateBodyweights(state.bodyweights) : state.bodyweights;
-    const saved = await store.save(snapshot);
+    const saved = await store.save(snapshot, { expectedState });
+    if (expectedState) state = nextState;
     savedProfile = saved.profile;
     state = { ...state, profile: saved.profile, bodyweights: saved.bodyweights,
       meta: editVersion === localEditVersion ? saved.meta : state.meta };
@@ -404,18 +410,23 @@ function persist(next, { profilePatch, updateBodyweights } = {}) {
       setSaveStatus('本機已存');
     }
   }).catch(error => {
+    if (error.code === 'STALE_DOCUMENT') {
+      setSaveStatus('本機資料已更新');
+      throw error;
+    }
     setSaveStatus('保存失敗', true);
     notify('本機保存失敗，輸入仍保留在畫面。請先匯出 JSON 備份：{error}', true, {error: error.message});
     throw error;
   });
   // 設定寫入失敗時，只有表單保留草稿。離開後可以直接使用已存資料。
-  saveQueue = profilePatch || updateBodyweights ? saving.catch(() => {}) : saving;
+  saveQueue = profilePatch || updateBodyweights || expectedState ? saving.catch(() => {}) : saving;
   return saving;
 }
 function ensureDraft() {
   if (planDraft) return;
   planDraft = clone(program().days);
-  savedPlan = JSON.stringify(planDraft);
+  progressionDraft = clone(program().progressionDefaults);
+  savedPlan = planFingerprint(planDraft, progressionDraft);
 }
 // Only the unsaved drag order is discarded on leaving the plan. Both orders
 // reference the same items, so set edits remain in the existing draft.
@@ -501,7 +512,7 @@ function actualText(row) {
   // 上次明細會在成績後另標失敗；成績本身只列重量、主要值與 RPE。
   if (core.usesBodyweightReference(row) || ['assisted', 'weighted'].includes(row.exercise.weightBasis)) return core.formatRow({ ...row, failed: false }, false, t);
   const actual = row.actual;
-  const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')) : core.formatWeight(row.exercise, actual.weight, actual.weightLb);
+  const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')) : core.formatWeight(row.exercise, actual.weight, actual.weightLb, actual.weightUnit);
   return `${weight} × ${actual.value ?? '—'} ${t(UNITS[row.exercise.mode])}＠${actual.rpe ?? ''}`;
 }
 function recentText(exerciseId, excludedId = null) {
@@ -568,6 +579,9 @@ function renderTraining() {
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
 const invalidSessionFields = '[data-actual]:invalid, [data-session-field]:invalid';
 const sessionWeightLabels = { barbell: '槓鈴 kg', dumbbell: '單顆 kg', machine: '器械 kg', added: '額外 kg', assisted: '輔助 kg', weighted: '負重 kg' };
+function weightHeading(move, unit) {
+  return t(sessionWeightLabels[move.weightBasis].replace('kg', unit ?? 'kg'));
+}
 function addedWeightVisible(itemId, move, previous) {
   if (!weightColumns.has(itemId)) {
     const hasLoad = weight => weight != null && weight !== 0;
@@ -611,6 +625,7 @@ function displayDumbbell(values, zone) {
   return dumbbellDisplayWeight(values.weight, zone, values.weightLb);
 }
 function previousSetText(row, zone) {
+  if (supportsMachineUnit(row.exercise)) zone = row.actual.weightUnit ?? 'kg';
   const { weight, value, rpe } = row.actual;
   const showWeight = row.exercise.mode !== 'time' && row.exercise.weightBasis !== 'bodyweight';
   const load = weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填'))
@@ -645,8 +660,8 @@ function renderSession() {
     const adjustable = move.mode !== 'time' && move.weightBasis === 'added';
     const showWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight' && (!adjustable || addedWeightVisible(itemId, move, previous));
     const hasReference = rows.some(core.usesBodyweightReference);
-    const dumbbellZone = snapshotDumbbellZone(move);
-    const weightLabel = hasReference ? t('session.weight.reference') : showWeight ? t(dumbbellZone === 'lb' ? '單顆 lb' : sessionWeightLabels[move.weightBasis]) : '';
+    const nativeUnit = supportsMachineUnit(move) ? snapshotWeightUnit(move) : snapshotDumbbellZone(move);
+    const weightLabel = hasReference ? t('session.weight.reference') : showWeight ? weightHeading(move, nativeUnit) : '';
     const formal = rows.filter(row => !row.warmup);
     const setIds = [...new Set(formal.map(row => row.setId))];
     const headers = `<div class="set-grid set-columns" aria-hidden="true">
@@ -663,7 +678,7 @@ function renderSession() {
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
       ${rows.map(row => row.warmup
         ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t))}</p>` : '')
-        : renderSessionRow(row, setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), dumbbellZone)).join('')}
+        : renderSessionRow(row, setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), nativeUnit)).join('')}
       <footer class="session-card-footer">
         <button type="button" class="add-session-set" data-action="add-session-set" data-id="${esc(itemId)}">${t('＋ 加一組')}</button>
         ${move.weightBasis === 'barbell' && weightLabel ? renderPlateButton(itemId, formal) : ''}
@@ -695,26 +710,26 @@ function refreshSessionTotals() {
   const totals = main.querySelector('#session-totals');
   if (activeSession && totals) totals.innerHTML = renderSessionTotals();
 }
-function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, dumbbellZone) {
+function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, nativeUnit) {
   const result = core.rowStatus(row);
   const setLabel = `${setIndex}${row.side ? (row.side === 'left' ? t('左') : t('右')) : ''}`;
   const id = esc(row.id);
   const previousCell = previous
-    ? `<button type="button" data-action="use-previous" data-id="${id}" aria-label="${esc(t('第 {set} 組帶入上次 {value}', {set:setLabel,value:previousSetText(previous, dumbbellZone)}))}">${esc(previousSetText(previous, dumbbellZone))}</button>`
+    ? `<button type="button" data-action="use-previous" data-id="${id}" aria-label="${esc(t('第 {set} 組帶入上次 {value}', {set:setLabel,value:previousSetText(previous, nativeUnit)}))}">${esc(previousSetText(previous, nativeUnit))}</button>`
     : '—';
   const rack = core.supportsSetRack(row.exercise) ? t('槓位 {value}', { value: core.rowRackPosition(activeSession, row) ?? '—' }) : '';
   let weight = '';
   if (core.usesBodyweightReference(row)) {
     weight = `<output class="col-weight" data-bodyweight-reference="${id}" aria-live="off" aria-label="${t('自動帶入體重（kg）')}">${esc(row.actual.weight ?? '—')}</output>`;
-  } else if (weightLabel && dumbbellZone && !activeSession.ended) {
-    const value = displayDumbbell(row.actual, dumbbellZone);
-    const text = value == null ? t('重量未填') : `${value} ${dumbbellZone}`;
+  } else if (weightLabel && row.exercise.weightBasis === 'dumbbell' && !activeSession.ended) {
+    const value = displayDumbbell(row.actual, nativeUnit);
+    const text = value == null ? t('重量未填') : `${value} ${nativeUnit}`;
     weight = `<div class="col-weight dumbbell-cell">
       <button type="button" data-action="open-dumbbell" data-id="${id}" aria-haspopup="dialog" aria-label="${esc(weightLabel + ' · ' + text)}">${esc(text)}</button>
-      <label class="field" hidden><span>${esc(weightLabel)}</span><input type="number" name="weight" inputmode="decimal" min="0" step="any" data-actual="weight" data-unit="${dumbbellZone}" value="${esc(value)}"></label></div>`;
+      <label class="field" hidden><span>${esc(weightLabel)}</span><input type="number" name="weight" inputmode="decimal" min="0" step="any" data-actual="weight" data-unit="${nativeUnit}" value="${esc(value)}"></label></div>`;
   } else if (weightLabel && row.exercise.weightBasis !== 'bodyweight') {
-    const value = dumbbellZone ? displayDumbbell(row.actual, dumbbellZone) : row.actual.weight;
-    const unitAttribute = dumbbellZone ? `data-unit="${dumbbellZone}"` : '';
+    const value = nativeUnit ? displayDumbbell(row.actual, nativeUnit) : row.actual.weight;
+    const unitAttribute = nativeUnit ? `data-unit="${nativeUnit}"` : '';
     weight = `<div class="col-weight">${weightField(weightLabel, value, row.exercise,
       `data-actual="weight" ${unitAttribute} aria-label="${esc(weightLabel)} · ${row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')}" placeholder="${t(row.exercise.weightBasis === 'added' ? 'session.weight.bodyweight' : 'session.weight.blank')}"`)}</div>`;
   }
@@ -745,7 +760,8 @@ function renderPlan() {
     <label class="picker-pill"><span class="pill-face">${countLabel(planDraft.length)}</span>
       <select id="day-count" aria-label="${t('一週幾練')}">${counts}</select></label></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items.length)).join('')}
-    <button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
+    <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
+      <button type="button" class="small" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button></div>
     ${exportPreview('plan', '')}
     <div class="plan-save"><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
       <button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
@@ -757,6 +773,7 @@ function renderPlanMenu(item, index, count) {
     ${index > 0 ? `<button type="button" data-action="move-item" data-direction="-1" data-id="${id}">${t('上移')}</button>` : ''}
     ${index < count - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">${t('下移')}</button>` : ''}
     <button type="button" data-action="plan-exercise-settings" data-id="${esc(item.exerciseId)}">${t('動作設定…')}</button>
+    <button type="button" data-action="progression-item" data-id="${id}" aria-haspopup="dialog">${t('升降重規則')}</button>
     <button type="button" data-action="remove-item" data-id="${id}">${t('移除動作')}</button></div></details>`;
 }
 function defaultPlanEquipment(move) {
@@ -774,8 +791,8 @@ function renderPlanItem(item, index, count) {
   const needsWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight';
   const sets = item.sets.filter(set => !set.warmup);
   const hasOldWeight = !needsWeight && sets.some(set => set.weight != null);
-  const weightUnit = needsWeight && equipmentZone(move) === 'lb' ? 'lb' : 'kg';
-  const weightLabel = needsWeight ? t(weightUnit === 'lb' ? '單顆 lb' : sessionWeightLabels[move.weightBasis]) : hasOldWeight ? 'kg' : '';
+  const weightUnit = needsWeight ? snapshotWeightUnit(move) : 'kg';
+  const weightLabel = needsWeight ? weightHeading(move, weightUnit) : hasOldWeight ? 'kg' : '';
   const table = sets.length ? `<div class="plan-grid plan-grid-head" aria-hidden="true"><span>${t('組')}</span>
     <span>${t(sessionUnits[move.mode])}</span><span>${weightLabel}</span></div>
     ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight, weightUnit)).join('')}` : '';
@@ -787,6 +804,7 @@ function renderPlanItem(item, index, count) {
       <div class="plan-item-title"><h3>${esc(move.name)}</h3></div>${renderPlanMenu(item, index, count)}</div>
     <div class="plan-equipment" role="group" aria-label="${esc(t('{name} 使用器材', { name: move.name }))}">${equipment}</div>
     ${hasOldWeight ? `<p class="hint old-weight-hint">${t('這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。')}</p>` : ''}
+    ${item.progression ? `<button type="button" class="small" data-action="progression-preview" data-id="${id}" aria-haspopup="dialog">${t('查看升降重結果')}</button>` : ''}
     ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">${t('＋ 加一組')}</button>
       <div class="plan-rest" role="group" aria-label="${esc(t('{name} 組間休息', { name: move.name }))}">
         <button type="button" data-action="plan-rest-step" data-delta="-30" ${move.restSeconds === 0 ? 'disabled' : ''}>${t('−30 秒')}</button>
@@ -1136,7 +1154,7 @@ async function persistExerciseList(next) {
   const saving = persist(next), version = localEditVersion;
   try { await saving; }
   catch (error) {
-    if (version === localEditVersion) state = { ...state, exercises: previous.exercises, meta: previous.meta };
+    if (version === localEditVersion) state = { ...state, schemaVersion: previous.schemaVersion, exercises: previous.exercises, meta: previous.meta };
     throw error;
   }
 }
@@ -1144,13 +1162,17 @@ function showExerciseDialog(move, context) {
   modalContext = context;
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉動作設定')}">✕</button>
     <div class="dialog-help-heading"><h2 id="exercise-dialog-title">${move.id ? t('編輯動作') : t('第一次使用這個動作')}</h2>
-      <details class="inline-help"><summary aria-label="${t('動作設定說明')}">?</summary><p class="hint">${t('輔助填機器提供的公斤數，負重填外加公斤數，留白皆為重量未填。舊額外負重可填負數表示輔助，留白代表徒手。器械填機器或滑輪顯示的公斤數。')}</p></details></div>
+      <details class="inline-help"><summary aria-label="${t('動作設定說明')}">?</summary><p class="hint">${t('器械填機器顯示的重量，輔助填機器提供的輔助量，單位可選 kg 或 lb。負重填外加公斤數。舊額外負重的負數表示輔助，留白代表徒手。')}</p></details></div>
     <form id="exercise-form"><div class="form-grid">
       <div class="wide">${field('動作名稱', 'name', move.name, 'required')}</div>
       <label class="field"><span>${t('主要肌群')}</span><select name="muscle">${options(Object.fromEntries(MUSCLES.map(value => [value, value])), move.muscle)}</select></label>
       <label class="field"><span>${t('記錄方式')}</span><select name="mode">${options(MODES, move.mode)}</select></label>
       <label class="field"><span>${t('重量口徑')}</span><select name="weightBasis">${weightBasisOptions(move.mode, move.weightBasis)}</select></label>
       <div data-zone-field${equipmentZone(move) ? '' : ' hidden'}>${equipmentZoneField(move)}</div>
+      <label class="field" data-machine-setting${supportsMachineUnit(move) ? '' : ' hidden'}><span>${t('重量單位')}</span>
+        <select name="machineUnit"${supportsMachineUnit(move) ? '' : ' disabled'}>${options({ kg: 'kg', lb: 'lb' }, move.machineUnit ?? 'kg')}</select></label>
+      <label class="field" data-machine-setting${supportsMachineUnit(move) ? '' : ' hidden'}><span data-machine-step-label>${t('器材級距（{unit}）', { unit: move.machineUnit ?? 'kg' })}</span>
+        <input type="number" name="machineStep" min="0" step="any" inputmode="decimal" value="${esc(move.machineStep)}"${supportsMachineUnit(move) ? '' : ' disabled'}></label>
       <label class="check"><input type="checkbox" name="trackRack" ${move.trackRack ? 'checked' : ''}>${t(core.supportsSetRack(move) ? '使用整張卡的預設架位' : '記架位')}</label>
       <div class="wide">${field('動作備註', 'note', move.note)}</div>
       ${field('休息秒數', 'restSeconds', move.restSeconds ?? core.DEFAULT_REST_SECONDS, 'type="number" inputmode="numeric" min="0" step="1" required')}
@@ -1188,6 +1210,99 @@ function showPlanRestDialog(item, seconds) {
   dialog.showModal();
   dialog.querySelector('input').select();
 }
+
+function planItem(days, day, id) {
+  return days.find(entry => entry.day === day)?.items.find(item => item.id === id);
+}
+
+function progressionPreview(day, id) {
+  const stored = planItem(program().days, day, id), draft = planItem(planDraft, day, id);
+  const { session, item, result } = core.currentProgression(state, day, id, localDate(), t);
+  const differs = JSON.stringify(stored) !== JSON.stringify(draft) ||
+    JSON.stringify(program().progressionDefaults) !== JSON.stringify(progressionDraft);
+  const choices = !differs && result ? result.choices.filter(choice =>
+    JSON.stringify(choice.sets) !== JSON.stringify(item.sets)) : [];
+  const reason = differs ? t('此項目的規則或處方已編輯，請先儲存後重新計算。')
+    : result?.reason ?? t(session && !session.ended ? '此項目的最近一場訓練仍在進行中。' : '尚無相同規則與處方的已結束紀錄。');
+  return { item, result, choices, reason, stamp: JSON.stringify([program().id, day, id, session, item, result, differs]) };
+}
+
+function previewSets(move, previous, next) {
+  const formal = sets => sets.filter(set => !set.warmup);
+  const oldSets = formal(previous), newSets = formal(next);
+  const label = set => set ? core.formatRow({ exercise: move, target: set }, true, t, false) : '—';
+  return `<table class="data-table"><thead><tr><th>${t('組')}</th><th>${t('目前處方')}</th><th>${t('套用後')}</th></tr></thead><tbody>${oldSets.map((old, index) => {
+    const proposed = newSets.find(set => set.id === old.id);
+    return `<tr><th scope="row">${index + 1}</th><td>${esc(label(old))}</td><td>${esc(label(proposed))}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function showProgressionPreview(day, id) {
+  const preview = progressionPreview(day, id);
+  modalContext = { type: 'progression-preview', id, day, preview };
+  const { choices, reason, result, item } = preview;
+  const draft = planItem(planDraft, day, id);
+  dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
+    <p>${esc(reason)}</p>${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
+    <form id="progression-apply-form" class="stack">
+    ${choices.length ? `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice">${choices.map((choice, index) =>
+      `<option value="${index}">${esc(choice.label)}</option>`).join('')}</select></label>
+      <div data-progression-diff>${previewSets(item.exercise, item.sets, choices[0].sets)}</div>
+      ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
+    <p role="alert" class="error" data-dialog-error hidden></p>
+    <div class="actions end"><button type="button" data-action="close-dialog">${t('關閉')}</button>
+    ${choices.length ? `<button type="submit" class="primary">${t('確認套用至課表')}</button>` : ''}</div></form>`;
+  dialog.showModal();
+}
+
+async function applyProgressionPreview(form) {
+  const { day, id, preview } = modalContext;
+  const submit = form.querySelector('[type=submit]');
+  if (!submit || submit.disabled) return;
+  const choiceIndex = Number(form.elements.progressionChoice.value);
+  submit.disabled = true;
+  try {
+    await saveQueue;
+    const fresh = progressionPreview(day, id);
+    if (fresh.stamp !== preview.stamp || !fresh.choices[choiceIndex]) throw new Error(t('資料已變更，請重新核對課表。'));
+    const dirty = planHasEdits();
+    const days = clone(program().days);
+    planItem(days, day, id).sets = fresh.choices[choiceIndex].sets;
+    const next = core.reviseProgram(state, days, localDate());
+    await persist(next, { expectedState: state });
+    if (dirty) {
+      Object.assign(planItem(planDraft, day, id), clone(planItem(program().days, day, id)));
+      savedPlan = planFingerprint(program().days, program().progressionDefaults);
+    } else {
+      planDraft = null; ensureDraft();
+    }
+    dialog.close(); render(); notify('已儲存');
+  } catch (error) {
+    if (error.code === 'STALE_DOCUMENT') {
+      await refreshConflictedPlan();
+      return;
+    }
+    throw error;
+  } finally { submit.disabled = false; }
+}
+
+async function refreshConflictedPlan() {
+  const latest = await store.load();
+  const latestPlan = latest && core.currentProgram(latest);
+  if (!latestPlan) throw new Error(t('資料已變更，請重新核對課表。'));
+  const dirty = planHasEdits();
+  if (dirty && savedPlan !== planFingerprint(latestPlan.days, latestPlan.progressionDefaults)) {
+    // A competing plan edit can overlap a draft. Keep the editable draft and
+    // block writes against its stale base so neither version is overwritten.
+    throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。'));
+  }
+  const days = planDraft, defaults = progressionDraft;
+  resetViewAfterImport(latest); ensureDraft();
+  if (dirty) { planDraft = days; progressionDraft = defaults; }
+  if (dialog.open) dialog.close();
+  render(); notify('資料已變更，請重新核對課表。', true);
+}
+
 function showSessionOptions(itemId) {
   const move = sessionItemExercise(itemId);
   if (!move) return;
@@ -1363,7 +1478,11 @@ function readRowActual(element, row, changedInput) {
   element.querySelectorAll('[data-actual]').forEach(input => {
     // 沒編輯啞鈴重量時保留原公斤值，避免確認或改次數時把顯示的磅數再次取整。
     if (input.dataset.unit) {
-      if (input === changedInput) Object.assign(result, dumbbellWeightFields(number(input.value), input.dataset.unit));
+      if (input === changedInput) {
+        delete result.weightUnit;
+        delete result.inputWeightBasis;
+        Object.assign(result, nativeWeightFields(number(input.value), input.dataset.unit, row.exercise.weightBasis));
+      }
     } else {
       result[input.dataset.actual] = number(input.value);
     }
@@ -1418,7 +1537,7 @@ function resetViewAfterImport(next) {
     }
   }
   state = next; stopRestIfSessionRemoved(); savedProfile = next.profile;
-  activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1;
+  activeSession = null; planDraft = null; progressionDraft = undefined; savedPlan = null; selectedPlanDay = 1;
   setSaveStatus('本機已存');
 }
 
@@ -1607,6 +1726,24 @@ document.addEventListener('click', async event => {
     if (action === 'create-plan-exercise') await addByName(exerciseSearch, { type: 'plan' });
     if (action === 'close-exercises') { exerciseList = null; render(); }
     if (action === 'select-plan-day') { selectedPlanDay = Number(button.dataset.day); render(); }
+    if (['progression-item', 'progression-defaults', 'progression-preview'].includes(action)) {
+      if (!validPlan()) return;
+      const item = action === 'progression-defaults' ? null : planItem(planDraft, selectedPlanDay, id);
+      if (button.closest('details')) button.closest('details').open = false;
+      if (action === 'progression-preview') showProgressionPreview(selectedPlanDay, id);
+      else {
+        modalContext = { type: 'progression-rule', item };
+        const move = item ? core.planExercise(exercise(item.exerciseId), item) : null;
+        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(move?.name), move);
+        dialog.showModal();
+      }
+      return;
+    }
+    if (action === 'inherit-progression') {
+      for (const input of button.form.querySelectorAll('[data-rule-field]:enabled')) input.value = '';
+      button.form.querySelector('[data-dialog-error]').hidden = true;
+      return;
+    }
     if (action === 'plan-weight-basis' && validPlan()) {
       const itemId = button.closest('[data-item]').dataset.item;
       const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === itemId);
@@ -1646,16 +1783,19 @@ document.addEventListener('click', async event => {
     if (action === 'save-plan') {
       if (button.disabled || !validPlan()) return;
       const previous = state;
-      const next = core.reviseProgram(state, planDraft, localDate());
+      const next = core.reviseProgram(state, planDraft, localDate(), progressionDraft);
       const shell = main.closest('.app-shell');
       button.disabled = true;
       shell.inert = true;
       try {
-        const saving = persist(next), version = localEditVersion;
+        const saving = persist(next, { expectedState: previous }), version = localEditVersion;
         try { await saving; }
-        catch (error) { if (version === localEditVersion) state = previous; throw error; }
-        planDraft = clone(program().days);
-        savedPlan = JSON.stringify(planDraft);
+        catch (error) {
+          if (version === localEditVersion) state = previous;
+          if (error.code === 'STALE_DOCUMENT') { await refreshConflictedPlan(); return; }
+          throw error;
+        }
+        planDraft = null; ensureDraft();
         notify('已儲存'); render(); showSaved(main.querySelector('[data-action="save-plan"]'));
       } finally { shell.inert = false; button.disabled = false; }
     }
@@ -1702,8 +1842,8 @@ document.addEventListener('click', async event => {
       if (action === 'use-previous') {
         const previous = core.previousExercise(state.sessions, activeSession, row.exercise)?.byRowId.get(id);
         if (!previous) return;
-        const { value, weight, weightLb } = previous.actual;
-        activeSession.rows[index] = core.updateRow(row, { value, weight, weightLb }, false);
+        const { value, weight, weightLb, weightUnit, inputWeightBasis } = previous.actual;
+        activeSession.rows[index] = core.updateRow(row, { value, weight, weightLb, weightUnit, inputWeightBasis }, false);
       } else {
         activeSession.rows[index] = { ...row, failed: !row.failed };
       }
@@ -1725,8 +1865,14 @@ document.addEventListener('click', async event => {
     if (action === 'delete-session') await deleteActiveSession();
     if (action === 'end-session' && activeSession) {
       if (!valid(main, invalidSessionFields)) return;
+      if (!activeSession.ended && activeSession.plannedItems.some(item => item.progression) && activeSession.rows.some(row => core.rowStatus(row).done)) {
+        const missing = activeSession.rows.filter(row => !row.added && !(row.plannedWarmup ?? row.warmup) && !core.rowStatus(row).done);
+        if (missing.length && !confirm(t('還有 {count} 筆正式組未確認，結束後會算未完成。要結束訓練嗎？', { count: missing.length }))) return;
+      }
       const id = activeSession.id;
-      activeSession.ended = true; await saveActive();
+      button.disabled = true;
+      try { await applySessionEdit({ ...activeSession, ended: true }); }
+      finally { button.disabled = false; }
       if (restTimer.sessionId === id && restPush.status().enabled) skipRest();
       if (activeSession?.id !== id) return;
       const summary = core.endSummary(state.sessions, activeSession);
@@ -1781,6 +1927,15 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id.startsWith('cloud-')) { await cloudUI.handleSubmit(form); return; }
     const values = new FormData(form);
+    if (form.id === 'progression-form') {
+      const config = readRuleEditor(form, progressionDraft, planDraft);
+      const item = modalContext.item;
+      if (!item) progressionDraft = config;
+      else if (config) item.progression = config;
+      else delete item.progression;
+      dialog.close(); render(); return;
+    }
+    if (form.id === 'progression-apply-form') { await applyProgressionPreview(form); return; }
     if (form.id === 'start-form') { weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'rack-form') {
@@ -1814,6 +1969,10 @@ document.addEventListener('submit', async event => {
       const data = { name: String(values.get('name')).trim(), muscle: String(values.get('muscle')), mode: String(values.get('mode')), weightBasis: String(values.get('weightBasis')), unilateral: values.has('unilateral'),
         note: String(values.get('note')).trim(), restSeconds: Number(values.get('restSeconds')), trackRack: values.has('trackRack') };
       if (values.has('equipmentZone')) data.equipmentZone = String(values.get('equipmentZone'));
+      if (values.has('machineUnit')) {
+        data.machineUnit = String(values.get('machineUnit'));
+        data.machineStep = number(values.get('machineStep'));
+      }
       if (!data.name) return;
       const { type, id } = modalContext;
       const existing = type === 'edit' ? exercise(id) : null;
@@ -1909,10 +2068,13 @@ document.addEventListener('input', event => {
     const set = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
     if (input.dataset.planField === 'rackPosition' && !input.value) delete set.rackPosition;
     else if (input.dataset.planField === 'weight') {
-      const weights = dumbbellWeightFields(number(input.value), input.dataset.unit);
+      const weights = nativeWeightFields(number(input.value), input.dataset.unit, item.weightBasis ?? exercise(item.exerciseId).weightBasis);
       set.weight = weights.weight;
       if (weights.weightLb == null) delete set.weightLb;
       else set.weightLb = weights.weightLb;
+      delete set.weightUnit;
+      delete set.inputWeightBasis;
+      if (weights.weightUnit) Object.assign(set, { weightUnit: weights.weightUnit, inputWeightBasis: weights.inputWeightBasis });
     } else set[input.dataset.planField] = number(input.value);
     const hint = card.querySelector('.old-weight-hint');
     if (input.dataset.planField === 'weight' && hint) {
@@ -1941,11 +2103,26 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const input = event.target;
   try {
+    if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
+    if (input.name === 'progressionChoice') {
+      const { item, choices } = modalContext.preview;
+      input.form.querySelector('[data-progression-diff]').innerHTML = previewSets(item.exercise, item.sets, choices[Number(input.value)].sets);
+      return;
+    }
     if (input.id === 'rest-push-enabled') { await toggleRestPush(input.checked); return; }
     if (input.dataset.actual && activeSession) refreshEditedRow(input);
     if (input.form?.id === 'exercise-form' && input.name === 'mode') {
       const basis = input.form.elements.weightBasis;
       basis.innerHTML = weightBasisOptions(input.value, basis.value);
+    }
+    if (input.form?.id === 'exercise-form' && ['mode', 'weightBasis', 'machineUnit'].includes(input.name)) {
+      const form = input.form;
+      const enabled = supportsMachineUnit({ mode: form.elements.mode.value, weightBasis: form.elements.weightBasis.value });
+      for (const label of form.querySelectorAll('[data-machine-setting]')) {
+        label.hidden = !enabled;
+        label.querySelector('input,select').disabled = !enabled;
+      }
+      form.querySelector('[data-machine-step-label]').textContent = t('器材級距（{unit}）', { unit: form.elements.machineUnit.value });
     }
     if (input.form?.id === 'exercise-form' && ['mode', 'weightBasis', 'name'].includes(input.name)) {
       const form = input.form;
@@ -2076,7 +2253,7 @@ function pendingInputMessage() {
   if (summaryDialog.open) return t('請先完成訓練摘要，再立即同步。');
   if (dialog.open || dumbbellDialog.open || plateDialog.open) return t('請先完成動作編輯，再立即同步。');
   if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return t('請先修正訓練中的輸入，再立即同步。');
-  if (planDraft && JSON.stringify(planDraft) !== savedPlan) return t('請先儲存課表，再立即同步。');
+  if (planHasEdits()) return t('請先儲存課表，再立即同步。');
   if (weightDialog.open || profileHasEdits()) return t('請先儲存這一頁');
   if (activeSession && !activeSession.counted) return t('請先確認已做的組，或離開這次訓練，再立即同步。');
   return '';
@@ -2114,7 +2291,7 @@ export async function prepareForUpdate() {
   if (dialog.open || dumbbellDialog.open || plateDialog.open) {
     notify('請先完成動作設定，再套用更新。'); return false;
   }
-  if (planDraft && JSON.stringify(planDraft) !== savedPlan) {
+  if (planHasEdits()) {
     notify('課表還有未儲存的變更，請先到課表頁儲存，再套用更新。'); return false;
   }
   if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.rpe != null || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row))) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {

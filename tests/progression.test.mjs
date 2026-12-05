@@ -1,0 +1,221 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  progressionDefaults, effectiveProgression, makeProgressionSnapshot, validateProgressionDefaults,
+  validateItemProgression, validateProgressionSnapshot, evaluateProgression, sameProgressionPlan,
+} from '../src/progression.mjs';
+import { dumbbellWeightFields } from '../src/plates.mjs';
+
+const profile = { barWeight: 20, plates: [1.25, 2.5, 5, 10, 20].map(weight => ({ weight, pairs: 4 })) };
+function attempt(id, options = {}) {
+  const { role = 'main', kind = 'barbell', unit = 'kg', loads = [60, 60, 60], actual = loads, reps = [4, 4, 4],
+    done = reps, rpes = [8, 8, 8], overrides = {}, ended = true, day = 1, date = '2026-12-05',
+    unilateral = false, equipment = profile, machineStep, marker = 'period1' } = options;
+  const exercise = { id: 'lift', name: '測試', unilateral, mode: 'reps', weightBasis: kind };
+  if (unit === 'lb' && kind === 'dumbbell') Object.assign(exercise, { equipmentZone: 'lb', recordedDumbbellUnit: 'lb' });
+  if (unit === 'lb' && ['machine','assisted'].includes(kind)) exercise.machineUnit = 'lb';
+  if (machineStep != null) exercise.machineStep = machineStep;
+  const config = { role, overrides };
+  const progression = makeProgressionSnapshot(progressionDefaults(), config, exercise, equipment);
+  function loadFields(value) {
+    const fields = dumbbellWeightFields(value, unit);
+    if (unit === 'lb' && value != null && ['machine','assisted'].includes(kind)) Object.assign(fields, { weightUnit:unit, inputWeightBasis:kind });
+    return fields;
+  }
+  const sets = reps.map((value, i) => ({ id: 'set-' + i, value, warmup: false, rpe: null, ...loadFields(loads[i]) }));
+  const item = { id: 'slot', exercise, sets, progression, progressionSince: marker };
+  const rows = sets.flatMap((set, i) => (unilateral ? ['left','right'] : [null]).map((side, j) => ({
+    itemId: 'slot', setId: set.id, exercise, target: { ...set },
+    actual: { value: Array.isArray(done[i]) ? done[i][j] : done[i], rpe: rpes[i], ...loadFields(actual[i]) },
+    side, confirmed: true, added: false, warmup: false, plannedWarmup: false,
+  })));
+  return { id, date, day, ended, counted: true, plannedItems: [item], rows };
+}
+function evaluation(history, current = history.at(-1)) { return evaluateProgression(history, current, 'slot'); }
+
+test('規則欄位可覆寫，還原繼承及儲存快照的值不互相污染', () => {
+  const defaults = progressionDefaults();
+  validateProgressionDefaults(defaults);
+  for (const changes of [{ successCount: 0 }, { deloadMin: 11 }, { holdRpe: 8 }, { step: Infinity }, { name: 2 }]) {
+    assert.throws(() => validateItemProgression({ role: 'main', overrides: changes }, defaults));
+  }
+  assert.throws(() => validateItemProgression({ role: 'accessory', overrides: { maxReps: 7 } }));
+  assert.throws(() => validateItemProgression({ role: 'accessory', overrides: { topRpe: 8.25 } }));
+  assert.equal(effectiveProgression(defaults, null), null);
+  const item = attempt('1', { kind: 'machine', machineStep: 10, overrides: { step: 5 } }).plannedItems[0];
+  assert.equal(item.progression.equipment.step, 5);
+  assert.deepEqual(item.progression.overridden, ['step']);
+  validateProgressionSnapshot(item.progression);
+  assert.throws(() => validateProgressionSnapshot({ ...item.progression, equipment: { kind: 'machine', unit: 'lb', step: 0 } }));
+  assert.equal(defaults.main.step, 2.5);
+});
+
+test('主項逐組最高 RPE 的各邊界、即時與連續門檻，失敗標記獨立', () => {
+  for (const [highest, result] of [[7,'increase'], [7.5,'hold'], [8,'hold'], [8.5,'hold'], [9,'hold'], [9.5,'hold'], [10,'hold']]) {
+    const entry = attempt('1', { rpes: [6, highest, 6.5] });
+    entry.rows[0].failed = true;
+    const r = evaluation([entry]);
+    assert.equal(r.action, result);
+    assert.equal(r.maxRpe, highest);
+    assert.equal(r.failures, 0);
+    assert.equal(r.choices[0]?.sets[0].weight, highest === 7 ? 62.5 : undefined);
+  }
+  const h = [attempt('prior', { date: '2026-11-29' }), attempt('first'), attempt('later', { ended: false })];
+  assert.equal(evaluation(h, h[1]).successes, 2);
+  assert.equal(evaluation(h, h[1]).action, 'increase');
+  assert.equal(evaluation(h).action, 'ongoing');
+  const repaired = structuredClone(h);
+  repaired[0].rows[1].actual.rpe = 9;
+  assert.equal(evaluation(repaired, repaired[1]).action, 'hold');
+});
+
+test('同日依首次保存順序，課表日、有效版本、組次及已更換的負荷分隔連續次數', () => {
+  const a = attempt('a'), b = attempt('b');
+  assert.equal(evaluation([a,b], a).successes, 1);
+  assert.equal(evaluation([a,b]).successes, 2);
+  for (const prior of [attempt('q',{ day: 2 }), attempt('q',{ reps: [3,3,3] }), attempt('q',{ marker:'other' }),
+    attempt('q',{ loads:[62.5,62.5,62.5] }), attempt('q',{ overrides:{ successCount:3 } })]) {
+    assert.equal(evaluation([prior,b]).successes, 1);
+  }
+  const previous = attempt('legacy');
+  delete previous.plannedItems[0].progression;
+  assert.equal(evaluation([a,previous,b]).successes, 1);
+  assert.equal(evaluation([previous]).action, 'disabled');
+  assert.equal(evaluation([a,attempt('open',{ ended:false }),b]).successes, 1);
+  assert.equal(evaluation([a,attempt('day2',{ day:2 }),b]).successes, 2);
+});
+
+test('正式組優先、單側缺一側計一次，不因加做或缺 RPE 抵銷；全場零確認免計', () => {
+  const a = attempt('a', { unilateral:true, loads:[100,100,100], rpes:[null,7,7] });
+  a.rows[1].confirmed = false;
+  a.rows.push({ ...a.rows[0], added:true, confirmed:true }, { ...a.rows[0], plannedWarmup:true, warmup:true });
+  const b = structuredClone(a); b.id = 'b'; b.rows[2].confirmed = false;
+  const r = evaluation([a,b]);
+  assert.equal(r.expectedRows, 6);
+  assert.equal(r.failures, 2);
+  assert.equal(r.action, 'deload');
+  assert.deepEqual(r.choices.slice(0,-1).map(c => c.sets[0].weight), [90,92.5,95]);
+  assert.equal(r.choices.at(-1).sets.length, 2);
+  const empty = attempt('empty'); empty.counted = false; empty.rows.forEach(row => { row.confirmed = false; });
+  assert.equal(evaluation([empty]).failures, 0);
+  assert.equal(evaluation([a,empty,b]).failures, 2);
+  // 已計次的舊場次在補改時可能清空主要數值；只有仍有實績的場次能進入新規則。
+  const cleared = attempt('cleared');
+  cleared.rows.forEach(row => { row.actual.value = null; });
+  assert.equal(evaluation([cleared]).failures, 0);
+  assert.equal(evaluation([a,cleared,b]).failures, 2);
+  cleared.rows[1].actual.value = 4;
+  assert.equal(evaluation([cleared]).failures, 1);
+  const confirmedZero = attempt('zero',{ done:[0,4,4] });
+  assert.equal(evaluation([confirmedZero]).failures, 1);
+});
+
+test('缺 RPE 或負荷時不加重；空白處方只採完全確認且同重實績', () => {
+  assert.equal(evaluation([attempt('noRpe',{ rpes:[6,null,6] })]).action, 'insufficient');
+  assert.equal(evaluation([attempt('highAndMissing',{ rpes:[9.5,null,6] })]).action, 'hold');
+  const actual = attempt('actual',{ loads:[null,null,null],actual:[60,60,60],rpes:[7,7,7] });
+  assert.equal(evaluation([actual]).baseSource, 'actual');
+  assert.equal(evaluation([actual]).choices[0].sets[0].weight, 62.5);
+  actual.rows[1].actual.weight = 62.5;
+  assert.equal(evaluation([actual]).action, 'insufficient');
+  const mixed = attempt('mixed',{ loads:[60,65,60],rpes:[7,7,7] });
+  assert.equal(evaluation([mixed]).action, 'insufficient');
+});
+
+test('P179 P180：各組各加一下，上下限、RPE、短少與停止進階分開', () => {
+  const options = { role:'accessory',reps:[8,8,8],done:[12,11,10] };
+  const first = attempt('a', options);
+  assert.deepEqual(evaluation([first]).choices[0].sets.map(s => s.value), [12,12,11]);
+  const split = attempt('split', { ...options, unilateral: true, done: [[8, 10], [12, 11], [9, 9]] });
+  split.rows.reverse();
+  assert.match(evaluation([split]).reason, /左／右.*9／11、12／12、10／10/);
+  assert.deepEqual(evaluation([split]).choices, []);
+  const next = attempt('b', { ...options, reps:[12,12,11], done:[12,11,11] });
+  assert.equal(evaluation([first,next]).failures, 0);
+  assert.deepEqual(evaluation([first,next]).choices[0].sets.map(s => s.value), [12,12,12]);
+  const unmet = attempt('c', { ...options, done:[7,11,12] });
+  assert.equal(evaluation([unmet]).failures, 1);
+  const top = attempt('d', { ...options, done:[12,12,12] });
+  assert.deepEqual(evaluation([top]).choices[0].sets.map(s => [s.weight,s.value]), [[62.5,8],[62.5,8],[62.5,8]]);
+  top.rows[1].actual.rpe=8.5;
+  assert.equal(evaluation([top]).action, 'hold');
+  const blank = attempt('blank', { ...options, loads:[null,null,null],actual:[60,60,60] });
+  assert.equal(evaluation([blank]).choices[0].sets[1].weight, 60);
+});
+
+test('磅制機械和啞鈴使用原值，正值與負值輔助循正確方向，徒手不動體重', () => {
+  const machine = attempt('m', { kind:'machine',unit:'lb',machineStep:5,loads:[12.25,12.25,12.25],rpes:[7,7,7] });
+  let r = evaluation([machine]);
+  assert.equal(r.choices[0].sets[0].weightLb,17.25);
+  assert.equal(r.choices[0].sets[0].weight,7.82);
+  assert.equal(r.choices[0].sets[0].weightUnit,'lb');
+  assert.equal(r.choices[0].sets[0].inputWeightBasis,'machine');
+  delete machine.rows[0].actual.weightUnit;
+  delete machine.rows[0].actual.inputWeightBasis;
+  assert.equal(evaluation([machine]).action, 'insufficient');
+  machine.rows[0].actual.weight = 4;
+  assert.equal(evaluation([machine]).action, 'incomplete');
+  const db = attempt('db', {kind:'dumbbell',unit:'lb', loads:[25,25,25],rpes:[7,7,7],
+    equipment:{...profile,equipmentZones:{lb:[25,30]}}});
+  assert.equal(evaluation([db]).choices[0].sets[0].weightLb,30);
+  for (const [kind, weight, up, down] of [['assisted',20,17.5,22.5],['added',-20,-17.5,-22.5]]) {
+    const a = attempt('a', { kind, loads:[weight,weight,weight],rpes:[7,7,7] });
+    assert.equal(evaluation([a]).choices[0].sets[0].weight,up);
+    a.rows[0].confirmed=false;
+    const b = structuredClone(a); b.id='b';
+    assert.equal(evaluation([a,b]).choices[0].sets[0].weight,down);
+  }
+  const body = attempt('bw', {kind:'bodyweight',role:'accessory',reps:[8,8,8],done:[8,9,9],loads:[null,null,null],actual:[80,80,80]});
+  r=evaluation([body]);
+  assert.deepEqual(r.choices[0].sets.map(s=>[s.weight,s.value]),[[null,9],[null,10],[null,10]]);
+});
+
+test('已選槓片庫存缺少預設幅度時找下一個真的可配總重', () => {
+  const e = attempt('e', {loads:[60,60,60],rpes:[7,7,7],equipment:{barWeight:20, plates:[{weight:10,pairs:4}]}});
+  assert.equal(evaluation([e]).choices[0].sets[0].weight,80);
+  assert.match(evaluation([e]).reason, /實際增加 20 kg/);
+  const max = attempt('max', {loads:[100,100,100],rpes:[7,7,7],equipment:{barWeight:20, plates:[{weight:10,pairs:4}]}});
+  assert.equal(evaluation([max]).choices.length,0);
+  const pre = structuredClone(e.plannedItems[0]);
+  assert.equal(sameProgressionPlan(pre,e.plannedItems[0]),true);
+  pre.sets[0].weight = 80;
+  assert.equal(sameProgressionPlan(pre,e.plannedItems[0]),false);
+});
+
+test('機械級距從實際可用基準計算，非整倍數與小數比例均保留原始負荷', () => {
+  const options = { kind: 'machine', unit: 'lb', machineStep: 2.5, loads: [32.25, 32.25, 32.25], rpes: [7,7,7] };
+  const a = attempt('a', options);
+  const next = evaluation([a]).choices[0].sets[0];
+  assert.equal(next.weightLb, 34.75);
+  assert.equal(next.weight, 15.76);
+  a.rows[0].confirmed = false;
+  const b = structuredClone(a); b.id = 'b';
+  const reductions = evaluation([a,b]).choices;
+  assert.deepEqual(reductions.slice(0,-1).map(c => c.sets[0].weightLb), [29.75]);
+  const small = attempt('v', { kind:'weighted', loads:[1.25,1.25,1.25], rpes:[7,7,7], overrides:{ increment:0.1,step:0.1 } });
+  assert.equal(evaluation([small]).choices[0].sets[0].weight, 1.35);
+  small.rows[0].confirmed = false;
+  const two = structuredClone(small); two.id = 'two';
+  assert.deepEqual(evaluation([small,two]).choices.slice(0,-1).map(c => c.sets[0].weight), [1.15]);
+});
+
+test('小重量槓片支援小數上下界，庫存能配出半公斤亦能找到第一個可用級距', () => {
+  const equipment = {barWeight:0.5, plates:[{weight:0.125,pairs:2}, {weight:0.25,pairs:4}]};
+  const a = attempt('1', { equipment, loads:[0.75,0.75,0.75], rpes:[7,7,7], overrides:{increment:0.01} });
+  assert.equal(evaluation([a]).choices[0].sets[0].weight, 1);
+  const b = attempt('2', { equipment:{barWeight:0.1,plates:[{weight:0.05,pairs:8}]}, loads:[0.3,0.3,0.3], rpes:[7,7,7],overrides:{increment:0.1} });
+  assert.equal(evaluation([b]).choices[0].sets[0].weight,0.4);
+});
+
+test('左右側缺 RPE 時列實績筆數；一側已知超標或未完成會先阻止加重', () => {
+  const a = attempt('a', {unilateral:true, rpes:[7,7,7]});
+  a.rows[0].actual.rpe = null;
+  assert.equal(evaluation([a]).rpeCount,5);
+  assert.equal(evaluation([a]).action,'insufficient');
+  a.rows[1].actual.rpe = 9.5;
+  assert.equal(evaluation([a]).action,'hold');
+  a.rows[2].confirmed = false;
+  assert.equal(evaluation([a]).action,'incomplete');
+  const b = structuredClone(a); b.id = 'b';
+  assert.equal(evaluation([a,b]).action,'deload');
+});

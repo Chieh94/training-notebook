@@ -16,6 +16,10 @@ export async function runStorageChecks() {
     same((await store.initialize(createState('2026-12-01'))).state, initial, '重開不得覆蓋原資料');
     const first = { ...initial, profile: { ...initial.profile, background: '第一次本機修改' } };
     await store.save(first);
+    let stale;
+    try { await store.save(initial, { expectedState: initial }); } catch (error) { stale = error; }
+    check(stale?.code === 'STALE_DOCUMENT', '另一分頁的修改會使舊處方確認失效');
+    same(await store.load(), first, '過期處方不得覆寫較新的完整文件');
     bundle = await store.loadBundle();
     check(bundle.sync.editSeq === 1 && bundle.sync.syncedSeq === 0, '存檔增加編輯序號');
     await store.atomicSync({ editSeq: 1, accountId: null }, { sync: {

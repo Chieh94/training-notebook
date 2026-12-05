@@ -245,6 +245,56 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(kgSet.weight, 12.25);
     assert.equal(kgSet.weightLb, undefined);
   });
+  await check('P178 器械可先保存 lb 及原生級距，課表與當次輸入保留原始磅數', async () => {
+    const state = structuredClone(fixture);
+    const item = currentProgram(state).days[0].items[0];
+    item.exerciseId = moveNamed('腿彎舉').id;
+    await load(state); await click('[data-tab=plan]');
+    const card = selectItem(item.id);
+    await click(card + ' .plan-menu summary'); await click(card + ' [data-action=plan-exercise-settings]');
+    await fill('#exercise-form [name=machineUnit]', 'lb');
+    await fill('#exercise-form [name=machineStep]', 5);
+    await evaluate('window.confirm = () => true');
+    await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
+    const configured = await readState();
+    assert.equal(configured.schemaVersion, 10);
+    assert.equal(currentProgram(configured).progressionDefaults, undefined);
+    assert.equal(configured.exercises.find(move => move.id === item.exerciseId).machineStep, 5);
+    assert.equal(await evaluate(`document.querySelector('${card} .plan-grid-head').children[2].textContent`), '器械 lb');
+    await fill(card + ' [data-plan-field=weight]', 16.35);
+    await click('[data-action=save-plan]'); await saved();
+    await click('[data-tab=training]');
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const row = `[data-item-id="${item.id}"] [data-row]`;
+    assert.equal(await evaluate(`document.querySelector('${row} [data-actual=weight]').value`), '16.35');
+    await fill(row + ' [data-actual=weight]', 12.25);
+    await click(row + ' [data-action=confirm-row]'); await saved();
+    const session = (await readState()).sessions.at(-1);
+    assert.equal(session.rows[0].target.weightLb, 16.35);
+    assert.equal(session.rows[0].actual.weightLb, 12.25);
+    assert.equal(session.rows[0].actual.weight, 5.56);
+    await openSetting('ai');
+    await fill('#week-date', session.date);
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /16\.35 lb[^\n]+12\.25 lb/);
+    await openSetting('backups');
+    await evaluate(`(async () => {
+      const storage = await import('./src/storage.mjs');
+      const store = await storage.openStore();
+      try {
+        const file = new File([storage.exportJSON(await store.load())], 'pounds.json', { type: 'application/json' });
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        const form = document.querySelector('#import-form');
+        form.elements.backup.files = transfer.files;
+        form.requestSubmit();
+      } finally { store.close(); }
+    })()`);
+    await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
+    const restored = await readState();
+    assert.deepEqual(restored.sessions.at(-1), session);
+    assert.equal(restored.schemaVersion, 10);
+    assert.equal(currentProgram(restored).progressionDefaults, undefined);
+  });
   await check('自訂與手輸磅數可區分同一公斤值，移除器材後歷史補改與帶入上次沿用原數字', async () => {
     const state = structuredClone(fixture);
     const move = state.exercises.find(entry => entry.name === '上斜啞鈴臥推');

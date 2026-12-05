@@ -1,0 +1,399 @@
+import { calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
+import { sourceText, t } from './i18n.mjs';
+
+export function progressionDefaults() {
+  const adjustments = { increment: 2.5, step: 2.5, failCount: 2, deloadMin: 5, deloadMax: 10 };
+  return {
+    main: { easyRpe: 7, repeatRpe: 8, holdRpe: 9, successCount: 2, ...adjustments },
+    accessory: { minReps: 8, maxReps: 12, topRpe: 8, successCount: 1, ...adjustments },
+  };
+}
+
+const roles = ['main', 'accessory'];
+const positive = value => Number.isFinite(value) && value > 0;
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
+const isRpe = value => Number.isInteger(value * 2) && typeof value === 'number' && value >= 6 && value <= 10;
+const object = value => !!value && typeof value === 'object' && !Array.isArray(value);
+const validKeys = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
+
+function validateRule(role, rule) {
+  const keys = Object.keys(progressionDefaults()[role]);
+  if (!validKeys(rule, keys) || keys.some(key => !Number.isFinite(rule[key]))) throw new Error(t('升降重規則欄位不完整'));
+  if (![rule.successCount, rule.failCount].every(positiveInteger)) throw new Error(t('連續次數須為正整數'));
+  if (![rule.increment, rule.step].every(positive)) throw new Error(t('加重幅度與器材級距須大於零'));
+  if (!(rule.deloadMin > 0 && rule.deloadMin <= rule.deloadMax && rule.deloadMax < 100)) throw new Error(t('降重比例須介於 0 與 100 之間，下限不得高於上限'));
+  if (role === 'main') {
+    if (![rule.easyRpe, rule.repeatRpe, rule.holdRpe].every(isRpe) || !(rule.easyRpe < rule.repeatRpe && rule.repeatRpe < rule.holdRpe && rule.holdRpe < 10)) throw new Error(t('主項 RPE 門檻須依序遞增，維持上限須低於 10'));
+  } else {
+    if (![rule.minReps, rule.maxReps].every(positiveInteger) || rule.minReps > rule.maxReps) throw new Error(t('次數區間須為正整數，下限不得高於上限'));
+    if (!isRpe(rule.topRpe)) throw new Error(t('RPE 請填 6–10，間隔 0.5，或留白'));
+  }
+}
+
+export function validateProgressionDefaults(defaults) {
+  if (!validKeys(defaults, roles)) throw new Error(t('升降重規則欄位不完整'));
+  for (const role of roles) validateRule(role, defaults[role]);
+}
+
+export function validateItemProgression(config, defaults = progressionDefaults()) {
+  if (!validKeys(config, ['role', 'overrides']) || !roles.includes(config.role) ||
+      (Object.hasOwn(config, 'overrides') && !validKeys(config.overrides, Object.keys(progressionDefaults()[config.role])))) throw new Error(t('動作升降重覆寫無效'));
+  validateRule(config.role, { ...defaults[config.role], ...config.overrides });
+}
+
+export function effectiveProgression(defaults, config) {
+  if (!config) return null;
+  const templates = defaults ?? progressionDefaults();
+  validateItemProgression(config, templates);
+  return { role: config.role, ...templates[config.role], ...config.overrides };
+}
+
+export function makeProgressionSnapshot(defaults, config, exercise, profile) {
+  const rule = effectiveProgression(defaults, config);
+  if (!rule) return null;
+  const kind = exercise.weightBasis;
+  const equipment = { kind, unit: snapshotWeightUnit(exercise) };
+  if (kind === 'barbell') {
+    equipment.zone = equipmentZone(exercise);
+    equipment.bar = profile.barWeight;
+    equipment.plates = plateInventory(profile, equipment.zone).map(({ weight, pairs }) => ({ weight, pairs })).sort((a, b) => a.weight - b.weight);
+  } else if (kind === 'dumbbell') {
+    equipment.weights = dumbbellWeights(profile, equipment.unit);
+  } else if (kind === 'machine' || kind === 'assisted') {
+    equipment.step = config.overrides?.step ?? exercise.machineStep ?? rule.step;
+  }
+  return { version: 1, rule, overridden: Object.keys(config.overrides ?? {}).sort(), equipment };
+}
+
+export function validateProgressionSnapshot(snapshot) {
+  const invalid = () => { throw new Error(t('訓練升降重快照無效')); };
+  if (!validKeys(snapshot, ['version', 'rule', 'overridden', 'equipment']) || snapshot.version !== 1 || !object(snapshot.rule)) invalid();
+  const { role, ...rule } = snapshot.rule;
+  if (!roles.includes(role)) invalid();
+  validateRule(role, rule);
+  const keys = Object.keys(rule);
+  if (!Array.isArray(snapshot.overridden) || new Set(snapshot.overridden).size !== snapshot.overridden.length || snapshot.overridden.some(key => !keys.includes(key))) invalid();
+  const e = snapshot.equipment;
+  if (!object(e) || !['kg', 'lb'].includes(e.unit) || !['added','weighted','bodyweight','machine','assisted','barbell','dumbbell'].includes(e.kind)) invalid();
+  if (e.unit === 'lb' && !['dumbbell', 'machine', 'assisted'].includes(e.kind)) invalid();
+  const fields = ['kind', 'unit'];
+  if (e.kind === 'barbell') {
+    fields.push('zone', 'bar', 'plates');
+    if (!['squat','bench'].includes(e.zone) || !Number.isFinite(e.bar) || e.bar < 0 || !Array.isArray(e.plates) ||
+        e.plates.some(p => !validKeys(p, ['weight','pairs']) || !positive(p.weight) || !Number.isSafeInteger(p.pairs) || p.pairs < 0) ||
+        new Set(e.plates.map(p => p.weight)).size !== e.plates.length) invalid();
+  } else if (e.kind === 'dumbbell') {
+    fields.push('weights');
+    if (!Array.isArray(e.weights) || !e.weights.every(positive) || e.weights.some((v, i) => i && v <= e.weights[i - 1])) invalid();
+  } else if (e.kind === 'machine' || e.kind === 'assisted') {
+    fields.push('step');
+    if (!positive(e.step)) invalid();
+  }
+  if (!validKeys(e, fields)) invalid();
+}
+
+function matchesEquipment(values, equipment) {
+  if (values.weight == null) return true;
+  if (values.inputWeightBasis && values.inputWeightBasis !== equipment.kind) return false;
+  if (equipment.kind !== 'machine' && equipment.kind !== 'assisted') return true;
+  return (values.weightUnit ?? 'kg') === equipment.unit;
+}
+
+function nativeLoad(values, equipment) {
+  if (equipment.kind === 'bodyweight') return null;
+  if (values.weight == null) return equipment.kind === 'added' ? 0 : null;
+  if (!matchesEquipment(values, equipment)) return null;
+  return dumbbellDisplayWeight(values.weight, equipment.unit, values.weightLb);
+}
+
+// 匯入備份可改變物件屬性排列，欄位順序不應改變連續次數。
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  return object(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, stable(value[k])])) : value;
+}
+const same = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
+const official = item => item.sets.filter(set => !set.warmup);
+const uniform = values => values.length && values[0] != null && values.every(v => v === values[0]) ? values[0] : null;
+const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
+export const hasProgressionRecord = session => session.counted && session.rows.some(confirmedResult);
+
+function planIdentity(item, exact) {
+  const { exercise, progression } = item;
+  const { role } = progression.rule;
+  const sets = (exact ? item.sets : official(item)).map(s => [
+    exact ? s.id : null, exact ? s.warmup : false, exact || role === 'main' ? s.value : null,
+    s.rackPosition ?? null, s.weight ?? null, s.weightUnit, s.inputWeightBasis, nativeLoad(s, progression.equipment),
+  ]);
+  return [item.id, item.progressionSince, exercise.id, exercise.mode, exercise.unilateral, exercise.weightBasis,
+    progression.rule, exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
+}
+
+export function sameProgressionPlan(previous, current) {
+  return !!(previous?.progression && current?.progression && same(planIdentity(previous, true), planIdentity(current, true)));
+}
+
+function evidence(session, item) {
+  const { rule, equipment } = item.progression;
+  const sets = official(item);
+  const plannedLoad = sets.map(set => nativeLoad(set, equipment));
+  const allPlanBlank = sets.every(set => set.weight == null);
+  const expectedRows = sets.length * (item.exercise.unilateral ? 2 : 1);
+  const rows = session.rows.filter(row => row.itemId === item.id && !row.added && !(row.plannedWarmup ?? row.warmup));
+  // Imported rows can appear in either order. Report each set in planned order and its left side first.
+  const setOrder = new Map(sets.map((set, index) => [set.id, index]));
+  rows.sort((a, b) => setOrder.get(a.setId) - setOrder.get(b.setId) || Number(a.side === 'right') - Number(b.side === 'right'));
+  const done = rows.filter(row => !row.warmup && confirmedResult(row));
+  const rpes = done.map(row => row.actual.rpe).filter(isRpe);
+  const actualLoads = done.map(row => nativeLoad(row.actual, equipment));
+  const actualBase = done.length === expectedRows ? uniform(actualLoads) : null;
+  const planBase = allPlanBlank ? null : uniform(plannedLoad);
+  const baseWeight = planBase ?? (allPlanBlank ? actualBase : null);
+  const result = {
+    baseWeight, baseSource: baseWeight == null ? null : (planBase != null ? 'plan' : 'actual'), unit: equipment.unit,
+    maxRpe: rpes.length ? Math.max(...rpes) : null, rpeCount: rpes.length, expectedRows,
+    successes: 0, failures: 0, action: 'insufficient', choices: [], reason: '',
+  };
+  const attemptLoads = rows.filter(row => !row.warmup && row.confirmed && row.actual.weight != null).map(row => nativeLoad(row.actual, equipment));
+  const comparable = rows.every(row => row.exercise.weightBasis === equipment.kind && snapshotWeightUnit(row.exercise) === equipment.unit &&
+    matchesEquipment(row.target, equipment) && matchesEquipment(row.actual, equipment));
+  const rackSignature = rows.map(row => Object.hasOwn(row.actual, 'rackPosition')
+    ? row.actual.rackPosition : row.target.rackPosition ?? session.rackPositions?.[item.id] ?? null);
+  const sameRack = rows.every((row, i) => row.target.rackPosition == null
+    ? !Object.hasOwn(row.actual, 'rackPosition') || row.actual.rackPosition == null
+    : rackSignature[i] === row.target.rackPosition);
+  let incomplete = rows.some(row => !confirmedResult(row) || row.warmup);
+  let unknown = !expectedRows || rows.length !== expectedRows || item.exercise.mode !== 'reps';
+  for (const row of done) {
+    const minimum = rule.role === 'accessory' ? rule.minReps : row.target.value;
+    if (minimum == null) unknown = true;
+    else if (row.actual.value < minimum) incomplete = true;
+    if (row.target.weight != null && equipment.kind !== 'bodyweight') {
+      const target = nativeLoad(row.target, equipment);
+      const actual = nativeLoad(row.actual, equipment);
+      if (actual != null && target != null && row.exercise.weightBasis === equipment.kind) {
+        if (equipment.kind === 'assisted' ? actual > target : actual < target) incomplete = true;
+      } else {
+        // 輸入單位不同時只使用可證實的公斤差異，不從四捨五入的 kg 重建精確的 lb。
+        unknown = true;
+        if (row.exercise.weightBasis === equipment.kind && row.actual.weight != null &&
+            (!row.target.inputWeightBasis || row.target.inputWeightBasis === equipment.kind) &&
+            (equipment.kind === 'assisted' ? row.actual.weight > row.target.weight : row.actual.weight < row.target.weight)) incomplete = true;
+      }
+    }
+  }
+  if (done.length !== expectedRows || !comparable || !sameRack) unknown = true;
+  const consistentLoads = equipment.kind === 'bodyweight' || (baseWeight != null && actualBase != null);
+  const complete = !incomplete && !unknown && consistentLoads;
+  const reps = sets.map(set => done.filter(row => row.setId === set.id).map(row => row.actual.value));
+  const atTop = reps.length > 0 && reps.every(group => group.length && group.every(v => v >= rule.maxReps));
+  const allRpe = rpes.length === expectedRows && expectedRows > 0;
+  const threshold = rule.role === 'main' ? rule.repeatRpe : rule.topRpe;
+  const qualifies = complete && allRpe && result.maxRpe <= threshold && (rule.role === 'main' || atTop);
+  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature,
+    actualSignature: uniform(attemptLoads) ?? (attemptLoads.length ? 'mixed' : null), consistentLoads };
+}
+
+const roundLoad = value => Number(value.toPrecision(13));
+const near = (a, b) => Math.abs(a - b) <= Number.EPSILON * 16 * Math.max(1, Math.abs(a), Math.abs(b));
+
+function stockTotal(equipment) {
+  return roundLoad(equipment.bar + equipment.plates.reduce((sum, plate) => sum + 2 * plate.weight * plate.pairs, 0));
+}
+
+function barFloor(target, equipment) {
+  return calculatePlates(target, equipment.bar, equipment.plates).total;
+}
+
+// 用剩餘可配的槓片計算下一個上界，保留每一種槓片的對數限制。
+function barCeiling(target, equipment, strict = false) {
+  const maximum = stockTotal(equipment);
+  if (!Number.isFinite(maximum) || target > maximum) return null;
+  let limit = roundLoad(maximum - target + equipment.bar);
+  if (strict) limit -= Number.EPSILON * Math.max(limit, 1) * 2;
+  const complement = barFloor(limit, equipment);
+  return complement == null ? null : roundLoad(maximum + equipment.bar - complement);
+}
+
+function nextLoad(base, rule, e) {
+  if (e.kind === 'bodyweight' || (['added', 'assisted'].includes(e.kind) && base === 0)) return null;
+  if (e.kind === 'assisted') return Math.max(0, roundLoad(base - e.step));
+  if (e.kind === 'added' && base < 0) return Math.min(0, roundLoad(base + rule.step));
+  const target = roundLoad(base + rule.increment);
+  if (!Number.isFinite(target)) return null;
+  if (e.kind === 'dumbbell') return e.weights.find(v => near(v, target)) ?? e.weights.find(v => v > base) ?? null;
+  if (e.kind === 'barbell') {
+    if (calculatePlates(target, e.bar, e.plates).exact) return target;
+    const next = barCeiling(base, e, true);
+    return next > base ? next : null;
+  }
+  const step = e.step ?? rule.step;
+  const ticks = rule.increment / step;
+  return near(ticks, Math.round(ticks)) && Math.round(ticks) > 0 ? target : roundLoad(base + step);
+}
+
+function deloadWeights(base, rule, e) {
+  if (e.kind === 'bodyweight' || base == null) return [];
+  if (e.kind === 'assisted') return [roundLoad(base + e.step)];
+  if (e.kind === 'added' && base < 0) return [roundLoad(base - rule.step)];
+  if (base <= 0) return [];
+  const low = roundLoad(base * (1 - rule.deloadMax / 100));
+  const high = roundLoad(base * (1 - rule.deloadMin / 100));
+  if (e.kind === 'dumbbell') return e.weights.filter(weight => weight >= low && weight <= high && weight < base);
+  if (e.kind === 'barbell') {
+    const weights = [];
+    let next = barFloor(high, e);
+    while (next !== null && next >= low && next < base && weights.length < 40) {
+      weights.push(next);
+      const below = barFloor(next - Number.EPSILON * Math.max(next, 1) * 16, e);
+      if (below == null || below >= next) break;
+      next = below;
+    }
+    if (weights.length === 40) {
+      const lowest = barCeiling(low, e);
+      if (lowest != null && lowest < weights.at(-1)) weights.push(lowest);
+    }
+    return weights.reverse();
+  }
+  const step = e.step ?? rule.step;
+  const first = Math.max(1, Math.ceil(roundLoad((base - high) / step)));
+  const last = Math.floor(roundLoad((base - low) / step));
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first > last) return [];
+  const weights = [];
+  for (let i = first; i <= last && weights.length < 40; i++) weights.push(roundLoad(base - i * step));
+  if (last - first >= 40) weights.push(roundLoad(base - last * step));
+  return weights.reverse().filter(weight => weight >= low && weight <= high && weight < base);
+}
+
+function setLoad(set, load, equipment) {
+  const { unit, kind } = equipment;
+  const fields = dumbbellWeightFields(load, unit);
+  const next = { ...set, weight: fields.weight };
+  if (unit === 'lb') next.weightLb = fields.weightLb;
+  else delete next.weightLb;
+  if (unit === 'lb' && (kind === 'machine' || kind === 'assisted')) {
+    next.weightUnit = unit;
+    next.inputWeightBasis = kind;
+  } else {
+    delete next.weightUnit;
+    delete next.inputWeightBasis;
+  }
+  return next;
+}
+
+function loadChoice(item, load, resetReps, equipment, translate) {
+  const sets = item.sets.map(set => {
+    if (set.warmup) return { ...set };
+    const next = setLoad(set, load, equipment);
+    if (resetReps != null) next.value = resetReps;
+    return next;
+  });
+  const weight = `${load} ${equipment.unit}`;
+  const label = resetReps == null ? weight : translate('{weight}，每組 {reps} 下', { weight, reps: resetReps });
+  return { label, sets };
+}
+
+function decide(session, item, data, translate) {
+  const { rule, equipment, sets, reps, incomplete, complete, allRpe, atTop, comparable, sameRack } = data;
+  const r = data.result;
+  const finish = (action, reason, params) => {
+    r.action = action;
+    r.reason = translate(reason, params);
+    return r;
+  };
+  if (!session.ended) return finish('ongoing', '本場仍在進行');
+  if (!hasProgressionRecord(session)) return finish('insufficient', '本場沒有已保存的有效確認');
+  if (!sets.length) return finish('insufficient', '尚未設定正式組數');
+  if (item.exercise.mode !== 'reps') return finish('insufficient', '此記錄方式未設定次數進階規則');
+  if (incomplete) {
+    if (r.failures < rule.failCount) return finish('incomplete', '正式組未完成，本次不加重');
+    if (comparable && sameRack) {
+      r.choices = deloadWeights(r.baseWeight, rule, equipment).map(load => loadChoice(item, load, null, equipment, translate));
+    }
+    if (sets.length > 1) {
+      r.choices.push({
+        label: translate('減為 {count} 個正式組', { count: sets.length - 1 }),
+        sets: item.sets.filter(set => set.id !== sets.at(-1).id).map(set => ({ ...set })),
+      });
+    }
+    if (!r.choices.length) return finish('deload', '符合降重條件，目前沒有可用的較輕處方');
+    return finish('deload', '連續 {count} 次未完成，符合降重或減組條件', { count: r.failures });
+  }
+  if (!comparable || !sameRack) return finish('insufficient', '器材、單位或槓位改變，缺少可比較的基準');
+  if (!complete) return finish('insufficient', '正式組目標、實績或一致的負荷基準不足');
+  const threshold = rule.role === 'main' ? rule.holdRpe : rule.topRpe;
+  if (r.maxRpe != null && r.maxRpe > threshold) return finish('hold', '已記錄的最高 RPE {rpe} 超過門檻 {threshold}，維持處方', { rpe: r.maxRpe, threshold });
+  if (!allRpe) return finish('insufficient', '正式組 RPE 不完整（{count}／{total}）', { count: r.rpeCount, total: r.expectedRows });
+  if (rule.role === 'accessory' && !atTop) {
+    const targets = reps.map(group => group.map(value => Math.min(value + 1, rule.maxReps)));
+    if (targets.some(group => uniform(group) == null)) {
+      return finish('reps', '左右側下次目標不同，各組（左／右）為 {targets} 下', { targets: targets.map(group => group.join('／')).join('、') });
+    }
+    const byId = new Map(sets.map((set, i) => [set.id, targets[i][0]]));
+    const saveActualBase = r.baseSource === 'actual' && !(equipment.kind === 'added' && r.baseWeight === 0);
+    const next = item.sets.map(set => {
+      if (set.warmup) return { ...set };
+      const target = saveActualBase ? setLoad(set, r.baseWeight, equipment) : { ...set };
+      return { ...target, value: byId.get(set.id) };
+    });
+    if (saveActualBase || sets.some(set => set.value !== byId.get(set.id))) {
+      r.choices = [{ label: translate('維持重量，各組 {reps} 下', { reps: targets.map(group => group[0]).join('／') }), sets: next }];
+    }
+    return finish('reps', '尚有正式組未達次數上限，各組依實際次數加一下');
+  }
+  if (rule.role === 'main' && r.maxRpe > rule.repeatRpe) {
+    return finish('hold', '最高 RPE {rpe} 落在維持重量區間', { rpe: r.maxRpe });
+  }
+  const immediate = rule.role === 'main' && r.maxRpe <= rule.easyRpe;
+  if (!immediate && r.successes < rule.successCount) {
+    return finish('hold', '連續達標 {count}／{total} 次，維持處方', { count: r.successes, total: rule.successCount });
+  }
+  if (equipment.kind === 'bodyweight' || (['added', 'assisted'].includes(equipment.kind) && r.baseWeight === 0)) {
+    return finish('hold', '已達徒手界線，此處方沒有下一個負重級距');
+  }
+  const load = nextLoad(r.baseWeight, rule, equipment);
+  if (load == null || !Number.isFinite(load) || load === r.baseWeight) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
+  r.choices.push(loadChoice(item, load, rule.role === 'accessory' ? rule.minReps : null, equipment, translate));
+  const delta = roundLoad(load - r.baseWeight);
+  if (equipment.kind !== 'assisted' && r.baseWeight >= 0 && !near(delta, rule.increment)) {
+    return finish('increase', '正式組全部達標，最高 RPE {rpe}。依器材可用重量，實際增加 {delta} {unit}', { rpe: r.maxRpe, delta, unit: equipment.unit });
+  }
+  return finish('increase', '正式組全部達標，最高 RPE {rpe}，符合進階條件', { rpe: r.maxRpe });
+}
+
+// 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
+export function evaluateProgression(sessions, session, itemId, translate = sourceText) {
+  const current = session.plannedItems?.find(item => item.id === itemId);
+  if (!current?.progression) return {
+    action: 'disabled', reason: translate('當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
+    rpeCount: 0, expectedRows: 0, baseWeight: null, baseSource: null, unit: null, choices: [],
+  };
+  const boundary = sessions.findIndex(other => other.id === session.id);
+  const chronological = sessions.filter((other, i) => other.id !== session.id && hasProgressionRecord(other) &&
+    (other.date < session.date || (other.date === session.date && (boundary < 0 || i < boundary))))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let priorIdentity = null, priorActual = null, successes = 0, failures = 0;
+  for (const entry of [...chronological, session]) {
+    if (entry.day !== session.day) continue;
+    const item = entry.plannedItems?.find(p => p.id === itemId);
+    if (!item?.progression || item.exercise.id !== current.exercise.id) {
+      priorIdentity = null; priorActual = null; successes = 0; failures = 0;
+      continue;
+    }
+    const data = evidence(entry, item);
+    const identity = [planIdentity(item, false), data.rackSignature];
+    if (!same(identity, priorIdentity)) { successes = 0; failures = 0; priorActual = null; }
+    if (priorActual != null && data.actualSignature != null && priorActual !== data.actualSignature) {
+      successes = 0;
+      if (data.result.baseSource !== 'plan') failures = 0;
+    }
+    const r = data.result;
+    const final = entry.ended && hasProgressionRecord(entry);
+    r.successes = final && data.qualifies ? successes + 1 : 0;
+    r.failures = final && data.incomplete && item.exercise.mode === 'reps' ? failures + 1 : 0;
+    if (entry === session) return decide(entry, item, data, translate);
+    successes = r.successes;
+    failures = r.failures;
+    priorIdentity = identity;
+    priorActual = data.actualSignature;
+  }
+}

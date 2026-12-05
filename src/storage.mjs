@@ -1,8 +1,9 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
-import { needsExactPlanPounds, zoneLabels } from './plates.mjs';
+import { effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
+import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -44,6 +45,8 @@ function unique(items, label) {
 function exercise(value, version) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
   if (Object.hasOwn(value, 'setRack') && (version < 7 || value.setRack !== true)) fail('動作設定');
+  if (Object.hasOwn(value, 'machineUnit') && (version < NATIVE_MACHINE_POUNDS_VERSION || value.machineUnit !== 'lb' || !supportsMachineUnit(value))) fail('重量單位');
+  if (Object.hasOwn(value, 'machineStep') && (!supportsMachineUnit(value) || !Number.isFinite(value.machineStep) || value.machineStep <= 0)) fail('器材級距須為正數');
   const bases = version === 2 ? FORMAT_2_BASES : version < 5 ? FORMAT_4_BASES : Object.keys(WEIGHT_BASES);
   if (!MUSCLES.includes(value.muscle) || !MODES.includes(value.mode) || !bases.includes(value.weightBasis)) fail('動作設定');
   if (version >= 5) {
@@ -62,9 +65,18 @@ function values(value, label, move, version, signedWeight = canAssist(move), all
       !(isRackPosition(value.rackPosition) || (allowClearedRack && value.rackPosition === null)))) fail('架位須為非負整數');
   number(value.value, label, false, false, '{label}主要數值');
   number(value.weight, label, false, signedWeight, '{label}重量');
+  if (Object.hasOwn(value, 'weightUnit') || Object.hasOwn(value, 'inputWeightBasis')) {
+    if (version < NATIVE_MACHINE_POUNDS_VERSION || value.weightUnit !== 'lb' ||
+        !['machine', 'assisted'].includes(value.inputWeightBasis) || !matchesDumbbellKg(value.weightLb, value.weight)) fail('原始磅數與公斤數不符');
+  }
   number(value.rpe, label, true, false, '{label} RPE');
 }
 const canAssist = move => move.weightBasis === 'added' && move.mode !== 'time';
+
+function sameOriginalMachineWeight(left, right) {
+  return left.weightUnit === right.weightUnit && (left.weightUnit !== 'lb' ||
+    (left.weightLb === right.weightLb && left.inputWeightBasis === right.inputWeightBasis));
+}
 
 function measurement(value, min, max, label) {
   if (!Number.isFinite(value) || value < min || value > max || !Number.isInteger(value * 10)) {
@@ -160,6 +172,10 @@ function validateDocument(state, version) {
   if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
   for (const program of state.programs) {
     date(program.effectiveDate, '課表日期'); array(program.days, '課表天數');
+    if (Object.hasOwn(program, 'progressionDefaults')) {
+      if (version < PROGRESSION_VERSION) fail('不支援的資料格式版本');
+      validateProgressionDefaults(program.progressionDefaults);
+    }
     if (!program.days.length) fail('課表至少一天');
     const itemIds = new Set();
     const setIds = new Set();
@@ -168,6 +184,11 @@ function validateDocument(state, version) {
       if (day.day !== index + 1) fail('課表日必須依序為第 1～N 天');
       unique(day.items, '課表項目');
       for (const item of day.items) {
+        if (Object.hasOwn(item, 'progression')) {
+          if (version < PROGRESSION_VERSION || !program.progressionDefaults) fail('不支援的資料格式版本');
+          validateItemProgression(item.progression, program.progressionDefaults);
+          if (!programIds.has(item.progressionSince)) fail('計畫項目快照與版本不符');
+        } else if (Object.hasOwn(item, 'progressionSince')) fail('計畫項目快照與版本不符');
         if (itemIds.has(item.id)) fail('不同課表日的項目 id 重複');
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
@@ -205,12 +226,25 @@ function validateDocument(state, version) {
     for (const [index, item] of session.plannedItems.entries()) {
       exercise(item.exercise, version); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
+      if (Object.hasOwn(original, 'progression') !== Object.hasOwn(item, 'progression') || item.progressionSince !== original.progressionSince) fail('計畫項目快照與版本不符');
+      if (original.progression) {
+        validateProgressionSnapshot(item.progression);
+        const rule = effectiveProgression(program.progressionDefaults, original.progression);
+        const overrides = Object.keys(original.progression.overrides ?? {}).sort();
+        const equipment = item.progression.equipment;
+        if (equipment.kind !== item.exercise.weightBasis) fail('計畫項目快照與版本不符');
+        if (supportsMachineUnit(item.exercise) && (equipment.unit !== (item.exercise.machineUnit ?? 'kg') ||
+            equipment.step !== (original.progression.overrides?.step ?? item.exercise.machineStep ?? rule.step))) fail('計畫項目快照與版本不符');
+        if (Object.keys(rule).some(key => rule[key] !== item.progression.rule[key]) ||
+            JSON.stringify([...item.progression.overridden].sort()) !== JSON.stringify(overrides)) fail('計畫項目快照與版本不符');
+      }
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
       if (Object.hasOwn(original, 'weightBasis') && item.exercise.weightBasis !== original.weightBasis) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
         values(set, '計畫組快照', item.exercise, version); bool(set.warmup, '計畫組快照熱身');
         if (session.planIncludesRpe === false && set.rpe !== null) fail('計畫組快照與版本不符');
         if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
+        if (!sameOriginalMachineWeight(set, original.sets[setIndex])) fail('計畫組快照與版本不符');
       }
     }
     unique(session.rows, '訓練組');
@@ -242,9 +276,10 @@ function validateDocument(state, version) {
         const set = item?.sets.find(s => s.id === row.setId);
         if (!set || item.exerciseId !== row.exercise.id) fail('訓練組引用不存在的計畫');
         if (['value', 'weight', 'rpe', 'rackPosition'].some(key => row.target[key] !== set[key])) fail('歷史目標與引用版本不符');
+        if (!sameOriginalMachineWeight(row.target, set)) fail('歷史目標與引用版本不符');
         if (row.plannedWarmup !== set.warmup) fail('計畫熱身快照與引用版本不符');
         const snapshot = session.plannedItems.find(i => i.id === row.itemId).exercise;
-        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');
+        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral', 'machineUnit', 'machineStep'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');
       }
       const pairKey = `${row.itemId}\u0000${row.setId}`;
       if (!pairs.has(pairKey)) pairs.set(pairKey, []);
@@ -435,9 +470,16 @@ export async function openStore(name = DB_NAME) {
       transaction.onerror = () => {};
     });
   }
-  function write(state, backup) {
+  function write(state, backup, expectedState) {
     const snapshot = cleanState(state);
+    const expected = expectedState && cleanState(expectedState);
     return transact(previous => {
+      // A confirmed recommendation must apply to the same document the user reviewed.
+      if (expected && (!previous || JSON.stringify({ ...previous.state, meta: null }) !== JSON.stringify({ ...expected, meta: null }))) {
+        const error = new Error(t('資料已變更，請重新核對課表。'));
+        error.code = 'STALE_DOCUMENT';
+        throw error;
+      }
       const sync = previous?.sync ?? initialSync(snapshot);
       return { state: snapshot, sync: { ...sync, editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() } };
     }, backup).then(bundle => bundle.state);
@@ -460,7 +502,7 @@ export async function openStore(name = DB_NAME) {
         return { state: snapshot ?? previous.state, sync: { ...previous.sync, ...syncChange } };
       }, Boolean(change.backup), guard);
     },
-    save(state) { return write(state, false); },
+    save(state, { expectedState } = {}) { return write(state, false, expectedState); },
     importJSON(text) { return write(parseBackup(text), true); },
     async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },
     async restoreBackup(id) {
