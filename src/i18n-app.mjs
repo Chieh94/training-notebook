@@ -53,6 +53,7 @@ export const appStrings = {
   "輔助 {weight} lb": ["{weight} lb assistance", "補助 {weight} lb"],
   "器材級距（{unit}）": ["Equipment increment ({unit})", "器具の重量刻み（{unit}）"],
   "器材級距須為正數": ["The equipment increment must be positive.", "器具の重量刻みには正の数を入力してください。"],
+  "磅制器材必須填寫級距": ["Enter the equipment increment in lb.", "ポンド表示の器具には重量刻みを入力してください。"],
   "原始磅數與公斤數不符": ["Original pounds and stored kilograms do not match.", "入力したポンド値が保存されたキログラム値と一致しません。"],
   "器械填機器顯示的重量，輔助填機器提供的輔助量，單位可選 kg 或 lb。負重填外加公斤數。舊額外負重的負數表示輔助，留白代表徒手。": ["Enter the displayed machine load or the amount of assistance in kg or lb. Enter added resistance in kg. For legacy added weight, a negative value means assistance and a blank means bodyweight.", "マシンの表示重量や補助量を kg または lb で入力します。加重は追加した重量を kg で入力します。従来の追加重量では負数は補助、空欄は自重です。"],
   "額外 kg": ["Added kg", "追加 kg"],

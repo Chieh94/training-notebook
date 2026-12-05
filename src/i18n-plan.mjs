@@ -1,4 +1,6 @@
 export const planStrings = {
+  '級距未設定': ['Increment not set', '重量刻み未設定'],
+  '磅制器材級距未設定，請先填寫級距': ['Set the equipment increment in lb before adjusting the load.', '負荷調整の前にポンド表示の器具の重量刻みを設定してください。'],
   '本場沒有已保存的有效確認': ['No valid set confirmation has been saved for this session.', 'このトレーニングに保存済みの有効なセット確認がありません。'],
   '符合降重條件，目前沒有可用的較輕處方': ['The reduction condition is met. No lighter target is available.', '負荷を下げる条件を満たしましたが、適用できる軽い処方がありません。'],
   '此器材的共用級距為 {step} {unit}，可在本項覆寫。': ['This equipment uses a shared {step} {unit} step. You can override it here.', 'この器具の共通の刻みは {step} {unit} です。この項目で上書きできます。'],

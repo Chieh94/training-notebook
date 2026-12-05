@@ -34,13 +34,44 @@ test('正式前版 93d9548 保留原資料，拒絕重存格式 9 的規則或�
   const legacy = oldStorage.exportJSON(initial);
   const withRules = reviseProgram(initial, currentProgram(initial).days, date, progressionDefaults());
   const machine = initial.exercises.find(exercise => exercise.weightBasis === 'machine');
-  const withPounds = updateExercise(initial, machine.id, { machineUnit: 'lb' });
+  const withPounds = updateExercise(initial, machine.id, { machineUnit: 'lb', machineStep: 5 });
   for (const [state, version] of [[withRules, 9], [withPounds, 10]]) {
     const json = exportJSON(state);
     assert.equal(parseBackup(json).schemaVersion, version);
     assert.throws(() => oldStorage.parseBackup(json), /不支援的資料格式版本/);
   }
   assert.equal(oldStorage.exportJSON(initial), legacy);
+});
+
+test('1573989 未填磅制級距的格式 10 備份可原樣讀回，週報與新場次均停用重量調整', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '1573989', ['rest-bell', 'progression']);
+  const date = '2026-12-05';
+  let old = oldCore.createState(date);
+  const id = old.exercises.find(move => move.weightBasis === 'machine').id;
+  old = oldCore.updateExercise(old, id, { machineUnit: 'lb' });
+  const sets = [{ value: 5, weight: null, warmup: false }];
+  old = oldCore.reviseProgram(old, [{ items: [{ id: 'slot', exerciseId: id, progression: { role: 'main' }, sets }] }], date);
+  const first = oldCore.startSession(old, 1, date);
+  const actual = { value: 5, rpe: 7, ...dumbbellWeightFields(40, 'lb'), weightUnit: 'lb', inputWeightBasis: 'machine' };
+  first.rows[0] = oldCore.updateRow(first.rows[0], actual, true);
+  first.ended = true;
+  old = oldCore.saveSession(old, first);
+  const restored = parseBackup(oldStorage.exportJSON(old));
+  assert.deepEqual(restored.sessions, old.sessions);
+  assert.equal(restored.sessions[0].plannedItems[0].progression.equipment.step, 2.5);
+  const annotated = updateExercise(restored, id, { note: '靠墊二格', restSeconds: 75 });
+  const move = annotated.exercises.find(move => move.id === id);
+  assert.deepEqual([move.note, move.restSeconds, move.machineUnit, move.machineStep], ['靠墊二格', 75, 'lb', undefined]);
+  assert.throws(() => updateExercise(annotated, id, { machineUnit: 'lb' }), /級距/);
+  assert.throws(() => updateExercise(annotated, id, { machineStep: null }), /級距/);
+  const second = startSession(annotated, 1, date);
+  second.rows[0] = updateRow(second.rows[0], actual, true);
+  second.ended = true;
+  const next = parseBackup(exportJSON(saveSession(annotated, second)));
+  const report = exportWeekly(next, date, date);
+  assert.match(report, /級距未設定/);
+  assert.doesNotMatch(report, /2\.5 lb|可選處方/);
+  assert.deepEqual(next.sessions[0], old.sessions[0]);
 });
 
 test('3154c83 在訓練中從磅切到公斤的舊紀錄沿用實際公斤，開訓設定不能代表最後使用分區', async t => {

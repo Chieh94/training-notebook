@@ -41,6 +41,31 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.deepEqual(currentProgram(await readState()).days[0].items[0].progression.overrides, {});
     });
 
+    await check('器械與輔助機選 lb 時級距必填且須為正數，補填後可儲存', async () => {
+      for (const basis of ['machine', 'assisted']) {
+        await load(fixture); await click('[data-tab=plan]');
+        await click(`[data-item="${first.id}"] .plan-menu summary`);
+        await click(itemButton(first.id, 'plan-exercise-settings'));
+        await fill('#exercise-form [name=weightBasis]', basis);
+        await fill('#exercise-form [name=machineUnit]', 'lb');
+        await evaluate('window.confirm = () => true');
+        const before = await readState();
+        for (const invalid of ['', 0]) {
+          await fill('#exercise-form [name=machineStep]', invalid);
+          await click('#exercise-form [type=submit]');
+          assert.ok(await evaluate(`document.querySelector('#exercise-dialog').open && (
+            document.querySelector('#exercise-form [name=machineStep]:invalid') !== null ||
+            document.querySelector('#exercise-form [data-dialog-error]:not([hidden])') !== null)`));
+          assert.deepEqual(await readState(), before);
+        }
+        await fill('#exercise-form [name=machineStep]', 5);
+        await click('#exercise-form [type=submit]');
+        await waitFor("!document.querySelector('#exercise-dialog').open");
+        const move = (await readState()).exercises.find(entry => entry.id === first.exerciseId);
+        assert.deepEqual([move.weightBasis, move.machineUnit, move.machineStep], [basis, 'lb', 5]);
+      }
+    });
+
     const days = structuredClone(currentProgram(fixture).days);
     days[0].items[0].progression = {role:'main'};
     days[0].items[0].sets.forEach(set => { set.weight = 60; });
@@ -80,6 +105,43 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(itemButton(first.id, 'progression-preview'));
       assert.ok(await evaluate("!document.querySelector('#progression-apply-form [type=submit]')"));
       await click('#progression-apply-form [data-action=close-dialog]');
+    });
+    await check('P181 同訓練日再開場後，上一場未勾累計為未完成，首頁仍可續練', async () => {
+      await load(configured);
+      let firstSession;
+      for (const date of ['2026-11-03', '2026-11-04']) {
+        await fill('#start-form [name=day]', 1);
+        await fill('#start-form [name=date]', date);
+        await click('#start-form [type=submit]');
+        await click(`[data-item-id="${first.id}"] [data-action=confirm-row]`); await saved();
+        if (date === '2026-11-03') {
+          [firstSession] = (await readState()).sessions;
+          await click(trigger('leave-session'));
+        } else {
+          await click(trigger('end-session'));
+          await waitFor("document.querySelector('#session-summary').open");
+          await click(trigger('close-summary'));
+        }
+        await waitFor("document.querySelector('#start-form')");
+      }
+      const sessions = (await readState()).sessions;
+      assert.deepEqual(sessions[0], firstSession);
+      assert.deepEqual(sessions.map(session => session.ended), [false, true]);
+      assert.ok(await evaluate(`!!document.querySelector('.unfinished-sessions [data-id="${sessions[0].id}"]')`));
+
+      await click('[data-tab=plan]'); await click(itemButton(first.id, 'progression-preview'));
+      assert.match(await evaluate("document.querySelector('#exercise-dialog').textContent"), /連續 2 次未完成，符合降重或減組條件/);
+      await click('#progression-apply-form [data-action=close-dialog]');
+      await click('[data-tab=history]'); await fill('#week-date', sessions[0].date);
+      await click(trigger('open-history-ai'));
+      const report = await evaluate("document.querySelector('#weekly-markdown').value");
+      for (const [index, session] of sessions.entries()) {
+        const heading = `### ${session.date} 訓練一・當時規則`;
+        assert.ok(report.includes(heading));
+        const section = report.split(heading)[1].split('\n### ')[0];
+        assert.match(section, new RegExp(`項目 1 [^\n]+未完成 ${index + 1} 次`));
+      }
+      assert.deepEqual((await readState()).sessions, sessions);
     });
     await check('結束訓練可返回補勾，零有效確認不產生失敗場次', async () => {
       await load(configured);

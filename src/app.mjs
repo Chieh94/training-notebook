@@ -1172,7 +1172,7 @@ function showExerciseDialog(move, context) {
       <label class="field" data-machine-setting${supportsMachineUnit(move) ? '' : ' hidden'}><span>${t('重量單位')}</span>
         <select name="machineUnit"${supportsMachineUnit(move) ? '' : ' disabled'}>${options({ kg: 'kg', lb: 'lb' }, move.machineUnit ?? 'kg')}</select></label>
       <label class="field" data-machine-setting${supportsMachineUnit(move) ? '' : ' hidden'}><span data-machine-step-label>${t('器材級距（{unit}）', { unit: move.machineUnit ?? 'kg' })}</span>
-        <input type="number" name="machineStep" min="0" step="any" inputmode="decimal" value="${esc(move.machineStep)}"${supportsMachineUnit(move) ? '' : ' disabled'}></label>
+        <input type="number" name="machineStep" min="0" step="any" inputmode="decimal" value="${esc(move.machineStep)}"${supportsMachineUnit(move) ? (move.machineUnit === 'lb' ? ' required' : '') : ' disabled'}></label>
       <label class="check"><input type="checkbox" name="trackRack" ${move.trackRack ? 'checked' : ''}>${t(core.supportsSetRack(move) ? '使用整張卡的預設架位' : '記架位')}</label>
       <div class="wide">${field('動作備註', 'note', move.note)}</div>
       ${field('休息秒數', 'restSeconds', move.restSeconds ?? core.DEFAULT_REST_SECONDS, 'type="number" inputmode="numeric" min="0" step="1" required')}
@@ -1217,13 +1217,13 @@ function planItem(days, day, id) {
 
 function progressionPreview(day, id) {
   const stored = planItem(program().days, day, id), draft = planItem(planDraft, day, id);
-  const { session, item, result } = core.currentProgression(state, day, id, localDate(), t);
+  const { session, item, result, ongoing } = core.currentProgression(state, day, id, localDate(), t);
   const differs = JSON.stringify(stored) !== JSON.stringify(draft) ||
     JSON.stringify(program().progressionDefaults) !== JSON.stringify(progressionDraft);
   const choices = !differs && result ? result.choices.filter(choice =>
     JSON.stringify(choice.sets) !== JSON.stringify(item.sets)) : [];
   const reason = differs ? t('此項目的規則或處方已編輯，請先儲存後重新計算。')
-    : result?.reason ?? t(session && !session.ended ? '此項目的最近一場訓練仍在進行中。' : '尚無相同規則與處方的已結束紀錄。');
+    : result?.reason ?? t(ongoing ? '此項目的最近一場訓練仍在進行中。' : '尚無相同規則與處方的已結束紀錄。');
   return { item, result, choices, reason, stamp: JSON.stringify([program().id, day, id, session, item, result, differs]) };
 }
 
@@ -2118,6 +2118,8 @@ document.addEventListener('change', async event => {
     if (input.form?.id === 'exercise-form' && ['mode', 'weightBasis', 'machineUnit'].includes(input.name)) {
       const form = input.form;
       const enabled = supportsMachineUnit({ mode: form.elements.mode.value, weightBasis: form.elements.weightBasis.value });
+      if (input.name === 'machineUnit') form.elements.machineStep.value = '';
+      form.elements.machineStep.required = enabled && form.elements.machineUnit.value === 'lb';
       for (const label of form.querySelectorAll('[data-machine-setting]')) {
         label.hidden = !enabled;
         label.querySelector('input,select').disabled = !enabled;

@@ -81,8 +81,34 @@ test('同日依首次保存順序，課表日、有效版本、組次及已更�
   delete previous.plannedItems[0].progression;
   assert.equal(evaluation([a,previous,b]).successes, 1);
   assert.equal(evaluation([previous]).action, 'disabled');
-  assert.equal(evaluation([a,attempt('open',{ ended:false }),b]).successes, 1);
+  assert.equal(evaluation([a,attempt('open',{ ended:false }),b]).successes, 3);
   assert.equal(evaluation([a,attempt('day2',{ day:2 }),b]).successes, 2);
+});
+
+test('P181 A：同課表日下一場才讓未結束場次計入，實績截至該場，不改原始紀錄', () => {
+  const first = attempt('first', { ended: false });
+  first.rows[0].confirmed = false;
+  const otherDay = attempt('other', { day: 2 });
+  const draft = attempt('draft', { ended: false });
+  draft.counted = false;
+  assert.equal(evaluation([first, otherDay, draft], first).action, 'ongoing');
+
+  const second = attempt('second', { ended: false });
+  second.rows[1].confirmed = false;
+  const history = [first, otherDay, second];
+  const original = structuredClone(history);
+  assert.equal(evaluation(history, first).action, 'incomplete');
+  assert.equal(evaluation(history, first).failures, 1);
+  assert.equal(evaluation(history, second).action, 'ongoing');
+  assert.deepEqual(history, original);
+
+  const third = attempt('third', { date: '2026-12-07' });
+  // 補登時來源陣列不必按日期排列。同日期依首次保存順序，不讓第三場成績進入第二場。
+  const backfilled = [third, ...history];
+  assert.equal(evaluation(backfilled, second).action, 'deload');
+  assert.equal(evaluation(backfilled, second).failures, 2);
+  assert.equal(evaluation(backfilled, third).successes, 1);
+  assert.equal(evaluation(backfilled, third).failures, 0);
 });
 
 test('正式組優先、單側缺一側計一次，不因加做或缺 RPE 抵銷；全場零確認免計', () => {
@@ -197,6 +223,28 @@ test('機械級距從實際可用基準計算，非整倍數與小數比例均�
   small.rows[0].confirmed = false;
   const two = structuredClone(small); two.id = 'two';
   assert.deepEqual(evaluation([small,two]).choices.slice(0,-1).map(c => c.sets[0].weight), [1.15]);
+});
+
+test('舊磅制器材缺級距不能用全域值調整重量，手填同值及個別覆寫仍有效', () => {
+  for (const kind of ['machine', 'assisted']) {
+    const options = { kind, unit: 'lb', rpes: [7, 7, 7] };
+    const legacy = attempt('legacy', options);
+    const result = evaluation([legacy]);
+    assert.match(result.reason, /級距未設定/);
+    assert.deepEqual(result.choices, []);
+    const expected = kind === 'machine' ? 62.5 : 57.5;
+    for (const setting of [{ machineStep: 2.5 }, { overrides: { step: 2.5 } }]) {
+      const explicit = attempt('configured', { ...options, ...setting });
+      assert.equal(evaluation([legacy, explicit]).successes, 1);
+      assert.equal(evaluation([explicit]).choices[0].sets[0].weightLb, expected);
+      assert.equal(sameProgressionPlan(legacy.plannedItems[0], explicit.plannedItems[0]), false);
+    }
+    legacy.rows[0].confirmed = false;
+    const second = structuredClone(legacy);
+    second.id = 'second';
+    const reduction = evaluation([legacy, second]);
+    assert.deepEqual(reduction.choices.map(choice => choice.label), ['減為 2 個正式組']);
+  }
 });
 
 test('小重量槓片支援小數上下界，庫存能配出半公斤亦能找到第一個可用級距', () => {

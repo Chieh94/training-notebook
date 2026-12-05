@@ -48,6 +48,11 @@ export function effectiveProgression(defaults, config) {
   return { role: config.role, ...templates[config.role], ...config.overrides };
 }
 
+// 格式 10 的舊快照可能把全域 step 存在 equipment.step。以同一份快照的來源判斷有無明訂級距。
+export function missingMachineStep(item) {
+  return item.exercise.machineUnit === 'lb' && item.exercise.machineStep == null && !item.progression.overridden.includes('step');
+}
+
 export function makeProgressionSnapshot(defaults, config, exercise, profile) {
   const rule = effectiveProgression(defaults, config);
   if (!rule) return null;
@@ -117,6 +122,14 @@ const uniform = values => values.length && values[0] != null && values.every(v =
 const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
 export const hasProgressionRecord = session => session.counted && session.rows.some(confirmedResult);
 
+// P181 A：同課表日後續已計次即可證明前場結束；同日期依首次計次順序，不寫回場次。
+export function isProgressionSessionEnded(sessions, session, asOf) {
+  if (session.ended) return true;
+  const boundary = sessions.findIndex(other => other.id === session.id);
+  return sessions.some((other, index) => other.counted && other.day === session.day && (!asOf || other.date <= asOf) &&
+    (other.date > session.date || (other.date === session.date && boundary >= 0 && index > boundary)));
+}
+
 function planIdentity(item, exact) {
   const { exercise, progression } = item;
   const { role } = progression.rule;
@@ -125,7 +138,7 @@ function planIdentity(item, exact) {
     s.rackPosition ?? null, s.weight ?? null, s.weightUnit, s.inputWeightBasis, nativeLoad(s, progression.equipment),
   ]);
   return [item.id, item.progressionSince, exercise.id, exercise.mode, exercise.unilateral, exercise.weightBasis,
-    progression.rule, exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
+    progression.rule, missingMachineStep(item), exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
 }
 
 export function sameProgressionPlan(previous, current) {
@@ -292,7 +305,7 @@ function loadChoice(item, load, resetReps, equipment, translate) {
   return { label, sets };
 }
 
-function decide(session, item, data, translate) {
+function decide(session, ended, item, data, translate) {
   const { rule, equipment, sets, reps, incomplete, complete, allRpe, atTop, comparable, sameRack } = data;
   const r = data.result;
   const finish = (action, reason, params) => {
@@ -300,13 +313,13 @@ function decide(session, item, data, translate) {
     r.reason = translate(reason, params);
     return r;
   };
-  if (!session.ended) return finish('ongoing', '本場仍在進行');
+  if (!ended) return finish('ongoing', '本場仍在進行');
   if (!hasProgressionRecord(session)) return finish('insufficient', '本場沒有已保存的有效確認');
   if (!sets.length) return finish('insufficient', '尚未設定正式組數');
   if (item.exercise.mode !== 'reps') return finish('insufficient', '此記錄方式未設定次數進階規則');
   if (incomplete) {
     if (r.failures < rule.failCount) return finish('incomplete', '正式組未完成，本次不加重');
-    if (comparable && sameRack) {
+    if (comparable && sameRack && !missingMachineStep(item)) {
       r.choices = deloadWeights(r.baseWeight, rule, equipment).map(load => loadChoice(item, load, null, equipment, translate));
     }
     if (sets.length > 1) {
@@ -350,6 +363,7 @@ function decide(session, item, data, translate) {
   if (equipment.kind === 'bodyweight' || (['added', 'assisted'].includes(equipment.kind) && r.baseWeight === 0)) {
     return finish('hold', '已達徒手界線，此處方沒有下一個負重級距');
   }
+  if (missingMachineStep(item)) return finish('insufficient', '磅制器材級距未設定，請先填寫級距');
   const load = nextLoad(r.baseWeight, rule, equipment);
   if (load == null || !Number.isFinite(load) || load === r.baseWeight) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
   r.choices.push(loadChoice(item, load, rule.role === 'accessory' ? rule.minReps : null, equipment, translate));
@@ -361,7 +375,7 @@ function decide(session, item, data, translate) {
 }
 
 // 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
-export function evaluateProgression(sessions, session, itemId, translate = sourceText) {
+export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf) {
   const current = session.plannedItems?.find(item => item.id === itemId);
   if (!current?.progression) return {
     action: 'disabled', reason: translate('當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
@@ -387,10 +401,12 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
       if (data.result.baseSource !== 'plan') failures = 0;
     }
     const r = data.result;
-    const final = entry.ended && hasProgressionRecord(entry);
+    // chronological 中的同課表日場次均早於本場；只有本場需要找截止日前的下一場。
+    const ended = entry !== session || isProgressionSessionEnded(sessions, session, asOf);
+    const final = ended && hasProgressionRecord(entry);
     r.successes = final && data.qualifies ? successes + 1 : 0;
     r.failures = final && data.incomplete && item.exercise.mode === 'reps' ? failures + 1 : 0;
-    if (entry === session) return decide(entry, item, data, translate);
+    if (entry === session) return decide(entry, ended, item, data, translate);
     successes = r.successes;
     failures = r.failures;
     priorIdentity = identity;

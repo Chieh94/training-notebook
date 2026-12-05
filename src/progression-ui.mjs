@@ -22,7 +22,8 @@ function ruleFields(role, base, overrides, hidden) {
   const inputs = Object.keys(fields).filter(key => Object.hasOwn(base, key)).map(key => {
     const [label, min, max, step] = fields[key];
     const value = local ? overrides[key] ?? '' : base[key];
-    const inherited = local ? `placeholder="${base[key]}" aria-description="${t('繼承值 {value}', { value: base[key] })}"` : 'required';
+    const inherited = !local ? 'required' : base[key] == null ? `placeholder="${t('級距未設定')}"`
+      : `placeholder="${base[key]}" aria-description="${t('繼承值 {value}', { value: base[key] })}"`;
     return `<label class="field"><span>${t(label)}</span><input type="number" name="${role}.${key}" data-rule-field="${key}"
       inputmode="${step === 1 ? 'numeric' : 'decimal'}" min="${min}" ${max == null ? '' : `max="${max}"`} step="${step}" value="${value}" ${inherited}></label>`;
   });
@@ -34,7 +35,7 @@ export function ruleEditor(defaults, item, escapedName = '', move = null) {
   const base = defaults ?? progressionDefaults();
   const selected = item?.progression?.role || 'off';
   const machineStep = ['machine', 'assisted'].includes(move?.weightBasis) ? move.machineStep : null;
-  const sections = Object.keys(roles).map(role => ruleFields(role, machineStep ? { ...base[role], step: machineStep } : base[role],
+  const sections = Object.keys(roles).map(role => ruleFields(role, machineStep != null || move?.machineUnit === 'lb' ? { ...base[role], step: machineStep } : base[role],
     item ? selected === role ? item.progression.overrides ?? {} : {} : null, Boolean(item && selected !== role)));
   return `<h2 id="exercise-dialog-title">${item ? escapedName + ' · ' + t('升降重規則') : t('全域升降重規則')}</h2>
     <form id="progression-form" class="stack">

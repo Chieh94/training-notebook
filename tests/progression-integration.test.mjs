@@ -79,6 +79,39 @@ test('課表與週報跨週共用相同進度，歷史截止、補改與刪除�
   assert.equal(currentProgression(state, 1, 'item-1', '2026-11-30').result.successes, 1);
 });
 
+test('P181 A：目前處方與逐場週報依查詢日、週末認定下一場，保留原始結束狀態', () => {
+  let state = workout(enable(fixtureState()), WEEK);
+  const first = { ...state.sessions[0], ended: false };
+  state = saveSession(state, first);
+  state = workout(state, '2026-11-25');
+  const second = state.sessions[1];
+  // 下一場曾計次，補改清空後仍證明已開訓；該場自身照 P175 排除。
+  state = saveSession(state, { ...second, rows: second.rows.map(row => updateRow(row, {}, false)) });
+  const before = structuredClone(state);
+  const through = date => exportWeekly(state, WEEK, date).split('## 升降重規則與進度')[1];
+  const past = through('2026-11-24');
+  assert.match(past, /最近同項訓練 2026-11-23。進行中/);
+  assert.match(past, /項目 1 深蹲：規則 1。進行中/);
+  const after = through('2026-11-25');
+  assert.match(after, /最近同項訓練 2026-11-23。[^\n]*連續達標 1 次/);
+  assert.match(after, /項目 1 深蹲：規則 1。[^\n]*連續達標 1 次/);
+  assert.equal(currentProgression(state, 1, 'item-1', '2026-11-25').result.successes, 1);
+  assert.deepEqual(state, before);
+
+  state = enable(state, '2026-11-26', { increment: 5 });
+  const changed = currentProgression(state, 1, 'item-1', '2026-11-26');
+  assert.equal(changed.ongoing, false);
+  assert.equal(changed.result, null);
+  assert.match(through('2026-11-26'), /最近同項訓練 2026-11-23。當時處方或器材與目前不同/);
+
+  state = deleteSession(state, second.id);
+  state = workout(state, '2026-11-30');
+  const pastWeek = through('2026-12-01');
+  assert.match(pastWeek, /最近同項訓練 2026-11-23。進行中/);
+  assert.match(pastWeek, /項目 1 深蹲：規則 \d+。進行中/);
+  assert.equal(state.sessions[0].ended, false);
+});
+
 test('變更無關處方持續累計，停用再啟用或變更實質門檻後需要新場次', () => {
   let state = workout(enable(fixtureState()), WEEK);
   const before = currentProgram(state).days[0].items[0].progressionSince;

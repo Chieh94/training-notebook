@@ -1,6 +1,6 @@
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises } from './library.mjs';
-import { progressionDefaults, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, evaluateProgression, hasProgressionRecord } from './progression.mjs';
+import { progressionDefaults, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
@@ -109,7 +109,7 @@ function setTargets(set, exercise) {
   return validateValues(targets, exercise, false);
 }
 
-function validateExercise(exercise) {
+function validateExercise(exercise, requireMachineStep = true) {
   if (!exercise.id || typeof exercise.name !== 'string' || !exercise.name.trim()) throw new Error(t('請填動作名稱'));
   if (!MUSCLES.includes(exercise.muscle) || !Object.hasOwn(MODES, exercise.mode) || !Object.hasOwn(WEIGHT_BASES, exercise.weightBasis) || typeof exercise.unilateral !== 'boolean') throw new Error(t('動作設定不完整'));
   if (!isWeightBasisAllowed(exercise.mode, exercise.weightBasis)) throw new Error(t('只記秒數不能使用輔助或負重'));
@@ -124,6 +124,7 @@ function validateExercise(exercise) {
   } else {
     if (normalized.machineUnit != null && !['kg', 'lb'].includes(normalized.machineUnit)) throw new Error(t('重量單位'));
     if (normalized.machineUnit !== 'lb') delete normalized.machineUnit;
+    if (requireMachineStep && normalized.machineUnit === 'lb' && normalized.machineStep == null) throw new Error(t('磅制器材必須填寫級距'));
     if (normalized.machineStep == null) delete normalized.machineStep;
     else if (!Number.isFinite(normalized.machineStep) || normalized.machineStep <= 0) throw new Error(t('器材級距須為正數'));
   }
@@ -190,7 +191,10 @@ export function addExercise(state, data) {
 export function updateExercise(state, exerciseId, patch, planDraft = []) {
   const existing = state.exercises.find(entry => entry.id === exerciseId);
   if (!existing) throw new Error(t('找不到動作'));
-  const updated = validateExercise({ ...existing, ...patch, id: existing.id });
+  const input = { ...existing, ...patch, id: existing.id };
+  if ((input.machineUnit ?? 'kg') !== (existing.machineUnit ?? 'kg')) input.machineStep = patch.machineStep;
+  const editsEquipment = ['mode', 'weightBasis', 'machineUnit', 'machineStep', 'equipmentZone'].some(key => Object.hasOwn(patch, key));
+  const updated = validateExercise(input, editsEquipment);
   if (supportsSetRack(existing) && !supportsSetRack(updated)) updated.setRack = true;
   if ([...currentProgram(state).days, ...(planDraft ?? [])].some(day => day.items.some(item =>
     item.exerciseId === exerciseId && item.sets.some(set => set.weight < 0) &&
@@ -431,7 +435,7 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   assertDate(asOf);
   const program = currentProgram(state);
   const plan = program.days.find(entry => entry.day === day)?.items.find(item => item.id === itemId);
-  if (!plan) return { item: null, session: null, result: null };
+  if (!plan) return { item: null, session: null, result: null, ongoing: false };
   const item = plannedItemSnapshot(state, program, plan);
   let latest = null;
   for (const session of state.sessions) {
@@ -439,9 +443,10 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
     if (session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
   }
   const source = latest?.plannedItems.find(entry => entry.id === itemId);
-  const result = item.progression && latest?.ended && sameProgressionPlan(source, item)
-    ? evaluateProgression(state.sessions, latest, itemId, translate) : null;
-  return { item, session: latest, result };
+  const ongoing = !!latest && !isProgressionSessionEnded(state.sessions, latest, asOf);
+  const result = item.progression && !ongoing && sameProgressionPlan(source, item)
+    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf) : null;
+  return { item, session: latest, result, ongoing };
 }
 
 export function startSession(state, day, date, sessionId) {
@@ -1011,6 +1016,9 @@ function ruleDescription(item) {
   const source = sources.length ? [...sources, '其餘沿用全域'].join('，') : '全域';
   const step = equipment.step ?? rule.step;
   const fail = `連續 ${rule.failCount} 次未完成`;
+  if (missingMachineStep(item)) {
+    return `${bands}。磅制器材級距未設定，暫無升降重量處方。規則來源：${source}。`;
+  }
   if (equipment.kind === 'bodyweight') {
     return `${bands}。徒手到頂維持，${fail}可減組。體重只供紀錄。規則來源：${source}。`;
   }
@@ -1046,7 +1054,7 @@ function weeklyProgression(state, summary) {
   for (const day of program.days) {
     lines.push(`### ${trainingDayLabel(day.day)}・目前處方`, '');
     for (const [index, plan] of day.items.entries()) {
-      const { item, session, result } = currentProgression(state, day.day, plan.id, cutoff);
+      const { item, session, result, ongoing } = currentProgression(state, day.day, plan.id, cutoff);
       const sets = item.sets.filter(set => !set.warmup);
       const title = `- ${index + 1}. ${markdownText(item.exercise.name)}：${planSetText(item.exercise, sets)}`;
       if (!item.progression) { lines.push(`${title}。升降重停用。`); continue; }
@@ -1054,7 +1062,7 @@ function weeklyProgression(state, summary) {
       let detail = '尚無相符的已結束訓練。';
       if (session) {
         const outcome = result ? progressionResultText(item, result)
-          : session.ended ? '當時處方或器材與目前不同，需新的同配置訓練。' : '進行中。';
+          : ongoing ? '進行中。' : '當時處方或器材與目前不同，需新的同配置訓練。';
         detail = `最近同項訓練 ${session.date}。${outcome}`;
       }
       lines.push(`${title}。生效${rule}。${detail}`);
@@ -1072,8 +1080,8 @@ function weeklyProgression(state, summary) {
         lines.push(title + (source?.progressionDefaults ? '當時未啟用升降重。' : '當時未記錄規則。'));
         continue;
       }
-      const result = session.ended ? evaluateProgression(state.sessions, session, item.id) : null;
-      lines.push(title + ruleNumber(item) + '。' + (result ? progressionResultText(item, result) : '進行中。'));
+      const result = evaluateProgression(state.sessions, session, item.id, sourceText, cutoff);
+      lines.push(title + ruleNumber(item) + '。' + (result.action === 'ongoing' ? '進行中。' : progressionResultText(item, result)));
     }
     const extras = new Set(session.rows.filter(row => row.added && !row.warmup && !session.plannedItems.some(item => item.id === row.itemId)).map(row => row.exercise.name));
     for (const name of extras) lines.push(`- ${markdownText(name)}：臨時加做，只列實績。`);

@@ -9,6 +9,19 @@ const day = '2026-12-03';
 const machine = 'exercise-11';
 
 for (const basis of ['machine', 'assisted']) {
+  test(`磅制 ${basis} 新增、切換單位或修改時必須有正級距`, () => {
+    const state = createState(day);
+    const kg = updateExercise(state, machine, { weightBasis: basis, machineStep: 5 });
+    const move = { name: '磅制器材', weightBasis: basis, machineUnit: 'lb' };
+    for (const step of [undefined, null, 0, -1, NaN, Infinity]) {
+      assert.throws(() => addExercise(state, { ...move, machineStep: step }), /級距/);
+    }
+    assert.throws(() => updateExercise(kg, machine, { machineUnit: 'lb' }), /級距/);
+    const pounds = updateExercise(kg, machine, { machineUnit: 'lb', machineStep: 2.5 });
+    assert.throws(() => updateExercise(pounds, machine, { machineStep: null }), /級距/);
+    assert.equal(updateExercise(pounds, machine, { machineUnit: 'kg' }).exercises.find(move => move.id === machine).machineStep, undefined);
+  });
+
   test(`P178 ${basis} 在尚無規則時保存原始 lb，往返與改課後保留當場數值`, () => {
     let state = createState(day);
     state = updateExercise(state, machine, { weightBasis: basis, machineUnit: 'lb', machineStep: 5 });
@@ -56,10 +69,10 @@ test('P178 規則先存使用格式 9，首次新增 lb 器材設定才升 10，
   state = saveSession(state, old);
   state = reviseProgram(state, currentProgram(state).days, day, progressionDefaults());
   assert.equal(state.schemaVersion, 9);
-  state = addExercise(state, { name: '磅制輔助機', weightBasis: 'assisted', machineUnit: 'lb' });
+  state = addExercise(state, { name: '磅制輔助機', weightBasis: 'assisted', machineUnit: 'lb', machineStep: 5 });
   assert.equal(state.schemaVersion, 10);
   assert.equal(planExercise(state.exercises.at(-1), { weightBasis: 'barbell' }).machineUnit, undefined);
-  state = updateExercise(state, machine, { machineUnit: 'lb' });
+  state = updateExercise(state, machine, { machineUnit: 'lb', machineStep: 5 });
   assert.match(formatRow(parseBackup(exportJSON(state)).sessions[0].rows[index]), /5\.56 kg/);
   const lowered = { ...state, schemaVersion: 9 };
   assert.throws(() => parseBackup(JSON.stringify(lowered)));
@@ -69,7 +82,7 @@ test('P178 規則先存使用格式 9，首次新增 lb 器材設定才升 10，
 test('P178 臨時加做的磅制器材實績也受格式 10 保護', () => {
   const state = createState(day);
   const move = state.exercises.find(entry => entry.id === machine);
-  const session = addExtraRows(startSession(state, 1, day), { ...move, machineUnit: 'lb' });
+  const session = addExtraRows(startSession(state, 1, day), { ...move, machineUnit: 'lb', machineStep: 5 });
   const row = session.rows.at(-1);
   session.rows[session.rows.length - 1] = updateRow(row, { ...nativeWeightFields(12.25, 'lb', 'machine'), value: 4 }, true);
   const saved = parseBackup(exportJSON(saveSession(state, session)));
@@ -82,7 +95,7 @@ test('舊公斤處方在共用單位改為 lb 仍能辨識原輸入，包含舊�
   let state = createState(day);
   const oldSet = currentProgram(state).days[2].items.find(item => item.exerciseId === machine).sets[0];
   Object.assign(oldSet, { weight: 5.56, weightLb: 99 });
-  state = parseBackup(exportJSON(updateExercise(state, machine, { machineUnit: 'lb' })));
+  state = parseBackup(exportJSON(updateExercise(state, machine, { machineUnit: 'lb', machineStep: 5 })));
   const session = startSession(state, 3, day);
   const index = session.rows.findIndex(row => row.exercise.id === machine);
   const row = session.rows[index];
