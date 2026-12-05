@@ -436,7 +436,6 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .week-card > .primary { width: 100%; margin: 8px 0; }
 .week-card > details { border-top: 1px solid var(--line); }
 .week-card > details > summary { padding: 12px 0; cursor: pointer; }
-.ai-week .setting-row { grid-template-columns: 1fr auto; gap: 5px; padding-inline: 0; font-size: .9rem; }
 .ai-text-form label { font-size: 1rem; font-weight: 650; }
 .ai-text-form textarea { min-height: 72px; margin-top: 6px; }
 .ai-exports > button { width: 100%; }
@@ -479,14 +478,18 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .app-shell:has(#profile-form) { min-height: 100dvh; padding-bottom: calc(var(--nav-height, 70px) + 5px); display: flex; flex-direction: column; }
 .app-shell:has(#profile-form) #main, #profile-form { display: flex; flex: 1; flex-direction: column; }
 .setting-save { margin-top: auto; }
-#bodyweight-chart h2 { margin: 0; }
+#bodyweight-records h2 { margin: 0; }
+.weight-entries { list-style: none; margin: 0; padding: 0; }
+.weight-entries li { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .5rem 0; border-top: 1px solid var(--line); }
+.weight-entries li > span { flex: 1; }
+.weight-entries small { display: block; color: var(--muted); }
 .latest-weight { margin: 8px 0; display: flex; align-items: baseline; justify-content: space-between; }
 .latest-weight strong { font-size: 1.3rem; }
 .latest-weight time { color: var(--muted); font-size: .85rem; }
 #backup-restore .backup-help { margin-bottom: 12px; }
 .setting-row.update-check > span:first-child { color: var(--ink); font-size: inherit; }
 .setting-row.update-check > .setting-detail { font-size: inherit; }
-#bodyweight-chart [data-action=add-bodyweight] { color: var(--green); background: var(--pale); border: 0; }
+#bodyweight-records [data-action=add-bodyweight] { color: var(--green); background: var(--pale); border: 0; }
 
 .app-shell:has(.plan-page) { padding-bottom: calc(var(--nav-height, 70px) + 16px); }
 .plan-page { margin: 0 auto; max-width: 790px; padding-bottom: 112px; }

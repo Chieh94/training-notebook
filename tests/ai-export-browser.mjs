@@ -23,7 +23,6 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
   const copyWeek = '[data-action=copy-week]', copyPlan = '[data-action=copy-plan]';
   const weekOutput = '#weekly-markdown', planOutput = '#plan-markdown';
-  const weightRow = '[data-action=open-ai-body]';
   const saveText = async field => {
     await click(`form[data-section="${field}"] [type=submit]`);
     await saved();
@@ -80,43 +79,33 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual((await readState()).programs, fixture.programs);
     await click('[data-tab=profile]');
   });
-  await check('器材設定、兩種週報入口、空週返回與體重補記', async () => {
+  await check('器材設定、兩種本週訓練報告入口、週報內容與空週返回', async () => {
     await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
       ['空槓', '槓片', '啞鈴（單顆）']);
     await click('#settings-back');
+    assert.equal(await text('[data-section=ai] > span'), '本週訓練報告');
     await click('[data-section=ai]');
+    assert.equal(await text('#page-title'), '本週訓練報告');
     assert.equal(weekStart(await value('#week-date')), lastWeek);
-    assert.match(await text(weightRow), /2 筆.*80\.6 kg/);
-    assert.equal(await evaluate(`(() => {
-      const range = document.createRange();
-      range.selectNodeContents(document.querySelector('[data-action=open-ai-body] span'));
-      return range.getClientRects().length;
-    })()`), 1, '390 px 體重摘要維持一行');
+    assert.equal(await evaluate("document.querySelector('[data-action=copy-week]').nextElementSibling"), null);
+    assert.match(await value(weekOutput), /本週共 2 筆，平均 80\.6 kg/);
     assert.equal(await evaluate("document.querySelector('#week-export').open || document.querySelector('#plan-export').open"), false);
     await screenshot('ai-export-discussion.png');
     await fill('#week-date', older);
-    assert.match(await text(weightRow), /無紀錄/);
-    await click(weightRow);
-    await click('[data-action=add-bodyweight]');
-    assert.equal(await value('#bodyweight-form [name=date]'), addDays(older, 6));
-    await fill('#bodyweight-form [name=weight]', 78.9);
-    await click('#bodyweight-form [type=submit]');
-    await waitFor("!document.querySelector('#bodyweight-dialog').open");
-    await click('#settings-back');
     assert.equal(weekStart(await value('#week-date')), older);
-    assert.match(await text(weightRow), /1 筆.*78\.9 kg/);
     assert.match(await value(weekOutput), /## 身體資料（目前資料）/);
     await click('[data-tab=history]');
     assert.equal(await evaluate("document.querySelector('#weekly-markdown, [data-action=copy-week]')"), null);
     assert.ok(await evaluate("document.querySelector('#week-muscles')"));
     await fill('#week-date', today);
+    assert.match(await text('[data-action=open-history-ai]'), /本週訓練報告/);
     await click('[data-action=open-history-ai]');
+    assert.equal(await text('#page-title'), '本週訓練報告');
+    assert.equal(await text('#settings-back'), '‹ 歷史');
     assert.equal(weekStart(await value('#week-date')), thisWeek, '歷史頁傳入空的本週');
     assert.match(await value(weekOutput), /## 身體資料\n/);
-    await click(weightRow); await click('#settings-back');
-    assert.equal(weekStart(await value('#week-date')), thisWeek);
     await click('#settings-back');
     assert.ok(await evaluate("document.querySelector('#history-list')"));
     assert.equal(weekStart(await value('#week-date')), thisWeek);
@@ -170,6 +159,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   await check('課表草稿與已存版本完整匯出，各自計算肌群組數並在複製失敗時全選課表', async () => {
     await load(fixture);
     await click('[data-tab=plan]');
+    assert.equal(await text(copyPlan), '複製本週課表內容');
     assert.equal(await evaluate("document.querySelector('#plan-export').open"), false);
     await evaluate("document.querySelector('[data-action=copy-plan]').scrollIntoView({block:'center', behavior:'instant'})");
     await screenshot('ai-export-plan.png');

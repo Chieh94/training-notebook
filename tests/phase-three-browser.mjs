@@ -294,7 +294,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('身體資料的合併體重圖、極值、獨立存檔及刪除回退', async () => {
+  await check('身體資料顯示最新體重，可展開同日量測、獨立存檔及刪除手動紀錄', async () => {
     let state = fixtureState();
     for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
       const session = startSession(state, 1, date);
@@ -305,22 +305,21 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await writeState(evaluate, state);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
-    assert.equal(await evaluate("document.querySelector('#bodyweight-chart')"), null);
+    assert.equal(await evaluate("document.querySelector('#bodyweight-records')"), null);
     await click('[data-tab=profile]');
     await waitFor("document.querySelector('[data-action=open-setting][data-section=body]')");
     await click('[data-action=open-setting][data-section=body]');
-    const first = '#bodyweight-chart';
-    assert.match(await evaluate(`document.querySelector('${first} h2').textContent`), /體重/);
-    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${first} .chart-extreme'), e=>Number(e.textContent)).sort((a,b)=>a-b)`), [77.5,78]);
-    const points = first + ' [data-action=chart-point]';
-    assert.equal(await evaluate(`document.querySelectorAll('${points}').length`), 2);
-    await evaluate(`document.querySelectorAll('${points}')[1].dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))`);
-    await waitFor("document.querySelector('#chart-point-dialog').open");
-    const detail = await evaluate("document.querySelector('#chart-point-dialog').innerText");
-    assert.match(detail, /2026-11-25/);
-    assert.match(detail, /77.5\s*kg/);
-assert.equal(await evaluate("document.querySelector('[data-action=delete-bodyweight]')"), null);
-    await click('[data-action=close-chart]');
+    const latest = "document.querySelector('#bodyweight-records .latest-weight strong').textContent";
+    const rowWeights = () => evaluate("Array.from(document.querySelectorAll('.weight-entries li strong'), e => e.textContent)");
+    const deleteWeight = '#bodyweight-records [data-action=delete-bodyweight]';
+    assert.equal(await evaluate(latest), '77.5 kg');
+    assert.equal(await evaluate("document.querySelector('#bodyweight-records svg')"), null);
+    assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), false);
+    await click('#bodyweight-records summary');
+    assert.deepEqual(await rowWeights(), ['77.5 kg', '78 kg']);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.weight-entries time'), e => e.dateTime)"), ['2026-11-25', WEEK]);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.weight-entries small'), e => e.textContent)"), ['訓練記錄', '訓練記錄']);
+    assert.equal(await evaluate(`document.querySelector('${deleteWeight}')`), null);
     await fill('[name=height]', 300);
     assert.equal(await evaluate("document.querySelector('[name=height]').validity.rangeOverflow"), true);
     await click('#profile-form [type=submit]');
@@ -343,15 +342,20 @@ assert.equal(await evaluate("document.querySelector('[data-action=delete-bodywei
       await waitFor("!document.querySelector('#bodyweight-dialog').open");
       await saved();
     };
+    await addWeight('2026-11-25', 79.5);
     await addWeight('2026-11-25', 80.5);
-    assert.equal(await evaluate("document.querySelectorAll('#bodyweight-chart .chart-point').length"), 2);
+    assert.equal(await evaluate(latest), '80.5 kg');
+    assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), true);
+    assert.deepEqual(await rowWeights(), ['80.5 kg', '79.5 kg', '77.5 kg', '78 kg']);
+    assert.equal(await evaluate(`document.querySelectorAll('${deleteWeight}').length`), 2);
     assert.equal((await readState()).profile.height, null, '體重獨立存入，不會順帶儲存固定欄位草稿');
     assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
-    await evaluate("document.querySelectorAll('#bodyweight-chart .chart-point')[1].dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
-    assert.match(await evaluate("document.querySelector('#chart-point-dialog').innerText"), /80.5\s*kg/);
-    await click('[data-action=delete-bodyweight]');
-    await waitFor("!document.querySelector('#chart-point-dialog').open");
-    assert.match(await evaluate("document.querySelector('.latest-weight').textContent"), /77.5 kg/);
+    await click(deleteWeight);
+    await waitFor(`${latest} === '79.5 kg'`);
+    await click(deleteWeight);
+    await waitFor(`${latest} === '77.5 kg'`);
+    assert.deepEqual(await rowWeights(), ['77.5 kg', '78 kg']);
+    assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), true);
     assert.equal((await readState()).bodyweights.length, 0);
     await click('#profile-form [type=submit]'); await saved();
     await addWeight('2026-11-26', 79.8);

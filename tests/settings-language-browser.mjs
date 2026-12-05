@@ -4,7 +4,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
   const pages = [
     ['cloud', 'Cloud sync', 'クラウド同期'],
     ['body', 'Body measurements', '身体データ'],
-    ['ai', 'Discuss with AI', 'AIに相談'],
+    ['ai', 'Weekly training report', '週間トレーニングレポート'],
     ['equipment', 'Barbells, plates & dumbbells', 'バーベル・プレート・ダンベル'],
     ['shortcut', 'Rest timer and shortcut', '休憩タイマーとショートカット'],
     ['backups', 'Backup and restore', 'バックアップと復元'],

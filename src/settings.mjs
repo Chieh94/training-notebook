@@ -6,7 +6,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
-  cloud: '雲端同步', body: '身體資料', ai: '與 AI 討論',
+  cloud: '雲端同步', body: '身體資料', ai: '本週訓練報告',
   exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
 };
 
@@ -119,11 +119,10 @@ function aiTextForm(section, label, value) {
 ${escapeHTML(value)}</textarea></div></form>`;
 }
 
-export function renderAiSettings({ weekPicker, weightSummary, profile, drafts, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
-  return `<section class="card week-card ai-week">
+export function renderAiSettings({ weekPicker, profile, drafts, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
+  return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('週報')}</h2>${weekPicker}</div>
     <button type="button" class="primary" data-action="copy-week">${t('複製週報')}</button>
-    <button type="button" class="setting-row" data-action="open-ai-body"><span>${escapeHTML(weightSummary)}</span><span aria-hidden="true">›</span></button>
     </section>
     ${aiTextForm('background', '訓練背景', drafts.background ?? profile.background)}
     ${aiTextForm('question', '結尾提問', drafts.question ?? profile.question)}

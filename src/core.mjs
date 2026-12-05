@@ -832,19 +832,25 @@ function emptyPlannedItems(session, rackPositions = {}) {
   });
 }
 
-// 已計次訓練的同日順序沿用首次保存順序；手動紀錄依建立時間覆蓋同日的點。
-export function bodyweightPoints(state) {
-  const daily = new Map();
+// 同日先列已計次訓練，再依建立時間列手動紀錄。最後一筆用作當天的體重。
+export function bodyweightEntries(state) {
+  const entries = [];
   for (const session of state.sessions) {
     if (session.counted && session.bodyweight != null) {
-      daily.set(session.date, { date: session.date, value: session.bodyweight, sessionId: session.id });
+      entries.push({ date: session.date, value: session.bodyweight, sessionId: session.id });
     }
   }
   const manual = [...(state.bodyweights ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   for (const entry of manual) {
-    daily.set(entry.date, { date: entry.date, value: entry.value, manualId: entry.id });
+    entries.push({ date: entry.date, value: entry.value, manualId: entry.id });
   }
-  return [...daily.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return entries.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function bodyweightPoints(state) {
+  const daily = new Map();
+  for (const entry of bodyweightEntries(state)) daily.set(entry.date, entry);
+  return [...daily.values()];
 }
 
 export function weeklyBodyweights(state, start, end, asOf) {

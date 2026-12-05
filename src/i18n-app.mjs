@@ -146,7 +146,7 @@ export const appStrings = {
   "好": ["Done", "完了"],
   "自動": ["Auto", "自動"],
   "本週 {actual}／{expected} 次": ["This week {actual}/{expected}", "今週 {actual}／{expected} 回"],
-  "複製課表給 AI": ["Copy plan for AI", "AI用にプランをコピー"],
+  "複製本週課表內容": ["Copy this week's training plan", "今週のトレーニングプランをコピー"],
   "課表已複製。": ["Plan copied.", "プランをコピーしました。"],
   "各肌群組數": ["Sets by muscle", "筋群別セット数"],
   "肌群": ["Muscle", "筋群"],

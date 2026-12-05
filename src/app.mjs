@@ -423,8 +423,7 @@ function renderPageHeader(detail) {
   header.classList.toggle('exercise-detail-header', Boolean(detail));
   const inSettings = tab === 'profile' && Boolean(settingsPage) && !detail;
   header.classList.toggle('settings-header', inSettings);
-  const backLabel = settingsPage === 'body' && aiView ? '‹ 與 AI 討論'
-    : settingsPage === 'ai' && aiView.fromHistory ? '‹ 歷史' : '‹ 設定';
+  const backLabel = settingsPage === 'ai' && aiView.fromHistory ? '‹ 歷史' : '‹ 設定';
   document.querySelector('#settings-back').textContent = t(backLabel);
   document.querySelector('#settings-back').hidden = !inSettings;
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
@@ -707,7 +706,7 @@ function renderPlan() {
     <button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
     ${exportPreview('plan', '')}
     <div class="plan-save"><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
-      <button type="button" data-action="copy-plan">${t('複製課表給 AI')}</button>
+      <button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
       <button type="button" class="primary" data-action="save-plan">${t('儲存課表')}</button></div></div>`;
 }
 function renderPlanMenu(item, index, count) {
@@ -843,9 +842,6 @@ function renderHistory() {
   }).join('') || `<p class="empty">${t('還沒有記錄')}</p>`}</div></details>`;
 }
 
-function chartPointText(chart, point) {
-  return chart.kind === 'bodyweight' ? `${point.value} kg` : core.formatRow(point.row, false, t);
-}
 function equipmentZoneField(move) {
   const selected = equipmentZone(move);
   if (!selected) return '';
@@ -882,7 +878,7 @@ function renderPlateResult() {
   const diagram = perSide.map(({ weight, count }) => `<span class="plate-block" data-weight="${weight}">${weight}${count > 1 ? ` × ${count}` : ''}</span>`).join('');
   output.innerHTML = `<p>${esc(text)}</p>${diagram ? `<div class="plate-diagram" aria-hidden="true">${diagram}</div>` : ''}`;
 }
-function renderHistoryChart(chart, chartIndex, embedded = false) {
+function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
   const panels = new Map();
   chart.series.forEach((series, index) => {
@@ -917,17 +913,16 @@ function renderHistoryChart(chart, chartIndex, embedded = false) {
           const marker = point.isPR
             ? `<path class="pr-star" transform="translate(${cx} ${cy})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
             : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="5"/>`;
-          const detail = `${formatDate(point.date)} ${chart.name} ${label} ${chartPointText(chart, point)}${point.isPR ? ' PR' : ''}`;
+          const detail = `${formatDate(point.date)} ${chart.name} ${label} ${core.formatRow(point.row, false, t)}${point.isPR ? ' PR' : ''}`;
           return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(detail)}"><circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>${marker}</g>`;
         }).join('')}
         ${dates.map(([id, date]) => `<text class="chart-date" x="${x(id)}" y="${top + 180}" text-anchor="middle">${esc(getLanguage() === 'zh-Hant' ? date.slice(5) : formatDate(date, {short:true}))}</text>`).join('')}
       </g>`;
     }).join('');
-    const caption = chart.kind === 'bodyweight' ? '' : `<p class="hint">${esc(t(MODES[sample.mode]))} · ${esc(t(BASES[sample.weightBasis]))}</p>`;
+    const caption = `<p class="hint">${esc(t(MODES[sample.mode]))} · ${esc(t(BASES[sample.weightBasis]))}</p>`;
     return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width} ${height}" width="${width}" aria-label="${esc(t('{name}歷史折線圖',{name:chart.name}))}">${lines}</svg></div><p class="chart-period">${esc(formatDate(dates[0][1]))}${dates.length > 1 ? ` — ${esc(formatDate(dates.at(-1)[1]))}` : ''}</p></section>`;
   }).join('');
-  if (embedded === true) return content;
-  return `<article class="card history-chart"${chart.kind === 'bodyweight' ? ' id="bodyweight-chart"' : ''}><h2>${esc(chart.name)}</h2>${content}</article>`;
+  return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${content}</article>`;
 }
 
 function showChartPoint(element) {
@@ -935,8 +930,8 @@ function showChartPoint(element) {
   const series = chart.series[Number(element.dataset.series)];
   const point = series.points[Number(element.dataset.point)];
   const popup = document.querySelector('#chart-point-dialog');
-  const detail = chart.kind === 'bodyweight' ? '' : `<p>${esc(t(MODES[series.mode]))} · ${esc(t(BASES[series.weightBasis]))}${point.isPR ? ' · PR' : ''}</p>`;
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row?.exercise.name ?? chart.name)}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}</p>${detail}<p class="chart-result">${esc(chartPointText(chart, point))}</p><div class="actions end">${point.manualId ? `<button type="button" class="danger" data-action="delete-bodyweight" data-id="${esc(point.manualId)}">${t('刪除這筆')}</button>` : ''}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
+  const detail = `<p>${esc(t(MODES[series.mode]))} · ${esc(t(BASES[series.weightBasis]))}${point.isPR ? ' · PR' : ''}</p>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row.exercise.name)}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p><div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
   popup.showModal();
 }
 function renderWeek() {
@@ -946,7 +941,7 @@ function renderWeek() {
     `<tr><td>${esc(t(item.muscle))}</td><td>${item.planned}</td><td>${item.sets}</td></tr>`).join('');
   return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('本週 {actual}／{expected} 次',{actual:summary.actualCount,expected:summary.expectedCount})}</h2>${datePill(t('選擇週內任一天'), `${shortDate(summary.start)}–${shortDate(summary.end)}`, weekDate, 'id="week-date"')}</div>
-    <button type="button" class="primary" data-action="open-history-ai">${t('與 AI 討論')} <span aria-hidden="true">›</span></button>
+    <button type="button" class="primary" data-action="open-history-ai">${t(settingTitles.ai)} <span aria-hidden="true">›</span></button>
     <details id="week-muscles"><summary>${t('各肌群組數')}</summary>${rows ? `<table class="data-table"><thead><tr><th>${t('肌群')}</th><th>${t('計畫')}</th><th>${t('實際')}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted">${t('還沒有記錄')}</p>`}</details>
   </section>`;
 }
@@ -1027,20 +1022,29 @@ function mayLeaveSettings() {
   return !profileHasEdits() || confirm(t('請先儲存這一頁。要放棄修改並離開嗎？'));
 }
 function renderBodyweightCard() {
-  const points = core.bodyweightPoints(state).map(point => ({ ...point, sessionId: point.date }));
-  const latest = points.at(-1);
-  const values = points.map(point => point.value);
-  const chart = { kind: 'bodyweight', name: t('體重'), series: [{ unit: 'kg', points,
-    min: Math.min(...values), max: Math.max(...values) }] };
-  displayedCharts = [chart];
-  return `<section class="card history-chart" id="bodyweight-chart"><div class="row between">
+  const entries = core.bodyweightEntries(state).reverse();
+  const latest = entries[0];
+  const rows = entries.map(entry => {
+    const date = formatDate(entry.date);
+    const weight = `${entry.value} kg`;
+    const source = entry.manualId ? t('手動體重紀錄') : t('訓練記錄');
+    const remove = entry.manualId ? `<button type="button" class="small danger" data-action="delete-bodyweight" data-id="${esc(entry.manualId)}" aria-label="${esc(`${t('刪除這筆')} · ${date} · ${weight}`)}">${t('刪除這筆')}</button>` : '';
+    return `<li><span><time datetime="${esc(entry.date)}">${esc(date)}</time><small>${source}</small></span><strong>${esc(weight)}</strong>${remove}</li>`;
+  }).join('');
+  return `<section class="card" id="bodyweight-records"><div class="row between">
     <h2>${t('體重')}</h2><button type="button" data-action="add-bodyweight">${t('＋ 記一筆')}</button></div>
     <p class="latest-weight">${latest ? `<strong>${esc(latest.value)} kg</strong> <time>${esc(formatDate(latest.date, { short: true, year: false }))}</time>` : t('未填')}</p>
-    ${latest ? renderHistoryChart(chart, 0, true) : ''}</section>`;
+    ${latest ? `<details class="disclosure"><summary>${t('體重紀錄')}</summary><ul class="weight-entries">${rows}</ul></details>` : ''}</section>`;
 }
-function refreshBodyweightCard() {
-  const card = main.querySelector('#bodyweight-chart');
-  if (card) card.outerHTML = renderBodyweightCard();
+function refreshBodyweightCard(focusHistory = false) {
+  const card = main.querySelector('#bodyweight-records');
+  if (!card) return;
+  const open = card.querySelector('details')?.open;
+  card.outerHTML = renderBodyweightCard();
+  const refreshed = main.querySelector('#bodyweight-records');
+  const history = refreshed.querySelector('details');
+  if (history && open) history.open = true;
+  refreshed.querySelector(focusHistory && history ? 'summary' : '[data-action=add-bodyweight]').focus({ preventScroll: true });
 }
 function openAiFromHistory() {
   aiView = { date: weekDate, fromHistory: true, drafts: {} };
@@ -1062,10 +1066,8 @@ function renderProfile() {
     const today = localDate();
     const start = core.weekStart(aiView.date), end = core.addDays(start, 6);
     const range = `${shortDate(start)}–${shortDate(end)}`;
-    const { count, average } = core.weeklyBodyweights(state, start, end, today);
     return renderAiSettings({
       weekPicker: datePill(t('選擇週內任一天'), range, aiView.date, 'id="week-date"'),
-      weightSummary: count ? t('該週體重（{range}）：{count} 筆，平均 {average} kg', { range, count, average }) : t('該週體重：無紀錄'),
       profile: savedProfile, drafts: aiView.drafts, hasPlanEdits: planHasEdits(),
       weeklyMarkdown: core.exportWeekly(state, aiView.date, today), planMarkdown: core.exportPlan(state),
     });
@@ -1440,19 +1442,12 @@ document.addEventListener('click', async event => {
       stopSoundPreview = playRestBell(context, sound);
       return;
     }
-    if (action === 'open-setting' || action === 'close-setting' || action === 'open-ai-body') {
+    if (action === 'open-setting' || action === 'close-setting') {
       if (!mayLeaveSettings()) return;
       const closingLibrary = action === 'close-setting' && settingsPage === 'exercises';
-      if (action === 'open-ai-body') {
-        aiView.drafts = {};
-        settingsPage = 'body';
-      } else if (action === 'close-setting' && settingsPage === 'body' && aiView) {
-        settingsPage = 'ai';
-      } else {
-        if (action === 'close-setting' && settingsPage === 'ai' && aiView.fromHistory) tab = 'history';
-        settingsPage = action === 'close-setting' ? null : button.dataset.section;
-        aiView = settingsPage === 'ai' ? { date: defaultAiWeek(localDate()), fromHistory: false, drafts: {} } : null;
-      }
+      if (action === 'close-setting' && settingsPage === 'ai' && aiView.fromHistory) tab = 'history';
+      settingsPage = action === 'close-setting' ? null : button.dataset.section;
+      aiView = settingsPage === 'ai' ? { date: defaultAiWeek(localDate()), fromHistory: false, drafts: {} } : null;
       if (settingsPage === 'exercises') startExerciseList();
       if (closingLibrary) exerciseList = null;
       if (settingsPage === 'backups') backups = await store.listBackups();
@@ -1462,9 +1457,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'add-bodyweight') {
       const form = document.querySelector('#bodyweight-form');
-      const today = localDate();
-      const weekEnd = aiView ? core.addDays(core.weekStart(aiView.date), 6) : today;
-      form.reset(); form.elements.date.value = weekEnd < today ? weekEnd : today;
+      form.reset(); form.elements.date.value = localDate();
       weightDialog.showModal(); return;
     }
     if (action === 'close-bodyweight') { weightDialog.close(); return; }
@@ -1473,7 +1466,7 @@ document.addEventListener('click', async event => {
       button.disabled = true;
       try {
         await persist(state, { updateBodyweights: entries => entries.filter(entry => entry.id !== id) });
-        document.querySelector('#chart-point-dialog').close(); refreshBodyweightCard();
+        refreshBodyweightCard(true);
       } finally { button.disabled = false; }
       return;
     }

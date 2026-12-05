@@ -40,7 +40,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
     await click('[data-tab=plan]'); await screenshot('v73-showcase-plan.png');
     await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=body]')");
     await screenshot('v73-showcase-settings.png'); await click('[data-section=body]');
-    await waitFor("document.querySelector('#bodyweight-chart .chart-point')");
+    await waitFor("document.querySelector('#bodyweight-records summary')");
     await screenshot('v73-showcase-body.png');
     await click('[data-tab=history]'); await fill('#week-date','2026-11-30');
     await screenshot('v73-showcase-history.png');
