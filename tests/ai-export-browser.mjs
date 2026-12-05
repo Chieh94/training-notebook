@@ -124,6 +124,79 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await openSetting('ai');
     assert.equal(weekStart(await value('#week-date')), thisWeek, '本週已計次時預設本週');
   });
+  await check('週報個人資料在手機鍵盤升起、切換欄位與中文輸入時可見，手動捲動後保留位置', async () => {
+    const openProfile = async () => {
+      await load(fixture);
+      await openSetting('ai');
+      await click('#report-profile > summary');
+    };
+    await openProfile();
+    const afterPaint = () => evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    const resizeKeyboard = async (height, offsetTop) => {
+      await evaluate(`Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: ${height} }, offsetTop: { configurable: true, value: ${offsetTop} }
+      }); visualViewport.dispatchEvent(new Event('resize'))`);
+      await afterPaint();
+    };
+    const assertVisible = async name => {
+      const field = await evaluate(`(() => {
+        const el = document.activeElement, rect = el.getBoundingClientRect();
+        const {offsetTop, height} = visualViewport, x = rect.left + rect.width / 2;
+        return {name: el.name, top: rect.top, bottom: rect.bottom, offsetTop, limit: offsetTop + height,
+          uncovered: [rect.top + 2, rect.bottom - 2].every(y => document.elementFromPoint(x, y) === el)};
+      })()`);
+      assert.equal(field.name, name);
+      assert.ok(field.top >= field.offsetTop && field.bottom <= field.limit && field.uncovered, JSON.stringify(field));
+    };
+    await evaluate('window.scrollTo(0, 0)');
+    await click('label[for=profile-background]');
+    assert.equal(await evaluate('scrollY'), 0, '單純點選原本可見的欄位不該捲動畫面');
+    const initialBottom = await evaluate('Math.floor(document.activeElement.getBoundingClientRect().bottom)');
+    try {
+      await resizeKeyboard(initialBottom - 60, 16);
+      await assertVisible('background');
+      await resizeKeyboard(initialBottom - 100, 16);
+      await assertVisible('background');
+      const editingY = await evaluate('scrollY');
+      await send('Input.imeSetComposition', {text:'每週四練', selectionStart:4, selectionEnd:4});
+      await send('Input.insertText', {text:'每週四練'});
+      await afterPaint();
+      await assertVisible('background');
+      assert.ok((await value('#profile-background')).includes('每週四練'));
+      assert.equal(await evaluate('scrollY'), editingY, '中文組字時保留捲動位置');
+      await evaluate("document.querySelector('#profile-form [name=bodyFat]').focus({preventScroll:true})");
+      await afterPaint();
+      await assertVisible('bodyFat');
+      assert.ok(await evaluate(`[...document.querySelectorAll('#profile-form input, #profile-form textarea, #profile-form select')]
+        .every(el => parseFloat(getComputedStyle(el).fontSize) >= 16)`), '手機輸入欄位至少 16px');
+      await evaluate("window.dispatchEvent(new WheelEvent('wheel')); window.scrollTo(0, 0)");
+      await resizeKeyboard(initialBottom - 120, 36);
+      assert.equal(await evaluate('scrollY'), 0, '手動捲離後，候選字列改變高度不會拉回欄位');
+
+      await evaluate(`(async () => {
+        const { createRestTimer } = await import('./src/rest.mjs');
+        createRestTimer({storage: sessionStorage}).start(120);
+      })()`);
+      await openProfile();
+      await evaluate("document.querySelector('#profile-form [name=bodyFat]').focus({preventScroll:true})");
+      await resizeKeyboard(430, 96);
+      assert.ok(await evaluate(`(() => {
+        const bar = document.querySelector('#rest-bar').getBoundingClientRect();
+        return bar.height > 0 && bar.top >= visualViewport.offsetTop && bar.bottom <= visualViewport.offsetTop + visualViewport.height;
+      })()`), '休息倒數列仍在可視區');
+      await assertVisible('bodyFat');
+      await evaluate(`Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: 0 });
+        visualViewport.dispatchEvent(new Event('scroll'))`);
+      await afterPaint();
+      await assertVisible('bodyFat');
+      await resizeKeyboard(180, 0);
+      await assertVisible('bodyFat');
+      assert.ok(await evaluate("!document.querySelector('#rest-bar').hidden"), '可視區很矮時仍保留倒數');
+    } finally {
+      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
+      if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
+    }
+  });
   await check('週報整合個人資料，跨週保留草稿，儲存後週報與課表均採用相同背景', async () => {
     await load(fixture);
     await openSetting('ai');

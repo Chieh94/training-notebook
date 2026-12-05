@@ -28,6 +28,7 @@ const plateDialog = document.querySelector('#plate-calculator');
 const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const weightDialog = document.querySelector('#bodyweight-dialog');
 const restBar = document.querySelector('#rest-bar');
+const bottomNav = document.querySelector('.bottom-nav');
 const bellStartGraceMs = 1000;
 let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview, pendingImmediateSound;
 let timerStorage;
@@ -197,7 +198,30 @@ function updateViewportOffsets() {
   root.style.setProperty('--viewport-top', `${viewport?.offsetTop ?? 0}px`);
 }
 let keyboardField = null;
-let lastEditingViewportHeight = null;
+let lastEditingViewportHeight = 0;
+let userScrolledWhileEditing = false;
+let profileRevealFrame = 0;
+function scheduleProfileFieldReveal() {
+  if (profileRevealFrame || keyboardField?.form?.dataset.section !== 'personal') return;
+  profileRevealFrame = requestAnimationFrame(() => {
+    profileRevealFrame = 0;
+    const field = keyboardField;
+    if (field?.form?.dataset.section !== 'personal' || field !== document.activeElement || userScrolledWhileEditing) return;
+    const viewport = window.visualViewport;
+    const top = viewport.offsetTop + 8;
+    let bottom = viewport.offsetTop + viewport.height - 8;
+    for (const dock of [restBar, bottomNav]) {
+      const bounds = dock.getBoundingClientRect();
+      if (bounds.height && bounds.bottom > top) bottom = Math.min(bottom, bounds.top - 8);
+    }
+    if (bottom <= top) return;
+    const rect = field.getBoundingClientRect();
+    const above = rect.top - top, below = rect.bottom - bottom;
+    // 較高的文字框已橫跨可視區時，保留瀏覽器的游標位置。
+    if (above < -1 && below < -1) window.scrollBy(0, Math.max(above, below));
+    else if (above > 1 && below > 1) window.scrollBy(0, Math.min(above, below));
+  });
+}
 function positionRestControls(viewportResized = false) {
   updateViewportOffsets();
   const root = document.documentElement;
@@ -208,18 +232,27 @@ function positionRestControls(viewportResized = false) {
   const keyboardOpen = keyboardHeight > 80;
   root.classList.toggle('soft-keyboard', keyboardOpen);
   root.style.setProperty('--keyboard-height', `${keyboardOpen ? keyboardHeight : 0}px`);
-  const field = keyboardOpen && input?.matches('.session-card input, .session-card textarea') ? input : null;
+  const field = keyboardOpen && input?.matches('.session-card :is(input, textarea), #report-profile :is(input, textarea)') ? input : null;
   const newFocus = field !== keyboardField;
   keyboardField = field;
-  root.classList.toggle('training-keyboard', Boolean(field));
-  root.style.setProperty('--nav-height', `${document.querySelector('.bottom-nav').offsetHeight}px`);
+  if (newFocus) userScrolledWhileEditing = false;
+  root.classList.toggle('training-keyboard', Boolean(field?.closest('.session-card')));
+  root.style.setProperty('--nav-height', `${bottomNav.offsetHeight}px`);
   root.style.setProperty('--rest-height', `${restBar.offsetHeight}px`);
+  const editingProfile = field?.form?.dataset.section === 'personal';
+  // 橫向等狹矮畫面放不下倒數與輸入框時，倒數改放在頁尾。
+  restBar.classList.toggle('inline-rest', editingProfile && !restBar.hidden &&
+    viewport.height < field.offsetHeight + restBar.offsetHeight + bottomNav.offsetHeight + 16);
   if (!field) return;
+  if (editingProfile) {
+    scheduleProfileFieldReveal();
+    return;
+  }
   const toolbar = main.querySelector('.session-toolbar');
   root.style.setProperty('--toolbar-height', `${toolbar.offsetHeight}px`);
   // 聚焦時讓出輸入空間。鍵盤繼續升高只照顧原本可見的格子，捲走後保留閱讀位置。
   const previousHeight = lastEditingViewportHeight;
-  if (!newFocus && (!viewportResized || previousHeight === null)) return;
+  if (userScrolledWhileEditing || (!newFocus && !viewportResized)) return;
   lastEditingViewportHeight = viewport.height;
   if (!newFocus && viewport.height >= previousHeight) return;
   const rect = field.getBoundingClientRect();
@@ -234,12 +267,15 @@ const dockObserver = new ResizeObserver(() => positionRestControls());
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(type, event => event.preventDefault(), { passive: false });
 }
-dockObserver.observe(document.querySelector('.bottom-nav')); dockObserver.observe(restBar);
+dockObserver.observe(bottomNav); dockObserver.observe(restBar);
 window.visualViewport?.addEventListener('resize', () => positionRestControls(true));
-window.visualViewport?.addEventListener('scroll', updateViewportOffsets);
+window.visualViewport?.addEventListener('scroll', () => {
+  updateViewportOffsets();
+  scheduleProfileFieldReveal();
+});
 // 手勢開始捲頁後，鍵盤或瀏覽器工具列再改變高度也不拉回焦點。
 for (const type of ['touchmove', 'wheel']) {
-  window.addEventListener(type, () => { lastEditingViewportHeight = null; }, { capture: true, passive: true });
+  window.addEventListener(type, () => { userScrolledWhileEditing = true; }, { capture: true, passive: true });
 }
 document.addEventListener('focusin', () => positionRestControls());
 document.addEventListener('focusout', () => requestAnimationFrame(() => positionRestControls()));

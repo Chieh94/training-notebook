@@ -438,7 +438,12 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .week-card > details > summary { padding: 12px 0; cursor: pointer; }
 #report-profile > summary { font-size: var(--card-title-size); }
 #report-profile #profile-form { display: grid; gap: 14px; padding-block: 8px 16px; }
+#report-profile :is(input, textarea, select) { font-size: max(16px, 1em); }
 #report-profile #profile-form textarea { min-height: 66px; }
+html.soft-keyboard body:has(#report-profile[open]) .app-shell {
+  padding-bottom: calc(var(--keyboard-height) + var(--nav-height) + var(--rest-height) + 16px);
+}
+#rest-bar.inline-rest { position: static; transform: none; margin-inline: auto; }
 #report-profile .field label { font-weight: 650; }
 #report-profile .body-fields, #report-profile #bodyweight-records { border-top: 1px solid var(--line); padding-top: 12px; }
 #report-profile .body-fields h2 { margin: 0; }
