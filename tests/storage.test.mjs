@@ -4,6 +4,24 @@ import { createState, startSession, saveSession, updateRow, reviseProgram, addEx
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
 import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
 
+test('新個人資料留白；舊背景和提問逐字保留，新增的訓練目標可往返備份', () => {
+  const state = createState('2026-12-04');
+  const { trainingGoal, background, question } = state.profile;
+  assert.deepEqual([trainingGoal, background, question], ['', '', '']);
+  delete state.profile.trainingGoal;
+  Object.assign(state.profile, { background: '平常做臥推，\n每週三天。  ', question: '  希望了解進度。' });
+  for (const input of [state, asV6Backup(state)]) {
+    const upgraded = parseBackup(JSON.stringify(input));
+    assert.equal(upgraded.profile.trainingGoal, '');
+    assert.equal(upgraded.profile.background, state.profile.background);
+    assert.equal(upgraded.profile.question, state.profile.question);
+    upgraded.profile.trainingGoal = '增加肌力';
+    assert.deepEqual(parseBackup(exportJSON(upgraded)).profile, upgraded.profile);
+  }
+  state.profile.trainingGoal = null;
+  assert.throws(() => parseBackup(JSON.stringify(state)), /訓練目標/);
+});
+
 test('舊備份保留原本欄位，已選音效可匯出再匯入', () => {
   const state = createState('2026-12-04');
   assert.equal(state.profile.restSound, 'boxing');

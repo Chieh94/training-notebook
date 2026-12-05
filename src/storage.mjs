@@ -122,11 +122,12 @@ export function validateState(state) {
 function validateDocument(state, version) {
   object(state, '整份資料');
   if (state.schemaVersion !== version) fail('不支援的資料格式版本');
-  object(state.profile, '我的資料');
+  object(state.profile, '個人資料');
   if (version >= 4) validateBodyData(state);
   if (version >= 5) validateSetPresets(state.profile.setPresets);
-  string(state.profile.background, '訓練背景', true);
-  string(state.profile.question, '結尾提問', true);
+  if (Object.hasOwn(state.profile, 'trainingGoal')) string(state.profile.trainingGoal, '訓練目標', true);
+  string(state.profile.background, '訓練習慣', true);
+  string(state.profile.question, '希望得到的回饋', true);
   if (state.profile.unit !== 'kg') fail('重量單位');
   number(state.profile.barWeight, '槓重');
   if (state.profile.barWeight === null) fail('槓重');
@@ -297,7 +298,7 @@ function cleanState(state) {
   });
   if (snapshot.schemaVersion === 1) {
     // v6 的規格使用資料格式 1。所有入口共用遷移，舊組不推算確認時間。
-    object(snapshot.profile, '我的資料');
+    object(snapshot.profile, '個人資料');
     Object.assign(snapshot.profile, defaultProfileSettings());
     const upgradeExercise = move => {
       object(move, '動作');
@@ -326,7 +327,7 @@ function cleanState(state) {
     snapshot.schemaVersion = 3;
   }
   if (snapshot.schemaVersion === 3) {
-    object(snapshot.profile, '我的資料');
+    object(snapshot.profile, '個人資料');
     Object.assign(snapshot.profile, EMPTY_BODY_PROFILE);
     snapshot.bodyweights = [];
     snapshot.schemaVersion = 4;
@@ -344,6 +345,7 @@ function cleanState(state) {
     snapshot.schemaVersion = 5;
   }
   validateState(snapshot);
+  if (!Object.hasOwn(snapshot.profile, 'trainingGoal')) snapshot.profile.trainingGoal = '';
   // 同格式舊客戶端可能把上次的公斤帶進本列，或只改本場體重。快照內的來源仍可還原。
   for (const session of snapshot.sessions) {
     for (const row of session.rows) {

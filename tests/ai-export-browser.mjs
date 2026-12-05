@@ -8,7 +8,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   const fixture = createState(older);
   const firstSet = currentProgram(fixture).days[0].items[0].sets[0];
   Object.assign(firstSet, { value: 5, weight: 85, rpe: 9 });
-  fixture.profile.height = 175;
+  Object.assign(fixture.profile, { height:175, background:'\n舊背景原文', question:'舊提問原文' });
   fixture.bodyweights = [80.5, 80.7].map((value, i) => ({
     id: 'weight-' + i, date: addDays(lastWeek, i), createdAt: lastWeek + 'T12:00:00Z', value,
   }));
@@ -23,8 +23,8 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
   const copyWeek = '[data-action=copy-week]', copyPlan = '[data-action=copy-plan]';
   const weekOutput = '#weekly-markdown', planOutput = '#plan-markdown';
-  const saveText = async field => {
-    await click(`form[data-section="${field}"] [type=submit]`);
+  const saveProfile = async () => {
+    await click('#profile-form [type=submit]');
     await saved();
   };
   const clipboard = async (denied = false) => evaluate(`Object.defineProperty(navigator, 'clipboard', {
@@ -53,7 +53,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await waitFor("document.querySelector('.settings-list')");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
-      ['cloud'], ['body', 'ai'], ['exercises', 'equipment', 'shortcut'], ['language', 'backups', 'check-update'],
+      ['cloud'], ['ai'], ['exercises', 'equipment', 'shortcut'], ['language', 'backups', 'check-update'],
     ]);
     assert.match(await text('[data-section=equipment]'), /槓鈴・槓片・啞鈴.*槓 20 kg/s);
     await screenshot('ai-export-settings.png');
@@ -89,7 +89,11 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('[data-section=ai]');
     assert.equal(await text('#page-title'), '本週訓練報告');
     assert.equal(weekStart(await value('#week-date')), lastWeek);
-    assert.equal(await evaluate("document.querySelector('[data-action=copy-week]').nextElementSibling"), null);
+    assert.equal(await text('#week-export > summary'), '預覽週報');
+    assert.equal(await text('#report-profile > summary'), '個人資料');
+    assert.equal(await evaluate("document.querySelector('#report-profile').open"), false);
+    assert.equal(await evaluate("Boolean(document.querySelector('#week-export').compareDocumentPosition(document.querySelector('#report-profile')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true);
+    assert.equal(await evaluate("document.querySelector('[data-action=open-ai-body]')"), null);
     assert.match(await value(weekOutput), /本週共 2 筆，平均 80\.6 kg/);
     assert.equal(await evaluate("document.querySelector('#week-export').open || document.querySelector('#plan-export').open"), false);
     await screenshot('ai-export-discussion.png');
@@ -109,7 +113,8 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('#settings-back');
     assert.ok(await evaluate("document.querySelector('#history-list')"));
     assert.equal(weekStart(await value('#week-date')), thisWeek);
-    await openSetting('body');
+    await openSetting('ai');
+    await click('#report-profile > summary');
     await click('[data-action=add-bodyweight]');
     assert.equal(await value('#bodyweight-form [name=date]'), today);
     await click('[data-action=close-bodyweight]');
@@ -119,38 +124,61 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await openSetting('ai');
     assert.equal(weekStart(await value('#week-date')), thisWeek, '本週已計次時預設本週');
   });
-  await check('AI 文字各自儲存、跨週保留，週報預覽與複製即時一致', async () => {
+  await check('週報整合個人資料，跨週保留草稿，儲存後週報與課表均採用相同背景', async () => {
     await load(fixture);
     await openSetting('ai');
-    const background = '\n力量為主，每週訓練四次。', question = '下週臥推要如何調整？';
+    await click('#report-profile > summary');
+    for (const [field, label] of Object.entries({ trainingGoal:'訓練目標', background:'訓練習慣', question:'希望得到的回饋' })) {
+      const actual = await evaluate(`(() => {
+        const label = document.querySelector('[name=${field}]').labels[0].cloneNode(true);
+        label.querySelector('textarea')?.remove();
+        return label.textContent.trim();
+      })()`);
+      assert.equal(actual, label);
+    }
+    assert.equal(await value('[name=background]'), fixture.profile.background);
+    assert.equal(await value('[name=question]'), fixture.profile.question);
+    const goal = '優先提升臥推重量。', background = '力量為主，每週訓練四次。', question = '下週臥推要如何調整？';
+    await fill('[name=trainingGoal]', goal);
     await fill('[name=background]', background);
     await fill('[name=question]', question);
+    await fill('[name=height]', 178.5);
     await fill('#week-date', older);
+    assert.equal(await evaluate("document.querySelector('#report-profile').open"), true);
+    assert.equal(await value('[name=height]'), '178.5');
+    assert.equal(await value('[name=trainingGoal]'), goal);
     assert.equal(await value('[name=background]'), background);
     assert.equal(await value('[name=question]'), question);
+    assert.ok((await value(weekOutput)).includes(fixture.profile.background));
+    assert.ok(!(await value(weekOutput)).includes(goal));
     await clipboard();
     await evaluate('window.confirmCalls = 0; window.confirm = () => { window.confirmCalls++; return false; }');
     await click(copyWeek); await click(copyPlan);
     assert.equal(await evaluate('window.lastCopy'), null);
     assert.match(await text('#notice'), /請先儲存/);
-    await saveText('question');
-    assert.equal((await readState()).profile.background, fixture.profile.background);
-    assert.equal((await readState()).profile.question, question);
-    assert.equal(await value('[name=background]'), background);
-    assert.ok((await value(weekOutput)).includes(question));
+    await saveProfile();
+    const profile = (await readState()).profile;
+    assert.equal(profile.trainingGoal, goal);
+    assert.equal(profile.background, background);
+    assert.equal(profile.question, question);
+    assert.equal(profile.height, 178.5);
+    const preview = await value(weekOutput);
+    assert.match(preview, /## 訓練背景（目前個人資料）/);
+    for (const entered of [goal, background, question, '178.5 cm']) assert.ok(preview.includes(entered), entered);
+    assert.equal(await copy(copyWeek), preview);
+    assert.equal(await copy(copyPlan), await value(planOutput));
     await fill('[name=question]', question + '請列出原因。');
-    await saveText('background');
     assert.equal(await value('[name=question]'), question + '請列出原因。');
-    assert.ok((await value(weekOutput)).includes(background));
     const plan = await copy(copyPlan);
-    assert.ok(plan.includes(background));
+    assert.ok(plan.includes(goal) && plan.includes(background));
     assert.ok(!plan.includes(question));
     await evaluate('window.lastCopy = null'); await click(copyWeek);
     assert.equal(await evaluate('window.lastCopy'), null);
     assert.equal(await evaluate('window.confirmCalls'), 0);
-    await saveText('question');
+    await saveProfile();
     const weekly = await copy(copyWeek);
     assert.equal(weekly, await value(weekOutput));
+    assert.match(weekly, /## 希望得到的回饋/);
     assert.ok(weekly.includes(question + '請列出原因。'));
     assert.deepEqual((await readState()).profile.setPresets, fixture.profile.setPresets);
     await clipboard(true); await click(copyWeek);

@@ -6,7 +6,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
-  cloud: '雲端同步', body: '身體資料', ai: '本週訓練報告',
+  cloud: '雲端同步', ai: '本週訓練報告',
   exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
 };
 
@@ -26,11 +26,10 @@ function settingRow(page, detail = '', note = '') {
     <span class="setting-detail">${escapeHTML(detail)}</span><span aria-hidden="true">›</span></button>`;
 }
 
-export function settingsList(profile, latestWeight, cloudNote, pushEnabled = false) {
-  const body = [latestWeight == null ? '' : `${latestWeight} kg`, profile.height == null ? '' : `${profile.height} cm`].filter(Boolean).join(' · ');
+export function settingsList(profile, cloudNote, pushEnabled = false) {
   const groups = [
     settingRow('cloud', '', cloudNote),
-    settingRow('body', body || t('未填')) + settingRow('ai'),
+    settingRow('ai'),
     settingRow('exercises') + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
     settingRow('language', languages[getLanguage()]) + settingRow('backups') + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
@@ -97,7 +96,7 @@ function equipmentFields(profile) {
 
 function bodyFields(profile) {
   const choices = [['', '未填'], ['male', '男'], ['female', '女'], ['other', '其他']];
-  return `<section class="card body-fields">${numberSetting('身高', 'height', profile.height, 'min="50" max="250" step="0.1"', 'cm')}
+  return `<section class="body-fields"><h2>${t('身體資料')}</h2>${numberSetting('身高', 'height', profile.height, 'min="50" max="250" step="0.1"', 'cm')}
     <label class="setting-field"><span>${t('性別')}</span><select name="sex">${choices.map(([value, label]) => `<option value="${value}" ${value === (profile.sex ?? '') ? 'selected' : ''}>${t(label)}</option>`).join('')}</select></label>
     ${numberSetting('出生年', 'birthYear', profile.birthYear, `min="1900" max="${new Date().getFullYear()}" step="1"`)}
     ${numberSetting('體脂（選填）', 'bodyFat', profile.bodyFat, 'min="1" max="70" step="0.1"', '%')}</section>`;
@@ -105,36 +104,40 @@ function bodyFields(profile) {
 
 export function exportPreview(kind, markdown) {
   const week = kind === 'week';
-  const label = week ? '匯出內容' : '課表匯出內容';
+  const label = week ? '預覽週報' : '課表匯出內容';
   return `<details id="${week ? 'week-export' : 'plan-export'}" class="disclosure">
     <summary>${t(label)}</summary><textarea id="${week ? 'weekly-markdown' : 'plan-markdown'}" class="export"
     aria-label="${t(week ? '可選取的匯出文字' : label)}" readonly spellcheck="false">${escapeHTML(markdown)}</textarea></details>`;
 }
 
-function aiTextForm(section, label, value) {
-  return `<form class="card ai-text-form" data-ai-text data-section="${section}">
-    <div class="row between"><label id="ai-${section}-label" for="ai-${section}">${t(label)}</label>
-    <button id="save-${section}" type="submit" class="small" aria-labelledby="save-${section} ai-${section}-label">${t('儲存')}</button></div>
-    <div class="field"><textarea id="ai-${section}" name="${section}" rows="3">
-${escapeHTML(value)}</textarea></div></form>`;
+function personalText(name, label, example, value) {
+  return `<div class="field"><label for="profile-${name}">${t(label)}</label>
+    <textarea id="profile-${name}" name="${name}" rows="2" placeholder="${escapeHTML(t(example))}">
+${escapeHTML(value)}</textarea></div>`;
 }
 
-export function renderAiSettings({ weekPicker, profile, drafts, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
+export function renderAiSettings({ weekPicker, profile, bodyweightCard, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
   return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('週報')}</h2>${weekPicker}</div>
     <button type="button" class="primary" data-action="copy-week">${t('複製週報')}</button>
-    </section>
-    ${aiTextForm('background', '訓練背景', drafts.background ?? profile.background)}
-    ${aiTextForm('question', '結尾提問', drafts.question ?? profile.question)}
+    ${exportPreview('week', weeklyMarkdown)}</section>
+    <details class="card disclosure" id="report-profile"><summary>${t('個人資料')}</summary>
+    <form id="profile-form" data-section="personal">
+      ${personalText('trainingGoal', '訓練目標', '例：提升臥推重量，增加上胸肌量。', profile.trainingGoal)}
+      ${personalText('background', '訓練習慣', '例：重訓三年，每週四次，每次約九十分鐘。', profile.background)}
+      ${personalText('question', '希望得到的回饋', '例：上斜啞鈴臥推什麼時候適合加重？', profile.question)}
+      ${bodyFields(profile)}
+      <button type="submit" class="primary">${t('儲存個人資料')}</button>
+    </form>
+    ${bodyweightCard}</details>
     <section class="card ai-exports"><button type="button" data-action="copy-plan">${t('複製目前課表')}</button>
     ${hasPlanEdits ? `<p class="hint">${t('課表頁有未儲存的修改，這裡複製已儲存版本')}</p>` : ''}
-    ${exportPreview('plan', planMarkdown)}${exportPreview('week', weeklyMarkdown)}</section>`;
+    ${exportPreview('plan', planMarkdown)}</section>`;
 }
 
 export function renderSettingForm(page, profile, extra = '') {
   let fields;
   if (page === 'equipment') fields = equipmentFields(profile);
-  else if (page === 'body') fields = bodyFields(profile) + extra;
   else if (page === 'shortcut') {
     fields = `<section class="card"><label class="field"><span>${t('App 內休息提示音')}</span>
         <select name="restSound">${REST_SOUND_IDS.map(id => `<option value="${id}" ${id === (profile.restSound ?? DEFAULT_REST_SOUND) ? 'selected' : ''}>${t(restSoundNames[id])}</option>`).join('')}</select></label>
@@ -151,12 +154,18 @@ export function renderSettingForm(page, profile, extra = '') {
     <div class="setting-save"><button type="submit" class="primary">${t('儲存')}</button></div></form>`;
 }
 
-export function readProfilePatch(form) {
+export function readProfilePatch(form, savedProfile) {
   const inputs = form.elements;
   const num = input => input.value === '' ? null : Number(input.value);
+  // Textareas normalize line endings. Keep imported free text verbatim when another field is saved.
+  const text = name => {
+    const original = savedProfile[name] ?? '';
+    return inputs[name].value === original.replace(/\r\n?/g, '\n') ? original : inputs[name].value;
+  };
   switch (form.dataset.section) {
-    case 'body':
-      return { height: num(inputs.height), sex: inputs.sex.value || null, birthYear: num(inputs.birthYear), bodyFat: num(inputs.bodyFat) };
+    case 'personal':
+      return { trainingGoal: text('trainingGoal'), background: text('background'), question: text('question'),
+        height: num(inputs.height), sex: inputs.sex.value || null, birthYear: num(inputs.birthYear), bodyFat: num(inputs.bodyFat) };
     case 'equipment': {
       const rows = [...form.querySelectorAll('[data-plate]')];
       const plates = rows.map(row => ({ weight: num(row.querySelector('[name=plateWeight]')), pairs: num(row.querySelector('[name=platePairs]')) }));
@@ -174,8 +183,6 @@ export function readProfilePatch(form) {
     }
     case 'shortcut':
       return { restSound: inputs.restSound.value, shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };
-    case 'background': return { background: inputs.background.value };
-    case 'question': return { question: inputs.question.value };
     default: throw new Error(t('找不到這一頁的設定。'));
   }
 }

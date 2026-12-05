@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 export async function checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle }) {
   const pages = [
     ['cloud', 'Cloud sync', 'クラウド同期'],
-    ['body', 'Body measurements', '身体データ'],
     ['ai', 'Weekly training report', '週間トレーニングレポート'],
     ['equipment', 'Barbells, plates & dumbbells', 'バーベル・プレート・ダンベル'],
     ['shortcut', 'Rest timer and shortcut', '休憩タイマーとショートカット'],
@@ -45,6 +44,13 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
         for (const page of pages) {
           await openSetting(page[0]);
           assert.equal(await evaluate("document.querySelector('#page-title').textContent"), page[index]);
+          if (page[0] === 'ai') {
+            assert.equal(await evaluate("document.querySelector('#report-profile > summary').textContent.trim()"),
+              lang === 'en' ? 'Personal details' : '個人情報');
+            assert.equal(await evaluate("document.querySelector('#week-export > summary').textContent.trim()"),
+              lang === 'en' ? 'Preview weekly report' : '週報をプレビュー');
+            await click('#report-profile > summary');
+          }
           if (page[0] === 'cloud') {
             assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').textContent"),
               lang === 'en' ? 'Sign in with Google' : 'Google でログイン');
@@ -68,24 +74,29 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
           if (lang === 'en') assert.doesNotMatch(fixedText, /\p{Script=Han}/u, page[0]);
           else assert.doesNotMatch(fixedText, /匯出|檢查更新|捷徑名稱|對數|槓片|刪除這筆|儲存|訓練背景/, page[0]);
           if (page[0] === 'ai') {
-            for (const field of ['background', 'question']) {
+            const fields = [
+              ['trainingGoal', 'Training goal', 'トレーニング目標'],
+              ['background', 'Training habits', 'トレーニング習慣'],
+              ['question', 'Feedback requested', '希望するフィードバック'],
+            ];
+            for (const [field, en, ja] of fields) {
               const input = `textarea[name="${field}"]`;
               const { label, value } = await evaluate(`(() => {
                 const el = document.querySelector('${input}');
-                return {label: el.getAttribute('aria-label') || el.labels[0]?.textContent.trim(), value: el.value};
+                const label = el.labels[0].cloneNode(true);
+                label.querySelector('textarea')?.remove();
+                return {label: label.textContent.trim(), value: el.value};
               })()`);
-              assert.ok(label, field);
-              assert.equal(value, profile[field]);
+              assert.equal(label, lang === 'en' ? en : ja);
+              assert.equal(value, profile[field] ?? '');
             }
+            await click('[data-action=add-bodyweight]');
+            assert.equal(await evaluate("document.querySelector('#bodyweight-dialog-title').textContent"), lang === 'en' ? 'Log body weight' : '体重を記録');
+            await click('[data-action=close-bodyweight]');
           }
           if (page[0] === 'shortcut') {
             assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), profile.shortcutName);
             assert.equal(await evaluate("document.querySelector('[name=shortcutName]').labels[0].querySelector('span').textContent"), lang === 'en' ? 'Shortcut name' : 'ショートカット名');
-          }
-          if (page[0] === 'body') {
-            await click('[data-action=add-bodyweight]');
-            assert.equal(await evaluate("document.querySelector('#bodyweight-dialog-title').textContent"), lang === 'en' ? 'Log body weight' : '体重を記録');
-            await click('[data-action=close-bodyweight]');
           }
           if (page[0] === 'equipment') {
             assert.equal(await evaluate("document.querySelector('[data-action=remove-plate]').getAttribute('aria-label')"), lang === 'en' ? 'Remove this plate size' : 'このプレートを削除');

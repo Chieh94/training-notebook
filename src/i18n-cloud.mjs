@@ -142,8 +142,6 @@ export const cloudStrings = {
   '體重建立時間': ['Weight entry timestamp', '体重の登録時刻'],
   '整份資料': ['Data document', 'データ全体'],
   '不支援的資料格式版本': ['Unsupported data format version', '対応していないデータ形式です'],
-  '我的資料': ['Profile', 'プロフィール'],
-  '結尾提問': ['Closing question', '最後の質問'],
   '重量單位': ['Weight unit', '重量単位'],
   '捷徑開關': ['Shortcut setting', 'ショートカットの設定'],
   '槓片庫存': ['Plate inventory', 'プレートの保有枚数'],

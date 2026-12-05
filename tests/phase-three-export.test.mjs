@@ -14,6 +14,24 @@ function workout(state, date, sets, manualDuration = null) {
   return saveSession(state, session);
 }
 const report = state => exportWeekly(state, WEEK, AFTER_WEEK);
+test('背景依目標和習慣組成，回饋只在週報結尾，空白的個人欄位與段落略過', () => {
+  const state = fixtureState();
+  assert.doesNotMatch(report(state), /## 訓練背景|## 身體資料|## 希望得到的回饋/);
+  assert.doesNotMatch(exportPlan(state), /## 訓練背景/);
+  Object.assign(state.profile, { trainingGoal: '增加肌力', background: '以複合動作為主。\n每週三練。', question: '下週該如何調整？' });
+  const opening = '訓練目標：增加肌力\n以複合動作為主。\n每週三練。';
+  assert.ok(exportPlan(state).includes('## 訓練背景\n\n' + opening));
+  assert.ok(exportWeekly(state, WEEK, WEEK).includes('## 訓練背景\n\n' + opening));
+  assert.ok(report(state).includes('## 訓練背景（目前個人資料）\n\n' + opening));
+  assert.ok(report(state).endsWith('## 希望得到的回饋\n\n下週該如何調整？\n'));
+  assert.doesNotMatch(exportPlan(state), /希望得到的回饋|下週該如何調整/);
+  Object.assign(state.profile, { question: '\n ', background: '\n', height: 172 });
+  const sparse = report(state);
+  assert.match(sparse, /訓練目標：增加肌力\n\n重量單位/);
+  assert.match(sparse, /身高 172 cm。/);
+  assert.doesNotMatch(sparse, /性別 未填|年齡 未填|體脂 未填|本週體重：|希望得到的回饋/);
+});
+
 function prLines(markdown) {
   const block = markdown.split('### 本週 PR\n')[1]?.split('\n#')[0] ?? '';
   return block.split('\n').filter(line => line.startsWith('- '));
@@ -142,27 +160,22 @@ test('輔助重量使用負號，動作備註只留在設定及訓練頁', () =>
   assert.doesNotMatch(text, /站在輔助踏板上/);
 });
 
-test('沒有新功能資料的週，扣除身體資料、時長與 PR 後保留 v6 週報', () => {
+test('舊備份匯出保留背景、提問原文和 v6 訓練內容', () => {
   const state = fixtureState();
   state.programs[0].days.length = 1;
   state.programs[0].days[0].items[0].sets.length = 1;
   Object.assign(state.profile, { background: '基準背景', question: '基準提問' });
   const session = workout(state, WEEK, [{ rpe: 8 }]);
   const text = report(parseBackup(JSON.stringify(asV6Backup(session))));
-  const noBodyData = [
-    '## 身體資料（目前資料）', '',
-    '身高 未填；性別 未填；年齡 未填；體脂 未填。',
-    '本週體重：無紀錄。',
-    '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。', '', '',
-  ].join('\n');
-  assert.ok(text.includes(noBodyData));
-  const lines = text.replace(noBodyData, '').split('\n').filter(Boolean);
+  assert.doesNotMatch(text, /## 身體資料/);
+  const lines = text.split('\n').filter(Boolean);
   assert.deepEqual(lines.filter(line => line === '時長 —' || line === '本週 PR：無'), ['時長 —', '本週 PR：無']);
-  // 相同範例由 v6（be4440e）匯出的所有非空行。
+  // 對照相同 v6 範例，包括新背景、回饋標題及重量口徑說明。
   const v6 = `# 每週訓練記錄
-## 訓練背景
+## 訓練背景（目前個人資料）
 基準背景
 重量單位：kg
+自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。
 ## 本週 2026-11-23～2026-11-29
 預計 1 次；實際 1／1 次。
 依序訓練：2026-11-23 訓練一。
@@ -176,8 +189,6 @@ test('沒有新功能資料的週，扣除身體資料、時長與 PR 後保留 
 | 動作／組 | 肌群 | 記錄方式／重量口徑 | 側別 | 計畫（含目標 RPE） | 實際（含 RPE） | 結果 |
 |---|---|---|---|---|---|---|
 | 深蹲・項目 1 第 1 組 | 股四頭 | 重量×次數／槓鈴總重 | 雙側 | 100 kg × 5 下＠ | 100 kg × 5 下＠8 | 達標 |
-## 體重與備註
-- 2026-11-23 訓練一：體重 未填；備註：未填。
 ## 統計
 正式組平均 RPE：8（1 筆）。
 | 主要肌群 | 計畫組數 | 實際組數 | 平均 RPE（筆數） |
@@ -189,7 +200,7 @@ test('沒有新功能資料的週，扣除身體資料、時長與 PR 後保留 
 - 深蹲（重量×次數／槓鈴總重／雙側／加重）：100 kg × 5 下＠8。
 ### 同肌群相隔天數
 - 2026-11-23 股四頭：資料不足。
-## 結尾提問
+## 希望得到的回饋
 基準提問`;
   assert.deepEqual(lines.filter(line => line !== '時長 —' && line !== '本週 PR：無'), v6.split('\n'));
 });

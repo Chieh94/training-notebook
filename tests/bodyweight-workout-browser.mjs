@@ -43,7 +43,8 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await waitFor("document.querySelector('#start-form')");
   };
   const logWeight = async (date, weight) => {
-    await openSetting('body');
+    await openSetting('ai');
+    await click('#report-profile > summary');
     await click('[data-action=add-bodyweight]');
     await fill('#bodyweight-form [name=date]', date);
     await fill('#bodyweight-form [name=weight]', weight);

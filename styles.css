@@ -436,8 +436,12 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .week-card > .primary { width: 100%; margin: 8px 0; }
 .week-card > details { border-top: 1px solid var(--line); }
 .week-card > details > summary { padding: 12px 0; cursor: pointer; }
-.ai-text-form label { font-size: 1rem; font-weight: 650; }
-.ai-text-form textarea { min-height: 72px; margin-top: 6px; }
+#report-profile > summary { font-size: var(--card-title-size); }
+#report-profile #profile-form { display: grid; gap: 14px; padding-block: 8px 16px; }
+#report-profile #profile-form textarea { min-height: 66px; }
+#report-profile .field label { font-weight: 650; }
+#report-profile .body-fields, #report-profile #bodyweight-records { border-top: 1px solid var(--line); padding-top: 12px; }
+#report-profile .body-fields h2 { margin: 0; }
 .ai-exports > button { width: 100%; }
 .ai-exports details { margin-top: 8px; border-top: 1px solid var(--line); }
 .ai-exports details > summary, .plan-page > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
@@ -475,8 +479,8 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .plate-line button { min-height: 44px; padding: 4px; }
 .setting-save { position: sticky; bottom: calc(var(--nav-height, 70px) + var(--viewport-bottom, 0px) + 5px); z-index: 2; display: flex; justify-content: flex-end; background: var(--paper); padding: 6px 0; }
 .setting-save button { width: 100%; }
-.app-shell:has(#profile-form) { min-height: 100dvh; padding-bottom: calc(var(--nav-height, 70px) + 5px); display: flex; flex-direction: column; }
-.app-shell:has(#profile-form) #main, #profile-form { display: flex; flex: 1; flex-direction: column; }
+.app-shell:has(#main > #profile-form) { min-height: 100dvh; padding-bottom: calc(var(--nav-height, 70px) + 5px); display: flex; flex-direction: column; }
+.app-shell:has(#main > #profile-form) #main, #main > #profile-form { display: flex; flex: 1; flex-direction: column; }
 .setting-save { margin-top: auto; }
 #bodyweight-records h2 { margin: 0; }
 .weight-entries { list-style: none; margin: 0; padding: 0; }

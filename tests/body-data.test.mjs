@@ -172,6 +172,7 @@ test('週報只新增一段身體資料，依合併的每日點取平均，保�
   const state = completeDay(completeDay(fixtureState(), 1, '2026-11-30'), 2, '2026-12-01');
   state.sessions[0].bodyweight = 80.7;
   state.sessions[1].bodyweight = 81;
+  state.sessions[1].notes = '握距縮短。';
   Object.assign(state.profile, { height: 175, sex: 'male', birthYear: 1990 });
   state.bodyweights = [weigh('recent', '2026-12-01', 80.5)];
   const report = exportWeekly(state, '2026-12-01', '2026-12-01');
@@ -179,11 +180,14 @@ test('週報只新增一段身體資料，依合併的每日點取平均，保�
   assert.ok(start > report.indexOf('重量單位：kg'));
   assert.equal(report.slice(start, report.indexOf('## 本週')), [
     '## 身體資料', '',
-    '身高 175 cm；性別 男；年齡約 36（出生年 1990）；體脂 未填。',
+    '身高 175 cm；性別 男；年齡約 36（出生年 1990）。',
     '本週體重：80.5 kg（12/1，最近一筆）；本週共 2 筆，平均 80.6 kg。',
+    '- 2026-11-30 訓練一：體重 80.7 kg',
+    '- 2026-12-01 訓練二：體重 81 kg',
     '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。', '', '',
   ].join('\n'));
-  assert.match(report, /2026-12-01 訓練二：體重 81 kg/);
+  assert.doesNotMatch(report.slice(report.indexOf('## 本週')), /體重 81 kg/);
+  assert.match(report, /## 訓練備註\n\n- 2026-12-01 訓練二：握距縮短。\n\n## 統計/);
   assert.equal(report.match(/## 身體資料/g).length, 1);
 });
 
@@ -192,5 +196,5 @@ test('回顧舊週或週中匯出，身體資料僅使用週末和截至日較�
   state.bodyweights = [weigh('past', '2026-11-20', 79.8), weigh('future', '2026-12-01', 80.5)];
   assert.match(exportWeekly(state, WEEK, '2026-12-05'), /本週體重：無紀錄（最近一筆 79.8 kg，11\/20）。/);
   assert.match(exportWeekly(state, '2026-12-01', '2026-11-30'), /本週體重：無紀錄（最近一筆 79.8 kg，11\/20）。/);
-  assert.match(exportWeekly(state, '2026-11-16', '2026-11-18'), /本週體重：無紀錄。/);
+  assert.doesNotMatch(exportWeekly(state, '2026-11-16', '2026-11-18'), /## 身體資料|本週體重：/);
 });

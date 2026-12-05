@@ -450,7 +450,13 @@ function render() {
     button.classList.toggle('active', selected); button.setAttribute('aria-current', selected ? 'page' : 'false');
   });
   const views = { training: renderTraining, plan: renderPlan, history: renderHistory, profile: renderProfile };
+  const reportOpen = settingsPage === 'ai' && main.querySelector('#report-profile')
+    ? [...main.querySelectorAll('details[open][id]')].map(element => element.id) : [];
   main.innerHTML = cloudUI.renderConflict() + (detail ? renderExerciseDetail(detail) : views[tab]());
+  for (const id of reportOpen) {
+    const disclosure = document.getElementById(id);
+    if (disclosure) disclosure.open = true;
+  }
   if (settingsPage === 'shortcut') refreshPushSettings();
   updatePlanSaveNote();
 }
@@ -1004,17 +1010,12 @@ async function toggleRestPush(enable) {
     if (actions) actions.innerHTML = renderShortcutActions(savedProfile);
   }
 }
-function aiHasEdits(section) {
-  if (settingsPage !== 'ai') return false;
-  return Object.entries(aiView.drafts).some(([name, value]) =>
-    (!section || name === section) && value !== savedProfile[name]);
-}
-function profileHasEdits() {
-  if (settingsPage === 'ai') return aiHasEdits();
+function profileHasEdits(planOnly = false) {
   const form = main.querySelector('#profile-form');
   if (!form) return false;
   const saved = { restSound: DEFAULT_REST_SOUND, ...savedProfile };
-  return Boolean(form.querySelector(':invalid')) || Object.entries(readProfilePatch(form))
+  return (!planOnly && Boolean(form.querySelector(':invalid'))) || Object.entries(readProfilePatch(form, saved))
+    .filter(([key]) => !planOnly || key === 'trainingGoal' || key === 'background')
     .filter(([key]) => key !== 'shortcutEnabled' || !restPush.status().enabled)
     .some(([key, value]) => JSON.stringify(value) !== JSON.stringify(key === 'equipmentZones' ? profileZones(savedProfile) : saved[key]));
 }
@@ -1031,10 +1032,10 @@ function renderBodyweightCard() {
     const remove = entry.manualId ? `<button type="button" class="small danger" data-action="delete-bodyweight" data-id="${esc(entry.manualId)}" aria-label="${esc(`${t('刪除這筆')} · ${date} · ${weight}`)}">${t('刪除這筆')}</button>` : '';
     return `<li><span><time datetime="${esc(entry.date)}">${esc(date)}</time><small>${source}</small></span><strong>${esc(weight)}</strong>${remove}</li>`;
   }).join('');
-  return `<section class="card" id="bodyweight-records"><div class="row between">
+  return `<section id="bodyweight-records"><div class="row between">
     <h2>${t('體重')}</h2><button type="button" data-action="add-bodyweight">${t('＋ 記一筆')}</button></div>
     <p class="latest-weight">${latest ? `<strong>${esc(latest.value)} kg</strong> <time>${esc(formatDate(latest.date, { short: true, year: false }))}</time>` : t('未填')}</p>
-    ${latest ? `<details class="disclosure"><summary>${t('體重紀錄')}</summary><ul class="weight-entries">${rows}</ul></details>` : ''}</section>`;
+    ${latest ? `<details id="weight-log" class="disclosure"><summary>${t('體重紀錄')}</summary><ul class="weight-entries">${rows}</ul></details>` : ''}</section>`;
 }
 function refreshBodyweightCard(focusHistory = false) {
   const card = main.querySelector('#bodyweight-records');
@@ -1044,6 +1045,7 @@ function refreshBodyweightCard(focusHistory = false) {
   const refreshed = main.querySelector('#bodyweight-records');
   const history = refreshed.querySelector('details');
   if (history && open) history.open = true;
+  main.querySelector('#weekly-markdown').value = core.exportWeekly(state, aiView.date, localDate());
   refreshed.querySelector(focusHistory && history ? 'summary' : '[data-action=add-bodyweight]').focus({ preventScroll: true });
 }
 function openAiFromHistory() {
@@ -1056,24 +1058,25 @@ function defaultAiWeek(today) {
   return state.sessions.some(session => session.counted && session.date >= start && session.date <= today)
     ? today : core.addDays(today, -7);
 }
+function reportWeekRange(date) {
+  const start = core.weekStart(date);
+  return `${shortDate(start)}–${shortDate(core.addDays(start, 6))}`;
+}
 function renderProfile() {
-  if (!settingsPage) return settingsList(savedProfile, core.bodyweightPoints(state).at(-1)?.value, cloudUI.cloudNote(), restPush.status().enabled);
+  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled);
   if (settingsPage === 'language') return languageSettings();
   if (settingsPage === 'cloud') return cloudUI.render();
   if (settingsPage === 'backups') return renderBackupPage();
   if (settingsPage === 'exercises') return renderExercises();
   if (settingsPage === 'ai') {
     const today = localDate();
-    const start = core.weekStart(aiView.date), end = core.addDays(start, 6);
-    const range = `${shortDate(start)}–${shortDate(end)}`;
     return renderAiSettings({
-      weekPicker: datePill(t('選擇週內任一天'), range, aiView.date, 'id="week-date"'),
-      profile: savedProfile, drafts: aiView.drafts, hasPlanEdits: planHasEdits(),
+      weekPicker: datePill(t('選擇週內任一天'), reportWeekRange(aiView.date), aiView.date, 'id="week-date"'),
+      profile: { ...savedProfile, ...aiView.drafts }, bodyweightCard: renderBodyweightCard(), hasPlanEdits: planHasEdits(),
       weeklyMarkdown: core.exportWeekly(state, aiView.date, today), planMarkdown: core.exportPlan(state),
     });
   }
-  const extra = settingsPage === 'body' ? renderBodyweightCard()
-    : settingsPage === 'shortcut' ? renderShortcutActions(savedProfile) : '';
+  const extra = settingsPage === 'shortcut' ? renderShortcutActions(savedProfile) : '';
   return renderSettingForm(settingsPage, savedProfile, extra);
 }
 function renderBackupPage() {
@@ -1374,7 +1377,9 @@ function download(text, filename, type) {
 }
 function resetViewAfterImport(next) {
   for (const [field, text] of Object.entries(aiView?.drafts ?? {})) {
-    if (text === savedProfile?.[field] || text === next.profile[field]) delete aiView.drafts[field];
+    if ([savedProfile, next.profile].some(profile => text === String(profile[field] ?? '').replace(/\r\n?/g, '\n'))) {
+      delete aiView.drafts[field];
+    }
   }
   state = next; stopRestIfSessionRemoved(); savedProfile = next.profile;
   activeSession = null; planDraft = null; savedPlan = null; selectedPlanDay = 1;
@@ -1395,7 +1400,7 @@ main.addEventListener('toggle', event => {
 }, true);
 
 async function copyExport(plan) {
-  if (settingsPage === 'ai' && aiHasEdits(plan ? 'background' : undefined)) {
+  if (settingsPage === 'ai' && profileHasEdits(plan)) {
     notify('請先儲存這一頁');
     document.querySelector('#notice').scrollIntoView({ block: 'nearest' });
     return;
@@ -1808,20 +1813,22 @@ document.addEventListener('submit', async event => {
       } finally { submit.disabled = false; }
       return;
     }
-    if (form.id === 'profile-form' || form.hasAttribute('data-ai-text')) {
+    if (form.id === 'profile-form') {
       for (const input of form.querySelectorAll('[name=newDumbbell]')) {
         if (input.value !== '') addDumbbellInput(input.closest('[data-dumbbell-zone]'));
       }
-      const patch = readProfilePatch(form);
+      const patch = readProfilePatch(form, savedProfile);
       if (patch.shortcutName !== undefined && !patch.shortcutName.trim()) throw new Error(t('請填捷徑名稱。'));
       if (patch.plates?.some(plate => !(plate.weight > 0) || !Number.isSafeInteger(plate.pairs))) throw new Error(t('槓片重量須大於零，庫存對數須為非負整數。'));
       if (patch.plates && new Set(patch.plates.map(plate => plate.weight)).size !== patch.plates.length) throw new Error(t('同重量的槓片請合併填寫庫存對數。'));
       await persist(state, { profilePatch: patch });
-      if (form.hasAttribute('data-ai-text') && settingsPage === 'ai') {
-        const section = form.dataset.section;
-        if (aiView.drafts[section] === savedProfile[section]) delete aiView.drafts[section];
-        const input = main.querySelector(`[data-ai-text] [name="${section}"]`);
-        if (!(section in aiView.drafts) && input.value !== savedProfile[section]) input.value = savedProfile[section];
+      if (form.dataset.section === 'personal' && settingsPage === 'ai') {
+        const fields = main.querySelector('#profile-form').elements;
+        for (const field of Object.keys(patch)) {
+          const value = String(savedProfile[field] ?? '').replace(/\r\n?/g, '\n');
+          if (aiView.drafts[field] === value) delete aiView.drafts[field];
+          if (!(field in aiView.drafts) && fields[field].value !== value) fields[field].value = value;
+        }
         main.querySelector('#weekly-markdown').value = core.exportWeekly(state, aiView.date, localDate());
         main.querySelector('#plan-markdown').value = core.exportPlan(state);
       }
@@ -1844,7 +1851,7 @@ main.addEventListener('toggle', event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
-  if (input.form?.hasAttribute('data-ai-text')) {
+  if (input.form?.dataset.section === 'personal' && input.name) {
     aiView.drafts[input.name] = input.value;
     return;
   }
@@ -1974,9 +1981,14 @@ document.addEventListener('change', async event => {
       }
     }
     if (input.id === 'week-date' && input.reportValidity()) {
-      if (settingsPage === 'ai') aiView.date = input.value;
-      else weekDate = input.value;
-      render();
+      if (settingsPage === 'ai') {
+        aiView.date = input.value;
+        input.closest('label').querySelector('.pill-caption').textContent = reportWeekRange(input.value);
+        main.querySelector('#weekly-markdown').value = core.exportWeekly(state, aiView.date, localDate());
+      } else {
+        weekDate = input.value;
+        render();
+      }
     }
     if (input.dataset.actual && !input.validity.valid) input.reportValidity();
   } catch (error) { notify(error.message, true); }

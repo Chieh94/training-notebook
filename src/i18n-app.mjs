@@ -152,7 +152,6 @@ export const appStrings = {
   "肌群": ["Muscle", "筋群"],
   "計畫": ["Planned", "予定"],
   "實際": ["Actual", "実績"],
-  "匯出內容": ["Report text", "エクスポート内容"],
   "可選取的匯出文字": ["Selectable report text", "選択できる週報テキスト"],
   "選擇週內任一天": ["Choose a date in the week", "週内の日付を選択"],
   "已結束": ["Finished", "終了"],

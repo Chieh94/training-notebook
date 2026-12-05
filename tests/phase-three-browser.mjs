@@ -294,7 +294,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('身體資料顯示最新體重，可展開同日量測、獨立存檔及刪除手動紀錄', async () => {
+  await check('週報的個人資料顯示最新體重，可展開同日量測、獨立存檔及刪除手動紀錄', async () => {
     let state = fixtureState();
     for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
       const session = startSession(state, 1, date);
@@ -307,8 +307,10 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=history]');
     assert.equal(await evaluate("document.querySelector('#bodyweight-records')"), null);
     await click('[data-tab=profile]');
-    await waitFor("document.querySelector('[data-action=open-setting][data-section=body]')");
-    await click('[data-action=open-setting][data-section=body]');
+    await waitFor("document.querySelector('[data-action=open-setting][data-section=ai]')");
+    await click('[data-action=open-setting][data-section=ai]');
+    await fill('#week-date', WEEK);
+    await click('#report-profile > summary');
     const latest = "document.querySelector('#bodyweight-records .latest-weight strong').textContent";
     const rowWeights = () => evaluate("Array.from(document.querySelectorAll('.weight-entries li strong'), e => e.textContent)");
     const deleteWeight = '#bodyweight-records [data-action=delete-bodyweight]';
@@ -345,6 +347,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await addWeight('2026-11-25', 79.5);
     await addWeight('2026-11-25', 80.5);
     assert.equal(await evaluate(latest), '80.5 kg');
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 79\.25 kg/);
     assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), true);
     assert.deepEqual(await rowWeights(), ['80.5 kg', '79.5 kg', '77.5 kg', '78 kg']);
     assert.equal(await evaluate(`document.querySelectorAll('${deleteWeight}').length`), 2);
@@ -354,6 +357,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await waitFor(`${latest} === '79.5 kg'`);
     await click(deleteWeight);
     await waitFor(`${latest} === '77.5 kg'`);
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 77\.75 kg/);
     assert.deepEqual(await rowWeights(), ['77.5 kg', '78 kg']);
     assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), true);
     assert.equal((await readState()).bodyweights.length, 0);
@@ -365,15 +369,17 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
     assert.equal(await evaluate("document.querySelectorAll('.settings-group').length"), 4);
-    assert.match(await evaluate("document.querySelector('[data-section=body] .setting-detail').textContent"), /80.5 kg · 175 cm/);
+    assert.equal(await evaluate("document.querySelector('[data-section=body]')"), null);
     assert.equal(await evaluate("document.querySelector('.settings-list').getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top"), true);
     await screenshot('mobile-v73-settings.png');
     await click('[data-section=equipment]');
     assert.equal(await evaluate("document.querySelectorAll('#plate-inventory [data-plate]').length"), 7);
     assert.equal(await evaluate("document.querySelector('#plate-inventory').getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top"), true);
     await click('#settings-back');
-    await click('[data-section=body]');
+    await click('[data-section=ai]');
+    await click('#report-profile > summary');
     assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
+    assert.equal(await evaluate(latest), '80.5 kg');
     await screenshot('mobile-v73-body.png');
     await click('[data-tab=training]');
   });

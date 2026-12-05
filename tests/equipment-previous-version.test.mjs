@@ -176,7 +176,7 @@ test('449bbed 的格式 6 反向划船沿用整場架位，首次記逐組孔位
   legacy = oldCore.saveSession(legacy, original);
 
   const imported = parseBackup(oldStorage.exportJSON(legacy));
-  assert.deepEqual(oldStorage.parseBackup(exportJSON(imported)), legacy);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(imported)), { ...legacy, profile: { ...legacy.profile, trainingGoal: '' } });
   const training = startSession(imported, 1, '2026-12-04');
   assert.equal(rowRackPosition(training, training.rows[1]), 8);
   let edited = setRowRackPosition(training, training.rows[0].id, 4);
@@ -235,8 +235,12 @@ test('P151 與 3724dc2 雙向讀寫格式 5、6、7，保留舊計畫、歷史�
 
       let state = parseBackup(oldStorage.exportJSON(legacy));
       assert.equal(state.schemaVersion, version);
-      assert.deepEqual(state, legacy);
-      assert.equal(exportWeekly(state, oldDate, oldDate), oldReport);
+      assert.deepEqual(state, { ...legacy, profile: { ...legacy.profile, trainingGoal: '' } });
+      const report = exportWeekly(state, oldDate, oldDate);
+      for (const section of [/^## 本週 \d[\s\S]*?(?=^## 體重與備註|^## 統計)/m, /^## 統計[\s\S]*?(?=^## 結尾提問|^## 希望得到的回饋)/m]) {
+        assert.equal(report.match(section)[0].trimEnd(), oldReport.match(section)[0].trimEnd());
+      }
+      state.profile.trainingGoal = '提升臥推重量';
       for (const invalid of [false, 'false']) {
         const malformed = structuredClone(legacy);
         malformed.sessions[0].planIncludesRpe = invalid;
@@ -273,6 +277,7 @@ test('P151 與 3724dc2 雙向讀寫格式 5、6、7，保留舊計畫、歷史�
       const edited = oldCore.saveSession(olderClient, reopened);
       const restored = parseBackup(oldStorage.exportJSON(edited));
       assert.deepEqual(restored, edited);
+      assert.equal(restored.profile.trainingGoal, '提升臥推重量');
       const mixedReport = exportWeekly(restored, newDate, newDate);
       const [older, newer] = mixedReport.split('### ' + newDate + ' 訓練一');
       assert.match(older, /計畫（含目標 RPE）/);

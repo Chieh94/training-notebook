@@ -780,8 +780,9 @@ try {
   };
   const saveBackground = async (text, returnToCloud = true) => {
     await openSetting('ai');
+    await openDetails('#report-profile');
     await fill('[name=background]', text);
-    await click('form[data-section=background] [type=submit]'); await saved();
+    await click('#profile-form [type=submit]'); await saved();
     if (returnToCloud) await cloudProfile();
   };
   const readBundle = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const result=await s.loadBundle();s.close();return result;})()");
@@ -1041,9 +1042,10 @@ try {
   await check('設定保存失敗後丟棄草稿，可直接同步已存資料並匯入備份', async () => {
     const original = await readState();
     await openSetting('ai');
+    await openDetails('#report-profile');
     await fill('[name=background]', '不應存入的設定');
     await abortNextDocumentWrite(evaluate);
-    await click('form[data-section=background] [type=submit]');
+    await click('#profile-form [type=submit]');
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
     await click('#settings-back');
     await cloudProfile();
@@ -1096,7 +1098,7 @@ try {
     await fill('[data-plan-field=weight]', originalWeight);
     await cloudProfile();
     await saveBackground('S3 儲存回饋', false);
-    await savedFeedback('form[data-section=background] button[type=submit]', '儲存');
+    await savedFeedback('#profile-form button[type=submit]', '儲存個人資料');
     await cloudProfile();
     await synced();
 

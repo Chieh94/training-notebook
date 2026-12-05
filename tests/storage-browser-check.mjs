@@ -88,9 +88,10 @@ export async function runStorageChecks() {
   } finally { store.close(); }
   const format2 = createState('2026-11-23');
   format2.profile.background = '升級前既有資料，零筆訓練';
+  format2.profile.question = '舊提問，請保留原文。';
   format2.schemaVersion = 2;
   delete format2.bodyweights;
-  for (const field of ['height', 'birthYear', 'sex', 'bodyFat', 'setPresets']) delete format2.profile[field];
+  for (const field of ['height', 'birthYear', 'sex', 'bodyFat', 'setPresets', 'trainingGoal']) delete format2.profile[field];
   format2.exercises = format2.exercises.filter(move => !move.id.startsWith('library-'));
   for (const move of format2.exercises) {
     delete move.trackRack;
@@ -103,6 +104,8 @@ export async function runStorageChecks() {
   format4.bodyweights = [];
   Object.assign(format4.profile, { height: null, sex: null, birthYear: null, bodyFat: null });
   const legacy = parseBackup(JSON.stringify(format4));
+  check(!legacy.profile.trainingGoal && legacy.profile.background === format2.profile.background && legacy.profile.question === format2.profile.question,
+    '目標初始空白，舊背景和提問保留原文');
   check(legacy.schemaVersion === 5 && legacy.exercises.length === format4.exercises.length + 2, '舊資料逐版升級只加兩個握法');
   check(legacy.exercises.find(move => move.id === 'exercise-6').weightBasis === 'added', '舊引體保留額外負重');
   const v6 = structuredClone(format2);
@@ -171,6 +174,7 @@ export async function runStorageChecks() {
       modified.exercises.find(e => e.name === '地板臥推').name = '我的地板臥推';
       modified.exercises = modified.exercises.filter(e => e.name !== '暫停臥推');
       modified.profile.height = 175;
+      modified.profile.trainingGoal = '維持力量與活動度';
       modified.bodyweights.push(
         { id: 'bw1', date: '2026-11-30', value: 80.7, createdAt: '2026-12-01T09:00:00Z' },
         { id: 'bw2', date: '2026-12-01', value: 80.5, createdAt: '2026-12-01T09:01:00Z' },

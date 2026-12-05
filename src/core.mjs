@@ -146,7 +146,7 @@ export function createState(date) {
   })) };
   return {
     schemaVersion: BASE_SCHEMA_VERSION,
-    profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, background: '目標以重量持續上升為主、肌肉變大為次；重訓 3 年；一週四練、每次約 120 分鐘；商業健身房；無傷病，有偏好動作；主項常用 3×5、4×4、5×3。', unit: 'kg', question: '請根據以上內容，建議我下週課表如何調整。' },
+    profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, trainingGoal: '', background: '', question: '', unit: 'kg' },
     bodyweights: [],
     exercises: appendLibraryExercises(exercises), programs: [program], currentProgramId: program.id, sessions: [],
     progress: { lastDay: null, lastSessionId: null },
@@ -755,9 +755,16 @@ function planSetText(move, sets) {
   return groups.map(({ start, end, text }) => `第 ${start === end ? start : `${start}–${end}`} 組 ${text}`).join('；');
 }
 
+function trainingBackground(profile, historical = false) {
+  const lines = [];
+  if (profile.trainingGoal?.trim()) lines.push(`訓練目標：${profile.trainingGoal}`);
+  if (profile.background.trim()) lines.push(profile.background);
+  return lines.length ? [historical ? '## 訓練背景（目前個人資料）' : '## 訓練背景', '', ...lines, ''] : [];
+}
+
 export function exportPlan(state, { days = currentProgram(state).days, draft = false } = {}) {
   const title = draft ? '課表草稿（尚未儲存）' : `目前課表（自 ${currentProgram(state).effectiveDate} 起）`;
-  const lines = [`# ${title}`, '', '## 訓練背景', '', state.profile.background, '',
+  const lines = [`# ${title}`, '', ...trainingBackground(state.profile),
     `一週 ${days.length} 練，依序循環，不綁星期。重量依器材以 kg 或 lb 表示。課表不設定目標 RPE，RPE 於訓練當次記錄。`];
   const muscles = new Map();
   const exercises = new Map(state.exercises.map(move => [move.id, move]));
@@ -861,20 +868,33 @@ export function weeklyBodyweights(state, start, end, asOf) {
   return { latest: points.at(-1), count: week.length, average: mean === null ? null : Number(mean.toFixed(2)) };
 }
 
+function reportSessionLabel(session, sessions) {
+  const sameDay = sessions.filter(other => other.date === session.date);
+  const order = sameDay.length > 1 ? `（同日第 ${sameDay.indexOf(session) + 1} 場）` : '';
+  return `${session.date} ${trainingDayLabel(session.day)}${order}`;
+}
+
 function weeklyBodyData(state, summary) {
   const { height, sex, birthYear, bodyFat } = state.profile;
   const sexes = { male: '男', female: '女', other: '其他' };
-  const age = birthYear == null ? '年齡 未填' : `年齡約 ${Number(summary.asOf.slice(0, 4)) - birthYear}（出生年 ${birthYear}）`;
+  const measurements = [];
+  if (height != null) measurements.push(`身高 ${height} cm`);
+  if (sex) measurements.push(`性別 ${sexes[sex]}`);
+  if (birthYear != null) measurements.push(`年齡約 ${Number(summary.asOf.slice(0, 4)) - birthYear}（出生年 ${birthYear}）`);
+  if (bodyFat != null) measurements.push(`體脂 ${bodyFat}%`);
+  const lines = measurements.length ? [measurements.join('；') + '。'] : [];
   const { latest, count, average } = weeklyBodyweights(state, summary.start, summary.end, summary.asOf);
-  let weight = '本週體重：無紀錄。';
   if (latest) {
     const [, month, day] = latest.date.split('-');
     const latestDate = `${Number(month)}/${Number(day)}`;
     if (count) {
-      weight = `本週體重：${latest.value} kg（${latestDate}，最近一筆）；本週共 ${count} 筆，平均 ${average} kg。`;
+      lines.push(`本週體重：${latest.value} kg（${latestDate}，最近一筆）；本週共 ${count} 筆，平均 ${average} kg。`);
     } else {
-      weight = `本週體重：無紀錄（最近一筆 ${latest.value} kg，${latestDate}）。`;
+      lines.push(`本週體重：無紀錄（最近一筆 ${latest.value} kg，${latestDate}）。`);
     }
+  }
+  for (const session of summary.sessions) {
+    if (filled(session.bodyweight)) lines.push(`- ${reportSessionLabel(session, summary.sessions)}：體重 ${session.bodyweight} kg`);
   }
   const hasNewLoad = [...summary.sessions, ...summary.missingSessions].some(session =>
     session.rows.some(row => !row.warmup && ['assisted', 'weighted'].includes(row.exercise.weightBasis)));
@@ -883,12 +903,8 @@ function weeklyBodyData(state, summary) {
     : '自體重與額外負重動作的重量欄是額外負重（輔助為負數），不含體重。';
   if (hasBodyweightRows) loadNote = '徒手動作的公斤數為記錄體重，依次數、秒數等主要數值比較表現。' +
     (hasNewLoad ? loadNote : '舊額外負重口徑以負數記輔助，不含體重。');
-  return [
-    summary.start === weekStart(summary.asOf) ? '## 身體資料' : '## 身體資料（目前資料）', '',
-    `身高 ${height == null ? '未填' : height + ' cm'}；性別 ${sexes[sex] ?? '未填'}；${age}；體脂 ${bodyFat == null ? '未填' : bodyFat + '%'}。`,
-    weight,
-    loadNote, '',
-  ];
+  if (lines.length) lines.unshift(summary.start === weekStart(summary.asOf) ? '## 身體資料' : '## 身體資料（目前資料）', '');
+  return [...lines, loadNote, ''];
 }
 
 export function exportWeekly(state, date, asOf) {
@@ -897,7 +913,8 @@ export function exportWeekly(state, date, asOf) {
     session.rows.some(row => !row.warmup && snapshotDumbbellZone(row.exercise) === 'lb') ||
     session.plannedItems?.some(item => !item.sets.length && snapshotDumbbellZone(item.exercise) === 'lb'));
   const lines = [
-    '# 每週訓練記錄', '', '## 訓練背景', '', state.profile.background, '', hasLb ? '重量單位：磅啞鈴用 lb，其餘重量用 kg' : '重量單位：kg', '',
+    '# 每週訓練記錄', '', ...trainingBackground(state.profile, summary.end < asOf),
+    hasLb ? '重量單位：磅啞鈴用 lb，其餘重量用 kg' : '重量單位：kg', '',
     ...weeklyBodyData(state, summary),
     `## 本週 ${summary.start}～${summary.end}`, '',
     ...(asOf <= summary.end ? [`截至 ${asOf}。`, ''] : []),
@@ -922,10 +939,13 @@ export function exportWeekly(state, date, asOf) {
   for (const missing of summary.missingSessions) {
     lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
   }
-  lines.push('## 體重與備註', '');
-  if (!summary.sessions.length) lines.push('無訓練記錄。', '');
-  for (const session of summary.sessions) lines.push(`- ${session.date} ${trainingDayLabel(session.day)}：體重 ${filled(session.bodyweight) ? `${session.bodyweight} kg` : '未填'}；備註：${markdownText(session.notes) || '未填'}。`);
-  lines.push('', '## 統計', '', `正式組平均 RPE：${rpeText(summary.stats.rpe)}。`, '',
+  const notedSessions = summary.sessions.filter(session => session.notes.trim());
+  if (notedSessions.length) {
+    lines.push('## 訓練備註', '');
+    for (const session of notedSessions) lines.push(`- ${reportSessionLabel(session, summary.sessions)}：${markdownText(session.notes)}`);
+    lines.push('');
+  }
+  lines.push('## 統計', '', `正式組平均 RPE：${rpeText(summary.stats.rpe)}。`, '',
     '| 主要肌群 | 計畫組數 | 實際組數 | 平均 RPE（筆數） |', '|---|---:|---:|---|');
   for (const muscle of summary.stats.muscles) lines.push(`| ${markdownText(muscle.muscle)} | ${muscle.planned} | ${muscle.sets} | ${rpeText(muscle.rpe)} |`);
   if (!summary.stats.muscles.length) lines.push('| 無 | 0 | 0 | —（0 筆） |');
@@ -946,14 +966,14 @@ export function exportWeekly(state, date, asOf) {
   for (const session of summary.sessions) {
     const marked = records.get(session.id);
     if (!marked?.size) continue;
-    const sameDay = summary.sessions.filter(other => other.date === session.date);
-    const order = sameDay.length > 1 ? `（同日第 ${sameDay.indexOf(session) + 1} 場）` : '';
+    const label = reportSessionLabel(session, summary.sessions);
     for (const row of session.rows) {
-      if (marked.has(row.id)) weeklyPRs.push(`- ${session.date} ${trainingDayLabel(session.day)}${order} · ${markdownText(recordSetLabel(session, row))}：${formatRow(row)}`);
+      if (marked.has(row.id)) weeklyPRs.push(`- ${label} · ${markdownText(recordSetLabel(session, row))}：${formatRow(row)}`);
     }
   }
   if (weeklyPRs.length) lines.push('', '### 本週 PR', '', ...weeklyPRs);
   else lines.push('', '本週 PR：無');
-  lines.push('', '## 結尾提問', '', state.profile.question, '');
+  if (state.profile.question.trim()) lines.push('', '## 希望得到的回饋', '', state.profile.question);
+  lines.push('');
   return lines.join('\n');
 }
