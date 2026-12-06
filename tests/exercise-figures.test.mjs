@@ -11,7 +11,7 @@ const defaultSlugs = {
   低背槓深蹲: 'low-bar-squat', 羅馬尼亞硬舉: 'romanian-deadlift',
   啞鈴保加利亞分腿蹲: 'db-bulgarian-split-squat', 懸垂屈膝抬腿: 'hanging-knee-raise',
   槓鈴臥推: 'bench-press', 引體向上: 'pull-up', 上斜啞鈴臥推: 'incline-db-press',
-  胸靠划船: 'chest-supported-row', 硬舉: 'deadlift', 安德森前蹲: 'anderson-front-squat',
+  反向划船: 'inverted-row', 硬舉: 'deadlift', 安德森前蹲: 'anderson-front-squat',
   腿彎舉: 'leg-curl', 單側農夫走路: 'single-arm-farmer-carry',
   槓鈴站姿肩推: 'standing-press', 單手屈肘壺鈴行走: 'single-arm-kb-rack-carry',
 };
@@ -24,7 +24,7 @@ const chestSlugs = {
   低滑輪上胸夾胸: 'low-to-high-cable-fly', 暫停臥推: 'bench-press',
 };
 const backSlugs = {
-  反手引體向上: 'chin-up', 反向划船: 'inverted-row', 槓鈴划船: 'barbell-row',
+  反手引體向上: 'chin-up', 胸靠划船: 'chest-supported-row', 槓鈴划船: 'barbell-row',
   潘德雷划船: 'pendlay-row', 'T 槓划船': 't-bar-row', 架上拉: 'rack-pull',
   單手啞鈴划船: 'one-arm-dumbbell-row', 滑輪下拉: 'lat-pulldown',
   窄握滑輪下拉: 'close-grip-lat-pulldown', 單手滑輪下拉: 'single-arm-lat-pulldown',

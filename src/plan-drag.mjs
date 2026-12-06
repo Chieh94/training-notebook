@@ -81,7 +81,9 @@ export function enablePlanDrag(main, onDrop) {
     };
     main.setPointerCapture(event.pointerId);
   });
-  main.addEventListener('pointermove', event => {
+  // A tall plan can scroll the pointer over the header or the fixed footer.
+  // Keep following the active gesture there even without pointer capture.
+  window.addEventListener('pointermove', event => {
     if (drag?.pointerId !== event.pointerId) return;
     if (!drag.card.isConnected) { finish(false); return; }
     drag.y = event.clientY;
@@ -91,7 +93,7 @@ export function enablePlanDrag(main, onDrop) {
     }
     placeSlot();
   });
-  main.addEventListener('pointerup', event => {
+  window.addEventListener('pointerup', event => {
     if (drag?.pointerId !== event.pointerId) return;
     if (drag.slot) { drag.y = event.clientY; placeSlot(); }
     finish(true);
@@ -99,7 +101,7 @@ export function enablePlanDrag(main, onDrop) {
   const cancelPointer = event => {
     if (event.pointerId === drag?.pointerId) finish(false);
   };
-  main.addEventListener('pointercancel', cancelPointer);
+  window.addEventListener('pointercancel', cancelPointer);
   main.addEventListener('lostpointercapture', event => { if (event.target === main) cancelPointer(event); });
   window.addEventListener('blur', () => finish(false));
   document.addEventListener('keydown', event => { if (event.key === 'Escape') finish(false); });

@@ -272,7 +272,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     const stored = await copy(copyPlan);
     assert.equal(stored, preview);
     assert.ok(stored.includes('自 ' + older + ' 起'));
-    assert.match(stored, /\| 股四頭 \| 7 \|/);
+    assert.match(stored, /\| 股四頭 \| 8 \|/);
     const order = ['訓練一', '訓練二', '訓練三', '訓練四'];
     assert.deepEqual(stored.match(/^## 訓練[一二三四]$/gm), order.map(day => '## ' + day));
     assert.ok(!stored.slice(stored.indexOf('## 訓練一')).includes('RPE'));
@@ -282,7 +282,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.match(invalid, /未設定[^\n；]*85 kg/);
     await click('[data-action=add-set]');
     const draft = await copy(copyPlan);
-    assert.match(draft, /\| 股四頭 \| 8 \|/);
+    assert.match(draft, /\| 股四頭 \| 9 \|/);
     assert.equal(draft, await value(planOutput));
     assert.deepEqual((await readState()).programs, fixture.programs);
     await clipboard(true); await click(copyPlan);

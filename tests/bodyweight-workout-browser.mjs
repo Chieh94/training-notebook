@@ -5,6 +5,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
   const original = await readState();
   const fixture = createState('2026-11-20');
   const pull = fixture.exercises.find(move => move.name === '引體向上');
+  pull.weightBasis = 'bodyweight';
   const assisted = fixture.exercises.find(move => move.name === '反手引體向上');
   const timer = fixture.exercises.find(move => move.name === '棒式');
   const timedBody = fixture.exercises.find(move => move.name === 'L 坐撐');

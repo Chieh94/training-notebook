@@ -31,7 +31,9 @@ function validateRule(role, rule) {
 }
 
 export function validateProgressionDefaults(defaults) {
-  if (!validKeys(defaults, roles)) throw new Error(t('升降重規則欄位不完整'));
+  if (!validKeys(defaults, [...roles, 'enabled']) || (Object.hasOwn(defaults, 'enabled') && typeof defaults.enabled !== 'boolean')) {
+    throw new Error(t('升降重規則欄位不完整'));
+  }
   for (const role of roles) validateRule(role, defaults[role]);
 }
 
@@ -382,7 +384,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     rpeCount: 0, expectedRows: 0, baseWeight: null, baseSource: null, unit: null, choices: [],
   };
   const boundary = sessions.findIndex(other => other.id === session.id);
-  const chronological = sessions.filter((other, i) => other.id !== session.id && hasProgressionRecord(other) &&
+  const chronological = sessions.filter((other, i) => other.id !== session.id && !other.progressionPaused && hasProgressionRecord(other) &&
     (other.date < session.date || (other.date === session.date && (boundary < 0 || i < boundary))))
     .sort((a, b) => a.date.localeCompare(b.date));
   let priorIdentity = null, priorActual = null, successes = 0, failures = 0;

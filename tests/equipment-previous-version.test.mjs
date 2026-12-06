@@ -27,10 +27,28 @@ async function loadRelease(t, release, extraFiles = []) {
   };
 }
 
+test('正式前版既有課表與私有肩推覆寫可原樣匯入，全域暫停的資料會阻止舊版覆寫', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '9f78e74', ['rest-bell', 'progression']);
+  const date = '2026-12-06';
+  let old = oldCore.createState(date);
+  const days = structuredClone(oldCore.currentProgram(old).days);
+  days[3].items[1].progression = { role: 'main', overrides: { increment: 1 } };
+  old = oldCore.reviseProgram(old, days, date);
+  const imported = parseBackup(oldStorage.exportJSON(old));
+  assert.deepEqual(imported, old);
+  assert.deepEqual(currentProgram(imported).days[3].items[1].progression.overrides, { increment: 1 });
+  const fresh = createState(date);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(fresh)), fresh);
+  const program = currentProgram(imported);
+  const disabled = reviseProgram(imported, program.days, date, { ...program.progressionDefaults, enabled: false });
+  assert.throws(() => oldStorage.parseBackup(exportJSON(disabled)), /不支援的資料格式版本/);
+  assert.deepEqual(parseBackup(exportJSON(disabled)), disabled);
+});
+
 test('正式前版 93d9548 保留原資料，拒絕重存格式 9 的規則或格式 10 的器械原始磅數', async t => {
-  const { oldStorage } = await loadRelease(t, '93d9548', ['rest-bell']);
+  const { oldCore, oldStorage } = await loadRelease(t, '93d9548', ['rest-bell']);
   const date = '2026-12-05';
-  const initial = createState(date);
+  const initial = oldCore.createState(date);
   const legacy = oldStorage.exportJSON(initial);
   const withRules = reviseProgram(initial, currentProgram(initial).days, date, progressionDefaults());
   const machine = initial.exercises.find(exercise => exercise.weightBasis === 'machine');
@@ -94,7 +112,7 @@ test('3154c83 在訓練中從磅切到公斤的舊紀錄沿用實際公斤，開
 test('3154c83 可重存 25 lb 課表；12.25 lb 須用格式 8，後續處理逐組槓位仍保留格式 8', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '3154c83', ['rest-bell']);
   const date = '2026-12-02';
-  let state = createState(date);
+  let state = oldCore.createState(date);
   const days = structuredClone(currentProgram(state).days);
   const db = state.exercises.find(move => move.name === '上斜啞鈴臥推');
   const set = days[1].items.find(item => item.exerciseId === db.id).sets[0];

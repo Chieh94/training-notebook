@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createState, currentProgram, reviseProgram } from '../src/core.mjs';
+import { currentProgram, reviseProgram } from '../src/core.mjs';
+import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
   const stored = await readState();
-  const fixture = createState('2026-11-23');
+  const fixture = legacyState('2026-11-23');
   const days = currentProgram(fixture).days;
   const load = async state => {
     await evaluate(`(async () => {
@@ -44,7 +45,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.notEqual(current.id, oldProgram.id);
     assert.ok(current.days.every(day => day.items.every(item => item.sets.every(set => set.rpe === null))));
   });
-  await check('§17.9 預設十一列表格高度、欄位讀屏名稱、固定儲存與兩種手機寬度', async () => {
+  await check('§17.9 舊版十一列表格高度、欄位讀屏名稱、固定儲存與兩種手機寬度', async () => {
     await mobile(390);
     await load(fixture); await click('[data-tab=plan]');
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);

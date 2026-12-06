@@ -35,18 +35,22 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
   const base = defaults ?? progressionDefaults();
   const selected = item?.progression?.role || 'off';
   const machineStep = ['machine', 'assisted'].includes(move?.weightBasis) ? move.machineStep : null;
-  const startingValues = selected === 'off' && move?.name === '槓鈴站姿肩推' && move.weightBasis === 'barbell' && move.mode === 'reps'
-    ? { increment: 1 } : {};
   const sections = Object.keys(roles).map(role => {
     const roleDefaults = machineStep != null || move?.machineUnit === 'lb' ? { ...base[role], step: machineStep } : base[role];
-    const values = selected === role ? item.progression.overrides ?? {} : startingValues;
+    const values = selected === role ? item.progression.overrides ?? {} : {};
     return ruleFields(role, roleDefaults, item ? values : null, Boolean(item && selected !== role));
   });
   return `<h2 id="exercise-dialog-title">${item ? escapedName + ' · ' + t('升降重規則') : t('全域升降重規則')}</h2>
     <form id="progression-form" class="stack">
     ${item ? `<label class="field"><span>${t('此課表項目的角色')}</span><select name="progressionRole">
     ${Object.entries({off:'停用', ...roles}).map(([key,label]) => `<option value="${key}" ${selected === key ? 'selected' : ''}>${t(label)}</option>`).join('')}</select></label>
-    <p class="hint" data-rule-help ${selected === 'off' ? 'hidden' : ''}>${t('留白沿用欄位顯示的預設值。輸入數值即可覆寫。')}</p>` : ''}
+    <p class="hint" data-rule-help ${selected === 'off' ? 'hidden' : ''}>${t('留白沿用欄位顯示的預設值。輸入數值即可覆寫。')}</p>` : `
+    <label class="progression-switch">
+      <strong id="progression-switch-label">${t('啟用升降重建議')}</strong>
+      <span aria-hidden="true"><span class="when-on">${t('已開啟')}</span><span class="when-off">${t('已關閉')}</span></span>
+      <input type="checkbox" role="switch" name="progressionEnabled" aria-labelledby="progression-switch-label" aria-describedby="progression-switch-hint" ${base.enabled === false ? '' : 'checked'}>
+      <small id="progression-switch-hint"><span class="when-on">${t('動作清單中的所有卡預設啟用。只評估已排入練習課表的動作。')}</span><span class="when-off">${t('暫停課表動作的升降評估，保留各卡設定。')}</span></small>
+    </label>`}
     ${machineStep ? `<p class="hint">${t('此器材的共用級距為 {step} {unit}，可在本項覆寫。', { step: machineStep, unit: move.machineUnit ?? 'kg' })}</p>` : ''}
     ${sections.join('')}
     ${item ? `<button type="button" data-action="inherit-progression" ${selected === 'off' ? 'hidden' : ''}>${t('恢復全域預設')}</button>` : ''}
@@ -77,6 +81,7 @@ function readFields(form, role) {
 export function readRuleEditor(form, defaults, days) {
   if (!form.elements.progressionRole) {
     const result = { main: readFields(form, 'main'), accessory: readFields(form, 'accessory') };
+    if (!form.elements.progressionEnabled.checked) result.enabled = false;
     validateProgressionDefaults(result);
     for (const day of days) for (const item of day.items) {
       if (item.progression) validateItemProgression(item.progression, result);

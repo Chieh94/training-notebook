@@ -61,10 +61,10 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await reload(state);
     const unfinished = await evaluate(`Array.from(document.querySelectorAll('${resume}'), el=>({id:el.dataset.id,text:el.innerText}))`);
     assert.deepEqual(unfinished.map(row=>row.id), state.sessions.slice(-2).reverse().map(row=>row.id));
-    assert.match(unfinished[0].text, /已記\s*8\s*／\s*12\s*組/);
+    assert.match(unfinished[0].text, /已記\s*8\s*／\s*15\s*組/);
     await screenshot('v73-home-unfinished.png');
     await click(resume);
-    assert.match(await evaluate("document.querySelector('#session-totals').innerText"), /完成\s*8\s*／\s*12/);
+    assert.match(await evaluate("document.querySelector('#session-totals').innerText"), /完成\s*8\s*／\s*15/);
     await click('[data-action=leave-session]');
     assert.deepEqual((await readState()).progress, state.progress);
     await reload(original);

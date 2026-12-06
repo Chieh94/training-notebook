@@ -12,7 +12,7 @@ test('已存課表按訓練日與動作順序列出，總組數與純計畫週�
   assert.match(markdown, /一週 4 練，依序循環，不綁星期。重量依器材以 kg 或 lb 表示。課表不設定目標 RPE，RPE 於訓練當次記錄。/);
   assert.deepEqual(markdown.match(/^\d+\. 槓鈴臥推.*$/gm), [
     '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：4 組 × 4 下 @ 未設定；休息 3:00',
-    '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：3 組 × 6 下 @ 未設定；休息 3:00',
+    '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：3 組 × 5 下 @ 未設定；休息 3:00',
   ]);
   assert.ok(markdown.includes('單側農夫走路（握力／前臂・重量×步數・單顆啞鈴（lb）・單側（左右各一筆））：'));
   for (const { muscle, planned } of weeklySummary(state, WEEK, WEEK).stats.muscles) {

@@ -118,7 +118,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     await load(fixture);
     await click('[data-tab=plan]');
     await top();
-    // Both handles must be above the fixed export/save controls for a real mouse drag.
+    // Bring the starting handle above the fixed export/save controls.
     await evaluate(`(() => {
       const bottom = document.querySelector('${thirdHandle}').getBoundingClientRect().bottom;
       const footer = document.querySelector('.plan-save').getBoundingClientRect().top;
@@ -126,7 +126,6 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
       return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     })()`);
     const start = await point(thirdHandle);
-    const end = await point(firstHandle);
     assert.equal(await evaluate(`document.elementFromPoint(${start.x}, ${start.y}).closest('.plan-drag-handle') === document.querySelector('${thirdHandle}')`), true);
     const mouse = (type, position, pressed) => send('Input.dispatchMouseEvent', {
       type, ...position, button: type === 'mouseMoved' ? 'none' : 'left', buttons: pressed ? 1 : 0, clickCount: 1,
@@ -135,7 +134,11 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     await mouse('mousePressed', start, true);
     await mouse('mouseMoved', { x: start.x, y: start.y - 16 }, true);
     await waitFor("document.querySelector('.plan-item.is-dragging')");
+    // On taller cards the first handle can be above the viewport. Drag to the
+    // visible top edge and let the page scroll before releasing the pointer.
+    const end = { x: start.x, y: 6 };
     await mouse('mouseMoved', end, true);
+    await waitFor(`scrollY === 0 && document.querySelector('.plan-drop-slot + [data-item="${ids[0]}"]')`);
     await mouse('mouseReleased', end, false);
     assert.deepEqual(await order(), reordered);
     const movedCard = `[data-item="${ids[2]}"]`;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, currentProgram, reviseProgram, startSession, updateExercise, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
-import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
+import { currentProgram, reviseProgram, startSession, updateExercise, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
+import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, legacyState } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { dumbbellWeightFields, nativeWeightFields } from '../src/plates.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
@@ -9,7 +9,7 @@ import { SyncRequestError } from '../src/supabase.mjs';
 
 const clone = value => structuredClone(value);
 const time = '2026-12-01T00:00:00.000Z';
-const state = label => { const value = createState('2026-12-01'); value.profile.background = label; return value; };
+const state = label => { const value = legacyState('2026-12-01'); value.profile.background = label; return value; };
 const clean = value => parseBackup(exportJSON(value));
 const row = (label, revision = 1, uploadId = `upload-${revision}`) => {
   const data = state(label);

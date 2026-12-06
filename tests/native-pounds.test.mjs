@@ -4,6 +4,7 @@ import { addExercise, addExtraRows, createState, currentProgram, exportPlan, exp
 import { nativeWeightFields } from '../src/plates.mjs';
 import { progressionDefaults } from '../src/progression.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
+import { legacyState } from './fixtures.mjs';
 
 const day = '2026-12-03';
 const machine = 'exercise-11';
@@ -23,7 +24,7 @@ for (const basis of ['machine', 'assisted']) {
   });
 
   test(`P178 ${basis} 在尚無規則時保存原始 lb，往返與改課後保留當場數值`, () => {
-    let state = createState(day);
+    let state = legacyState(day);
     state = updateExercise(state, machine, { weightBasis: basis, machineUnit: 'lb', machineStep: 5 });
     assert.equal(state.schemaVersion, 10);
     const days = structuredClone(currentProgram(state).days);

@@ -4,6 +4,29 @@ import { appendLibraryExercises } from '../src/library.mjs';
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+// 9f78e74 建立的四日空白課表，供舊格式備份、同步與升版案例使用。
+export function legacyState(date) {
+  const state = createState(date);
+  state.schemaVersion = 5;
+  state.exercises.find(move => move.id === 'exercise-6').weightBasis = 'bodyweight';
+  delete state.exercises.find(move => move.id === 'exercise-14').equipmentZone;
+  const schedule = [
+    [[1, 4, 4], [2, 2, 6], [3, 2, 8], [4, 3, 8]],
+    [[5, 4, 4], [6, 3, 5], [7, 2, 6], [8, 3, 6]],
+    [[9, 3, 3], [10, 3, 4], [11, 2, 8], [12, 2, null]],
+    [[5, 3, 6], [13, 3, 5], [6, 3, 6], [8, 2, 8], [14, 2, null]],
+  ];
+  state.programs = [{ id: 'program-1', effectiveDate: date, days: schedule.map((entries, d) => ({
+    day: d + 1, items: entries.map(([exercise, count, value], i) => ({
+      id: `item-${d + 1}-${i + 1}`, exerciseId: `exercise-${exercise}`,
+      sets: Array.from({ length: count }, (_, s) => ({
+        id: `set-${d + 1}-${i + 1}-${s + 1}`, value, weight: null, rpe: null, warmup: false,
+      })),
+    })),
+  })) }];
+  return state;
+}
+
 // 將以新版預設建立的測試資料還原為舊版實際保存的口徑與欄位。
 export function asFormat4Backup(state) {
   const old = structuredClone(state);
@@ -78,6 +101,7 @@ export function asV6Backup(state) {
 
 export function fixtureState() {
   const state = createState(WEEK);
+  state.schemaVersion = 5;
   state.exercises = [{
     id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',
     unilateral: false, weightBasis: 'barbell', note: '', restSeconds: 180, trackRack: false,

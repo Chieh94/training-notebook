@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-2e93a2c625f02cdc1acec04d6d0f15689c5d672bef948022e3257cde1a3a6644';
+const CACHE_NAME = 'training-notebook-8fb71d100934bd71508835ee555283cd9d7fff278a1353d29266b3739f9a1635';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
@@ -16,7 +16,7 @@ const ASSETS = [
   './figures/bench-press-1.svg', './figures/bench-press-2.svg', './figures/bench-press-3.svg', './figures/bench-press-thumb.svg',
   './figures/pull-up-1.svg', './figures/pull-up-2.svg', './figures/pull-up-3.svg', './figures/pull-up-thumb.svg',
   './figures/incline-db-press-1.svg', './figures/incline-db-press-2.svg', './figures/incline-db-press-3.svg', './figures/incline-db-press-thumb.svg',
-  './figures/chest-supported-row-1.svg', './figures/chest-supported-row-2.svg', './figures/chest-supported-row-3.svg', './figures/chest-supported-row-thumb.svg',
+  './figures/inverted-row-1.svg', './figures/inverted-row-2.svg', './figures/inverted-row-3.svg', './figures/inverted-row-thumb.svg',
   './figures/deadlift-1.svg', './figures/deadlift-2.svg', './figures/deadlift-3.svg', './figures/deadlift-thumb.svg',
   './figures/anderson-front-squat-1.svg', './figures/anderson-front-squat-2.svg', './figures/anderson-front-squat-3.svg', './figures/anderson-front-squat-thumb.svg',
   './figures/leg-curl-1.svg', './figures/leg-curl-2.svg', './figures/leg-curl-3.svg', './figures/leg-curl-thumb.svg',
@@ -109,9 +109,13 @@ self.addEventListener('fetch', event => {
       const figures = await caches.open(FIGURES_CACHE);
       const figure = await figures.match(request);
       if (figure) return figure;
-      const response = await fetch(request);
-      if (response.status === 200) await figures.put(request, response.clone());
-      return response;
+      const response = await fetch(request).catch(() => null);
+      if (response?.status === 200) {
+        await figures.put(request, response.clone());
+        return response;
+      }
+      // 換出預設課表的動作圖可能只存在前版 App 的快取，斷網仍可讀取。
+      return (await caches.match(request)) ?? response ?? Response.error();
     }
     if (request.mode === 'navigate') return cache.match(new URL('./index.html', self.registration.scope));
     return fetch(request);

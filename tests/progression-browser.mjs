@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { legacyState } from './fixtures.mjs';
 
-export async function checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState }) {
+export async function checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
   const original = await readState();
   const load = async state => {
     await evaluate(`(async () => {const s=await (await import('./src/storage.mjs')).openStore();
@@ -11,9 +12,50 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
   };
   const trigger = name => `[data-action="${name}"]`;
   const itemButton = (id, action) => `[data-item="${id}"] [data-action="${action}"]`;
-  const fixture = createState('2026-11-01');
+  const fixture = legacyState('2026-11-01');
   const [first, second] = currentProgram(fixture).days[0].items;
   try {
+    await check('新課表全域開關只在儲存後生效，暫停時加入清單動作仍保留角色，個別停用可跨開關保存', async () => {
+      const fresh = createState('2026-12-06');
+      const excluded = currentProgram(fresh).days[0].items[0];
+      const chestRow = fresh.exercises.find(move => move.name === '胸靠划船');
+      await load(fresh);
+      await click('[data-tab=plan]');
+      await click(itemButton(excluded.id, 'progression-item'));
+      await fill('[name=progressionRole]', 'off');
+      await click('#progression-form [type=submit]');
+      await click(trigger('save-plan')); await saved();
+
+      const toggle = 'input[role=switch][name=progressionEnabled]';
+      const open = async () => { await click('[data-tab=profile]'); await click(trigger('progression-defaults')); };
+      const save = async () => { await click('#progression-form [type=submit]'); await click(trigger('save-plan')); await saved(); };
+      await open();
+      assert.ok(await evaluate(`document.querySelector('${toggle}').checked`));
+      await screenshot('global-progression-on.png');
+      await click(toggle);
+      assert.ok(await evaluate("document.querySelector('#progression-switch-hint .when-off').getClientRects().length"));
+      await screenshot('global-progression-off.png');
+      await click('#progression-form [data-action=close-dialog]');
+      await open();
+      assert.ok(await evaluate(`document.querySelector('${toggle}').checked`));
+      await click(toggle); await save();
+      assert.equal(currentProgram(await readState()).progressionDefaults.enabled, false);
+      assert.equal(await evaluate("document.querySelectorAll('[data-action=progression-preview]').length"), 0);
+
+      await click(trigger('choose-plan-exercise')); await fill('#exercise-search', chestRow.name);
+      await click(`[data-action=pick-exercise][data-id="${chestRow.id}"]`);
+      const addedId = await evaluate('document.activeElement.dataset.item');
+      await click(trigger('save-plan')); await saved();
+      const paused = currentProgram(await readState());
+      assert.equal(paused.days[0].items.find(item => item.id === addedId).progression.role, 'accessory');
+      await open(); await click(toggle); await save();
+      const resumed = currentProgram(await readState());
+      assert.notEqual(resumed.progressionDefaults.enabled, false);
+      assert.deepEqual(paused.days, resumed.days);
+      assert.ok(!resumed.days[0].items.find(item => item.id === excluded.id).progression);
+      assert.ok(await evaluate(`!!document.querySelector('${itemButton(addedId, 'progression-preview')}')`));
+    });
+
     await check('設定可直接開啟全域升降重規則，取消留在設定，確認後回課表儲存既有草稿', async () => {
       await load(fixture);
       await click('[data-tab=profile]');
@@ -69,7 +111,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.deepEqual(currentProgram(await readState()).days[0].items[0].progression.overrides, {});
     });
 
-    await check('槓鈴站姿肩推首次啟用預填 1 kg，可取消、自訂或恢復全域', async () => {
+    await check('舊肩推卡首次啟用直接沿用全域 2.5 kg，可取消、自訂或恢復全域', async () => {
       await load(fixture);
       await click('[data-tab=plan]');
       await click('[data-action=select-plan-day][data-day="4"]');
@@ -100,17 +142,18 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(basis + '[data-basis=barbell]');
       await openRule(press);
       await fill('[name=progressionRole]', 'accessory');
-      assert.equal(await fieldValue(), '1');
+      assert.equal(await fieldValue(), '');
       await click(cancel);
       assert.deepEqual((await readState()).programs, fixture.programs);
 
       await openRule(press);
       await fill('[name=progressionRole]', 'main');
-      assert.equal(await fieldValue(), '1');
+      assert.equal(await fieldValue(), '');
+      assert.equal(await evaluate(`document.querySelector('${increment}').placeholder`), '2.5');
       await saveRule();
       await click('[data-tab=history]');
       await click(trigger('open-history-ai'));
-      assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /加重幅度 1 kg/);
+      assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /加重幅度 2\.5 kg/);
       await click('[data-tab=plan]');
       await openRule(press);
       await fill(increment, 3);

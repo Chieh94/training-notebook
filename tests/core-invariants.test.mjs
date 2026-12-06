@@ -46,7 +46,7 @@ test('課表沒有組數時，週報只列課表引用的動作與尚未設定�
   }
   assert.doesNotMatch(markdown, /上斜槓鈴臥推/);
   assert.equal((markdown.match(/尚未設定組數/g) || []).length, items.length);
-  assert.equal((markdown.match(/槓鈴臥推/g) || []).length, 2);
+  assert.equal((markdown.split('## 升降重規則與進度')[0].match(/槓鈴臥推/g) || []).length, 2);
 });
 
 test('已做訓練保留零組項目的當時名稱與設定，不受後續改動影響', () => {

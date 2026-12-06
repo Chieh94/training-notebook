@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createState, currentProgram, saveSession, sessionSummary, startSession, updateRow } from '../src/core.mjs';
+import { currentProgram, saveSession, sessionSummary, startSession, updateRow } from '../src/core.mjs';
+import { legacyState } from './fixtures.mjs';
 
 const priorDate = '2026-11-24';
 const currentDate = '2026-12-01';
 
 function trainingTwo() {
-  let state = createState(priorDate);
+  let state = legacyState(priorDate);
   state.exercises.forEach(move => { move.restSeconds = 0; });
   const [bench, pull, incline, row] = currentProgram(state).days[1].items;
   state.exercises.find(move => move.id === pull.exerciseId).weightBasis = 'added';
@@ -29,7 +30,7 @@ function trainingTwo() {
 }
 
 function mixedWorkout() {
-  let state = createState(priorDate);
+  let state = legacyState(priorDate);
   const day = currentProgram(state).days[0];
   const names = ['引體向上', '懸吊', '棒式', '單側農夫走路'];
   day.items.forEach((item, index) => {

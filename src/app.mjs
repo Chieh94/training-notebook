@@ -804,7 +804,7 @@ function renderPlanItem(item, index, count) {
       <div class="plan-item-title"><h3>${esc(move.name)}</h3></div>${renderPlanMenu(item, index, count)}</div>
     <div class="plan-equipment" role="group" aria-label="${esc(t('{name} 使用器材', { name: move.name }))}">${equipment}</div>
     ${hasOldWeight ? `<p class="hint old-weight-hint">${t('這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。')}</p>` : ''}
-    ${item.progression ? `<button type="button" class="small" data-action="progression-preview" data-id="${id}" aria-haspopup="dialog">${t('查看升降重結果')}</button>` : ''}
+    ${item.progression && progressionDraft?.enabled !== false ? `<button type="button" class="small" data-action="progression-preview" data-id="${id}" aria-haspopup="dialog">${t('查看升降重結果')}</button>` : ''}
     ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">${t('＋ 加一組')}</button>
       <div class="plan-rest" role="group" aria-label="${esc(t('{name} 組間休息', { name: move.name }))}">
         <button type="button" data-action="plan-rest-step" data-delta="-30" ${move.restSeconds === 0 ? 'disabled' : ''}>${t('−30 秒')}</button>
@@ -1383,7 +1383,7 @@ async function saveSessionWithSettings(next, session) {
 }
 function addPlanItem(move) {
   ensureDraft();
-  const item = { id: uid('item'), exerciseId: move.id, sets: [] };
+  const item = core.createPlanItem(move, uid('item'));
   for (const items of editableItemOrders()) items.push(item);
   exerciseList = null;
   render();

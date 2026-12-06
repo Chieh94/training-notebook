@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { calculatePlates, dumbbellDisplayWeight, dumbbellKg, dumbbellWeightFields, dumbbellWeights, equipmentZone, plateButtonLabel, plateInventory } from '../src/plates.mjs';
 import { createState, defaultProfileSettings } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
+import { legacyState } from './fixtures.mjs';
 
 test('深蹲架與臥推架共用槓重及對數，各自選片；空分區只剩空槓', () => {
   const profile = defaultProfileSettings();
@@ -22,7 +23,7 @@ test('深蹲架與臥推架共用槓重及對數，各自選片；空分區只�
 });
 
 test('無分區的格式 5 備份匯入後所有槓鈴配置沿用總庫存、啞鈴預設磅', () => {
-  const old = createState('2026-12-03');
+  const old = legacyState('2026-12-03');
   const restored = parseBackup(exportJSON(old));
   for (const move of restored.exercises) {
     const zone = equipmentZone(move);

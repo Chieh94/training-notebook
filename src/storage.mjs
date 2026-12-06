@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
@@ -175,6 +175,7 @@ function validateDocument(state, version) {
     if (Object.hasOwn(program, 'progressionDefaults')) {
       if (version < PROGRESSION_VERSION) fail('不支援的資料格式版本');
       validateProgressionDefaults(program.progressionDefaults);
+      if (Object.hasOwn(program.progressionDefaults, 'enabled') && version < PROGRESSION_SWITCH_VERSION) fail('不支援的資料格式版本');
     }
     if (!program.days.length) fail('課表至少一天');
     const itemIds = new Set();
@@ -214,6 +215,9 @@ function validateDocument(state, version) {
     date(session.date, '訓練日期');
     const program = state.programs.find(p => p.id === session.programId);
     if (!program) fail('訓練引用不存在的課表版本');
+    const paused = program.progressionDefaults?.enabled === false;
+    if (Object.hasOwn(session, 'progressionPaused') && (version < PROGRESSION_SWITCH_VERSION || session.progressionPaused !== true)) fail('計畫項目快照與版本不符');
+    if (paused !== (session.progressionPaused === true)) fail('計畫項目快照與版本不符');
     if (!Number.isInteger(session.day) || !program.days.some(d => d.day === session.day)) fail('訓練課表日');
     if (session.counted !== true) fail('保存的訓練必須已計次');
     if (Object.hasOwn(session, 'planIncludesRpe')) bool(session.planIncludesRpe, '計畫組快照');
@@ -226,8 +230,9 @@ function validateDocument(state, version) {
     for (const [index, item] of session.plannedItems.entries()) {
       exercise(item.exercise, version); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
-      if (Object.hasOwn(original, 'progression') !== Object.hasOwn(item, 'progression') || item.progressionSince !== original.progressionSince) fail('計畫項目快照與版本不符');
-      if (original.progression) {
+      const active = !paused && Object.hasOwn(original, 'progression');
+      if (active !== Object.hasOwn(item, 'progression') || item.progressionSince !== (active ? original.progressionSince : undefined)) fail('計畫項目快照與版本不符');
+      if (active) {
         validateProgressionSnapshot(item.progression);
         const rule = effectiveProgression(program.progressionDefaults, original.progression);
         const overrides = Object.keys(original.progression.overrides ?? {}).sort();

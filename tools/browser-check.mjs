@@ -20,6 +20,7 @@ import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
 import { checkPlanDrag } from '../tests/plan-drag-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
+import { legacyState } from '../tests/fixtures.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
@@ -223,7 +224,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
-  await checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState });
+  await checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
@@ -422,6 +423,29 @@ try {
       assert.deepEqual(await decodedFiles('.exercise-frames img'), [1, 2, 3].map(n => `/figures/anderson-front-squat-${n}.svg`));
     });
     await click('[data-tab=training]');
+  });
+  await check('換版後離線同時讀得到舊課表的胸靠划船與新課表的反向划船', async () => {
+    const files = slug => ['thumb', '1', '2', '3'].map(frame => './figures/' + slug + '-' + frame + '.svg');
+    const previous = files('chest-supported-row');
+    await evaluate(`(async () => {
+      const old = await caches.open('training-notebook-acceptance-old-plan');
+      const runtime = await caches.open('training-notebook-figures-v1');
+      for (const url of ${JSON.stringify(previous)}) {
+        await old.add(url);
+        await runtime.delete(url);
+      }
+    })()`);
+    await withOfflineFigures(async () => {
+      const both = [...previous, ...files('inverted-row')];
+      const widths = await evaluate(`Promise.all(${JSON.stringify(both)}.map(async url => {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return img.naturalWidth;
+      }))`);
+      assert.ok(widths.every(width => width > 0));
+    });
+    await evaluate("caches.delete('training-notebook-acceptance-old-plan')");
   });
   await check('PWA 新版安裝與套用更新保留原資料', async () => {
     await waitFor("navigator.serviceWorker.controller !== null");
@@ -755,7 +779,7 @@ try {
     await finishCountedSession();
   });
   await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
-    assert.equal(await evaluate(`(${runStorageChecks.toString()})()`), true);
+    assert.equal(await evaluate(`(${runStorageChecks.toString()})(${JSON.stringify(legacyState('2026-11-23'))})`), true);
   });
   await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot });

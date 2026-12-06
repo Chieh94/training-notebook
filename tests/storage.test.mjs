@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, startSession, saveSession, updateRow, reviseProgram, addExtraRows, sessionSummary, weeklySummary, exportWeekly } from '../src/core.mjs';
 import { parseBackup, exportJSON, initialSync, matchesSync } from '../src/storage.mjs';
-import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup } from './fixtures.mjs';
+import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, legacyState } from './fixtures.mjs';
 
 test('新個人資料留白；舊背景和提問逐字保留，新增的訓練目標可往返備份', () => {
   const state = createState('2026-12-04');
@@ -10,7 +10,9 @@ test('新個人資料留白；舊背景和提問逐字保留，新增的訓練�
   assert.deepEqual([trainingGoal, background, question], ['', '', '']);
   delete state.profile.trainingGoal;
   Object.assign(state.profile, { background: '平常做臥推，\n每週三天。  ', question: '  希望了解進度。' });
-  for (const input of [state, asV6Backup(state)]) {
+  const legacy = legacyState('2026-12-04');
+  legacy.profile = structuredClone(state.profile);
+  for (const input of [state, asV6Backup(legacy)]) {
     const upgraded = parseBackup(JSON.stringify(input));
     assert.equal(upgraded.profile.trainingGoal, '');
     assert.equal(upgraded.profile.background, state.profile.background);
@@ -36,7 +38,7 @@ test('舊備份保留原本欄位，已選音效可匯出再匯入', () => {
 });
 
 function recordedState() {
-  let state = createState('2026-11-23');
+  let state = legacyState('2026-11-23');
   const days = structuredClone(state.programs[0].days);
   days[0].items[0].sets = [{ id: 'set-storage', value: 5, weight: 100, rpe: 8, warmup: false }];
   state = reviseProgram(state, days, '2026-11-24');

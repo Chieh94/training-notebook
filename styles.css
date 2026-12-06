@@ -457,6 +457,14 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .plan-edit-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .progression-fields .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .progression-fields .field input { width: 100%; min-width: 0; }
+.progression-switch { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px 10px; padding: 12px 14px; background: #f0efea; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.progression-switch:has(input:checked) { background: var(--pale); }
+.progression-switch small { grid-column: 1 / -1; color: var(--muted); }
+.progression-switch input { appearance: none; margin: 0; width: 46px; height: 28px; border-radius: 20px; background: #68756e; padding: 3px; cursor: pointer; }
+.progression-switch input:checked { background: var(--green); }
+.progression-switch input::before { display: block; content: ""; width: 22px; height: 22px; border-radius: 50%; background: white; }
+.progression-switch input:checked::before { transform: translateX(18px); }
+.progression-switch:has(input:checked) .when-off, .progression-switch:not(:has(input:checked)) .when-on { display: none; }
 #progression-apply-form .data-table { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
 #progression-apply-form .data-table th:first-child { width: 14%; }
 .dialog-help-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-right: 32px; }

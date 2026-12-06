@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExtraRows, addSetToItem, createState, currentProgram, exportWeekly, previousExercise, reviseProgram, rowRackPosition, rowStatus, saveSession, sessionSummary, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, currentProgram, exportWeekly, previousExercise, reviseProgram, rowRackPosition, rowStatus, saveSession, sessionSummary, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { farmerRows, fixtureState, makeRow, rowSession, WEEK } from './fixtures.mjs';
+import { farmerRows, fixtureState, legacyState, makeRow, rowSession, WEEK } from './fixtures.mjs';
 
 test('同一動作各訓練日使用各自的器材與休息，舊紀錄及加做組沿用當場設定', () => {
   const source = fixtureState();
@@ -52,7 +52,7 @@ const squat = (value, rpe = null, options = {}) => makeRow({
 const previous = (history, current) => previousExercise(history, current, current.rows[0].exercise);
 
 test('三種反向划船的逐組架位獨立於次數、體重與外加公斤，可清除且隨備份保留', () => {
-  const source = createState(WEEK);
+  const source = legacyState(WEEK);
   source.bodyweights.push({ id: 'weight', date: WEEK, value: 72, createdAt: WEEK + 'T08:00:00Z' });
   const names = ['反向划船', '反向划船（正手）', '反向划船（反手）'];
   const items = names.map((name, index) => ({

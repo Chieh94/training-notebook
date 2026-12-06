@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { createState, currentProgram } from '../src/core.mjs';
+import { currentProgram } from '../src/core.mjs';
+import { legacyState } from './fixtures.mjs';
 
 const date = '2026-12-03';
 const item = id => `[data-item-id="${id}"]`;
@@ -21,7 +22,7 @@ async function importFile(evaluate, waitFor, openSetting, backup) {
 
 export async function checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting}) {
   const initial = await readState();
-  const legacy = createState(date);
+  const legacy = legacyState(date);
   const exercises = [
     {id:'squat48', name:'低背槓深蹲', weights:[100, 100]},
     {id:'bench48', name:'槓鈴臥推', weights:[100, 100]},

@@ -14,7 +14,8 @@ export const UNITS = { reps: '下', steps: '步', seconds: '秒', distance: '公
 export const EXACT_PLAN_POUNDS_VERSION = 8;
 export const PROGRESSION_VERSION = 9;
 export const NATIVE_MACHINE_POUNDS_VERSION = 10;
-export const SCHEMA_VERSION = NATIVE_MACHINE_POUNDS_VERSION;
+export const PROGRESSION_SWITCH_VERSION = 11;
+export const SCHEMA_VERSION = PROGRESSION_SWITCH_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -131,6 +132,14 @@ function validateExercise(exercise, requireMachineStep = true) {
   return normalized;
 }
 
+const mainLifts = new Set(['低背槓深蹲', '羅馬尼亞硬舉', '槓鈴臥推', '硬舉', '安德森前蹲', '槓鈴站姿肩推']);
+
+// 在動作加入課表時套用預設。臨時加做與過去已存的卡各自保留原本的紀錄方式。
+export function createPlanItem(exercise, itemId) {
+  const main = exercise.mode === 'reps' && exercise.weightBasis === 'barbell' && mainLifts.has(exercise.name);
+  return { id: itemId, exerciseId: exercise.id, sets: [], progression: { role: main ? 'main' : 'accessory', overrides: {} } };
+}
+
 export function createState(date) {
   assertDate(date);
   const specs = [
@@ -139,7 +148,7 @@ export function createState(date) {
     ['啞鈴保加利亞分腿蹲', '臀', 'reps', 'dumbbell', true],
     ['懸垂屈膝抬腿', '核心', 'reps', 'bodyweight'],
     ['槓鈴臥推', '胸', 'reps', 'barbell'],
-    ['引體向上', '背', 'reps', 'bodyweight'],
+    ['引體向上', '背', 'reps', 'assisted'],
     ['上斜啞鈴臥推', '胸', 'reps', 'dumbbell'],
     ['胸靠划船', '背', 'reps', 'dumbbell'],
     ['硬舉', '臀', 'reps', 'barbell'],
@@ -147,29 +156,33 @@ export function createState(date) {
     ['腿彎舉', '膕繩', 'reps', 'machine'],
     ['單側農夫走路', '握力／前臂', 'steps', 'dumbbell', true],
     ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
-    ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true],
+    ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true, 'kg'],
   ];
-  const exercises = specs.map(([name, muscle, mode, weightBasis, unilateral = false], index) => validateExercise({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral }));
-  // 討論 10 的動作索引、組數與主要數值；RPE 由當次訓練填寫。
+  const exercises = appendLibraryExercises(specs.map(([name, muscle, mode, weightBasis, unilateral = false, zone], index) =>
+    validateExercise({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral, ...(zone ? { equipmentZone: zone } : {}) })));
+  const byName = new Map(exercises.map(move => [move.name, move]));
+  // 處理 100 §8、提案 102。正式組只帶入次數或步數，左右側開練時才拆列。
   const schedule = [
-    [[0, 4, 4], [1, 2, 6], [2, 2, 8], [3, 3, 8]],
-    [[4, 4, 4], [5, 3, 5], [6, 2, 6], [7, 3, 6]],
-    [[8, 3, 3], [9, 3, 4], [10, 2, 8], [11, 2, null]],
-    [[4, 3, 6], [12, 3, 5], [5, 3, 6], [7, 2, 8], [13, 2, null]],
+    [['低背槓深蹲', 5, 3, 180], ['羅馬尼亞硬舉', 3, 6, 180], ['啞鈴保加利亞分腿蹲', 3, 10, 180], ['懸垂屈膝抬腿', 3, 8, 90]],
+    [['槓鈴臥推', 4, 4, 180], ['引體向上', 4, 8, 120], ['上斜啞鈴臥推', 3, 8, 180], ['反向划船', 4, 8, 120]],
+    [['硬舉', 5, 3, 180], ['安德森前蹲', 3, 8, 180], ['腿彎舉', 3, 8, 120], ['單側農夫走路', 3, 60, 90]],
+    [['槓鈴臥推', 3, 5, 180], ['引體向上', 4, 8, 120], ['槓鈴站姿肩推', 4, 8, 120], ['反向划船', 4, 8, 120], ['單手屈肘壺鈴行走', 3, 50, 90]],
   ];
-  const program = { id: 'program-1', effectiveDate: date, days: schedule.map((entries, index) => ({
-    day: index + 1, items: entries.map(([exerciseIndex, count, value], item) => ({
-      id: `item-${index + 1}-${item + 1}`, exerciseId: exercises[exerciseIndex].id,
+  const programId = 'program-1';
+  const program = { id: programId, effectiveDate: date, progressionDefaults: progressionDefaults(), days: schedule.map((entries, index) => ({
+    day: index + 1, items: entries.map(([name, count, value, restSeconds], item) => ({
+      ...createPlanItem(byName.get(name), `item-${index + 1}-${item + 1}`),
+      progressionSince: programId, restSeconds,
       sets: Array.from({ length: count }, (_, set) => ({
         id: `set-${index + 1}-${item + 1}-${set + 1}`, value, weight: null, rpe: null, warmup: false,
       })),
     })),
   })) };
   return {
-    schemaVersion: BASE_SCHEMA_VERSION,
+    schemaVersion: PROGRESSION_VERSION,
     profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, trainingGoal: '', background: '', question: '', unit: 'kg' },
     bodyweights: [],
-    exercises: appendLibraryExercises(exercises), programs: [program], currentProgramId: program.id, sessions: [],
+    exercises, programs: [program], currentProgramId: program.id, sessions: [],
     progress: { lastDay: null, lastSessionId: null },
     meta: { cloudRevision: null, syncStatus: 'local', updatedAt: date },
   };
@@ -257,6 +270,7 @@ export function reviseProgram(state, days, date, defaults = currentProgram(state
   const itemIds = new Set();
   const setIds = new Set();
   let schemaVersion = defaults === undefined ? state.schemaVersion : Math.max(state.schemaVersion, PROGRESSION_VERSION);
+  if (defaults && Object.hasOwn(defaults, 'enabled')) schemaVersion = Math.max(schemaVersion, PROGRESSION_SWITCH_VERSION);
   const normalizedDays = days.map((day, index) => ({
     day: index + 1,
     items: day.items.map(item => {
@@ -424,7 +438,7 @@ export function setRackPosition(session, itemId, value) {
 function plannedItemSnapshot(state, program, item) {
   const exercise = clone(planExercise(state.exercises.find(entry => entry.id === item.exerciseId), item));
   const snapshot = { id: item.id, exercise, sets: item.sets.map(set => ({ ...clone(set), rpe: null })) };
-  if (item.progression) {
+  if (item.progression && program.progressionDefaults?.enabled !== false) {
     snapshot.progression = makeProgressionSnapshot(program.progressionDefaults, item.progression, exercise, state.profile);
     snapshot.progressionSince = item.progressionSince;
   }
@@ -437,9 +451,10 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   const plan = program.days.find(entry => entry.day === day)?.items.find(item => item.id === itemId);
   if (!plan) return { item: null, session: null, result: null, ongoing: false };
   const item = plannedItemSnapshot(state, program, plan);
+  if (program.progressionDefaults?.enabled === false) return { item, session: null, result: null, ongoing: false };
   let latest = null;
   for (const session of state.sessions) {
-    if (session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
+    if (session.progressionPaused || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
     if (session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
   }
   const source = latest?.plannedItems.find(entry => entry.id === itemId);
@@ -458,6 +473,7 @@ export function startSession(state, day, date, sessionId) {
   const reference = plannedItems.some(item => item.exercise.weightBasis === 'bodyweight') ? bodyweightAtDate(state, date, sessionId) : null;
   const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false, [], reference)));
   const session = { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, planIncludesRpe: false, plannedItems, rows, rackPositions: {}, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
+  if (program.progressionDefaults?.enabled === false) session.progressionPaused = true;
   const tracked = plannedItems.filter(item => item.exercise.trackRack);
   if (tracked.length) {
     const earlier = earlierSessions(state.sessions, session);
@@ -1046,6 +1062,7 @@ function weeklyProgression(state, summary) {
   const lines = ['## 升降重規則與進度', '', `目前課表自 ${program.effectiveDate} 起。訓練結果統計至 ${cutoff}。`,
     '逐組表依當次目標標記「未達標」。雙重漸進的連續未完成以區間下限、處方負荷及正式組確認狀態判定。', ''];
   const rules = new Map();
+  if (program.progressionDefaults?.enabled === false) lines.push('目前全域升降重已關閉。訓練照常記錄。', '');
   function ruleNumber(item) {
     const text = `${ruleDescription(item)}規則格式 v${item.progression.version}。`;
     if (!rules.has(text)) rules.set(text, rules.size + 1);
@@ -1077,7 +1094,9 @@ function weeklyProgression(state, summary) {
       const removed = !currentDay?.items.some(entry => entry.id === item.id && entry.exerciseId === item.exercise.id);
       const title = `- 項目 ${index + 1} ${markdownText(item.exercise.name)}${removed ? '（已從目前課表移除）' : ''}：`;
       if (!item.progression) {
-        lines.push(title + (source?.progressionDefaults ? '當時未啟用升降重。' : '當時未記錄規則。'));
+        const reason = session.progressionPaused ? '當時全域升降重已關閉。'
+          : source?.progressionDefaults ? '當時未啟用升降重。' : '當時未記錄規則。';
+        lines.push(title + reason);
         continue;
       }
       const result = evaluateProgression(state.sessions, session, item.id, sourceText, cutoff);

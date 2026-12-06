@@ -1,5 +1,5 @@
 // 由 browser-check 將函式序列化後放進實際瀏覽器執行，不使用假 IndexedDB。
-export async function runStorageChecks() {
+export async function runStorageChecks(format2) {
   const { openStore, exportJSON, initialSync, parseBackup } = await import('./src/storage.mjs');
   const { createState } = await import('./src/core.mjs');
   const { appendLibraryExercises } = await import('./src/library.mjs');
@@ -90,7 +90,6 @@ export async function runStorageChecks() {
     check(restored.sync.editSeq === 3 && restored.sync.syncedSeq === 2 && restored.sync.baseRevision === 8, '還原必須是新修改且保留雲端基準');
     check(!exportJSON(restored.state).includes('baseRevision'), 'JSON 不輸出裝置同步資訊');
   } finally { store.close(); }
-  const format2 = createState('2026-11-23');
   format2.profile.background = '升級前既有資料，零筆訓練';
   format2.profile.question = '舊提問，請保留原文。';
   format2.schemaVersion = 2;

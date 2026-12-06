@@ -24,9 +24,8 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     const pull = state.exercises.find(move => move.name === '引體向上');
     const row = state.exercises.find(move => move.name === '反向划船（正手）');
     const body = state.exercises.find(move => move.name === '反手引體向上');
-    assert.equal(pull.weightBasis, 'bodyweight');
+    assert.equal(pull.weightBasis, 'assisted');
     assert.equal(row.trackRack, true);
-    pull.weightBasis = 'assisted';
     for (const move of [pull, row, body]) move.restSeconds = 0;
     const day = currentProgram(state).days[0];
     day.items = [pull, row, body].map((move, i) => ({
