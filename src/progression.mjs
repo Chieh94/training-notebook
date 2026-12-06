@@ -1,11 +1,15 @@
 import { calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
 
+// The preview lists each selectable equipment step, as it does for deload weights.
+export const MAX_PROGRESSION_STEPS = 40;
+export const stepFields = ['multiStepRpe', 'maxSteps', 'preferredIncreasePct', 'maxIncreasePct'];
 export function progressionDefaults() {
-  const adjustments = { increment: 2.5, step: 2.5, failCount: 2, deloadMin: 5, deloadMax: 10 };
+  const adjustments = { increment: 2.5, step: 2.5, failCount: 2, deloadMin: 5, deloadMax: 10,
+    multiStepRpe: 6, preferredIncreasePct: 5, maxIncreasePct: 10 };
   return {
-    main: { easyRpe: 7, repeatRpe: 8, holdRpe: 9, successCount: 2, ...adjustments },
-    accessory: { minReps: 8, maxReps: 12, topRpe: 8, successCount: 1, ...adjustments },
+    main: { easyRpe: 8, repeatRpe: 8.5, holdRpe: 9, successCount: 2, ...adjustments, maxSteps: 2 },
+    accessory: { minReps: 8, maxReps: 12, topRpe: 9, successCount: 1, ...adjustments, maxSteps: 1 },
   };
 }
 
@@ -16,17 +20,52 @@ const isRpe = value => Number.isInteger(value * 2) && typeof value === 'number' 
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const validKeys = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
 
+const orderedBands = rule => rule.easyRpe < rule.repeatRpe && rule.repeatRpe < rule.holdRpe && rule.holdRpe < 10;
+
+// Old programs and training snapshots are immutable. Resolve the new defaults only for
+// the current editor and new sessions; a v1 snapshot is always evaluated as recorded.
+export function activeProgressionProgram(program) {
+  const defaults = program.progressionDefaults;
+  if (!defaults || defaults.main.maxSteps != null) return program;
+  const preset = progressionDefaults();
+  const main = { ...preset.main, ...defaults.main };
+  const accessory = { ...preset.accessory, ...defaults.accessory };
+  if (main.repeatRpe === 8 && preset.main.repeatRpe < main.holdRpe) main.repeatRpe = preset.main.repeatRpe;
+  if (main.easyRpe === 7 && preset.main.easyRpe < main.repeatRpe) main.easyRpe = preset.main.easyRpe;
+  if (accessory.topRpe === 8) accessory.topRpe = preset.accessory.topRpe;
+  function updateCard(item) {
+    const config = item.progression;
+    if (config?.role !== 'main' || !config.overrides) return item;
+    const rule = { ...main, ...config.overrides };
+    if (orderedBands(rule)) return item;
+    // A private repeat/hold threshold can conflict with a newly inherited band.
+    // Pin only the old inherited field(s) on this card, leaving other cards independent.
+    const overrides = { ...config.overrides };
+    if (rule.repeatRpe >= rule.holdRpe) overrides.repeatRpe = defaults.main.repeatRpe;
+    if (rule.easyRpe >= (overrides.repeatRpe ?? main.repeatRpe)) overrides.easyRpe = defaults.main.easyRpe;
+    return { ...item, progression: { ...config, overrides } };
+  }
+  const days = program.days.map(day => ({ ...day, items: day.items.map(updateCard) }));
+  return { ...program, days, progressionDefaults: { ...defaults, main, accessory } };
+}
+
 function validateRule(role, rule) {
-  const keys = Object.keys(progressionDefaults()[role]);
+  const multi = object(rule) && stepFields.some(key => Object.hasOwn(rule, key));
+  const keys = Object.keys(progressionDefaults()[role]).filter(key => multi || !stepFields.includes(key));
   if (!validKeys(rule, keys) || keys.some(key => !Number.isFinite(rule[key]))) throw new Error(t('升降重規則欄位不完整'));
   if (![rule.successCount, rule.failCount].every(positiveInteger)) throw new Error(t('連續次數須為正整數'));
   if (![rule.increment, rule.step].every(positive)) throw new Error(t('加重幅度與器材級距須大於零'));
   if (!(rule.deloadMin > 0 && rule.deloadMin <= rule.deloadMax && rule.deloadMax < 100)) throw new Error(t('降重比例須介於 0 與 100 之間，下限不得高於上限'));
   if (role === 'main') {
-    if (![rule.easyRpe, rule.repeatRpe, rule.holdRpe].every(isRpe) || !(rule.easyRpe < rule.repeatRpe && rule.repeatRpe < rule.holdRpe && rule.holdRpe < 10)) throw new Error(t('主項 RPE 門檻須依序遞增，維持上限須低於 10'));
+    if (![rule.easyRpe, rule.repeatRpe, rule.holdRpe].every(isRpe) || !orderedBands(rule)) throw new Error(t('主項 RPE 門檻須依序遞增，維持上限須低於 10'));
   } else {
     if (![rule.minReps, rule.maxReps].every(positiveInteger) || rule.minReps > rule.maxReps) throw new Error(t('次數區間須為正整數，下限不得高於上限'));
     if (!isRpe(rule.topRpe)) throw new Error(t('RPE 請填 6–10，間隔 0.5，或留白'));
+  }
+  if (multi) {
+    if (!isRpe(rule.multiStepRpe) || rule.multiStepRpe > (role === 'main' ? rule.easyRpe : rule.topRpe)) throw new Error(t('多階 RPE 上限不得高於一次達標即可加重的門檻。'));
+    if (!positiveInteger(rule.maxSteps) || rule.maxSteps > MAX_PROGRESSION_STEPS) throw new Error(t('最多加重階數須為 1～{max} 的整數。', { max: MAX_PROGRESSION_STEPS }));
+    if (rule.preferredIncreasePct < 0 || rule.maxIncreasePct < rule.preferredIncreasePct) throw new Error(t('增幅須為非負數，優先建議上限不得高於可選上限。'));
   }
 }
 
@@ -35,11 +74,12 @@ export function validateProgressionDefaults(defaults) {
     throw new Error(t('升降重規則欄位不完整'));
   }
   for (const role of roles) validateRule(role, defaults[role]);
+  if ((defaults.main.maxSteps == null) !== (defaults.accessory.maxSteps == null)) throw new Error(t('升降重規則欄位不完整'));
 }
 
 export function validateItemProgression(config, defaults = progressionDefaults()) {
   if (!validKeys(config, ['role', 'overrides']) || !roles.includes(config.role) ||
-      (Object.hasOwn(config, 'overrides') && !validKeys(config.overrides, Object.keys(progressionDefaults()[config.role])))) throw new Error(t('動作升降重覆寫無效'));
+      (Object.hasOwn(config, 'overrides') && !validKeys(config.overrides, Object.keys(defaults[config.role])))) throw new Error(t('動作升降重覆寫無效'));
   validateRule(config.role, { ...defaults[config.role], ...config.overrides });
 }
 
@@ -69,12 +109,13 @@ export function makeProgressionSnapshot(defaults, config, exercise, profile) {
   } else if (kind === 'machine' || kind === 'assisted') {
     equipment.step = config.overrides?.step ?? exercise.machineStep ?? rule.step;
   }
-  return { version: 1, rule, overridden: Object.keys(config.overrides ?? {}).sort(), equipment };
+  return { version: rule.maxSteps == null ? 1 : 2, rule, overridden: Object.keys(config.overrides ?? {}).sort(), equipment };
 }
 
 export function validateProgressionSnapshot(snapshot) {
   const invalid = () => { throw new Error(t('訓練升降重快照無效')); };
-  if (!validKeys(snapshot, ['version', 'rule', 'overridden', 'equipment']) || snapshot.version !== 1 || !object(snapshot.rule)) invalid();
+  if (!validKeys(snapshot, ['version', 'rule', 'overridden', 'equipment']) || !object(snapshot.rule) ||
+      snapshot.version !== (snapshot.rule.maxSteps == null ? 1 : 2)) invalid();
   const { role, ...rule } = snapshot.rule;
   if (!roles.includes(role)) invalid();
   validateRule(role, rule);
@@ -119,6 +160,7 @@ function stable(value) {
   return object(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, stable(value[k])])) : value;
 }
 const same = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
+export { same as sameProgressionConfig };
 const official = item => item.sets.filter(set => !set.warmup);
 const uniform = values => values.length && values[0] != null && values.every(v => v === values[0]) ? values[0] : null;
 const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
@@ -204,7 +246,9 @@ function evidence(session, item) {
   const allRpe = rpes.length === expectedRows && expectedRows > 0;
   const threshold = rule.role === 'main' ? rule.repeatRpe : rule.topRpe;
   const qualifies = complete && allRpe && result.maxRpe <= threshold && (rule.role === 'main' || atTop);
-  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature,
+  const performedLoad = planBase != null && actualBase != null && done.every(row => row.target.value != null && row.actual.value >= row.target.value) &&
+    (equipment.kind === 'assisted' ? actualBase < planBase : actualBase > planBase) ? actualBase : null;
+  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad,
     actualSignature: uniform(attemptLoads) ?? (attemptLoads.length ? 'mixed' : null), consistentLoads };
 }
 
@@ -244,6 +288,12 @@ function nextLoad(base, rule, e) {
   const step = e.step ?? rule.step;
   const ticks = rule.increment / step;
   return near(ticks, Math.round(ticks)) && Math.round(ticks) > 0 ? target : roundLoad(base + step);
+}
+
+function nextEquipmentStep(base, rule, equipment) {
+  if (equipment.kind === 'barbell') return barCeiling(base, equipment, true);
+  if (equipment.kind === 'dumbbell') return equipment.weights.find(weight => weight > base);
+  return roundLoad(base + (equipment.step ?? rule.step));
 }
 
 function deloadWeights(base, rule, e) {
@@ -307,6 +357,46 @@ function loadChoice(item, load, resetReps, equipment, translate) {
   return { label, sets, load };
 }
 
+// Percentages use the total change from the session's baseline, in its native unit.
+function increaseChoices(item, data, translate) {
+  const { rule, equipment, result } = data;
+  const base = result.baseWeight;
+  const reset = rule.role === 'accessory' ? rule.minReps : null;
+  const percentageApplies = item.progression.version === 2 && base > 0 && equipment.kind !== 'assisted';
+  const multi = percentageApplies && result.maxRpe <= rule.multiStepRpe && rule.maxSteps > 1;
+  const count = multi ? rule.maxSteps : 1;
+  const choices = [];
+  let previous = base, preferred = 0;
+  for (let step = 1; step <= count; step++) {
+    let load = multi ? nextEquipmentStep(previous, rule, equipment) : nextLoad(base, rule, equipment);
+    if (!multi && percentageApplies && load > base && roundLoad((load - base) / base * 100) > rule.maxIncreasePct) {
+      // An ordinary configured increase may skip available weights. Try the actual
+      // next step before presenting an oversized single step for manual selection.
+      const nearest = nextEquipmentStep(base, rule, equipment);
+      if (nearest > base && nearest < load) load = nearest;
+    }
+    if (!Number.isFinite(load) || load === previous || (multi && load < previous)) break;
+    const percent = percentageApplies ? roundLoad((load - base) / base * 100) : null;
+    const large = percent != null && percent > rule.maxIncreasePct;
+    if (step > 1 && large) break;
+    const choice = loadChoice(item, load, reset, equipment, translate);
+    if (percent != null) {
+      choice.percent = percent > 0 && percent < 0.01 ? '<0.01' : Number(percent.toFixed(2));
+      choice.label = multi
+        ? translate('{target}（{steps} 階，+{percent}%）', { target: choice.label, steps: step, percent: choice.percent })
+        : translate('{target}（+{percent}%）', { target: choice.label, percent: choice.percent });
+      if (multi) choice.steps = step;
+      if (large) choice.manual = true;
+      if (percent <= rule.preferredIncreasePct) preferred = choices.length;
+    }
+    choices.push(choice);
+    previous = load;
+    if (large) break;
+  }
+  if (preferred > 0) choices.unshift(...choices.splice(preferred, 1));
+  return choices;
+}
+
 function decide(session, ended, item, data, translate) {
   const { rule, equipment, sets, reps, incomplete, complete, allRpe, atTop, comparable, sameRack } = data;
   const r = data.result;
@@ -338,6 +428,10 @@ function decide(session, ended, item, data, translate) {
   const threshold = rule.role === 'main' ? rule.holdRpe : rule.topRpe;
   if (r.maxRpe != null && r.maxRpe > threshold) return finish('hold', '已記錄的最高 RPE {rpe} 超過門檻 {threshold}，維持處方', { rpe: r.maxRpe, threshold });
   if (!allRpe) return finish('insufficient', '正式組 RPE 不完整（{count}／{total}）', { count: r.rpeCount, total: r.expectedRows });
+  if (item.progression.version === 2 && data.performedLoad != null) {
+    r.choices = [loadChoice(item, data.performedLoad, null, equipment, translate)];
+    return finish('matchActual', '所有正式組以相同實做負荷達標，可先將課表更新至本次實績。');
+  }
   if (rule.role === 'accessory' && !atTop) {
     const targets = reps.map(group => group.map(value => Math.min(value + 1, rule.maxReps)));
     if (targets.some(group => uniform(group) == null)) {
@@ -366,9 +460,11 @@ function decide(session, ended, item, data, translate) {
     return finish('hold', '已達徒手界線，此處方沒有下一個負重級距');
   }
   if (missingMachineStep(item)) return finish('insufficient', '磅制器材級距未設定，請先填寫級距');
-  const load = nextLoad(r.baseWeight, rule, equipment);
-  if (load == null || !Number.isFinite(load) || load === r.baseWeight) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
-  r.choices.push(loadChoice(item, load, rule.role === 'accessory' ? rule.minReps : null, equipment, translate));
+  r.choices = increaseChoices(item, data, translate);
+  if (!r.choices.length) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
+  const first = r.choices[0], load = first.load;
+  if (first.manual) return finish('increase', '下一個重量增加 {percent}%，超過可選增幅 {limit}%。可保留原重，或自行選擇試重。', { percent: first.percent, limit: rule.maxIncreasePct });
+  if (r.choices.length > 1) return finish('increase', '最高 RPE {rpe}，可依器材選擇加重階數。優先建議 {weight}。', { rpe: r.maxRpe, weight: `${load} ${equipment.unit}` });
   const delta = roundLoad(load - r.baseWeight);
   if (equipment.kind !== 'assisted' && r.baseWeight >= 0 && !near(delta, rule.increment)) {
     return finish('increase', '正式組全部達標，最高 RPE {rpe}。依器材可用重量，實際增加 {delta} {unit}', { rpe: r.maxRpe, delta, unit: equipment.unit });
@@ -379,12 +475,12 @@ function decide(session, ended, item, data, translate) {
 // 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
 export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf) {
   const current = session.plannedItems?.find(item => item.id === itemId);
-  if (!current?.progression) return {
-    action: 'disabled', reason: translate('當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
+  if (!current?.progression || session.lightDay) return {
+    action: session.lightDay ? 'light' : 'disabled', reason: translate(session.lightDay ? '本場為輕量日，不計入升降重。' : '當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
     rpeCount: 0, expectedRows: 0, baseWeight: null, baseSource: null, unit: null, choices: [],
   };
   const boundary = sessions.findIndex(other => other.id === session.id);
-  const chronological = sessions.filter((other, i) => other.id !== session.id && !other.progressionPaused && hasProgressionRecord(other) &&
+  const chronological = sessions.filter((other, i) => other.id !== session.id && !other.progressionPaused && !other.lightDay && hasProgressionRecord(other) &&
     (other.date < session.date || (other.date === session.date && (boundary < 0 || i < boundary))))
     .sort((a, b) => a.date.localeCompare(b.date));
   let priorIdentity = null, priorActual = null, successes = 0, failures = 0;

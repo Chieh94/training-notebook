@@ -1,5 +1,5 @@
 import { t } from './i18n.mjs';
-import { progressionDefaults, validateItemProgression, validateProgressionDefaults } from './progression.mjs';
+import { progressionDefaults, validateItemProgression, validateProgressionDefaults, stepFields, MAX_PROGRESSION_STEPS } from './progression.mjs';
 
 const roles = { main: '主項', accessory: '輔助動作' };
 
@@ -30,6 +30,18 @@ export function planSuggestion(item, result, choices) {
     title = baseWeight == null ? t('建議各組目標 {reps} 下', { reps })
       : t(assistance ? '建議維持輔助量 {weight}，各組 {reps} 下' : '建議維持 {weight}，各組 {reps} 下', { weight: weightText(baseWeight), reps });
     detail = t('次數上限 {limit} 下 · 最高 RPE {rpe}', { limit: rule.maxReps, rpe: maxRpe });
+  } else if (action === 'matchActual') {
+    const assistedLoad = equipment.kind === 'assisted' || (equipment.kind === 'added' && choices[0].load < 0);
+    title = t(assistedLoad ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: weightText(choices[0].load) });
+    detail = t('所有正式組均已用此負荷完成');
+  } else if (choices[0].manual) {
+    title = t('下一個重量 {weight}（+{percent}%）', { weight: weightText(choices[0].load), percent: choices[0].percent });
+    detail = t('增幅較大，可維持原重或自行選擇試重');
+  } else if (choices.length > 1) {
+    const first = choices[0];
+    title = first.steps > 1 ? t('建議升 {steps} 階至 {weight}', { steps: first.steps, weight: weightText(first.load) })
+      : t('加重可選 {from}～{to}', { from: weightText(first.load), to: weightText(choices.at(-1).load) });
+    detail = t('優先 {weight}（+{percent}%） · 最高 RPE {rpe}', { weight: weightText(first.load), percent: first.percent, rpe: maxRpe });
   } else {
     title = t(assistance ? '建議減少輔助量至 {weight}' : '建議加重至 {weight}', { weight: weightText(choices[0].load) });
     detail = t('連續 {count} 次達標 · 最高 RPE {rpe}', { count: result.successes, rpe: maxRpe });
@@ -50,20 +62,29 @@ const fields = {
   step: ['器材每格重量（器材單位）', 0, null, 'any'],
   deloadMin: ['降重比例下限（%）', 0, 100, 'any'],
   deloadMax: ['降重比例上限（%）', 0, 100, 'any'],
+  multiStepRpe: ['多階加重 RPE 上限', 6, 10, 0.5],
+  maxSteps: ['最多加重階數', 1, MAX_PROGRESSION_STEPS, 1],
+  preferredIncreasePct: ['優先建議的總增幅上限（%）', 0, null, 'any'],
+  maxIncreasePct: ['可選的總增幅上限（%）', 0, null, 'any'],
 };
 
 function ruleFields(role, base, overrides, hidden) {
   const local = overrides !== null;
-  const inputs = Object.keys(fields).filter(key => Object.hasOwn(base, key)).map(key => {
+  function inputFor(key) {
     const [label, min, max, step] = fields[key];
     const value = local ? overrides[key] ?? '' : base[key];
     const inherited = !local ? 'required' : base[key] == null ? `placeholder="${t('級距未設定')}"`
       : `placeholder="${base[key]}" aria-description="${t('繼承值 {value}', { value: base[key] })}"`;
     return `<label class="field"><span>${t(label)}</span><input type="number" name="${role}.${key}" data-rule-field="${key}"
       inputmode="${step === 1 ? 'numeric' : 'decimal'}" min="${min}" ${max == null ? '' : `max="${max}"`} step="${step}" value="${value}" ${inherited}></label>`;
-  });
+  }
+  const inputs = Object.keys(fields).filter(key => Object.hasOwn(base, key) && !stepFields.includes(key)).map(inputFor);
   return `<fieldset class="progression-fields" data-rule-role="${role}" ${hidden ? 'hidden disabled' : ''}>
-    <legend>${t(roles[role])}</legend><div class="form-grid">${inputs.join('')}</div></fieldset>`;
+    <legend>${t(roles[role])}</legend><div class="form-grid">${inputs.join('')}</div>
+    <details class="progression-steps"><summary>${t('加重階數與增幅')}</summary>
+      <p class="hint">${t('填 1 時沿用一般加重幅度。多階按器材逐階計算，預選優先範圍內最高一階。若下一級已超過可選上限，可自行選擇試重。')}</p>
+      ${role === 'accessory' ? `<p class="hint">${t('輔助動作須先全組達次數上限。輔助機每次減少一格輔助量。')}</p>` : ''}
+      <div class="form-grid">${stepFields.map(inputFor).join('')}</div></details></fieldset>`;
 }
 
 export function ruleEditor(defaults, item, escapedName = '', move = null, fromSettings = false) {

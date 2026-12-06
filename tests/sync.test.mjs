@@ -257,6 +257,31 @@ test('P178 尚無升降重規則的輔助機原始磅數同步至新版，格式
   assert.equal(first.server.calls.upload.length, 1);
 });
 
+test('格式 12 多階覆寫與輕量日可模擬同步，格式 11 裝置保留本機並提示更新', async () => {
+  let source = state('多階加重');
+  const days = clone(currentProgram(source).days);
+  days[0].items[0].progression = {role:'main',overrides:{maxSteps:4,preferredIncreasePct:6}};
+  source = reviseProgram(source, days, '2026-12-02');
+  const lift = startSession(source,1,'2026-12-03');
+  lift.rows[0] = updateRow(lift.rows[0],{weight:100,rpe:6},true);
+  source = saveSession(source,{...lift,ended:true,lightDay:true});
+  const writer = setup();
+  await writer.store.save(source);
+  await writer.controller.sync();
+  assert.equal(writer.server.documents.get('a').schema_version,12);
+  const store = memoryStore('較舊的裝置');
+  const before = await store.loadBundle();
+  const older = setup({server:writer.server,store,supportedVersion:11});
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status,'請更新 App');
+  assert.deepEqual(await store.loadBundle(),before);
+  older.controller.dispose();
+  const reader = setup({server:writer.server,store});
+  await reader.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state,source);
+  assert.equal(writer.server.calls.upload.length,1);
+});
+
 test('刪除已同步的訓練作為一般修改，第二台下載刪除，有離線修改的裝置保留衝突選擇', async () => {
   const a = setup();
   let first = state('原始紀錄');

@@ -18,11 +18,28 @@ function workout(state, date, rpe = 8) {
   return saveSession(state, session);
 }
 
-test('規則首次存為 9，舊場次保留未知，新場次的規則、來源及級距備份往返', () => {
+test('輕量日不影響連續達標與未完成，取消標記後依實績重算，備份保留標記', () => {
+  let state = workout(enable(fixtureState()), WEEK, 8.5);
+  const before = structuredClone(state.sessions[0]);
+  const light = startSession(state,1,'2026-11-25');
+  light.rows[0] = updateRow(light.rows[0],{rpe:6},true);
+  state = parseBackup(exportJSON(saveSession(state,{...light,lightDay:true,ended:true})));
+  const recent = currentProgression(state,1,'item-1','2026-11-25');
+  assert.deepEqual([recent.session.id,recent.result.action,recent.result.successes],[before.id,'hold',1]);
+  state = workout(state,'2026-11-27',8.5);
+  const result = currentProgression(state,1,'item-1','2026-11-27').result;
+  assert.deepEqual([result.action,result.successes,result.failures],['increase',2,0]);
+  assert.match(exportWeekly(state,WEEK,'2026-11-28'),/本場為輕量日，不計入升降重/);
+  assert.deepEqual(state.sessions[0],before);
+  const corrected = { ...state.sessions[1] }; delete corrected.lightDay;
+  assert.equal(currentProgression(saveSession(state,corrected),1,'item-1','2026-11-27').result.action,'hold');
+});
+
+test('新版規則首次存為 12，舊場次保留未知，新場次的規則、來源及級距備份往返', () => {
   const old = workout(fixtureState(), WEEK);
   const state = enable(old, '2026-11-24', { increment: 5 });
   assert.equal(old.schemaVersion, 5);
-  assert.equal(state.schemaVersion, 9);
+  assert.equal(state.schemaVersion, 12);
   const saved = workout(state, '2026-11-25');
   const imported = parseBackup(exportJSON(saved));
   assert.deepEqual(imported.sessions, saved.sessions);
@@ -31,7 +48,7 @@ test('規則首次存為 9，舊場次保留未知，新場次的規則、來源
   assert.equal(item.progression.rule.increment, 5);
   assert.deepEqual(item.progression.overridden, ['increment']);
   assert.equal(item.progressionSince, currentProgram(imported).id);
-  assert.throws(() => parseBackup(JSON.stringify({ ...imported, schemaVersion: 8 })));
+  assert.throws(() => parseBackup(JSON.stringify({ ...imported, schemaVersion: 11 })));
   for (const tamper of [
     snap => { snap.rule.increment = 10; },
     snap => { snap.overridden = []; },
@@ -138,7 +155,7 @@ test('全域暫停保留逐卡覆寫和歷史，暫停場次照常保存但不�
   const { days, progressionDefaults: defaults } = program;
   const off = reviseProgram(active, days, '2026-11-24', { ...defaults, enabled: false });
   assert.deepEqual(currentProgram(off).days, days);
-  assert.equal(off.schemaVersion, 11);
+  assert.equal(off.schemaVersion, 12);
   assert.equal(currentProgression(off, 1, 'item-1', '2026-11-24').result, null);
   const paused = parseBackup(exportJSON(workout(off, '2026-11-25', 10)));
   const session = paused.sessions.at(-1);

@@ -6,7 +6,7 @@ import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
 import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion } from './progression-ui.mjs';
-import { effectiveProgression } from './progression.mjs';
+import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
@@ -319,7 +319,7 @@ function esc(value) { return String(value ?? '').replace(/[&<>"']/g, char => ({ 
 function number(value) { return value === '' || value == null ? null : Number(value); }
 function clone(value) { return structuredClone(value); }
 function uid(prefix) { return `${prefix}-${crypto.randomUUID()}`; }
-function program() { return core.currentProgram(state); }
+function program() { return activeProgressionProgram(core.currentProgram(state)); }
 function exercise(id) { return state.exercises.find(item => item.id === id); }
 function field(label, name, value, options = '') { return `<label class="field"><span>${esc(t(label))}</span><input name="${esc(name)}" value="${esc(value)}" ${options}></label>`; }
 function numeric(label, name, value, options = '') { return field(label, name, value, `type="number" inputmode="decimal" min="0" step="any" ${options}`); }
@@ -425,8 +425,9 @@ function persist(next, { profilePatch, updateBodyweights, expectedState } = {}) 
 }
 function ensureDraft() {
   if (planDraft) return;
-  planDraft = clone(program().days);
-  progressionDraft = clone(program().progressionDefaults);
+  const active = program();
+  planDraft = clone(active.days);
+  progressionDraft = clone(active.progressionDefaults);
   savedPlan = planFingerprint(planDraft, progressionDraft);
 }
 // Only the unsaved drag order is discarded on leaving the plan. Both orders
@@ -696,6 +697,7 @@ function renderSession() {
     <div class="soft-divider"></div>
     <div class="form-grid">${numeric(t('本次體重（kg）'), 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
       ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `data-session-field="manualDuration" placeholder="${t('自動計算')}"`)}
+      ${activeSession.plannedItems.some(item => item.progression) ? `<label class="check wide"><input type="checkbox" data-session-field="lightDay" ${activeSession.lightDay ? 'checked' : ''}>${t('本場為輕量日，不計入升降重。')}</label>` : ''}
       <label class="field wide"><span>${t('本次備註')}</span><textarea name="notes" data-session-field="notes" placeholder="${t('記下今天的感受')}">${esc(activeSession.notes)}</textarea></label></div>
     ${rpeGuide()}</section>
     <button type="button" class="danger quiet" data-action="delete-session"${activeSession.counted ? '' : ' hidden'}>${t('刪除這次訓練')}</button></div>`;
@@ -1219,8 +1221,9 @@ function planItem(days, day, id) {
 }
 
 function progressionPreview(day, id) {
-  const stored = planItem(program().days, day, id), draft = planItem(planDraft, day, id);
-  const defaults = program().progressionDefaults;
+  const active = program();
+  const stored = planItem(active.days, day, id), draft = planItem(planDraft, day, id);
+  const defaults = active.progressionDefaults;
   const savedRule = effectiveProgression(defaults, stored?.progression);
   const draftRule = effectiveProgression(progressionDraft, draft?.progression);
   if (JSON.stringify(stored) !== JSON.stringify(draft) ||
@@ -1273,24 +1276,26 @@ function showProgressionPreview(day, id) {
   const preview = progressionPreview(day, id);
   modalContext = { type: 'progression-preview', id, day, preview, stamp: previewStamp(preview) };
   const { choices, reason, result, item } = preview;
+  const manual = choices[0]?.manual;
   const draft = planItem(planDraft, day, id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
     <p>${esc(reason)}</p>${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
     <form id="progression-apply-form" class="stack">
-    ${choices.length ? `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice">${choices.map((choice, index) =>
+    ${choices.length ? `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice" required>${manual ? `<option value="">${t('維持原重')}</option>` : ''}${choices.map((choice, index) =>
       `<option value="${index}">${esc(choice.label)}</option>`).join('')}</select></label>
-      <div data-progression-diff>${previewSets(item.exercise, item.sets, choices[0].sets)}</div>
+      <div data-progression-diff>${manual ? '' : previewSets(item.exercise, item.sets, choices[0].sets)}</div>
+      ${manual && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     <div class="actions end"><button type="button" data-action="close-dialog">${t('關閉')}</button>
-    ${choices.length ? `<button type="submit" class="primary">${t('確認套用至課表')}</button>` : ''}</div></form>`;
+    ${choices.length ? `<button type="submit" class="primary" ${manual ? 'disabled' : ''}>${t('確認套用至課表')}</button>` : ''}</div></form>`;
   dialog.showModal();
 }
 
 async function applyProgressionPreview(form) {
   const { day, id, stamp } = modalContext;
   const submit = form.querySelector('[type=submit]');
-  if (!submit || submit.disabled) return;
+  if (!submit || submit.disabled || form.elements.progressionChoice.value === '') return;
   const choiceIndex = Number(form.elements.progressionChoice.value);
   submit.disabled = true;
   try {
@@ -1303,8 +1308,9 @@ async function applyProgressionPreview(form) {
     const next = core.reviseProgram(state, days, localDate());
     await persist(next, { expectedState: state });
     if (dirty) {
-      Object.assign(planItem(planDraft, day, id), clone(planItem(program().days, day, id)));
-      savedPlan = planFingerprint(program().days, program().progressionDefaults);
+      const active = program();
+      Object.assign(planItem(planDraft, day, id), clone(planItem(active.days, day, id)));
+      savedPlan = planFingerprint(active.days, active.progressionDefaults);
     } else {
       planDraft = null; ensureDraft();
     }
@@ -1320,7 +1326,7 @@ async function applyProgressionPreview(form) {
 
 async function refreshConflictedPlan() {
   const latest = await store.load();
-  const latestPlan = latest && core.currentProgram(latest);
+  const latestPlan = latest && activeProgressionProgram(core.currentProgram(latest));
   if (!latestPlan) throw new Error(t('資料已變更，請重新核對課表。'));
   const dirty = planHasEdits();
   if (dirty && savedPlan !== planFingerprint(latestPlan.days, latestPlan.progressionDefaults)) {
@@ -2144,7 +2150,15 @@ document.addEventListener('change', async event => {
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
     if (input.name === 'progressionChoice') {
       const { item, choices } = modalContext.preview;
-      input.form.querySelector('[data-progression-diff]').innerHTML = previewSets(item.exercise, item.sets, choices[Number(input.value)].sets);
+      const choice = input.value === '' ? null : choices[Number(input.value)];
+      input.form.querySelector('[type=submit]').disabled = !choice;
+      input.form.querySelector('[data-progression-diff]').innerHTML = choice ? previewSets(item.exercise, item.sets, choice.sets) : '';
+      return;
+    }
+    if (input.dataset.sessionField === 'lightDay' && activeSession) {
+      if (input.checked) activeSession.lightDay = true;
+      else delete activeSession.lightDay;
+      await saveActive();
       return;
     }
     if (input.id === 'rest-push-enabled') { await toggleRestPush(input.checked); return; }

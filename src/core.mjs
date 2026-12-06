@@ -1,6 +1,6 @@
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises } from './library.mjs';
-import { progressionDefaults, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
+import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
@@ -15,7 +15,8 @@ export const EXACT_PLAN_POUNDS_VERSION = 8;
 export const PROGRESSION_VERSION = 9;
 export const NATIVE_MACHINE_POUNDS_VERSION = 10;
 export const PROGRESSION_SWITCH_VERSION = 11;
-export const SCHEMA_VERSION = PROGRESSION_SWITCH_VERSION;
+export const MULTI_STEP_VERSION = 12;
+export const SCHEMA_VERSION = MULTI_STEP_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -179,7 +180,7 @@ export function createState(date) {
     })),
   })) };
   return {
-    schemaVersion: PROGRESSION_VERSION,
+    schemaVersion: MULTI_STEP_VERSION,
     profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, trainingGoal: '', background: '', question: '', unit: 'kg' },
     bodyweights: [],
     exercises, programs: [program], currentProgramId: program.id, sessions: [],
@@ -259,10 +260,12 @@ function progressionPrescription(item, move, rule) {
   return JSON.stringify([item.exerciseId, move.weightBasis, move.mode, move.unilateral, fields, sets]);
 }
 
-export function reviseProgram(state, days, date, defaults = currentProgram(state).progressionDefaults) {
+export function reviseProgram(state, days, date, defaults) {
   assertDate(date);
   if (!Array.isArray(days) || days.length === 0) throw new Error(t('課表至少需要一天'));
-  const previous = currentProgram(state);
+  const stored = currentProgram(state);
+  const previous = activeProgressionProgram(stored);
+  if (defaults === undefined) defaults = previous.progressionDefaults;
   const programId = id('program', state.programs.map(entry => entry.id));
   // Saving an individual rule for the first time also freezes its inherited defaults.
   if (defaults === undefined && days.some(day => day.items.some(item => item.progression))) defaults = progressionDefaults();
@@ -271,6 +274,7 @@ export function reviseProgram(state, days, date, defaults = currentProgram(state
   const setIds = new Set();
   let schemaVersion = defaults === undefined ? state.schemaVersion : Math.max(state.schemaVersion, PROGRESSION_VERSION);
   if (defaults && Object.hasOwn(defaults, 'enabled')) schemaVersion = Math.max(schemaVersion, PROGRESSION_SWITCH_VERSION);
+  if (defaults?.main.maxSteps != null) schemaVersion = Math.max(schemaVersion, MULTI_STEP_VERSION);
   const normalizedDays = days.map((day, index) => ({
     day: index + 1,
     items: day.items.map(item => {
@@ -302,9 +306,14 @@ export function reviseProgram(state, days, date, defaults = currentProgram(state
         return { id: setId, ...target, warmup: Boolean(set.warmup) };
       }) };
       if (Object.hasOwn(item, 'progression')) {
-        validateItemProgression(item.progression, defaults);
-        normalized.progression = clone(item.progression);
         const old = previous.days[index]?.items.find(entry => entry.id === itemId && entry.exerciseId === item.exerciseId);
+        let config = item.progression;
+        if (previous !== stored && defaults?.main.maxSteps != null) {
+          const original = stored.days[index]?.items.find(entry => entry.id === itemId && entry.exerciseId === item.exerciseId);
+          if (old && old !== original && sameProgressionConfig(original.progression, config)) config = old.progression;
+        }
+        validateItemProgression(config, defaults);
+        normalized.progression = clone(config);
         const rule = effectiveProgression(defaults, normalized.progression);
         const oldRule = old?.progression && effectiveProgression(previous.progressionDefaults, old.progression);
         const continuous = oldRule && progressionPrescription(old, planExercise(original, old), oldRule) === progressionPrescription(normalized, exercise, rule);
@@ -447,14 +456,14 @@ function plannedItemSnapshot(state, program, item) {
 
 export function currentProgression(state, day, itemId, asOf, translate = sourceText) {
   assertDate(asOf);
-  const program = currentProgram(state);
+  const program = activeProgressionProgram(currentProgram(state));
   const plan = program.days.find(entry => entry.day === day)?.items.find(item => item.id === itemId);
   if (!plan) return { item: null, session: null, result: null, ongoing: false };
   const item = plannedItemSnapshot(state, program, plan);
   if (program.progressionDefaults?.enabled === false) return { item, session: null, result: null, ongoing: false };
   let latest = null;
   for (const session of state.sessions) {
-    if (session.progressionPaused || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
+    if (session.progressionPaused || session.lightDay || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
     if (session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
   }
   const source = latest?.plannedItems.find(entry => entry.id === itemId);
@@ -466,7 +475,7 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
 
 export function startSession(state, day, date, sessionId) {
   assertDate(date);
-  const program = currentProgram(state);
+  const program = activeProgressionProgram(currentProgram(state));
   const planDay = program.days.find(entry => entry.day === day);
   if (!planDay) throw new Error(t('課表沒有這一天'));
   const plannedItems = planDay.items.map(item => plannedItemSnapshot(state, program, item));
@@ -574,7 +583,8 @@ export function saveSession(state, session) {
   const hasSetRack = saved.rows.some(row => Object.hasOwn(row.actual, 'rackPosition') || Object.hasOwn(row.target, 'rackPosition'));
   const hasMachineLb = saved.plannedItems?.some(item => item.exercise.machineUnit === 'lb') ||
     saved.rows.some(row => row.exercise.machineUnit === 'lb' || row.target.weightUnit === 'lb' || row.actual.weightUnit === 'lb');
-  const schemaVersion = Math.max(state.schemaVersion, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0);
+  const usesNewRules = saved.lightDay || saved.plannedItems.some(item => item.progression?.version === 2);
+  const schemaVersion = Math.max(state.schemaVersion, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0, usesNewRules ? MULTI_STEP_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
@@ -1019,13 +1029,19 @@ const progressionFields = {
   easyRpe: '立即升重 RPE', repeatRpe: '連續升重 RPE', holdRpe: '維持 RPE', successCount: '連續達標次數',
   failCount: '連續未完成次數', increment: '加重幅度', step: '器材級距', deloadMin: '降重比例下限',
   deloadMax: '降重比例上限', minReps: '次數下限', maxReps: '次數上限', topRpe: '升重 RPE',
+  multiStepRpe: '多階加重 RPE 上限', maxSteps: '最多加重階數', preferredIncreasePct: '優先建議增幅上限', maxIncreasePct: '可選增幅上限',
 };
 
 function ruleDescription(item) {
   const { rule, overridden, equipment } = item.progression;
-  const bands = rule.role === 'main'
+  let bands = rule.role === 'main'
     ? `主項。全數完成且最高 RPE ≤ ${rule.easyRpe} 即升重，超過 ${rule.easyRpe} 至 ${rule.repeatRpe} 需連續 ${rule.successCount} 次，超過 ${rule.repeatRpe} 至 ${rule.holdRpe} 維持，更高則暫緩`
     : `輔助。每組 ${rule.minReps}–${rule.maxReps} 下，低於下限計未完成。全組完成且最高 RPE ≤ ${rule.topRpe} 時，同重逐組依實做加 1 至上限。全組達上限並符合 RPE 條件連續 ${rule.successCount} 次才升重並回下限，超過 RPE 上限維持處方`;
+  if (item.progression.version === 2 && !['assisted', 'bodyweight'].includes(equipment.kind)) {
+    if (rule.maxSteps > 1) bands += `。負重為正且達加重條件、最高 RPE ≤ ${rule.multiStepRpe}，可選最多 ${rule.maxSteps} 階，優先總增幅 ≤${rule.preferredIncreasePct}%，可選至 ${rule.maxIncreasePct}%`;
+    else bands += '。每次按設定幅度加重一次';
+    bands += `。下一級超過 ${rule.maxIncreasePct}% 時由使用者選擇是否試重。所有正式組用同一較高負荷達標時，先採認實做重量`;
+  }
   const sources = [];
   if (overridden.length) sources.push(`個別覆寫（${overridden.map(key => progressionFields[key]).join('、')}）`);
   if (supportsMachineUnit(item.exercise) && item.exercise.machineStep != null && !overridden.includes('step')) sources.push('級距沿用共用器材設定');
@@ -1050,6 +1066,7 @@ function ruleDescription(item) {
 }
 
 function progressionResultText(item, result) {
+  if (result.action === 'light') return result.reason;
   const rpe = result.maxRpe == null ? '—' : result.maxRpe;
   const baseline = result.baseWeight == null ? '' : `；基準 ${result.baseWeight} ${result.unit}（${result.baseSource === 'actual' ? '依本次實際重量' : '依課表重量'}）`;
   const choices = result.choices.map(choice => `${choice.label}（${planSetText(item.exercise, choice.sets.filter(set => !set.warmup))}）`);
@@ -1090,6 +1107,7 @@ function weeklyProgression(state, summary) {
     lines.push(`### ${reportSessionLabel(session, summary.sessions)}・當時規則`, '');
     const currentDay = program.days.find(day => day.day === session.day);
     const source = state.programs.find(entry => entry.id === session.programId);
+    if (session.lightDay) lines.push('本場為輕量日，不計入升降重。', '');
     for (const [index, item] of session.plannedItems.entries()) {
       const removed = !currentDay?.items.some(entry => entry.id === item.id && entry.exerciseId === item.exercise.id);
       const title = `- 項目 ${index + 1} ${markdownText(item.exercise.name)}${removed ? '（已從目前課表移除）' : ''}：`;

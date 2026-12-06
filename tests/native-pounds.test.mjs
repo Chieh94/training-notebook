@@ -2,9 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addExercise, addExtraRows, createState, currentProgram, exportPlan, exportWeekly, formatRow, planExercise, reviseProgram, rowStatus, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
-import { progressionDefaults } from '../src/progression.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { legacyState } from './fixtures.mjs';
+import { legacyState, legacyProgressionDefaults } from './fixtures.mjs';
 
 const day = '2026-12-03';
 const machine = 'exercise-11';
@@ -56,19 +55,19 @@ for (const basis of ['machine', 'assisted']) {
     const kgRow = updateRow(later.rows[index], { value: 8, ...nativeWeightFields(5.56, 'kg', basis) }, true);
     assert.equal(kgRow.actual.weightUnit, undefined);
     assert.match(formatRow(kgRow), /5\.56 kg/);
-    state = reviseProgram(state, currentProgram(state).days, day, progressionDefaults());
+    state = reviseProgram(state, currentProgram(state).days, day, legacyProgressionDefaults());
     assert.equal(state.schemaVersion, 10);
     assert.deepEqual(parseBackup(exportJSON(state)).sessions[0], snapshot);
   });
 }
 
 test('P178 規則先存使用格式 9，首次新增 lb 器材設定才升 10，舊公斤歷史仍原樣', () => {
-  let state = createState(day);
+  let state = legacyState(day);
   const old = startSession(state, 3, day);
   const index = old.rows.findIndex(row => row.exercise.id === machine);
   old.rows[index] = updateRow(old.rows[index], { value: 8, weight: 5.56 }, true);
   state = saveSession(state, old);
-  state = reviseProgram(state, currentProgram(state).days, day, progressionDefaults());
+  state = reviseProgram(state, currentProgram(state).days, day, legacyProgressionDefaults());
   assert.equal(state.schemaVersion, 9);
   state = addExercise(state, { name: '磅制輔助機', weightBasis: 'assisted', machineUnit: 'lb', machineStep: 5 });
   assert.equal(state.schemaVersion, 10);
@@ -81,7 +80,7 @@ test('P178 規則先存使用格式 9，首次新增 lb 器材設定才升 10，
 });
 
 test('P178 臨時加做的磅制器材實績也受格式 10 保護', () => {
-  const state = createState(day);
+  const state = legacyState(day);
   const move = state.exercises.find(entry => entry.id === machine);
   const session = addExtraRows(startSession(state, 1, day), { ...move, machineUnit: 'lb', machineStep: 5 });
   const row = session.rows.at(-1);

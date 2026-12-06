@@ -4,6 +4,14 @@ import { appendLibraryExercises } from '../src/library.mjs';
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+export function legacyProgressionDefaults() {
+  const load = { increment: 2.5, step: 2.5, failCount: 2, deloadMin: 5, deloadMax: 10 };
+  return {
+    main: { easyRpe: 7, repeatRpe: 8, holdRpe: 9, successCount: 2, ...load },
+    accessory: { minReps: 8, maxReps: 12, topRpe: 8, successCount: 1, ...load },
+  };
+}
+
 // 9f78e74 建立的四日空白課表，供舊格式備份、同步與升版案例使用。
 export function legacyState(date) {
   const state = createState(date);

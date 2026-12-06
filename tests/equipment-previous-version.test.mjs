@@ -5,10 +5,10 @@ import { mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createState, currentProgram, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { createState, currentProgram, currentProgression, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { dumbbellWeightFields, equipmentZone } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { progressionDefaults } from '../src/progression.mjs';
+import { legacyProgressionDefaults } from './fixtures.mjs';
 
 async function loadRelease(t, release, extraFiles = []) {
   const dir = await mkdtemp(join(tmpdir(), 'training-notebook-release-'));
@@ -27,6 +27,60 @@ async function loadRelease(t, release, extraFiles = []) {
   };
 }
 
+test('ba42bf5 備份保留原場次與規則；新場次採用新版門檻，格式 12 防止舊版覆寫', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, 'ba42bf5', ['rest-bell','progression']);
+  const date = '2026-12-03';
+  let old = oldCore.createState(date);
+  const days = structuredClone(oldCore.currentProgram(old).days);
+  const card = days[0].items[0];
+  for (const set of card.sets) set.weight = 60;
+  days[0].items[1].progression.overrides = { increment:5, easyRpe:7 };
+  old = oldCore.reviseProgram(old, days, date);
+  const first = oldCore.startSession(old, 1, date, 'old');
+  for (const row of first.rows.filter(row => row.itemId === card.id)) { row.confirmed = true; row.actual.rpe = 8; }
+  old = oldCore.saveSession(old, { ...first, ended:true });
+  const restored = parseBackup(oldStorage.exportJSON(old));
+  assert.deepEqual(restored,old);
+  assert.equal(currentProgression(restored,1,card.id,date).result,null);
+  const next = startSession(restored,1,'2026-12-04','new');
+  const [main,custom,aux] = next.plannedItems.map(item=>item.progression.rule);
+  assert.deepEqual([main.easyRpe,main.repeatRpe,main.maxSteps,aux.topRpe],[8,8.5,2,9]);
+  assert.deepEqual([custom.increment,custom.easyRpe],[5,7]);
+  for (const row of next.rows.filter(row=>row.itemId === card.id)) { row.confirmed = true; row.actual.rpe = 8; }
+  const saved = parseBackup(exportJSON(saveSession(restored,{...next,ended:true})));
+  assert.equal(saved.schemaVersion,12);
+  assert.deepEqual(saved.programs,old.programs);
+  assert.deepEqual(saved.sessions[0],old.sessions[0]);
+  assert.deepEqual(saved.sessions.map(s=>s.plannedItems[0].progression.version),[1,2]);
+  const result = currentProgression(saved,1,card.id,'2026-12-04').result;
+  assert.deepEqual([result.successes,result.choices[0].load],[1,62.5]);
+  const report = exportWeekly(saved,date,'2026-12-05');
+  assert.match(report,/連續達標 1／2 次，維持處方/);
+  assert.match(report,/可選最多 2 階/);
+  assert.throws(()=>oldStorage.parseBackup(exportJSON(saved)),/不支援的資料格式版本/);
+  for (const corrupt of [
+    state => {state.schemaVersion=11;},
+    state => {state.sessions[1].plannedItems[0].progression.rule.maxSteps=3;},
+    state => {delete state.sessions[1].plannedItems[0].progression.rule.preferredIncreasePct;},
+    state => {state.sessions[0].plannedItems[0].progression.version=2;},
+  ]) {
+    const copy=structuredClone(saved); corrupt(copy);
+    assert.throws(()=>parseBackup(JSON.stringify(copy)));
+  }
+  const customDays = structuredClone(currentProgram(restored).days);
+  customDays[0].items[1].progression.overrides = { repeatRpe:7.5, increment:5 };
+  const narrow = oldCore.reviseProgram(restored, customDays, date);
+  const nextSession = startSession(narrow,1,'2026-12-05');
+  const [unrelated,privateCard] = nextSession.plannedItems;
+  assert.deepEqual([unrelated.progression.rule.easyRpe,unrelated.progression.rule.repeatRpe],[8,8.5]);
+  assert.deepEqual([privateCard.progression.rule.easyRpe,privateCard.progression.rule.repeatRpe],[7,7.5]);
+  nextSession.rows[0].confirmed = true; nextSession.rows[0].actual.rpe = 7;
+  const withNewSession = parseBackup(exportJSON(saveSession(narrow,nextSession)));
+  const revision = reviseProgram(withNewSession,currentProgram(withNewSession).days,'2026-12-06');
+  const pinned = currentProgram(parseBackup(exportJSON(revision))).days[0].items[1];
+  assert.deepEqual(pinned.progression.overrides,{ easyRpe:7, repeatRpe:7.5, increment:5 });
+});
+
 test('正式前版既有課表與私有肩推覆寫可原樣匯入，全域暫停的資料會阻止舊版覆寫', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '9f78e74', ['rest-bell', 'progression']);
   const date = '2026-12-06';
@@ -38,7 +92,8 @@ test('正式前版既有課表與私有肩推覆寫可原樣匯入，全域暫�
   assert.deepEqual(imported, old);
   assert.deepEqual(currentProgram(imported).days[3].items[1].progression.overrides, { increment: 1 });
   const fresh = createState(date);
-  assert.deepEqual(oldStorage.parseBackup(exportJSON(fresh)), fresh);
+  assert.throws(() => oldStorage.parseBackup(exportJSON(fresh)), /不支援的資料格式版本/);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(imported)), imported);
   const program = currentProgram(imported);
   const disabled = reviseProgram(imported, program.days, date, { ...program.progressionDefaults, enabled: false });
   assert.throws(() => oldStorage.parseBackup(exportJSON(disabled)), /不支援的資料格式版本/);
@@ -50,7 +105,7 @@ test('正式前版 93d9548 保留原資料，拒絕重存格式 9 的規則或�
   const date = '2026-12-05';
   const initial = oldCore.createState(date);
   const legacy = oldStorage.exportJSON(initial);
-  const withRules = reviseProgram(initial, currentProgram(initial).days, date, progressionDefaults());
+  const withRules = reviseProgram(initial, currentProgram(initial).days, date, legacyProgressionDefaults());
   const machine = initial.exercises.find(exercise => exercise.weightBasis === 'machine');
   const withPounds = updateExercise(initial, machine.id, { machineUnit: 'lb', machineStep: 5 });
   for (const [state, version] of [[withRules, 9], [withPounds, 10]]) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { legacyState } from './fixtures.mjs';
+import { dumbbellWeightFields } from '../src/plates.mjs';
 
 export async function checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
   const original = await readState();
@@ -229,6 +230,89 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     const session = startSession(configured, 1, '2026-11-03');
     session.rows = session.rows.map(row => row.itemId === first.id ? updateRow(row, {rpe: 7}, true) : row);
     const complete = saveSession(configured, {...session, ended:true});
+    await check('全域可設四階、單卡可覆寫三階，預覽列出實際增幅，確認才能寫入所選重量', async () => {
+      const three = structuredClone(days);
+      for (const set of three[0].items[0].sets) set.weight = 100;
+      await load(reviseProgram(fixture, three, '2026-11-02'));
+      await click('[data-tab=plan]'); await click(trigger('progression-defaults'));
+      const section = '[data-rule-role=main] .progression-steps';
+      await click(section + ' summary');
+      const field = name => `[name="main.${name}"]`;
+      await evaluate(`document.querySelector('${section}').scrollIntoView({block:'center'})`);
+      assert.ok(await evaluate(`document.querySelector('${section}').scrollWidth <= document.querySelector('${section}').clientWidth`));
+      await screenshot('progression-multi-step-settings.png');
+      for (const [key,value] of Object.entries({multiStepRpe:6,maxSteps:2,preferredIncreasePct:5,maxIncreasePct:10})) {
+        assert.equal(await evaluate(`document.querySelector('${field(key)}').valueAsNumber`),value);
+      }
+      await fill(field('maxSteps'),4); await fill(field('maxIncreasePct'),4);
+      await click('#progression-form [type=submit]');
+      await waitFor("!document.querySelector('#progression-form [data-dialog-error]').hidden");
+      await fill(field('maxIncreasePct'),10); await click('#progression-form [type=submit]');
+      await click(trigger('save-plan')); await saved();
+      await click(firstCard + ' .plan-menu summary'); await click(itemButton(first.id,'progression-item'));
+      await click(section + ' summary');
+      assert.equal(await evaluate(`document.querySelector('${field('maxSteps')}').placeholder`),'4');
+      await fill(field('maxSteps'),3);
+      await click('#progression-form [type=submit]'); await click(trigger('save-plan')); await saved();
+      const configured = await readState(), plan = currentProgram(configured);
+      assert.equal(plan.progressionDefaults.main.maxSteps,4);
+      assert.equal(plan.days[0].items[0].progression.overrides.maxSteps,3);
+      const lift = startSession(configured,1,'2026-11-04');
+      lift.rows = lift.rows.map(row=>row.itemId===first.id ? updateRow(row,{rpe:6},true) : row);
+      await load(saveSession(configured,{...lift,ended:true})); await click('[data-tab=plan]');
+      assert.match(await evaluate(`document.querySelector('${hint} strong').textContent`),/2 階至 105 kg/);
+      await click(hint + ' button');
+      assert.deepEqual(await evaluate("Array.from(document.querySelector('[name=progressionChoice]').options,o=>o.textContent)"),
+        ['105 kg（2 階，+5%）','102.5 kg（1 階，+2.5%）','107.5 kg（3 階，+7.5%）']);
+      await fill('[name=progressionChoice]',2);
+      assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"),/107.5 kg/);
+      await screenshot('progression-three-step-preview.png');
+      assert.equal(currentProgram(await readState()).days[0].items[0].sets[0].weight,100);
+      await click('#progression-apply-form [type=submit]'); await saved();
+      const after=await readState();
+      assert.equal(currentProgram(after).days[0].items[0].sets[0].weight,107.5);
+      assert.equal(after.sessions[0].rows[0].actual.weight,100);
+    });
+    await check('啞鈴達次數上限後遇到大級距，預設維持原重，可改此卡規則或明確選取試重', async () => {
+      let state = createState('2026-11-01');
+      const plans=structuredClone(currentProgram(state).days);
+      const db=plans[1].items[2];
+      for (const set of db.sets) Object.assign(set,dumbbellWeightFields(25,'lb'));
+      state=reviseProgram(state,plans,'2026-11-02');
+      const lift=startSession(state,2,'2026-11-03');
+      lift.rows=lift.rows.map(row=>row.itemId===db.id ? updateRow(row,{value:12,rpe:9},true) : row);
+      await load(saveSession(state,{...lift,ended:true})); await click('[data-tab=plan]');
+      await click('[data-action=select-plan-day][data-day="2"]');
+      const prompt = `[data-item="${db.id}"] .plan-suggestion`;
+      assert.match(await evaluate(`document.querySelector('${prompt}').textContent`),/30 lb（\+20%）/);
+      await click(prompt+' button');
+      const submit='#progression-apply-form [type=submit]';
+      assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
+      await click('#progression-apply-form [data-action=progression-item]');
+      await waitFor("document.querySelector('[name=progressionRole]').value==='accessory'");
+      await click('#progression-form [data-action=close-dialog]');
+      await click(prompt+' button'); await fill('[name=progressionChoice]',0);
+      assert.ok(await evaluate(`!document.querySelector('${submit}').disabled`));
+      await click(submit); await saved();
+      assert.deepEqual(currentProgram(await readState()).days[1].items[2].sets.map(s=>[s.weightLb,s.value]),[[30,8],[30,8],[30,8]]);
+    });
+    await check('訓練中可將本場標為輕量日，儲存、續練及取消標記均保留原本實績', async () => {
+      await load(configured);
+      await click('#start-form [type=submit]');
+      const mark='[data-session-field=lightDay]';
+      await click(mark);
+      assert.equal((await readState()).sessions.length,0);
+      await click(trigger('confirm-row')); await saved();
+      const [stored]=(await readState()).sessions;
+      assert.ok(stored.lightDay);
+      await click(trigger('leave-session'));
+      await click(`.unfinished-sessions [data-id="${stored.id}"]`);
+      assert.ok(await evaluate(`document.querySelector('${mark}').checked`));
+      await click(mark); await saved();
+      const [reopened]=(await readState()).sessions;
+      assert.equal(reopened.lightDay,undefined);
+      assert.deepEqual(reopened.rows,stored.rows);
+    });
     await check('課表卡只在有變動時顯示預覽，本卡輸入或規則草稿會收起舊建議', async () => {
       await load(complete); await click('[data-tab=plan]');
       const field = firstCard + ' [data-plan-field=weight]';

@@ -1,8 +1,8 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
-import { effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
+import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
 
@@ -175,6 +175,7 @@ function validateDocument(state, version) {
     if (Object.hasOwn(program, 'progressionDefaults')) {
       if (version < PROGRESSION_VERSION) fail('不支援的資料格式版本');
       validateProgressionDefaults(program.progressionDefaults);
+      if (program.progressionDefaults.main.maxSteps != null && version < MULTI_STEP_VERSION) fail('不支援的資料格式版本');
       if (Object.hasOwn(program.progressionDefaults, 'enabled') && version < PROGRESSION_SWITCH_VERSION) fail('不支援的資料格式版本');
     }
     if (!program.days.length) fail('課表至少一天');
@@ -211,11 +212,13 @@ function validateDocument(state, version) {
     }
   }
   const sessionIds = unique(state.sessions, '訓練記錄');
+  const activeRulePrograms = new Map();
   for (const session of state.sessions) {
     date(session.date, '訓練日期');
     const program = state.programs.find(p => p.id === session.programId);
     if (!program) fail('訓練引用不存在的課表版本');
     const paused = program.progressionDefaults?.enabled === false;
+    if (Object.hasOwn(session, 'lightDay') && (version < MULTI_STEP_VERSION || session.lightDay !== true)) fail('計畫項目快照與版本不符');
     if (Object.hasOwn(session, 'progressionPaused') && (version < PROGRESSION_SWITCH_VERSION || session.progressionPaused !== true)) fail('計畫項目快照與版本不符');
     if (paused !== (session.progressionPaused === true)) fail('計畫項目快照與版本不符');
     if (!Number.isInteger(session.day) || !program.days.some(d => d.day === session.day)) fail('訓練課表日');
@@ -234,8 +237,15 @@ function validateDocument(state, version) {
       if (active !== Object.hasOwn(item, 'progression') || item.progressionSince !== (active ? original.progressionSince : undefined)) fail('計畫項目快照與版本不符');
       if (active) {
         validateProgressionSnapshot(item.progression);
-        const rule = effectiveProgression(program.progressionDefaults, original.progression);
-        const overrides = Object.keys(original.progression.overrides ?? {}).sort();
+        if (item.progression.version === 2 && version < MULTI_STEP_VERSION) fail('不支援的資料格式版本');
+        let ruleProgram = program;
+        if (item.progression.version === 2) {
+          if (!activeRulePrograms.has(program.id)) activeRulePrograms.set(program.id, activeProgressionProgram(program));
+          ruleProgram = activeRulePrograms.get(program.id);
+        }
+        const config = ruleProgram.days[session.day - 1].items[index].progression;
+        const rule = effectiveProgression(ruleProgram.progressionDefaults, config);
+        const overrides = Object.keys(config.overrides ?? {}).sort();
         const equipment = item.progression.equipment;
         if (equipment.kind !== item.exercise.weightBasis) fail('計畫項目快照與版本不符');
         if (supportsMachineUnit(item.exercise) && (equipment.unit !== (item.exercise.machineUnit ?? 'kg') ||

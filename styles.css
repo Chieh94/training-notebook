@@ -458,6 +458,8 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .progression-fields legend { padding: 0 5px; font-weight: 650; }
 .plan-edit-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .progression-fields .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.progression-steps { margin-top: 12px; }
+.progression-steps summary { padding-block: 10px; cursor: pointer; font-weight: 650; }
 .progression-fields .field input { width: 100%; min-width: 0; }
 .progression-switch { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px 10px; padding: 12px 14px; background: #f0efea; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .progression-switch:has(input:checked) { background: var(--pale); }
