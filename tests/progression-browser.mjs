@@ -42,6 +42,79 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     }
   };
   try {
+    await check('P197 雙槓器材只在本卡儲存後生效，預覽採機台單位，填實際輔助量才可套用', async () => {
+      const initial = bodyweightPlan('雙槓撐體（胸）', {
+        card: { weightBasis: 'weighted', externalUnit: 'lb', loadPrompt: false }, weight: 0, target: 9, warmup: 2.5,
+      });
+      const miss = { reps: [8, 8, 7] };
+      const ready = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
+      const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
+      const rule = itemButton('bw-slot', 'progression-item');
+      const closed = "!document.querySelector('#exercise-dialog').open";
+      await load(ready); await click('[data-tab=plan]'); await click(open);
+      assert.equal(await evaluate("document.querySelector('[name=progressionChoice]').options.length"), 1);
+      assert.match(await evaluate("document.querySelector('[name=progressionChoice]').textContent"), /減為 2 個正式組/);
+      await click('#progression-apply-form [data-action=close-dialog]'); await waitFor(closed);
+      await click(rule);
+      assert.equal(await evaluate("document.querySelector('[name=hasAssistanceEquipment]').checked"), false);
+      await click('[name=hasAssistanceEquipment]');
+      await click('#progression-form [data-action=close-dialog]'); await waitFor(closed);
+      await click(rule);
+      assert.equal(await evaluate("document.querySelector('[name=hasAssistanceEquipment]').checked"), false);
+      await click('[name=hasAssistanceEquipment]');
+      await fill('[name=equipmentAssistUnit]', 'kg'); await fill('[name=equipmentAssistStep]', 2.5);
+      await click('#progression-form [type=submit]'); await waitFor(closed);
+      assert.equal((await readState()).schemaVersion, ready.schemaVersion);
+      await click(trigger('save-plan')); await saved();
+      const configured = await readState();
+      const days = currentProgram(configured).days;
+      assert.equal(configured.schemaVersion, 15);
+      assert.deepEqual(days[0].items[0].availableAssistance, { unit: 'kg', step: 2.5 });
+      assert.equal(days[0].items[0].loadPrompt, false);
+      assert.deepEqual(days[1], currentProgram(initial).days[1]);
+      await click(open);
+      const choices = await evaluate("Array.from(document.querySelector('[name=progressionChoice]').options, o => o.textContent)");
+      assert.deepEqual(choices, ['轉為機台輔助', '減為 2 個正式組']);
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').value"), 'kg');
+      assert.equal(await evaluate("document.querySelector('[name=assistanceStep]').value"), '2.5');
+      assert.equal(await evaluate("document.querySelector('[name=externalLoad]').value"), '');
+      const submit = '#progression-apply-form [type=submit]';
+      assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
+      await fill('[name=externalLoad]', 10);
+      const diff = await evaluate("document.querySelector('[data-progression-diff]').textContent");
+      assert.match(diff, /外加 0 lb/);
+      assert.match(diff, /輔助 10 kg/);
+      await click('#progression-apply-form [data-action=close-dialog]'); await waitFor(closed);
+      assert.deepEqual(await readState(), configured);
+      await click(open); await fill('[name=externalLoad]', 10); await click(submit); await saved(); await waitFor(closed);
+      const after = await readState();
+      const [warm, work] = currentProgram(after).days[0].items;
+      assert.deepEqual(warm.sets[0], days[0].items[0].sets[0]);
+      assert.deepEqual(work.assistanceMachine, { unit: 'kg', step: 2.5 });
+      assert.deepEqual(work.sets.map(s => [s.weight, s.value]), [[10, 9], [10, 9], [10, 9]]);
+      assert.deepEqual(after.sessions, ready.sessions);
+    });
+    await check('P197 純徒手首次使用須選機台單位，取消器材後只提示減組', async () => {
+      const initial = bodyweightPlan('伏地挺身', { card: { availableAssistance: {} } });
+      const miss = { reps: [8, 8, 7], bodyweight: 70 };
+      const ready = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
+      await load(ready); await click('[data-tab=plan]');
+      const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
+      await click(open);
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').value"), '');
+      await fill('[name=externalLoad]', 10);
+      assert.ok(await evaluate("document.querySelector('#progression-apply-form [type=submit]').disabled"));
+      await fill('[name=externalUnit]', 'lb'); await fill('[name=externalLoad]', 10);
+      assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /輔助 10 lb/);
+      await click('#progression-apply-form [data-action=close-dialog]');
+      await click(itemButton('bw-slot', 'progression-item'));
+      assert.ok(await evaluate("document.querySelector('[name=loadPrompt]').checked"));
+      await click('[name=hasAssistanceEquipment]'); await click('#progression-form [type=submit]');
+      await click(trigger('save-plan')); await saved(); await click(open);
+      assert.deepEqual(await evaluate("Array.from(document.querySelector('[name=progressionChoice]').options, o => o.textContent)"), ['減為 2 個正式組']);
+      assert.equal(currentProgram(await readState()).days[0].items[0].availableAssistance, undefined);
+      await click('#progression-apply-form [data-action=close-dialog]');
+    });
     await check('P195 徒手升孔使用土黃邊，預覽補較高孔位與減組，確認後只改本卡', async () => {
       const initial = bodyweightPlan('反向划船');
       const miss = { reps: [8, 8, 7], holes: [6, 6, 6] };

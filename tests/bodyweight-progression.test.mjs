@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createState, currentProgram, currentProgression, deleteExercise, exportWeekly, formatRow, planEquipmentChoices, reviseProgram, startSession, updateExercise } from '../src/core.mjs';
 import { applyCardPrescription, bodyweightOptions, resolveBodyweightChoice } from '../src/bodyweight.mjs';
 import { planSuggestion } from '../src/progression-ui.mjs';
+import { evaluateProgression } from '../src/progression.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { asFormat2Backup, bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
@@ -31,6 +32,122 @@ function missTwice(state, data = {}) {
   assert.equal(preview(first).result.choices.length, 0);
   return recordBodyweightSets(first, { ...miss, ...data, date: '2026-12-02' });
 }
+
+test('P197 十二項依各卡確認的器材提示，雙槓無預設機台，個人體重及加負重開關獨立', () => {
+  const names = [...defaults, '板凳撐體', '北歐腿彎舉'];
+  for (const name of names) {
+    const state = bodyweightPlan(name, { card: { loadPrompt: false } });
+    const ready = missTwice(state, { bodyweight: 70, reps: [8, 8, 7, 8, 8, 8] });
+    const previous = preview(ready).result.choices;
+    assert.equal(previous.length, 1, name);
+    assert.equal(previous[0].sets.length, 2, name);
+    const configured = configure(ready, { availableAssistance: {} });
+    const { item, result } = preview(configured);
+    assert.deepEqual(result.choices.map(choice => choice.kind ?? 'sets'), ['machineAssistance', 'sets'], name);
+    assert.deepEqual([result.choices[0].unit, result.choices[0].step, result.choices[1].sets.length], [null, null, 2], name);
+    assert.equal(planSuggestion(item, result, result.choices).reduction, true, name);
+    assert.equal(currentProgram(configured).days[1].items[0].availableAssistance, undefined);
+    assert.deepEqual(configured.sessions, ready.sessions);
+    const past = evaluateProgression(configured.sessions, configured.sessions.at(-1), 'bw-slot');
+    assert.ok(past.choices.every(choice => choice.kind !== 'machineAssistance'), name);
+    const success = resultOf(configured, { date: '2026-12-03' });
+    assert.ok(success.choices.every(choice => choice.kind !== 'externalLoad'), name);
+  }
+  const unrelated = bodyweightPlan('反向划船');
+  assert.throws(() => configure(unrelated, { availableAssistance: {} }));
+  for (const machine of [false, [], { step: 5 }, { unit: 'g' }, { unit: 'kg', step: 0 }]) {
+    assert.throws(() => configure(bodyweightPlan('雙槓撐體（胸）'), { availableAssistance: machine }));
+  }
+});
+
+test('P197 掛重卸至零重新累計，沿用外加單位、優先採用機台單位，保留熱身和原始正式組', () => {
+  const card = { weightBasis: 'weighted', externalUnit: 'lb', loadPrompt: false,
+    progression: { role: 'accessory', overrides: { step: 5 } } };
+  const initial = bodyweightPlan('雙槓撐體（胸）', { card, target: 9, weight: 5, warmup: 2.5 });
+  const hanging = missTwice(configure(initial, { availableAssistance: {} }));
+  assert.ok(preview(hanging).result.choices.every(choice => !choice.kind));
+  const sets = currentProgram(hanging).days[0].items[0].sets.map(s => s.warmup ? s : { ...s, weight: 0, weightLb: 0 });
+  const zero = configure(hanging, { sets });
+  const once = recordBodyweightSets(zero, { ...miss, date: '2026-12-03' });
+  const other = recordBodyweightSets(once, { ...miss, day: 2, date: '2026-12-03' });
+  const light = recordBodyweightSets(other, { ...miss, light: true, date: '2026-12-04' });
+  assert.deepEqual([preview(light).result.failures, preview(light).result.choices.length], [1, 0]);
+  const ready = recordBodyweightSets(light, { ...miss, date: '2026-12-05' });
+  const firstMachine = preview(ready).result.choices[0];
+  assert.deepEqual([firstMachine.kind, firstMachine.unit, firstMachine.step], ['machineAssistance', 'lb', null]);
+  const days = structuredClone(currentProgram(ready).days);
+  days[0].items[0].availableAssistance = { unit: 'kg', step: 2.5 };
+  const known = reviseProgram(ready, days, '2026-12-05');
+  const { item, result } = preview(known);
+  const choice = result.choices[0];
+  assert.deepEqual([choice.unit, choice.step], ['kg', 2.5]);
+  for (const input of [{}, { load: 0, unit: 'kg' }, { load: 10, unit: '' }]) {
+    assert.throws(() => resolveBodyweightChoice(item, choice, input));
+  }
+  const next = apply(known, choice, { load: 10.125, unit: 'lb', step: 5 }, '2026-12-05');
+  const [warm, work] = currentProgram(next).days[0].items;
+  assert.equal(next.schemaVersion, 15);
+  assert.deepEqual([warm.weightBasis, warm.sets[0], warm.availableAssistance], ['weighted', sets[0], undefined]);
+  assert.deepEqual(work.availableAssistance, { unit: 'lb', step: 5 });
+  assert.deepEqual(work.assistanceMachine, work.availableAssistance);
+  assert.equal(work.loadPrompt, false);
+  assert.deepEqual(work.sets.map(s => [s.id, s.value, s.weightLb, s.inputWeightBasis]),
+    sets.filter(s => !s.warmup).map(s => [s.id, 9, 10.125, 'assisted']));
+  assert.deepEqual(currentProgram(next).days[1], currentProgram(initial).days[1]);
+  const trained = recordBodyweightSets(next, { date: '2026-12-06' });
+  assert.deepEqual(trained.sessions.slice(0, ready.sessions.length), ready.sessions);
+  assert.deepEqual(parseBackup(exportJSON(trained)), trained);
+  const week = exportWeekly(trained, '2026-12-01', '2026-12-06');
+  assert.match(week, /外加 5 lb/);
+  assert.match(week, /輔助 10\.125 lb/);
+});
+
+test('P197 純徒手卡沿用本卡最後實際外加單位，已取消的器材與其他日各自保存', () => {
+  const initial = bodyweightPlan('雙槓撐體（三頭）', {
+    card: { weightBasis: 'weighted', externalUnit: 'lb', availableAssistance: {} }, weight: 5,
+  });
+  const first = recordBodyweightSets(initial);
+  const days = structuredClone(currentProgram(first).days);
+  const card = days[0].items[0];
+  delete card.weightBasis;
+  delete card.externalUnit;
+  card.sets = card.sets.map(({ id, value, warmup, rpe }) => ({ id, value, warmup, rpe, weight: null }));
+  const other = days[1].items[0];
+  other.externalUnit = 'kg';
+  other.sets = other.sets.map(({ id, value, warmup, rpe }) => ({ id, value, warmup, rpe, weight: 5 }));
+  let state = reviseProgram(first, days, '2026-12-02');
+  state = recordBodyweightSets(state, { day: 2, date: '2026-12-02' });
+  state = recordBodyweightSets(state, { ...miss, date: '2026-12-03' });
+  state = recordBodyweightSets(state, { ...miss, date: '2026-12-04' });
+  const choice = preview(state).result.choices[0];
+  assert.deepEqual([choice.kind, choice.unit, choice.step], ['machineAssistance', 'lb', null]);
+  const next = apply(state, choice, { load: 10, unit: 'lb', step: 5 }, '2026-12-04');
+  const currentDays = structuredClone(currentProgram(next).days);
+  delete currentDays[0].items[0].availableAssistance;
+  const without = reviseProgram(next, currentDays, '2026-12-05');
+  const trained = recordBodyweightSets(without, { date: '2026-12-06' });
+  assert.deepEqual(parseBackup(exportJSON(trained)), trained);
+  assert.deepEqual(currentProgram(trained).days[0].items[0].assistanceMachine, { unit: 'lb', step: 5 });
+  assert.equal(trained.sessions.at(-1).rows[0].actual.weightLb, 10);
+  assert.deepEqual(currentProgram(trained).days[1], currentProgram(state).days[1]);
+});
+
+test('P197 跳過輕量日，要求完整左右側、明確外加零及該卡設定的退階次數', () => {
+  const state = bodyweightPlan('單腿臀推', { card: { availableAssistance: {}, weightBasis: 'weighted', externalUnit: 'kg',
+    progression: { role: 'accessory', overrides: { failCount: 3 } } }, weight: 0 });
+  const missRight = { reps: [8, 8, 8, 8, 8, 7] };
+  for (const middle of [{ unchecked: 1 }, { loads: [0, 0, null, 0, 0, 0] }, { loads: [0, 0, 5, 0, 0, 0] }]) {
+    let progress = recordBodyweightSets(state, missRight);
+    progress = recordBodyweightSets(progress, { ...missRight, ...middle, date: '2026-12-02' });
+    progress = recordBodyweightSets(progress, { ...missRight, date: '2026-12-03' });
+    assert.ok(preview(progress).result.choices.every(choice => choice.kind !== 'machineAssistance'));
+  }
+  let ready = missTwice(state, missRight);
+  assert.ok(preview(ready).result.choices.every(choice => choice.kind !== 'machineAssistance'));
+  ready = recordBodyweightSets(ready, { light: true, date: '2026-12-03' });
+  ready = recordBodyweightSets(ready, { ...missRight, date: '2026-12-04' });
+  assert.deepEqual([preview(ready).result.failures, preview(ready).result.choices[0].kind], [3, 'machineAssistance']);
+});
 
 test('P195 徒手升回實體上一孔，保留次數、熱身與其他日，缺孔可預覽補填', () => {
   for (const [order, higher] of [[[10, 8, 6, 4], 8], [[2, 4, 6, 8], 4], [undefined, null]]) {

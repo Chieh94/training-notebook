@@ -1,5 +1,8 @@
 export const planStrings = {
   '徒手進階': ['Bodyweight progression', '自重種目の進行'],
+  '這張卡可使用有重量刻度的輔助器材': ['Assistance equipment with marked weights is available for this card', 'このカードで補助重量を指定できる器具が使える'],
+  '輔助器材設定': ['Assistance equipment', '補助器具の設定'],
+  '首次使用時確認': ['Choose on first use', '初めて使う時に選ぶ'],
   '這張卡提示轉負重': ['Suggest adding external weight on this card', 'このカードで加重への切り替えを提案'],
   '這張卡不再提示轉負重': ['Stop suggesting external weight on this card', 'このカードの加重提案をオフ'],
   '使用可調槓位進階': ['Progress by lowering the bar', 'バーを下げて難度を上げる'],
@@ -18,6 +21,7 @@ export const planStrings = {
   '建議轉為機台輔助': ['Consider using machine assistance', 'マシンの補助を提案'],
   '實際機台輔助量': ['Assistance to use on the machine', '実際に使うマシンの補助重量'],
   '輔助機重量單位': ['Assistance machine unit', '補助マシンの重量単位'],
+  '請選擇機台單位': ['Select the machine unit', 'マシンの重量単位を選択'],
   '輔助機每格重量（選填）': ['Assistance machine increment (optional)', '補助マシンの重量刻み（任意）'],
   '請確認機台輔助量、單位與級距。': ['Check the assistance weight, unit and increment.', 'マシンの補助重量、単位、重量刻みを確認してください。'],
   '目前處方（含本場實績）': ['Current plan with recorded results', '現在のプラン（今回の実績を含む）'],

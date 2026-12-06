@@ -1,6 +1,6 @@
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises } from './library.mjs';
-import { bodyweightOptions, cardBodyweightPolicy, hasCustomLibraryId, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
+import { bodyweightOptions, cardBodyweightPolicy, hasCustomLibraryId, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
@@ -19,7 +19,8 @@ export const PROGRESSION_SWITCH_VERSION = 11;
 export const MULTI_STEP_VERSION = 12;
 export const BODYWEIGHT_PROGRESSION_VERSION = 13;
 export const ASSISTED_CARD_VERSION = 14;
-export const SCHEMA_VERSION = ASSISTED_CARD_VERSION;
+export const CONFIRMED_ASSISTANCE_VERSION = 15;
+export const SCHEMA_VERSION = CONFIRMED_ASSISTANCE_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -49,7 +50,9 @@ export function planEquipmentChoices(exercise, card = {}, catalog) {
   const options = bodyweightOptions(['weighted','assisted'].includes(card.weightBasis) ? { ...exercise, weightBasis: card.weightBasis } : exercise, card, catalog);
   if (supportsSetRack(exercise) || bodyweightOptions(exercise, {}, catalog).rack) choices.added = WEIGHT_BASES.added;
   if (options.eligible && options.selectable) choices.weighted = WEIGHT_BASES.weighted;
-  if (options.eligible && options.pull && card.weightBasis === 'assisted') choices.assisted = WEIGHT_BASES.assisted;
+  if (options.eligible && card.weightBasis === 'assisted' && (options.pull || (options.configurableAssistance && card.assistanceMachine))) {
+    choices.assisted = WEIGHT_BASES.assisted;
+  }
   return choices;
 }
 export function isRackPosition(value) {
@@ -310,12 +313,13 @@ export function reviseProgram(state, days, date, defaults) {
       const original = state.exercises.find(entry => entry.id === item.exerciseId);
       if (!original) throw new Error(t('課表動作不存在'));
       const overrides = {};
-      validateBodyweightCard(item);
-      for (const key of ['loadPrompt','rackProgression','rackOrder','externalUnit','assistanceMachine']) {
+      validateBodyweightCard(item, original, state.exercises);
+      for (const key of ['loadPrompt','rackProgression','rackOrder','externalUnit','assistanceMachine','availableAssistance']) {
         if (Object.hasOwn(item, key)) overrides[key] = clone(item[key]);
       }
       if (usesBodyweightFormat(item)) schemaVersion = Math.max(schemaVersion, BODYWEIGHT_PROGRESSION_VERSION);
       if (item.weightBasis === 'assisted') schemaVersion = Math.max(schemaVersion, ASSISTED_CARD_VERSION);
+      if (usesConfirmedAssistanceFormat(item, original, state.exercises)) schemaVersion = Math.max(schemaVersion, CONFIRMED_ASSISTANCE_VERSION);
       if (Object.hasOwn(item, 'weightBasis')) {
         if (typeof item.weightBasis !== 'string' || !Object.hasOwn(planEquipmentChoices(original, item, state.exercises), item.weightBasis)) throw new Error(t('動作設定不完整'));
         overrides.weightBasis = item.weightBasis;
@@ -1109,6 +1113,7 @@ function ruleDescription(item) {
     const options = [];
     if (item.bodyweightPolicy.rack) options.push('同孔達標可降一個實體孔位');
     if (item.bodyweightPolicy.load) options.push('徒手達標可預覽外加重量，確認後套用');
+    if (item.bodyweightPolicy.availableAssistance) options.push('已確認可用輔助器材，徒手連續未完成可預覽輔助重量');
     return `${bands}。${options.join('，')}。體重只供紀錄。規則來源：${source}。`;
   }
   if (equipment.kind === 'bodyweight') {

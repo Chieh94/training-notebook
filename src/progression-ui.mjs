@@ -140,8 +140,14 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
 function bodyweightEditor(move, item, role, catalog) {
   const options = bodyweightOptions(move, item, catalog);
   const fixedRack = bodyweightOptions(move, {}, catalog).rack;
+  const machine = item.availableAssistance;
   return `<fieldset data-bodyweight-options ${role === 'accessory' ? '' : 'hidden disabled'}><legend>${t('徒手進階')}</legend>
     <label class="check"><input type="checkbox" name="loadPrompt" data-initial="${options.load}" ${options.load ? 'checked' : ''}>${t('這張卡提示轉負重')}</label>
+    ${options.configurableAssistance ? `<label class="check"><input type="checkbox" name="hasAssistanceEquipment" ${machine ? 'checked' : ''}>${t('這張卡可使用有重量刻度的輔助器材')}</label>
+      <fieldset data-assistance-equipment ${machine ? '' : 'hidden disabled'}><legend>${t('輔助器材設定')}</legend>
+        <div class="form-grid"><label class="field"><span>${t('輔助機重量單位')}</span><select name="equipmentAssistUnit">
+          <option value="">${t('首次使用時確認')}</option>${['kg','lb'].map(unit => `<option ${machine?.unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></label>
+        <label class="field"><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="equipmentAssistStep" min="0" step="any" inputmode="decimal" value="${machine?.step ?? ''}" ${machine?.unit ? '' : 'disabled'}></label></div></fieldset>` : ''}
     ${fixedRack ? '' : `<label class="check"><input type="checkbox" name="rackProgression" ${options.rack ? 'checked' : ''}>${t('使用可調槓位進階')}</label>`}
     <label class="field" data-hole-order ${options.rack ? '' : 'hidden'}><span>${t('可用孔位（由高到低）')}</span>
       <input name="rackOrder" value="${(item.rackOrder ?? []).join(', ')}" placeholder="10, 8, 6, 4"></label></fieldset>`;
@@ -151,6 +157,15 @@ export function bodyweightEditorChanges(form, item) {
   const group = form.querySelector('[data-bodyweight-options]');
   if (!group || group.disabled) return {};
   const fields = form.elements, changes = {};
+  if (fields.hasAssistanceEquipment) {
+    const previous = item.availableAssistance;
+    if (fields.hasAssistanceEquipment.checked) {
+      const machine = {};
+      if (fields.equipmentAssistUnit.value) machine.unit = fields.equipmentAssistUnit.value;
+      if (machine.unit && fields.equipmentAssistStep.value !== '') machine.step = fields.equipmentAssistStep.valueAsNumber;
+      if (!previous || previous.unit !== machine.unit || previous.step !== machine.step) changes.availableAssistance = machine;
+    } else if (previous) changes.availableAssistance = undefined;
+  }
   if (fields.loadPrompt.checked !== (fields.loadPrompt.dataset.initial === 'true')) changes.loadPrompt = fields.loadPrompt.checked;
   if (fields.rackProgression && fields.rackProgression.checked !== Boolean(item.rackProgression)) changes.rackProgression = fields.rackProgression.checked;
   const text = fields.rackOrder.value.trim();

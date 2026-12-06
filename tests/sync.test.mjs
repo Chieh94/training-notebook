@@ -257,6 +257,31 @@ test('P178 尚無升降重規則的輔助機原始磅數同步至新版，格式
   assert.equal(first.server.calls.upload.length, 1);
 });
 
+test('格式 15 雙槓單卡器材和原始輔助磅數可模擬同步，格式 14 裝置保留本機資料', async () => {
+  const machine = { unit: 'lb', step: 5 };
+  const source = recordBodyweightSets(bodyweightPlan('雙槓撐體（三頭）', {
+    card: { weightBasis: 'assisted', availableAssistance: machine, assistanceMachine: machine }, weight: 10.125,
+  }));
+  const writer = setup();
+  await writer.store.save(source);
+  await writer.controller.sync();
+  assert.equal(writer.server.documents.get('a').schema_version, 15);
+  const store = memoryStore('格式 14');
+  const before = await store.loadBundle();
+  const older = setup({ server: writer.server, store, supportedVersion: 14 });
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  older.controller.dispose();
+  const reader = setup({ server: writer.server, store });
+  await reader.controller.sync();
+  const after = (await store.loadBundle()).state;
+  assert.deepEqual(after, source);
+  assert.deepEqual(currentProgram(after).days[0].items[0].availableAssistance, machine);
+  assert.equal(after.sessions[0].rows[0].actual.weightLb, 10.125);
+  assert.equal(writer.server.calls.upload.length, 1);
+});
+
 test('格式 14 單卡機台原始磅數可模擬同步，格式 13 裝置保留本機資料', async () => {
   const machine = { weightBasis: 'assisted', assistanceMachine: { unit: 'lb', step: 5 } };
   const source = recordBodyweightSets(bodyweightPlan('反手引體向上', { card: machine, weight: 10.125 }));

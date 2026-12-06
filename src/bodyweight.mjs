@@ -30,14 +30,17 @@ export function bodyweightOptions(move, card = {}, catalog) {
   const rack = rows.has(id) || card.rackProgression === true;
   const usual = rack || pulling.has(id) || loadable.has(id);
   return { eligible: move.mode === 'reps' && eligibleBases.includes(move.weightBasis),
+    configurableAssistance: loadable.has(id) || optional.has(id),
     rack, load: card.loadPrompt ?? usual, pull: pulling.has(id), earlyNotice: !rack && !loadable.has(id) && !optional.has(id),
     selectable: usual || optional.has(id) || typeof card.loadPrompt === 'boolean' && (card.loadPrompt || card.weightBasis === 'weighted') };
 }
 
 export function cardBodyweightPolicy(move, card, catalog) {
-  const { eligible, rack, load } = bodyweightOptions(move, card, catalog);
-  if (!eligible || card.progression?.role !== 'accessory' || (!rack && !load)) return null;
-  return { rack, load, ...(rack && card.rackOrder?.length ? { holes: [...card.rackOrder] } : {}) };
+  const { eligible, rack, load, configurableAssistance } = bodyweightOptions(move, card, catalog);
+  const equipment = configurableAssistance && card.availableAssistance;
+  if (!eligible || card.progression?.role !== 'accessory' || (!rack && !load && !equipment)) return null;
+  return { rack, load, ...(rack && card.rackOrder?.length ? { holes: [...card.rackOrder] } : {}),
+    ...(equipment ? { availableAssistance: { ...equipment } } : {}) };
 }
 
 export function validHoleOrder(order) {
@@ -45,20 +48,33 @@ export function validHoleOrder(order) {
     order.every(hole => Number.isSafeInteger(hole) && hole >= 0);
 }
 
-export function validateBodyweightCard(card) {
+function validAssistanceEquipment(machine, requireUnit) {
+  if (!machine || typeof machine !== 'object' || Array.isArray(machine) ||
+      Object.keys(machine).some(key => !['unit','step'].includes(key))) return false;
+  if (!Object.hasOwn(machine, 'unit')) return !requireUnit && !Object.hasOwn(machine, 'step');
+  return ['kg','lb'].includes(machine.unit) &&
+    (!Object.hasOwn(machine, 'step') || (Number.isFinite(machine.step) && machine.step > 0));
+}
+
+export function validateBodyweightCard(card, move, catalog) {
   for (const key of ['loadPrompt', 'rackProgression']) {
     if (Object.hasOwn(card, key) && typeof card[key] !== 'boolean') throw new Error(t('動作設定不完整'));
   }
   if (Object.hasOwn(card, 'rackOrder') && !validHoleOrder(card.rackOrder)) throw new Error(t('可用孔位請由高到低填寫，相同孔位只填一次。'));
   if (Object.hasOwn(card, 'externalUnit') && (card.weightBasis !== 'weighted' || !['kg', 'lb'].includes(card.externalUnit))) throw new Error(t('重量單位'));
-  if (Object.hasOwn(card, 'assistanceMachine')) {
-    const machine = card.assistanceMachine;
-    if (card.weightBasis !== 'assisted' || !machine || !['kg','lb'].includes(machine.unit) ||
-        Object.keys(machine).some(key => !['unit','step'].includes(key)) ||
-        (Object.hasOwn(machine, 'step') && !(Number.isFinite(machine.step) && machine.step > 0))) {
-      throw new Error(t('請確認機台輔助量、單位與級距。'));
-    }
+  if (Object.hasOwn(card, 'assistanceMachine') &&
+      (card.weightBasis !== 'assisted' || !validAssistanceEquipment(card.assistanceMachine, true))) {
+    throw new Error(t('請確認機台輔助量、單位與級距。'));
   }
+  if (Object.hasOwn(card, 'availableAssistance') && (!validAssistanceEquipment(card.availableAssistance, false) ||
+      (move && !bodyweightOptions(move, {}, catalog).configurableAssistance))) {
+    throw new Error(t('請確認機台輔助量、單位與級距。'));
+  }
+}
+
+export function usesConfirmedAssistanceFormat(card, move, catalog) {
+  return Object.hasOwn(card, 'availableAssistance') ||
+    (card.weightBasis === 'assisted' && bodyweightOptions(move, {}, catalog).configurableAssistance);
 }
 
 export const usesBodyweightFormat = card => ['loadPrompt','rackProgression','rackOrder','externalUnit'].some(key => Object.hasOwn(card, key)) || card.weightBasis === 'weighted';
@@ -130,6 +146,7 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
     companion = { ...card, id: warmupId, sets: warmups };
     delete companion.progression;
     delete companion.progressionSince;
+    delete companion.availableAssistance;
     items.splice(items.indexOf(card), 0, companion);
     patch = { ...patch, sets: patch.sets.filter(set => !set.warmup) };
   }
@@ -144,5 +161,6 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
     }
   }
   Object.assign(card, patch);
+  if (patch.assistanceMachine && card.availableAssistance) card.availableAssistance = { ...patch.assistanceMachine };
   return companion;
 }

@@ -27,6 +27,30 @@ async function loadRelease(t, release, extraFiles = []) {
   };
 }
 
+test('9a6e28c 可雙向讀寫原格式 14，確認新器材才升到 15 並防止舊版覆寫', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '9a6e28c', ['rest-bell', 'progression', 'bodyweight']);
+  let baseline = oldCore.createState('2026-12-01');
+  const cardFor = (name, id) => oldCore.createPlanItem(baseline.exercises.find(move => move.name === name), id);
+  const pull = cardFor('反手引體向上', 'pull');
+  Object.assign(pull, { weightBasis: 'assisted', assistanceMachine: { unit: 'lb', step: 5 } });
+  const dip = cardFor('雙槓撐體（三頭）', 'dip');
+  baseline = oldCore.reviseProgram(baseline, [{ day: 1, items: [pull, dip] }], '2026-12-01');
+  const restored = parseBackup(oldStorage.exportJSON(baseline));
+  currentProgression(restored, 1, 'dip', '2026-12-02');
+  const unchanged = reviseProgram(restored, currentProgram(restored).days, '2026-12-02');
+  assert.equal(unchanged.schemaVersion, 14);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(unchanged)), unchanged);
+  const days = structuredClone(currentProgram(unchanged).days);
+  days[0].items[1].availableAssistance = {};
+  const oldEdit = oldCore.reviseProgram(baseline, days, '2026-12-02');
+  assert.equal(oldCore.currentProgram(oldEdit).days[0].items[1].availableAssistance, undefined);
+  const changed = reviseProgram(unchanged, days, '2026-12-03');
+  assert.equal(changed.schemaVersion, 15);
+  assert.deepEqual(parseBackup(exportJSON(changed)), changed);
+  assert.throws(() => oldStorage.parseBackup(exportJSON(changed)), /不支援的資料格式版本/);
+  assert.throws(() => parseBackup(exportJSON({ ...changed, schemaVersion: 14 })), /不支援的資料格式版本/);
+});
+
 test('d4cb6b1 可讀寫原格式 13，首次儲存反手引體的單卡機台設定才升到 14', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, 'd4cb6b1', ['rest-bell', 'progression', 'bodyweight']);
   let baseline = oldCore.createState('2026-12-01');

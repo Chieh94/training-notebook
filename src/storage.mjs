@@ -5,8 +5,8 @@ import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION } from './core.mjs';
-import { cardBodyweightPolicy, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
+import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION } from './core.mjs';
+import { cardBodyweightPolicy, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -203,9 +203,10 @@ function validateDocument(state, version) {
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
         const originalMove = moves.get(item.exerciseId);
+        if (version < CONFIRMED_ASSISTANCE_VERSION && usesConfirmedAssistanceFormat(item, originalMove, state.exercises)) fail('不支援的資料格式版本');
         if (item.weightBasis === 'assisted' && version < ASSISTED_CARD_VERSION) fail('不支援的資料格式版本');
         if (usesBodyweightFormat(item) && version < BODYWEIGHT_PROGRESSION_VERSION) fail('不支援的資料格式版本');
-        validateBodyweightCard(item);
+        validateBodyweightCard(item, originalMove, state.exercises);
         if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' ||
             !Object.hasOwn(planEquipmentChoices(originalMove, item, state.exercises), item.weightBasis) || (version < 7 && item.weightBasis === 'added'))) fail('動作設定');
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');

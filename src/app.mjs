@@ -1287,6 +1287,7 @@ function showProgressionPreview(day, id) {
   const { choices, reason, result, item } = preview;
   const manual = choices[0]?.manual;
   const transition = choices.some(choice => choice.kind);
+  const chooseMachineUnit = item?.bodyweightPolicy?.availableAssistance && choices.some(choice => choice.kind === 'machineAssistance' && !choice.unit);
   const draft = planItem(planDraft, day, id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
     <p>${esc(reason)}</p>${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : ''}${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
@@ -1294,7 +1295,7 @@ function showProgressionPreview(day, id) {
     ${choices.length ? `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice" required>${manual ? `<option value="">${t('維持原重')}</option>` : ''}${choices.map((choice, index) =>
       `<option value="${index}">${esc(choice.label)}</option>`).join('')}</select></label>
       ${transition ? `<label class="field" data-load-input hidden><span>${t('實際外加重量')}</span><input type="number" name="externalLoad" inputmode="decimal" min="0" step="any"></label>
-        <label class="field" data-unit-input hidden><span>${t('外加重量單位')}</span><select name="externalUnit"><option>kg</option><option>lb</option></select></label>
+        <label class="field" data-unit-input hidden><span>${t('外加重量單位')}</span><select name="externalUnit">${chooseMachineUnit ? `<option value="">${t('請選擇機台單位')}</option>` : ''}<option>kg</option><option>lb</option></select></label>
         <label class="field" data-step-input hidden><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="assistanceStep" inputmode="decimal" min="0" step="any"></label>
         <label class="field" data-hole-input hidden><span>${t('下一個較低的可用孔位')}</span><input type="number" name="nextHole" inputmode="numeric" min="0" step="1"></label>` : ''}
       <div data-progression-diff>${manual || transition ? '' : previewSets(item.exercise, item.sets, choices[0].sets)}</div>
@@ -1331,9 +1332,9 @@ function updateTransitionPreview(form, selectionChanged) {
   form.querySelector('[data-unit-input] span').textContent = t(assistance ? '輔助機重量單位' : '外加重量單位');
   form.querySelector('[data-hole-input] span').textContent = t(raising ? '下一個較高的可用孔位' : '下一個較低的可用孔位');
   if (assistance && selectionChanged) {
-    form.elements.externalUnit.value = choice.unit ?? 'kg';
+    form.elements.externalUnit.value = choice.unit ?? (item.bodyweightPolicy?.availableAssistance ? '' : 'kg');
     form.elements.assistanceStep.value = choice.step ?? '';
-    form.elements.externalLoad.value = choice.step ?? '';
+    form.elements.externalLoad.value = item.bodyweightPolicy?.availableAssistance ? '' : choice.step ?? '';
   } else if (!assistance && loading && choice.unit) form.elements.externalUnit.value = choice.unit;
   form.elements.externalUnit.disabled = !loading || (!assistance && Boolean(choice?.unit));
   if (selectionChanged && !assistance && loading && !form.elements.externalLoad.value && choice.base > 0)
@@ -2263,6 +2264,14 @@ document.addEventListener('change', async event => {
   const input = event.target;
   try {
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
+    if (input.name === 'hasAssistanceEquipment' || input.name === 'equipmentAssistUnit') {
+      const fields = input.form.elements;
+      const equipment = input.form.querySelector('[data-assistance-equipment]');
+      equipment.hidden = equipment.disabled = !fields.hasAssistanceEquipment.checked;
+      if (input === fields.equipmentAssistUnit) fields.equipmentAssistStep.value = '';
+      fields.equipmentAssistStep.disabled = !fields.equipmentAssistUnit.value;
+      return;
+    }
     if (input.name === 'rackProgression') { input.form.querySelector('[data-hole-order]').hidden = !input.checked; return; }
     if (input.matches('[data-external-unit]')) {
       const card = planItem(planDraft, selectedPlanDay, input.closest('[data-item]').dataset.item);
