@@ -5,6 +5,9 @@ import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
+import { BODYWEIGHT_PROGRESSION_VERSION } from './core.mjs';
+import { cardBodyweightPolicy, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
+import { sameProgressionConfig } from './progression.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
@@ -44,6 +47,9 @@ function unique(items, label) {
 }
 function exercise(value, version) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
+  if (Object.hasOwn(value, 'customLibraryId') && (version < BODYWEIGHT_PROGRESSION_VERSION || value.customLibraryId !== true)) fail('動作設定');
+  if (Object.hasOwn(value, 'externalUnit') && (version < BODYWEIGHT_PROGRESSION_VERSION ||
+      value.weightBasis !== 'weighted' || !['kg','lb'].includes(value.externalUnit))) fail('重量單位');
   if (Object.hasOwn(value, 'setRack') && (version < 7 || value.setRack !== true)) fail('動作設定');
   if (Object.hasOwn(value, 'machineUnit') && (version < NATIVE_MACHINE_POUNDS_VERSION || value.machineUnit !== 'lb' || !supportsMachineUnit(value))) fail('重量單位');
   if (Object.hasOwn(value, 'machineStep') && (!supportsMachineUnit(value) || !Number.isFinite(value.machineStep) || value.machineStep <= 0)) fail('器材級距須為正數');
@@ -67,7 +73,9 @@ function values(value, label, move, version, signedWeight = canAssist(move), all
   number(value.weight, label, false, signedWeight, '{label}重量');
   if (Object.hasOwn(value, 'weightUnit') || Object.hasOwn(value, 'inputWeightBasis')) {
     if (version < NATIVE_MACHINE_POUNDS_VERSION || value.weightUnit !== 'lb' ||
-        !['machine', 'assisted'].includes(value.inputWeightBasis) || !matchesDumbbellKg(value.weightLb, value.weight)) fail('原始磅數與公斤數不符');
+        !['machine', 'assisted', 'weighted'].includes(value.inputWeightBasis) ||
+        (value.inputWeightBasis === 'weighted' && version < BODYWEIGHT_PROGRESSION_VERSION) ||
+        !matchesDumbbellKg(value.weightLb, value.weight)) fail('原始磅數與公斤數不符');
   }
   number(value.rpe, label, true, false, '{label} RPE');
 }
@@ -195,10 +203,12 @@ function validateDocument(state, version) {
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
         const originalMove = moves.get(item.exerciseId);
+        if (usesBodyweightFormat(item) && version < BODYWEIGHT_PROGRESSION_VERSION) fail('不支援的資料格式版本');
+        validateBodyweightCard(item);
         if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' ||
-            !Object.hasOwn(planEquipmentChoices(originalMove), item.weightBasis) || (version < 7 && item.weightBasis === 'added'))) fail('動作設定');
+            !Object.hasOwn(planEquipmentChoices(originalMove, item, state.exercises), item.weightBasis) || (version < 7 && item.weightBasis === 'added'))) fail('動作設定');
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
-        const move = planExercise(originalMove, item);
+        const move = planExercise(originalMove, item, state.exercises);
         unique(item.sets, '計畫組');
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
@@ -234,6 +244,9 @@ function validateDocument(state, version) {
       exercise(item.exercise, version); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
       const active = !paused && Object.hasOwn(original, 'progression');
+      if (Object.hasOwn(item, 'bodyweightPolicy') && (version < BODYWEIGHT_PROGRESSION_VERSION || !active ||
+          !sameProgressionConfig(item.bodyweightPolicy, cardBodyweightPolicy(item.exercise, original, state.exercises)))) fail('計畫項目快照與版本不符');
+      if (item.exercise.externalUnit !== original.externalUnit) fail('計畫項目快照與版本不符');
       if (active !== Object.hasOwn(item, 'progression') || item.progressionSince !== (active ? original.progressionSince : undefined)) fail('計畫項目快照與版本不符');
       if (active) {
         validateProgressionSnapshot(item.progression);
@@ -248,6 +261,7 @@ function validateDocument(state, version) {
         const overrides = Object.keys(config.overrides ?? {}).sort();
         const equipment = item.progression.equipment;
         if (equipment.kind !== item.exercise.weightBasis) fail('計畫項目快照與版本不符');
+        if (equipment.kind === 'weighted' && equipment.unit !== (item.exercise.externalUnit ?? 'kg')) fail('計畫項目快照與版本不符');
         if (supportsMachineUnit(item.exercise) && (equipment.unit !== (item.exercise.machineUnit ?? 'kg') ||
             equipment.step !== (original.progression.overrides?.step ?? item.exercise.machineStep ?? rule.step))) fail('計畫項目快照與版本不符');
         if (Object.keys(rule).some(key => rule[key] !== item.progression.rule[key]) ||
@@ -294,7 +308,7 @@ function validateDocument(state, version) {
         if (!sameOriginalMachineWeight(row.target, set)) fail('歷史目標與引用版本不符');
         if (row.plannedWarmup !== set.warmup) fail('計畫熱身快照與引用版本不符');
         const snapshot = session.plannedItems.find(i => i.id === row.itemId).exercise;
-        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral', 'machineUnit', 'machineStep'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');
+        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral', 'machineUnit', 'machineStep','externalUnit'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');
       }
       const pairKey = `${row.itemId}\u0000${row.setId}`;
       if (!pairs.has(pairKey)) pairs.set(pairKey, []);

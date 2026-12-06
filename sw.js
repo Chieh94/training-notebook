@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-9c130247b33d04957667868c7cff915fce8d93b85804fc19796c4e46d414077c';
+const CACHE_NAME = 'training-notebook-bed36c80fbe3536d4d69ea6ce7c323a8ed300e752f3f39ee56002dec946460f3';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
@@ -7,7 +7,7 @@ const ASSETS = [
   './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './src/exercise-figures.mjs',
-  './src/progression.mjs', './src/progression-ui.mjs',
+  './src/progression.mjs', './src/progression-ui.mjs', './src/bodyweight.mjs',
   './src/rest-push.mjs', './src/rest-push-key.mjs', './src/rest-bell.mjs',
   './figures/low-bar-squat-1.svg', './figures/low-bar-squat-2.svg', './figures/low-bar-squat-3.svg', './figures/low-bar-squat-thumb.svg',
   './figures/romanian-deadlift-1.svg', './figures/romanian-deadlift-2.svg', './figures/romanian-deadlift-3.svg', './figures/romanian-deadlift-thumb.svg',

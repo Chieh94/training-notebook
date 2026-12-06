@@ -25,6 +25,7 @@ export function supportsMachineUnit(exercise) {
 // 機械的單位隨動作一起進入訓練快照；舊機械紀錄一律以 kg 解讀。
 export function snapshotWeightUnit(exercise) {
   if (exercise.weightBasis === 'dumbbell') return snapshotDumbbellZone(exercise);
+  if (exercise.weightBasis === 'weighted') return exercise.externalUnit ?? 'kg';
   return supportsMachineUnit(exercise) && exercise.machineUnit === 'lb' ? 'lb' : 'kg';
 }
 
@@ -53,7 +54,7 @@ export function dumbbellWeightFields(value, zone) {
 // 器械的原始輸入獨立於之後可修改的共用單位和重量口徑。
 export function nativeWeightFields(value, unit, basis) {
   const fields = dumbbellWeightFields(value, unit);
-  if (value != null && unit === 'lb' && ['machine', 'assisted'].includes(basis)) {
+  if (value != null && unit === 'lb' && ['machine', 'assisted', 'weighted'].includes(basis)) {
     fields.weightUnit = 'lb';
     fields.inputWeightBasis = basis;
   }

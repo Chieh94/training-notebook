@@ -27,6 +27,22 @@ async function loadRelease(t, release, extraFiles = []) {
   };
 }
 
+test('59bbd03 開啟與預覽保留格式 12，首次儲存引體單卡負重後舊版拒絕覆寫', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, '59bbd03', ['rest-bell', 'progression']);
+  const old = oldCore.createState('2026-12-01');
+  const restored = parseBackup(oldStorage.exportJSON(old));
+  const days = structuredClone(currentProgram(restored).days);
+  const card = days[1].items.find(entry => entry.exerciseId === 'exercise-6');
+  startSession(restored, 2, '2026-12-02');
+  currentProgression(restored, 2, card.id, '2026-12-02');
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(restored)), old);
+  card.weightBasis = 'weighted';
+  const changed = reviseProgram(restored, days, '2026-12-02');
+  assert.equal(changed.schemaVersion, 13);
+  assert.deepEqual(parseBackup(exportJSON(changed)), changed);
+  assert.throws(() => oldStorage.parseBackup(exportJSON(changed)), /不支援的資料格式版本/);
+});
+
 test('ba42bf5 備份保留原場次與規則；新場次採用新版門檻，格式 12 防止舊版覆寫', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, 'ba42bf5', ['rest-bell','progression']);
   const date = '2026-12-03';

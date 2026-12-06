@@ -1,10 +1,21 @@
 import { t } from './i18n.mjs';
+import { bodyweightOptions, validateBodyweightCard } from './bodyweight.mjs';
 import { progressionDefaults, validateItemProgression, validateProgressionDefaults, stepFields, MAX_PROGRESSION_STEPS } from './progression.mjs';
 
 const roles = { main: '主項', accessory: '輔助動作' };
 
 // 只摘要引擎實際提供的處方。load 使用器材原單位，帶負號的舊額外負重表示輔助量。
-export function planSuggestion(item, result, choices) {
+export function planSuggestion(item, result, choices, catalog) {
+  if (result?.action === 'bodyweight' && choices.length) {
+    const lower = choices.some(c => c.kind === 'lowerRack' && c.nextHole != null);
+    const load = choices.some(c => ['externalLoad','rackLoadStep'].includes(c.kind));
+    const rack = choices.some(c => c.hole != null);
+    if (rack && !lower && !load) return null;
+    const title = lower ? t(load ? '建議降一孔或加負重' : '建議降一孔') :
+      rack ? t('建議同孔加負重') : t(bodyweightOptions(item.exercise, {}, catalog).pull ? '建議轉負重引體' : '建議轉為外加負重');
+    return { title, detail: result.reason, reduction: false };
+  }
+  if (!choices.length && result?.bodyweightNotice) return { title: result.bodyweightNotice, detail: '', reduction: false };
   if (!choices.length) return null;
   const { action, baseWeight, unit, maxRpe } = result;
   const { equipment, rule } = item.progression;
@@ -25,6 +36,9 @@ export function planSuggestion(item, result, choices) {
       title = t('建議降重（{count} 個可用重量）', { count: loads.length });
     }
     detail = t('連續 {count} 次未完成', { count: result.failures });
+  } else if (result.unassistedNext) {
+    title = t('建議下次試徒手，輔助 0 {unit}', { unit });
+    detail = result.reason;
   } else if (action === 'reps') {
     const reps = choices[0].sets.filter(set => !set.warmup).map(set => set.value).join('／');
     title = baseWeight == null ? t('建議各組目標 {reps} 下', { reps })
@@ -87,7 +101,7 @@ function ruleFields(role, base, overrides, hidden) {
       <div class="form-grid">${stepFields.map(inputFor).join('')}</div></details></fieldset>`;
 }
 
-export function ruleEditor(defaults, item, escapedName = '', move = null, fromSettings = false) {
+export function ruleEditor(defaults, item, escapedName = '', move = null, fromSettings = false, catalog) {
   const base = defaults ?? progressionDefaults();
   const selected = item?.progression?.role || 'off';
   const machineStep = ['machine', 'assisted'].includes(move?.weightBasis) ? move.machineStep : null;
@@ -108,11 +122,37 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
       <small id="progression-switch-hint"><span class="when-on">${t('動作清單中的所有卡預設啟用。只評估已排入練習課表的動作。')}</span><span class="when-off">${t('暫停課表動作的升降評估，保留各卡設定。')}</span></small>
     </label>`}
     ${machineStep ? `<p class="hint">${t('此器材的共用級距為 {step} {unit}，可在本項覆寫。', { step: machineStep, unit: move.machineUnit ?? 'kg' })}</p>` : ''}
+    ${item && move && bodyweightOptions(move, item, catalog).eligible ? bodyweightEditor(move, item, selected, catalog) : ''}
     ${sections.join('')}
     ${item ? `<button type="button" data-action="inherit-progression" ${selected === 'off' ? 'hidden' : ''}>${t('恢復全域預設')}</button>` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
     <button class="primary" type="submit">${t(fromSettings ? '前往課表儲存' : '更新課表草稿')}</button></div></form>`;
+}
+
+function bodyweightEditor(move, item, role, catalog) {
+  const options = bodyweightOptions(move, item, catalog);
+  const fixedRack = bodyweightOptions(move, {}, catalog).rack;
+  return `<fieldset data-bodyweight-options ${role === 'accessory' ? '' : 'hidden disabled'}><legend>${t('徒手進階')}</legend>
+    <label class="check"><input type="checkbox" name="loadPrompt" data-initial="${options.load}" ${options.load ? 'checked' : ''}>${t('這張卡提示轉負重')}</label>
+    ${fixedRack ? '' : `<label class="check"><input type="checkbox" name="rackProgression" ${options.rack ? 'checked' : ''}>${t('使用可調槓位進階')}</label>`}
+    <label class="field" data-hole-order ${options.rack ? '' : 'hidden'}><span>${t('可用孔位（由高到低）')}</span>
+      <input name="rackOrder" value="${(item.rackOrder ?? []).join(', ')}" placeholder="10, 8, 6, 4"></label></fieldset>`;
+}
+
+export function bodyweightEditorChanges(form, item) {
+  const group = form.querySelector('[data-bodyweight-options]');
+  if (!group || group.disabled) return {};
+  const fields = form.elements, changes = {};
+  if (fields.loadPrompt.checked !== (fields.loadPrompt.dataset.initial === 'true')) changes.loadPrompt = fields.loadPrompt.checked;
+  if (fields.rackProgression && fields.rackProgression.checked !== Boolean(item.rackProgression)) changes.rackProgression = fields.rackProgression.checked;
+  const text = fields.rackOrder.value.trim();
+  if (text && !fields.rackOrder.closest('label').hidden) {
+    const order = text.split(/[,、，\s]+/).map(s => /^\d+$/.test(s) ? Number(s) : NaN);
+    if (JSON.stringify(order) !== JSON.stringify(item.rackOrder)) changes.rackOrder = order;
+  } else if (item.rackOrder) changes.rackOrder = undefined;
+  validateBodyweightCard(Object.fromEntries(Object.entries(changes).filter(([,v]) => v !== undefined)));
+  return changes;
 }
 
 export function changeRuleRole(form) {
@@ -121,6 +161,8 @@ export function changeRuleRole(form) {
     group.hidden = group.disabled = group.dataset.ruleRole !== selected;
   }
   form.querySelector('[data-rule-help]').hidden = selected === 'off';
+  const paths = form.querySelector('[data-bodyweight-options]');
+  if (paths) paths.hidden = paths.disabled = selected !== 'accessory';
   form.querySelector('[data-action=inherit-progression]').hidden = selected === 'off';
   form.querySelector('[data-dialog-error]').hidden = true;
 }

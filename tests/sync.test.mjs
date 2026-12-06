@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { currentProgram, reviseProgram, startSession, updateExercise, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
-import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, legacyState } from './fixtures.mjs';
+import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { dumbbellWeightFields, nativeWeightFields } from '../src/plates.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
@@ -255,6 +255,28 @@ test('P178 尚無升降重規則的輔助機原始磅數同步至新版，格式
   assert.deepEqual(latest.sessions[0], source.sessions[0]);
   assert.equal(latest.sessions[0].rows[index].actual.weightLb, 12.25);
   assert.equal(first.server.calls.upload.length, 1);
+});
+
+test('格式 13 單卡選用與外加原始磅數可離線模擬同步，舊裝置顯示請更新且不寫入', async () => {
+  let source = bodyweightPlan('板凳撐體', { card: { loadPrompt: true, weightBasis: 'weighted', externalUnit: 'lb' } });
+  source = recordBodyweightSets(source, { loads: [5.125, 5.125, 5.125] });
+  const writer = setup();
+  await writer.store.save(source);
+  await writer.controller.sync();
+  assert.equal(writer.server.documents.get('a').schema_version, 13);
+  const store = memoryStore('格式 12');
+  const before = await store.loadBundle();
+  const older = setup({ server: writer.server, store, supportedVersion: 12 });
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  older.controller.dispose();
+  const reader = setup({ server: writer.server, store });
+  await reader.controller.sync();
+  const after = (await store.loadBundle()).state;
+  assert.deepEqual(after, source);
+  assert.equal(after.sessions[0].rows[0].actual.weightLb, 5.125);
+  assert.equal(writer.server.calls.upload.length, 1);
 });
 
 test('格式 12 多階覆寫與輕量日可模擬同步，格式 11 裝置保留本機並提示更新', async () => {

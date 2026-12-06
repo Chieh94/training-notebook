@@ -1,5 +1,6 @@
 import { calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
+import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
 // The preview lists each selectable equipment step, as it does for deload weights.
 export const MAX_PROGRESSION_STEPS = 40;
@@ -123,7 +124,7 @@ export function validateProgressionSnapshot(snapshot) {
   if (!Array.isArray(snapshot.overridden) || new Set(snapshot.overridden).size !== snapshot.overridden.length || snapshot.overridden.some(key => !keys.includes(key))) invalid();
   const e = snapshot.equipment;
   if (!object(e) || !['kg', 'lb'].includes(e.unit) || !['added','weighted','bodyweight','machine','assisted','barbell','dumbbell'].includes(e.kind)) invalid();
-  if (e.unit === 'lb' && !['dumbbell', 'machine', 'assisted'].includes(e.kind)) invalid();
+  if (e.unit === 'lb' && !['dumbbell', 'machine', 'assisted', 'weighted'].includes(e.kind)) invalid();
   const fields = ['kind', 'unit'];
   if (e.kind === 'barbell') {
     fields.push('zone', 'bar', 'plates');
@@ -143,7 +144,7 @@ export function validateProgressionSnapshot(snapshot) {
 function matchesEquipment(values, equipment) {
   if (values.weight == null) return true;
   if (values.inputWeightBasis && values.inputWeightBasis !== equipment.kind) return false;
-  if (equipment.kind !== 'machine' && equipment.kind !== 'assisted') return true;
+  if (!['machine','assisted','weighted'].includes(equipment.kind)) return true;
   return (values.weightUnit ?? 'kg') === equipment.unit;
 }
 
@@ -189,7 +190,7 @@ export function sameProgressionPlan(previous, current) {
   return !!(previous?.progression && current?.progression && same(planIdentity(previous, true), planIdentity(current, true)));
 }
 
-function evidence(session, item) {
+function evidence(session, item, policy, options) {
   const { rule, equipment } = item.progression;
   const sets = official(item);
   const plannedLoad = sets.map(set => nativeLoad(set, equipment));
@@ -201,10 +202,18 @@ function evidence(session, item) {
   rows.sort((a, b) => setOrder.get(a.setId) - setOrder.get(b.setId) || Number(a.side === 'right') - Number(b.side === 'right'));
   const done = rows.filter(row => !row.warmup && confirmedResult(row));
   const rpes = done.map(row => row.actual.rpe).filter(isRpe);
-  const actualLoads = done.map(row => nativeLoad(row.actual, equipment));
+  const legacyAssistance = equipment.kind === 'added' && (sets.some(set => set.weight < 0) ||
+    (allPlanBlank && done.some(row => row.actual.weight < 0)) ||
+    (options.pull && sets.every(set => set.weight == null || set.weight <= 0)));
+  // A signed assistance record needs an explicit zero. Legacy added-weight exercises
+  // that use a blank for bodyweight keep their existing interpretation.
+  const actualLoad = row => policy && legacyAssistance && row.actual.weight == null ? null : nativeLoad(row.actual, equipment);
+  const actualLoads = done.map(actualLoad);
   const actualBase = done.length === expectedRows ? uniform(actualLoads) : null;
+  const explicitZero = actualBase === 0 && done.every(row => row.actual.weight === 0);
+  const zeroAssistance = policy?.load && explicitZero && (equipment.kind === 'assisted' || legacyAssistance);
   const planBase = allPlanBlank ? null : uniform(plannedLoad);
-  const baseWeight = planBase ?? (allPlanBlank ? actualBase : null);
+  const baseWeight = planBase ?? (allPlanBlank || zeroAssistance ? actualBase : null);
   const result = {
     baseWeight, baseSource: baseWeight == null ? null : (planBase != null ? 'plan' : 'actual'), unit: equipment.unit,
     maxRpe: rpes.length ? Math.max(...rpes) : null, rpeCount: rpes.length, expectedRows,
@@ -215,7 +224,9 @@ function evidence(session, item) {
     matchesEquipment(row.target, equipment) && matchesEquipment(row.actual, equipment));
   const rackSignature = rows.map(row => Object.hasOwn(row.actual, 'rackPosition')
     ? row.actual.rackPosition : row.target.rackPosition ?? session.rackPositions?.[item.id] ?? null);
-  const sameRack = rows.every((row, i) => row.target.rackPosition == null
+  const hole = uniform(rackSignature);
+  const measuredRack = policy?.rack && hole != null && rows.every(row => row.target.rackPosition == null || row.target.rackPosition === hole);
+  const sameRack = measuredRack || rows.every((row, i) => row.target.rackPosition == null
     ? !Object.hasOwn(row.actual, 'rackPosition') || row.actual.rackPosition == null
     : rackSignature[i] === row.target.rackPosition);
   let incomplete = rows.some(row => !confirmedResult(row) || row.warmup);
@@ -226,7 +237,7 @@ function evidence(session, item) {
     else if (row.actual.value < minimum) incomplete = true;
     if (row.target.weight != null && equipment.kind !== 'bodyweight') {
       const target = nativeLoad(row.target, equipment);
-      const actual = nativeLoad(row.actual, equipment);
+      const actual = actualLoad(row);
       if (actual != null && target != null && row.exercise.weightBasis === equipment.kind) {
         if (equipment.kind === 'assisted' ? actual > target : actual < target) incomplete = true;
       } else {
@@ -245,10 +256,10 @@ function evidence(session, item) {
   const atTop = reps.length > 0 && reps.every(group => group.length && group.every(v => v >= rule.maxReps));
   const allRpe = rpes.length === expectedRows && expectedRows > 0;
   const threshold = rule.role === 'main' ? rule.repeatRpe : rule.topRpe;
-  const qualifies = complete && allRpe && result.maxRpe <= threshold && (rule.role === 'main' || atTop);
+  const qualifies = complete && allRpe && result.maxRpe <= threshold && (rule.role === 'main' || atTop) && (!policy?.rack || hole != null);
   const performedLoad = planBase != null && actualBase != null && done.every(row => row.target.value != null && row.actual.value >= row.target.value) &&
     (equipment.kind === 'assisted' ? actualBase < planBase : actualBase > planBase) ? actualBase : null;
-  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad,
+  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options,
     actualSignature: uniform(attemptLoads) ?? (attemptLoads.length ? 'mixed' : null), consistentLoads };
 }
 
@@ -335,7 +346,7 @@ function setLoad(set, load, equipment) {
   const next = { ...set, weight: fields.weight };
   if (unit === 'lb') next.weightLb = fields.weightLb;
   else delete next.weightLb;
-  if (unit === 'lb' && (kind === 'machine' || kind === 'assisted')) {
+  if (unit === 'lb' && ['machine','assisted','weighted'].includes(kind)) {
     next.weightUnit = unit;
     next.inputWeightBasis = kind;
   } else {
@@ -423,12 +434,20 @@ function decide(session, ended, item, data, translate) {
     if (!r.choices.length) return finish('deload', '符合降重條件，目前沒有可用的較輕處方');
     return finish('deload', '連續 {count} 次未完成，符合降重或減組條件', { count: r.failures });
   }
+  if (!sameRack && data.policy?.rack && data.hole == null)
+    return finish('insufficient', '請補記全數正式組的同一孔位，再比較難度。');
   if (!comparable || !sameRack) return finish('insufficient', '器材、單位或槓位改變，缺少可比較的基準');
   if (!complete) return finish('insufficient', '正式組目標、實績或一致的負荷基準不足');
   const threshold = rule.role === 'main' ? rule.holdRpe : rule.topRpe;
   if (r.maxRpe != null && r.maxRpe > threshold) return finish('hold', '已記錄的最高 RPE {rpe} 超過門檻 {threshold}，維持處方', { rpe: r.maxRpe, threshold });
   if (!allRpe) return finish('insufficient', '正式組 RPE 不完整（{count}／{total}）', { count: r.rpeCount, total: r.expectedRows });
-  if (item.progression.version === 2 && data.performedLoad != null) {
+  const policy = rule.role === 'accessory' ? data.policy : null;
+  const { options, legacyAssistance, zeroAssistance } = data;
+  if (zeroAssistance && !atTop && options.earlyNotice) {
+    r.bodyweightNotice = translate('已能徒手，可改用負重紀錄，目前外加 0 {unit}。', { unit: equipment.unit });
+    if (r.baseWeight !== 0) { r.baseWeight = 0; r.baseSource = 'actual'; }
+  }
+  if (item.progression.version === 2 && data.performedLoad != null && !zeroAssistance) {
     r.choices = [loadChoice(item, data.performedLoad, null, equipment, translate)];
     return finish('matchActual', '所有正式組以相同實做負荷達標，可先將課表更新至本次實績。');
   }
@@ -438,7 +457,7 @@ function decide(session, ended, item, data, translate) {
       return finish('reps', '左右側下次目標不同，各組（左／右）為 {targets} 下', { targets: targets.map(group => group.join('／')).join('、') });
     }
     const byId = new Map(sets.map((set, i) => [set.id, targets[i][0]]));
-    const saveActualBase = r.baseSource === 'actual' && !(equipment.kind === 'added' && r.baseWeight === 0);
+    const saveActualBase = r.baseSource === 'actual' && (zeroAssistance || !(equipment.kind === 'added' && r.baseWeight === 0));
     const next = item.sets.map(set => {
       if (set.warmup) return { ...set };
       const target = saveActualBase ? setLoad(set, r.baseWeight, equipment) : { ...set };
@@ -453,8 +472,30 @@ function decide(session, ended, item, data, translate) {
     return finish('hold', '最高 RPE {rpe} 落在維持重量區間', { rpe: r.maxRpe });
   }
   const immediate = rule.role === 'main' && r.maxRpe <= rule.easyRpe;
+  if (policy?.rack && data.hole == null)
+    return finish('insufficient', '請補記全數正式組的同一孔位，再比較難度。');
   if (!immediate && r.successes < rule.successCount) {
     return finish('hold', '連續達標 {count}／{total} 次，維持處方', { count: r.successes, total: rule.successCount });
+  }
+  const unloaded = equipment.kind === 'bodyweight' || zeroAssistance ||
+    (['added','weighted'].includes(equipment.kind) && data.explicitZero);
+  if (policy && (unloaded || (policy.rack && data.actualBase > 0 && ['weighted','added'].includes(equipment.kind)))) {
+    r.choices = bodyweightChoices(item, policy, policy.rack ? data.hole : null, unloaded ? 0 : data.actualBase, translate);
+    if (!unloaded) {
+      r.choices = r.choices.filter(c => c.kind === 'lowerRack');
+      for (const choice of increaseChoices(item, data, translate)) r.choices.push({ ...choice, kind: 'rackLoadStep', hole: data.hole,
+        label: translate('同孔加重至 {target}', { target: choice.label }) });
+    }
+    if (r.choices.length) {
+      r.action = 'bodyweight';
+      const params = { sets: sets.length, reps: rule.maxReps, rpe: r.maxRpe, count: r.successes, hole: data.hole };
+      r.reason = translate(policy.rack ? '第 {hole} 孔，{sets} × {reps} 下，最高 RPE {rpe}，連續達標 {count} 次。'
+        : '{sets} × {reps} 下，最高 RPE {rpe}，連續達標 {count} 次。', params);
+      if (zeroAssistance) r.reason += ' ' + translate('目前外加 0 {unit}。', { unit: equipment.unit });
+      if (r.choices.some(choice => choice.kind === 'lowerRack' && choice.nextHole == null))
+        r.reason += ' ' + translate('要降低槓位，請在預覽填寫下一個較低的可用孔位。');
+      return r;
+    }
   }
   if (equipment.kind === 'bodyweight' || (['added', 'assisted'].includes(equipment.kind) && r.baseWeight === 0)) {
     return finish('hold', '已達徒手界線，此處方沒有下一個負重級距');
@@ -463,6 +504,10 @@ function decide(session, ended, item, data, translate) {
   r.choices = increaseChoices(item, data, translate);
   if (!r.choices.length) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
   const first = r.choices[0], load = first.load;
+  if (policy && load === 0 && (equipment.kind === 'assisted' || legacyAssistance)) {
+    r.unassistedNext = true;
+    return finish('increase', '已達最後一格輔助，下次可試徒手，每組 {reps} 下。', { reps: rule.minReps });
+  }
   if (first.manual) return finish('increase', '下一個重量增加 {percent}%，超過可選增幅 {limit}%。可保留原重，或自行選擇試重。', { percent: first.percent, limit: rule.maxIncreasePct });
   if (r.choices.length > 1) return finish('increase', '最高 RPE {rpe}，可依器材選擇加重階數。優先建議 {weight}。', { rpe: r.maxRpe, weight: `${load} ${equipment.unit}` });
   const delta = roundLoad(load - r.baseWeight);
@@ -473,13 +518,14 @@ function decide(session, ended, item, data, translate) {
 }
 
 // 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
-export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf) {
+export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf, previewPolicy, catalog) {
   const current = session.plannedItems?.find(item => item.id === itemId);
   if (!current?.progression || session.lightDay) return {
     action: session.lightDay ? 'light' : 'disabled', reason: translate(session.lightDay ? '本場為輕量日，不計入升降重。' : '當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
     rpeCount: 0, expectedRows: 0, baseWeight: null, baseSource: null, unit: null, choices: [],
   };
   const boundary = sessions.findIndex(other => other.id === session.id);
+  const options = bodyweightOptions(current.exercise, {}, catalog);
   const chronological = sessions.filter((other, i) => other.id !== session.id && !other.progressionPaused && !other.lightDay && hasProgressionRecord(other) &&
     (other.date < session.date || (other.date === session.date && (boundary < 0 || i < boundary))))
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -491,7 +537,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
       priorIdentity = null; priorActual = null; successes = 0; failures = 0;
       continue;
     }
-    const data = evidence(entry, item);
+    const data = evidence(entry, item, previewPolicy === undefined ? item.bodyweightPolicy : previewPolicy, options);
     const identity = [planIdentity(item, false), data.rackSignature];
     if (!same(identity, priorIdentity)) { successes = 0; failures = 0; priorActual = null; }
     if (priorActual != null && data.actualSignature != null && priorActual !== data.actualSignature) {

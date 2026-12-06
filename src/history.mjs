@@ -24,9 +24,10 @@ export function historyCharts(sessions) {
       const { exerciseId, name, mode, weightBasis, side, loadKind, row } = best;
       if (!charts.has(exerciseId)) charts.set(exerciseId, { exerciseId, name, series: new Map() });
       const chart = charts.get(exerciseId);
-      const key = JSON.stringify([exerciseId, mode, weightBasis, side]);
+      const pounds = ['weighted', 'assisted'].includes(weightBasis) && row.actual.inputWeightBasis === weightBasis && row.actual.weightUnit === 'lb';
+      const key = JSON.stringify(pounds ? [exerciseId, mode, weightBasis, side, 'lb'] : [exerciseId, mode, weightBasis, side]);
       if (!chart.series.has(key)) {
-        chart.series.set(key, { key, mode, weightBasis, side, loadKind, points: [] });
+        chart.series.set(key, { key, mode, weightBasis, side, loadKind, points: [], ...(pounds ? {unit:'lb'} : {}) });
       }
       chart.series.get(key).points.push({
         sessionId: session.id, date: session.date, row, isPR: records.get(session.id).has(row.id),
@@ -44,9 +45,9 @@ export function historyCharts(sessions) {
     for (const line of series) {
       if (line.weightBasis === 'added') line.loadKind = addedWeightModes.has(line.mode) ? 'weighted' : 'bodyweight';
       const weighted = line.loadKind === 'weighted';
-      line.unit = weighted ? 'kg' : UNITS[line.mode];
+      line.unit = weighted ? line.unit ?? 'kg' : UNITS[line.mode];
       for (const point of line.points) {
-        point.value = weighted ? (point.row.actual.weight ?? 0) : point.row.actual.value;
+        point.value = line.unit === 'lb' ? point.row.actual.weightLb : weighted ? (point.row.actual.weight ?? 0) : point.row.actual.value;
       }
       Object.assign(line, pointRange(line.points));
     }

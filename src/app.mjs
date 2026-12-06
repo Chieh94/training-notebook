@@ -5,7 +5,8 @@ import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.m
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
-import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion } from './progression-ui.mjs';
+import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, bodyweightEditorChanges } from './progression-ui.mjs';
+import { applyCardPrescription, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
@@ -627,7 +628,7 @@ function displayDumbbell(values, zone) {
   return dumbbellDisplayWeight(values.weight, zone, values.weightLb);
 }
 function previousSetText(row, zone) {
-  if (supportsMachineUnit(row.exercise)) zone = row.actual.weightUnit ?? 'kg';
+  if (supportsMachineUnit(row.exercise) || row.exercise.weightBasis === 'weighted') zone = row.actual.weightUnit ?? 'kg';
   const { weight, value, rpe } = row.actual;
   const showWeight = row.exercise.mode !== 'time' && row.exercise.weightBasis !== 'bodyweight';
   const load = weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填'))
@@ -662,7 +663,7 @@ function renderSession() {
     const adjustable = move.mode !== 'time' && move.weightBasis === 'added';
     const showWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight' && (!adjustable || addedWeightVisible(itemId, move, previous));
     const hasReference = rows.some(core.usesBodyweightReference);
-    const nativeUnit = supportsMachineUnit(move) ? snapshotWeightUnit(move) : snapshotDumbbellZone(move);
+    const nativeUnit = supportsMachineUnit(move) || move.weightBasis === 'weighted' ? snapshotWeightUnit(move) : snapshotDumbbellZone(move);
     const weightLabel = hasReference ? t('session.weight.reference') : showWeight ? weightHeading(move, nativeUnit) : '';
     const formal = rows.filter(row => !row.warmup);
     const setIds = [...new Set(formal.map(row => row.setId))];
@@ -678,9 +679,9 @@ function renderSession() {
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('＋負重／輔助')}</button>` : ''}
         <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:move.name}))}">⋯</button></div></div>
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
-      ${rows.map(row => row.warmup
+      ${rows.map(row => row.warmup && formal.length
         ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t))}</p>` : '')
-        : renderSessionRow(row, setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), nativeUnit)).join('')}
+        : renderSessionRow(row, row.warmup ? t('熱身') : setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), nativeUnit)).join('')}
       <footer class="session-card-footer">
         <button type="button" class="add-session-set" data-action="add-session-set" data-id="${esc(itemId)}">${t('＋ 加一組')}</button>
         ${move.weightBasis === 'barbell' && weightLabel ? renderPlateButton(itemId, formal) : ''}
@@ -743,6 +744,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
     <div class="col-rpe">${field('RPE', 'rpe', row.actual.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-actual="rpe"')}</div>
     <div class="col-confirm"><button type="button" class="confirm" aria-label="${esc(t('第 {set} 組{action}', {set:setLabel,action:t(result.done ? '更新' : '確認')}))}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : ''}</button></div>
     ${rack ? `<button type="button" class="set-rack-button" data-action="edit-set-rack" data-id="${id}" data-set-label="${esc(setLabel)}" aria-haspopup="dialog" aria-label="${esc(t('第 {set} 組，{rack}', { set: setLabel, rack }))}">${esc(rack)}</button>` : ''}
+    ${!activeSession.ended && !row.added && (row.exercise.weightBasis === 'assisted' || (row.exercise.weightBasis === 'added' && row.target.weight < 0)) ? `<button type="button" class="set-rack-button" data-action="record-unassisted" data-id="${id}">${t('本次徒手')}</button>` : ''}
     <small class="row-status">${result.done ? t(STATUSES[result.status]) : ''}</small>
   </div>`;
 }
@@ -785,8 +787,8 @@ function defaultPlanEquipment(move) {
 }
 function renderPlanItem(item, index, count) {
   const original = exercise(item.exerciseId), id = esc(item.id);
-  const move = core.planExercise(original, item);
-  const choices = { ...core.planEquipmentChoices(original) };
+  const move = core.planExercise(original, item, state.exercises);
+  const choices = { ...core.planEquipmentChoices(original, item, state.exercises) };
   const originalChoice = defaultPlanEquipment(original);
   if (!Object.hasOwn(choices, originalChoice)) choices[originalChoice] = originalChoice === 'time' ? MODES.time : BASES[originalChoice];
   const selectedBasis = item.weightBasis ?? originalChoice;
@@ -807,6 +809,7 @@ function renderPlanItem(item, index, count) {
       <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: move.name }))}">≡</span>
       <div class="plan-item-title"><h3>${esc(move.name)}</h3></div>${renderPlanMenu(item, index, count)}</div>
     <div class="plan-equipment" role="group" aria-label="${esc(t('{name} 使用器材', { name: move.name }))}">${equipment}</div>
+    ${item.weightBasis === 'weighted' ? `<label class="field"><span>${t('外加重量單位')}</span><select data-external-unit>${options({ kg: 'kg', lb: 'lb' }, weightUnit)}</select></label>` : ''}
     ${hasOldWeight ? `<p class="hint old-weight-hint">${t('這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。')}</p>` : ''}
     <div data-plan-suggestion>${renderPlanSuggestion(item)}</div>
     ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">${t('＋ 加一組')}</button>
@@ -946,7 +949,7 @@ function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
   const panels = new Map();
   chart.series.forEach((series, index) => {
-    const key = JSON.stringify([series.mode, series.weightBasis, series.loadKind]);
+    const key = JSON.stringify([series.mode, series.weightBasis, series.loadKind, series.unit]);
     if (!panels.has(key)) panels.set(key, []);
     panels.get(key).push({ series, index });
   });
@@ -1233,7 +1236,7 @@ function progressionPreview(day, id) {
   }
   const { item, session, result, ongoing } = core.currentProgression(state, day, id, localDate(), t);
   // Options can change formal set count, reps or load (including the original lb value).
-  const choices = result?.choices.filter(choice => choice.sets.length !== item.sets.length || choice.sets.some((set, i) => {
+  const choices = result?.choices.filter(choice => choice.kind || choice.sets.length !== item.sets.length || choice.sets.some((set, i) => {
     const before = item.sets[i];
     return set.value !== before.value || set.weight !== before.weight ||
       displayDumbbell(set, result.unit) !== displayDumbbell(before, result.unit);
@@ -1245,10 +1248,10 @@ function progressionPreview(day, id) {
 function renderPlanSuggestion(draft) {
   if (!draft.progression || progressionDraft?.enabled === false) return '';
   const { item, result, choices } = progressionPreview(selectedPlanDay, draft.id);
-  const suggestion = planSuggestion(item, result, choices);
+  const suggestion = planSuggestion(item, result, choices, state.exercises);
   if (!suggestion) return '';
   return `<div class="plan-suggestion${suggestion.reduction ? ' reduce' : ''}">
-    <div><strong>${esc(suggestion.title)}</strong><small>${esc(suggestion.detail)}</small></div>
+    <div><strong>${esc(suggestion.title)}</strong><small>${esc(suggestion.detail)}</small>${result.bodyweightNotice && choices.length ? `<small>${esc(result.bodyweightNotice)}</small>` : ''}</div>
     <button type="button" data-action="progression-preview" data-id="${esc(draft.id)}" aria-haspopup="dialog"
       aria-label="${esc(t('預覽調整：{name}', { name: item.exercise.name }))}">${t('預覽調整')}</button></div>`;
 }
@@ -1262,13 +1265,19 @@ function previewStamp({ session, item, result }) {
   return JSON.stringify([program().id, session, item, result]);
 }
 
-function previewSets(move, previous, next) {
+function previewSets(move, previous, next, nextMove = move) {
   const formal = sets => sets.filter(set => !set.warmup);
   const oldSets = formal(previous), newSets = formal(next);
-  const label = set => set ? core.formatRow({ exercise: move, target: set }, true, t, false) : '—';
+  function label(set, exercise) {
+    if (!set) return '—';
+    const reps = core.formatRow({ exercise, target: set }, true, t, false);
+    const load = exercise.weightBasis === 'bodyweight' && set.weight == null ? t('徒手') + ' × ' : '';
+    const rack = set.rackPosition == null ? '' : ' · ' + t('槓位 {value}', { value: set.rackPosition });
+    return load + reps + rack;
+  }
   return `<table class="data-table"><thead><tr><th>${t('組')}</th><th>${t('目前處方')}</th><th>${t('套用後')}</th></tr></thead><tbody>${oldSets.map((old, index) => {
     const proposed = newSets.find(set => set.id === old.id);
-    return `<tr><th scope="row">${index + 1}</th><td>${esc(label(old))}</td><td>${esc(label(proposed))}</td></tr>`;
+    return `<tr><th scope="row">${index + 1}</th><td>${esc(label(old, move))}</td><td>${esc(label(proposed, nextMove))}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 
@@ -1277,39 +1286,98 @@ function showProgressionPreview(day, id) {
   modalContext = { type: 'progression-preview', id, day, preview, stamp: previewStamp(preview) };
   const { choices, reason, result, item } = preview;
   const manual = choices[0]?.manual;
+  const transition = result?.action === 'bodyweight';
   const draft = planItem(planDraft, day, id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
-    <p>${esc(reason)}</p>${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
+    <p>${esc(reason)}</p>${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : ''}${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
     <form id="progression-apply-form" class="stack">
     ${choices.length ? `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice" required>${manual ? `<option value="">${t('維持原重')}</option>` : ''}${choices.map((choice, index) =>
       `<option value="${index}">${esc(choice.label)}</option>`).join('')}</select></label>
-      <div data-progression-diff>${manual ? '' : previewSets(item.exercise, item.sets, choices[0].sets)}</div>
+      ${transition ? `<label class="field" data-load-input hidden><span>${t('實際外加重量')}</span><input type="number" name="externalLoad" inputmode="decimal" min="0" step="any"></label>
+        <label class="field" data-unit-input hidden><span>${t('外加重量單位')}</span><select name="externalUnit"><option>kg</option><option>lb</option></select></label>
+        <label class="field" data-hole-input hidden><span>${t('下一個較低的可用孔位')}</span><input type="number" name="nextHole" inputmode="numeric" min="0" step="1"></label>` : ''}
+      <div data-progression-diff>${manual || transition ? '' : previewSets(item.exercise, item.sets, choices[0].sets)}</div>
       ${manual && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
-    <div class="actions end"><button type="button" data-action="close-dialog">${t('關閉')}</button>
+    ${(transition && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
+    <div class="actions end"><button type="button" data-action="close-dialog">${t(transition ? (item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : '關閉')}</button>
     ${choices.length ? `<button type="submit" class="primary" ${manual ? 'disabled' : ''}>${t('確認套用至課表')}</button>` : ''}</div></form>`;
+  if (transition) updateTransitionPreview(dialog.querySelector('form'), true);
   dialog.showModal();
 }
 
-async function applyProgressionPreview(form) {
-  const { day, id, stamp } = modalContext;
+function transitionInput(form, choice) {
+  return { load: form.elements.externalLoad?.valueAsNumber, unit: choice.unit ?? form.elements.externalUnit?.value,
+    hole: form.elements.nextHole?.valueAsNumber };
+}
+
+function updateTransitionPreview(form, selectionChanged) {
+  const { item, choices } = modalContext.preview;
+  const selected = form.elements.progressionChoice.value;
+  const choice = selected === '' ? null : choices[Number(selected)];
+  const loading = choice?.kind === 'externalLoad';
+  for (const [selector, visible] of [['[data-load-input]', loading], ['[data-unit-input]', loading],
+    ['[data-hole-input]', choice?.kind === 'lowerRack' && choice.nextHole == null]]) {
+    const label = form.querySelector(selector);
+    label.hidden = !visible;
+    label.lastElementChild.disabled = !visible;
+  }
+  if (loading && choice.unit) form.elements.externalUnit.value = choice.unit;
+  form.elements.externalUnit.disabled = !loading || Boolean(choice?.unit);
+  if (selectionChanged && loading && !form.elements.externalLoad.value && choice.base > 0)
+    form.elements.externalLoad.value = choice.base + item.progression.rule.step;
+  const diff = form.querySelector('[data-progression-diff]');
   const submit = form.querySelector('[type=submit]');
-  if (!submit || submit.disabled || form.elements.progressionChoice.value === '') return;
-  const choiceIndex = Number(form.elements.progressionChoice.value);
-  submit.disabled = true;
+  if (!choice) {
+    diff.textContent = '';
+    submit.disabled = true;
+    return;
+  }
+  try {
+    const patch = resolveBodyweightChoice(item, choice, transitionInput(form, choice));
+    const nextMove = { ...item.exercise, ...patch };
+    diff.innerHTML = previewSets(item.exercise, item.sets, patch.sets, nextMove);
+    if (patch.weightBasis && patch.weightBasis !== item.exercise.weightBasis) {
+      const warmups = item.sets.filter(s => s.warmup);
+      if (warmups.length) diff.innerHTML += `<p>${t('以下熱身組將另存為原記法的熱身項目。')}</p><ul>${warmups.map(s => `<li>${esc(core.formatRow({exercise:item.exercise,target:s},true,t,false))}</li>`).join('')}</ul>`;
+    }
+    submit.disabled = false;
+  } catch (error) {
+    diff.textContent = error.message;
+    submit.disabled = true;
+  }
+}
+
+async function applyProgressionPreview(form, mute = false) {
+  const { day, id, stamp } = modalContext;
+  const submit = form.querySelector(mute ? '[data-action=mute-load-prompt]' : '[type=submit]');
+  if (dialog.inert || !submit || submit.disabled || (!mute && form.elements.progressionChoice.value === '')) return;
+  const choiceIndex = Number(form.elements.progressionChoice?.value);
+  dialog.inert = true;
   try {
     await saveQueue;
     const fresh = progressionPreview(day, id);
-    if (previewStamp(fresh) !== stamp || !fresh.choices[choiceIndex]) throw new Error(t('資料已變更，請重新核對課表。'));
+    if (previewStamp(fresh) !== stamp || (!mute && !fresh.choices[choiceIndex])) throw new Error(t('資料已變更，請重新核對課表。'));
     const dirty = planHasEdits();
     const days = clone(program().days);
-    planItem(days, day, id).sets = fresh.choices[choiceIndex].sets;
+    const card = planItem(days, day, id);
+    let companion;
+    if (mute) card.loadPrompt = false;
+    else {
+      const choice = fresh.choices[choiceIndex];
+      const patch = choice.kind ? resolveBodyweightChoice(fresh.item, choice, transitionInput(form, choice)) : { sets: choice.sets };
+      companion = applyCardPrescription(days.find(d => d.day === day).items, card, exercise(card.exerciseId), patch, uid('item'));
+    }
     const next = core.reviseProgram(state, days, localDate());
     await persist(next, { expectedState: state });
     if (dirty) {
       const active = program();
       Object.assign(planItem(planDraft, day, id), clone(planItem(active.days, day, id)));
+      if (companion) {
+        const list = planDraft.find(d => d.day === day).items;
+        list.splice(list.findIndex(i => i.id === id), 0, clone(planItem(active.days, day, companion.id)));
+      }
       savedPlan = planFingerprint(active.days, active.progressionDefaults);
     } else {
       planDraft = null; ensureDraft();
@@ -1321,7 +1389,7 @@ async function applyProgressionPreview(form) {
       return;
     }
     throw error;
-  } finally { submit.disabled = false; }
+  } finally { dialog.inert = false; }
 }
 
 async function refreshConflictedPlan() {
@@ -1726,6 +1794,14 @@ document.addEventListener('click', async event => {
       main.querySelector(`[data-action="toggle-weight"][data-id="${CSS.escape(id)}"]`).focus({ preventScroll: true });
       return;
     }
+    if (action === 'record-unassisted') {
+      if (!valid(main, invalidSessionFields)) return;
+      const row = activeSession.rows.find(r => r.id === id);
+      const fields = nativeWeightFields(0, snapshotWeightUnit(row.exercise), row.exercise.weightBasis);
+      const next = core.updateRow(row, fields, false);
+      await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(r => r.id === id ? next : r) });
+      render(); return;
+    }
     if (action === 'add-session-set') {
       if (!valid(main, invalidSessionFields)) return;
       await applySessionEdit(core.addSetToItem(activeSession, id, state));
@@ -1772,8 +1848,8 @@ document.addEventListener('click', async event => {
       if (action === 'progression-preview') showProgressionPreview(selectedPlanDay, id);
       else {
         modalContext = { type: 'progression-rule', item };
-        const move = item ? core.planExercise(exercise(item.exerciseId), item) : null;
-        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(move?.name), move, tab === 'profile');
+        const move = item ? core.planExercise(exercise(item.exerciseId), item, state.exercises) : null;
+        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(move?.name), move, tab === 'profile', state.exercises);
         dialog.showModal();
       }
       return;
@@ -1783,14 +1859,25 @@ document.addEventListener('click', async event => {
       button.form.querySelector('[data-dialog-error]').hidden = true;
       return;
     }
+    if (action === 'mute-load-prompt') { await applyProgressionPreview(button.form, true); return; }
     if (action === 'plan-weight-basis' && validPlan()) {
       const itemId = button.closest('[data-item]').dataset.item;
       const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === itemId);
       const basis = button.dataset.basis;
-      if (basis !== 'added' && item.sets.some(set => set.weight < 0)) {
+      const original = exercise(item.exerciseId), oldMove = core.planExercise(original, item, state.exercises);
+      if (basis !== 'weighted' && basis !== 'added' && item.sets.some(set => set.weight < 0)) {
         throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
       }
-      if (basis === defaultPlanEquipment(exercise(item.exerciseId))) delete item.weightBasis;
+      if (basis === 'weighted' && oldMove.weightBasis !== 'weighted' && original.weightBasis !== 'weighted') {
+        const unit = oldMove.weightBasis === 'assisted' ? snapshotWeightUnit(oldMove) : 'kg';
+        const sets = item.sets.map(s => s.warmup ? s : { ...s, weight: null, weightLb: undefined, weightUnit: undefined, inputWeightBasis: undefined });
+        applyCardPrescription(planDraft.find(d => d.day === selectedPlanDay).items, item, original, { weightBasis: basis, externalUnit: unit, sets }, uid('item'));
+      } else if (oldMove.weightBasis === 'weighted' && basis !== 'weighted' && item.externalUnit) {
+        const sets = item.sets.map(s => s.warmup ? s : { ...s, weight: null, weightLb: undefined, weightUnit: undefined, inputWeightBasis: undefined });
+        applyCardPrescription(planDraft.find(d => d.day === selectedPlanDay).items, item, original, { weightBasis: basis, sets }, uid('item'));
+        delete item.externalUnit;
+      }
+      if (basis === defaultPlanEquipment(original) && !item.externalUnit) delete item.weightBasis;
       else item.weightBasis = basis;
       render();
       main.querySelector(`[data-item="${CSS.escape(itemId)}"] [data-basis="${basis}"]`).focus({ preventScroll: true });
@@ -1873,7 +1960,7 @@ document.addEventListener('click', async event => {
       dialog.showModal();
       dialog.querySelector('[name=rack]').select();
     }
-    if (action === 'close-dialog' && !dialog.querySelector('form button[type=submit]:disabled')) dialog.close();
+    if (action === 'close-dialog' && !dialogBusy()) dialog.close();
     if (action === 'open-session') openSavedSession(id);
     if (action === 'use-previous' || action === 'toggle-failed') {
       const index = activeSession.rows.findIndex(row => row.id === id);
@@ -1934,9 +2021,11 @@ document.addEventListener('click', async event => {
   } catch (error) { notify(error.message, true); }
 });
 
-dialog.addEventListener('cancel', event => {
-  if (dialog.querySelector('form button[type=submit]:disabled')) event.preventDefault();
-});
+function dialogBusy() {
+  if (dialog.querySelector('#progression-apply-form')) return dialog.inert;
+  return dialog.inert || Boolean(dialog.querySelector('form button[type=submit]:disabled'));
+}
+dialog.addEventListener('cancel', event => { if (dialogBusy()) event.preventDefault(); });
 for (const picker of [plateDialog, dumbbellDialog]) {
   picker.addEventListener('cancel', event => { if (picker.inert) event.preventDefault(); });
 }
@@ -1969,6 +2058,12 @@ document.addEventListener('submit', async event => {
     if (form.id === 'progression-form') {
       const config = readRuleEditor(form, progressionDraft, planDraft);
       const item = modalContext.item;
+      if (item) {
+        for (const [key, value] of Object.entries(bodyweightEditorChanges(form, item))) {
+          if (value === undefined) delete item[key];
+          else item[key] = value;
+        }
+      }
       if (!item) progressionDraft = config;
       else if (config) item.progression = config;
       else delete item.progression;
@@ -2148,7 +2243,20 @@ document.addEventListener('change', async event => {
   const input = event.target;
   try {
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
+    if (input.name === 'rackProgression') { input.form.querySelector('[data-hole-order]').hidden = !input.checked; return; }
+    if (input.matches('[data-external-unit]')) {
+      const card = planItem(planDraft, selectedPlanDay, input.closest('[data-item]').dataset.item);
+      // Unit switches preserve the physical load; later edits retain the entered native value.
+      const unit = input.value;
+      for (const s of card.sets) {
+        const load = unit === 'lb' ? dumbbellDisplayWeight(s.weight, 'lb', s.weightLb) : s.weight;
+        delete s.weightLb; delete s.weightUnit; delete s.inputWeightBasis;
+        Object.assign(s, nativeWeightFields(load, unit, 'weighted'));
+      }
+      card.externalUnit = unit; render(); return;
+    }
     if (input.name === 'progressionChoice') {
+      if (modalContext.preview.result?.action === 'bodyweight') { updateTransitionPreview(input.form, true); return; }
       const { item, choices } = modalContext.preview;
       const choice = input.value === '' ? null : choices[Number(input.value)];
       input.form.querySelector('[type=submit]').disabled = !choice;
@@ -2259,6 +2367,12 @@ document.addEventListener('change', async event => {
     }
     if (input.dataset.actual && !input.validity.valid) input.reportValidity();
   } catch (error) { notify(error.message, true); }
+});
+
+document.addEventListener('input', event => {
+  const input = event.target;
+  if (modalContext?.type === 'progression-preview' && ['externalUnit','externalLoad','nextHole'].includes(input.name))
+    updateTransitionPreview(input.form, false);
 });
 
 async function initialize() {

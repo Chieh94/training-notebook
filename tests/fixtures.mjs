@@ -1,8 +1,40 @@
-import { createState, startSession, updateRow, saveSession, weightInterpretation } from '../src/core.mjs';
+import { createState, createPlanItem, reviseProgram, startSession, updateRow, saveSession, setRowRackPosition, updateSessionBodyweight, weightInterpretation } from '../src/core.mjs';
+import { nativeWeightFields, snapshotWeightUnit } from '../src/plates.mjs';
 import { appendLibraryExercises } from '../src/library.mjs';
 
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
+
+export function bodyweightPlan(name, options = {}) {
+  const state = createState('2026-11-30');
+  const move = state.exercises.find(exercise => exercise.name === name);
+  Object.assign(move, options.exercise);
+  const card = createPlanItem(move, 'bw-slot');
+  Object.assign(card, options.card);
+  const unit = snapshotWeightUnit(move);
+  card.sets = [1, 2, 3].map(i => ({ id: 'work-' + i, value: options.target ?? 8, rpe: null, warmup: false,
+    ...nativeWeightFields(options.weight ?? null, unit, move.weightBasis) }));
+  if (options.warmup) card.sets.unshift({ ...card.sets[0], id: 'warm', warmup: true, value: 5,
+    ...nativeWeightFields(options.warmup, unit, move.weightBasis) });
+  const other = { ...card, id: 'other-day', sets: card.sets.map(s => ({...s, id: 'other-' + s.id})) };
+  return reviseProgram(state, [{ day: 1, items: [card] }, { day: 2, items: [other] }], '2026-11-30');
+}
+
+export function recordBodyweightSets(state, options = {}) {
+  let session = startSession(state, options.day ?? 1, options.date ?? '2026-12-01');
+  if (options.bodyweight != null) session = updateSessionBodyweight(session, options.bodyweight);
+  const work = session.rows.filter(row => !row.warmup);
+  for (const [i, row] of work.entries()) {
+    const values = { value: options.reps?.[i] ?? 12, rpe: options.rpes ? options.rpes[i] : 8 };
+    if (options.loads) Object.assign(values, nativeWeightFields(options.loads[i], snapshotWeightUnit(row.exercise), row.exercise.weightBasis));
+    const index = session.rows.findIndex(entry => entry.id === row.id);
+    session.rows[index] = updateRow(row, values, i !== options.unchecked);
+    if (options.holes) session = setRowRackPosition(session, row.id, options.holes[i]);
+  }
+  session.ended = true;
+  if (options.light) session.lightDay = true;
+  return saveSession(state, session);
+}
 
 export function legacyProgressionDefaults() {
   const load = { increment: 2.5, step: 2.5, failCount: 2, deloadMin: 5, deloadMax: 10 };

@@ -1,0 +1,121 @@
+import { t } from './i18n.mjs';
+import { nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
+
+// The first installation also seeds two of the library movements with exercise IDs.
+const rows = new Set(['library-back-03', 'library-back-16', 'library-back-17']);
+const pulling = new Set(['exercise-6', 'library-back-01', 'library-back-02']);
+const loadable = new Set(['exercise-4', 'library-chest-09', 'library-chest-10',
+  'library-triceps-08', 'library-triceps-09', 'library-hamstrings-13', 'library-hamstrings-14',
+  'library-glutes-10', 'library-calves-11', 'library-core-01', 'library-core-02']);
+const optional = new Set(['library-triceps-10', 'library-hamstrings-12']);
+const eligibleBases = ['bodyweight', 'assisted', 'added', 'weighted'];
+
+function libraryFamily(id) {
+  return (id ?? '').replace(/^(library-[a-z]+-\d+)-[a-z]+$/, '$1');
+}
+
+// Library migration appends its exercise after the entries that occupied its IDs.
+// This order survives renaming and backup. It also covers gaps in the suffixes.
+export function hasCustomLibraryId(move, catalog) {
+  if (move.customLibraryId) return true;
+  if (!catalog || !move.id?.startsWith('library-')) return false;
+  const family = libraryFamily(move.id);
+  if (!rows.has(family) && !pulling.has(family) && !loadable.has(family) && !optional.has(family)) return false;
+  const owner = catalog.findLast(entry => !entry.customLibraryId && libraryFamily(entry.id) === family);
+  return owner?.id !== move.id && catalog.some(entry => entry.id === move.id);
+}
+
+export function bodyweightOptions(move, card = {}, catalog) {
+  const id = hasCustomLibraryId(move, catalog) ? null : libraryFamily(move.id);
+  const rack = rows.has(id) || card.rackProgression === true;
+  const usual = rack || pulling.has(id) || loadable.has(id);
+  return { eligible: move.mode === 'reps' && eligibleBases.includes(move.weightBasis),
+    rack, load: card.loadPrompt ?? usual, pull: pulling.has(id), earlyNotice: !rack && !loadable.has(id) && !optional.has(id),
+    selectable: usual || optional.has(id) || typeof card.loadPrompt === 'boolean' && (card.loadPrompt || card.weightBasis === 'weighted') };
+}
+
+export function cardBodyweightPolicy(move, card, catalog) {
+  const { eligible, rack, load } = bodyweightOptions(move, card, catalog);
+  if (!eligible || card.progression?.role !== 'accessory' || (!rack && !load)) return null;
+  return { rack, load, ...(rack && card.rackOrder?.length ? { holes: [...card.rackOrder] } : {}) };
+}
+
+export function validHoleOrder(order) {
+  return Array.isArray(order) && order.length > 0 && new Set(order).size === order.length &&
+    order.every(hole => Number.isSafeInteger(hole) && hole >= 0);
+}
+
+export function validateBodyweightCard(card) {
+  for (const key of ['loadPrompt', 'rackProgression']) {
+    if (Object.hasOwn(card, key) && typeof card[key] !== 'boolean') throw new Error(t('動作設定不完整'));
+  }
+  if (Object.hasOwn(card, 'rackOrder') && !validHoleOrder(card.rackOrder)) throw new Error(t('可用孔位請由高到低填寫，相同孔位只填一次。'));
+  if (Object.hasOwn(card, 'externalUnit') && (card.weightBasis !== 'weighted' || !['kg', 'lb'].includes(card.externalUnit))) throw new Error(t('重量單位'));
+}
+
+export const usesBodyweightFormat = card => ['loadPrompt','rackProgression','rackOrder','externalUnit'].some(key => Object.hasOwn(card, key)) || card.weightBasis === 'weighted';
+
+// A preview can describe a choice before the user supplies their actual plate or next hole.
+export function bodyweightChoices(item, policy, hole, base, translate) {
+  const choices = [];
+  const holes = policy.holes ?? [];
+  const index = holes.indexOf(hole);
+  if (policy.rack && (index < 0 || index + 1 < holes.length)) {
+    choices.push({ kind: 'lowerRack', hole, base, nextHole: index < 0 ? null : holes[index + 1],
+      label: translate('降低一個可用孔位') });
+  }
+  if (policy.load) {
+    const unit = snapshotWeightUnit(item.exercise);
+    choices.push({ kind: 'externalLoad', hole, base,
+      unit: item.exercise.weightBasis === 'bodyweight' ? null : unit,
+      label: translate(policy.rack ? '同孔位增加負重' : '轉負重') });
+  }
+  return choices;
+}
+
+export function resolveBodyweightChoice(item, choice, input = {}) {
+  if (choice.kind === 'rackLoadStep') return { sets: choice.sets.map(s => s.warmup ? { ...s } : { ...s, rackPosition: choice.hole }) };
+  const next = { sets: item.sets.map(s => ({ ...s })) };
+  if (choice.kind === 'lowerRack') {
+    const hole = choice.nextHole ?? input.hole;
+    if (!Number.isSafeInteger(hole) || hole < 0 || hole === choice.hole) throw new Error(t('請填下一個較低的實體孔位。'));
+    for (const set of next.sets.filter(s => !s.warmup)) {
+      set.value = item.progression.rule.minReps;
+      set.rackPosition = hole;
+      if (['weighted', 'added', 'assisted'].includes(item.exercise.weightBasis))
+        Object.assign(set, nativeWeightFields(choice.base, snapshotWeightUnit(item.exercise), item.exercise.weightBasis));
+    }
+    return next;
+  }
+  const { load, unit } = input;
+  if (!['kg','lb'].includes(unit) || !Number.isFinite(load) || load <= (choice.base ?? 0) ||
+      (choice.unit && unit !== choice.unit)) throw new Error(t('請選擇實際使用的外加重量與單位。'));
+  next.weightBasis = 'weighted';
+  next.externalUnit = unit;
+  const fields = nativeWeightFields(load, unit, 'weighted');
+  if (!(fields.weight > 0)) throw new Error(t('請選擇實際使用的外加重量與單位。'));
+  for (const set of next.sets.filter(s => !s.warmup)) {
+    delete set.weightLb;
+    delete set.weightUnit;
+    delete set.inputWeightBasis;
+    Object.assign(set, fields, { value: item.progression.rule.minReps });
+    if (choice.hole != null) set.rackPosition = choice.hole;
+  }
+  return next;
+}
+
+// Move existing warm-ups into their own card before changing what their numbers mean.
+export function applyCardPrescription(items, card, exercise, patch, warmupId) {
+  const previousBasis = card.weightBasis ?? exercise.weightBasis;
+  const warmups = card.sets.filter(set => set.warmup);
+  let companion = null;
+  if (patch.weightBasis && patch.weightBasis !== previousBasis && warmups.length) {
+    companion = { ...card, id: warmupId, sets: warmups };
+    delete companion.progression;
+    delete companion.progressionSince;
+    items.splice(items.indexOf(card), 0, companion);
+    patch = { ...patch, sets: patch.sets.filter(set => !set.warmup) };
+  }
+  Object.assign(card, patch);
+  return companion;
+}

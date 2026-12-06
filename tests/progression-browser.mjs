@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
-import { legacyState } from './fixtures.mjs';
+import { bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
 
 export async function checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
@@ -42,6 +42,63 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     }
   };
   try {
+    await check('零輔助以原磅數預覽，保留熱身、取消與連按確認只存一版', async () => {
+      const state = recordBodyweightSets(bodyweightPlan('引體向上', {
+        exercise: { machineUnit: 'lb', machineStep: 5 }, weight: 5, warmup: 15,
+      }), { loads: [0, 0, 0] });
+      await load(state);
+      await click('[data-tab=plan]');
+      const open = '[data-item="bw-slot"] .plan-suggestion button';
+      const form = '#progression-apply-form';
+      await click(open);
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').value"), 'lb');
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').disabled"), true);
+      assert.ok(await evaluate("document.querySelector('#progression-apply-form [type=submit]').disabled"));
+      await click(form + ' [data-action=close-dialog]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      await click(open);
+      for (const type of ['rawKeyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      }
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      assert.equal((await readState()).programs.length, state.programs.length);
+      await click(open);
+      await fill('[name=externalLoad]', 5.125);
+      const diff = await evaluate("document.querySelector('[data-progression-diff]').textContent");
+      assert.match(diff, /外加 5.125 lb/);
+      assert.match(diff, /輔助 15 lb/);
+      await click(form + ' [data-action=close-dialog]');
+      assert.equal((await readState()).programs.length, state.programs.length);
+      await click(open); await fill('[name=externalLoad]', 5.125);
+      await evaluate("(() => { const b = document.querySelector('#progression-apply-form [type=submit]'); b.click(); b.click(); })()");
+      await saved(); await waitFor("!document.querySelector('#exercise-dialog').open");
+      const after = await readState();
+      assert.equal(after.programs.length, state.programs.length + 1);
+      const [warm, work] = currentProgram(after).days[0].items;
+      assert.equal(warm.sets[0].inputWeightBasis, 'assisted');
+      assert.ok(work.sets.every(s => s.weightLb === 5.125 && s.value === 8));
+      assert.deepEqual(currentProgram(after).days[1], currentProgram(state).days[1]);
+    });
+    await check('板凳撐體逐卡開啟、預覽停用與重開 App', async () => {
+      const state = recordBodyweightSets(bodyweightPlan('板凳撐體'));
+      const hint = '[data-item="bw-slot"] .plan-suggestion';
+      await load(state); await click('[data-tab=plan]');
+      assert.equal(await evaluate(`document.querySelector('${hint}')`), null);
+      await click(itemButton('bw-slot', 'progression-item'));
+      assert.equal(await evaluate("document.querySelector('[name=loadPrompt]').checked"), false);
+      await click('[name=loadPrompt]'); await click('#progression-form [type=submit]');
+      await click(trigger('save-plan')); await saved();
+      await click(hint + ' button');
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').disabled"), false);
+      await fill('[name=externalLoad]', 2.5);
+      assert.match(await evaluate("document.querySelector('[data-progression-diff] td').textContent"), /徒手 × 8 下/);
+      await click('[data-action=mute-load-prompt]'); await saved();
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+      await click('[data-tab=plan]');
+      assert.equal(await evaluate(`document.querySelector('${hint}')`), null);
+      assert.equal(currentProgram(await readState()).days[0].items[0].loadPrompt, false);
+    });
     await check('新課表全域開關只在儲存後生效，暫停時加入清單動作仍保留角色，個別停用可跨開關保存', async () => {
       const fresh = createState('2026-12-06');
       const excluded = currentProgram(fresh).days[0].items[0];
