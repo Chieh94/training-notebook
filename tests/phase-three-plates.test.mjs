@@ -5,6 +5,16 @@ import { createState, defaultProfileSettings } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { legacyState } from './fixtures.mjs';
 
+test('新建資料使用已定稿的 20 kg 空槓、兩架全選槓片與公斤／磅兩套啞鈴', () => {
+  const { profile } = createState('2026-12-06');
+  const inventory = [25, 20, 15, 10, 5, 2.5, 1.25].map(weight => ({ weight, pairs: 20 }));
+  assert.equal(profile.barWeight, 20);
+  assert.deepEqual(profile.plates, inventory);
+  for (const rack of ['squat', 'bench']) assert.deepEqual(plateInventory(profile, rack), inventory);
+  assert.deepEqual(dumbbellWeights(profile, 'kg'), Array.from({length: 25}, (_, i) => 2 * (i + 1)));
+  assert.deepEqual(dumbbellWeights(profile, 'lb'), Array.from({length: 20}, (_, i) => 5 * (i + 1)));
+});
+
 test('深蹲架與臥推架共用槓重及對數，各自選片；空分區只剩空槓', () => {
   const profile = defaultProfileSettings();
   profile.equipmentZones = { squat: [20, 10, 5, 2.5, 999] };

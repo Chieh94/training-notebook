@@ -440,7 +440,9 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 #report-profile > summary { font-size: var(--card-title-size); }
 #report-profile #profile-form { display: grid; gap: 14px; padding-block: 8px 16px; }
 #report-profile :is(input, textarea, select) { font-size: max(16px, 1em); }
-#report-profile #profile-form textarea { min-height: 66px; }
+/* Scale the original two-line fields, including their padding and border. */
+#weekly-markdown { min-height: calc(7lh + 77px); }
+#report-profile #profile-form textarea { min-height: calc(3lh + 33px); }
 html.soft-keyboard body:has(#report-profile[open]) .app-shell {
   padding-bottom: calc(var(--keyboard-height) + var(--nav-height) + var(--rest-height) + 16px);
 }
@@ -539,6 +541,26 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
   border-radius: 9px; background: var(--card); font-size: var(--secondary-size);
 }
 .plan-equipment button[aria-pressed=true] { color: white; background: var(--green); border-color: var(--green); }
+[data-plan-suggestion]:empty { display: none; }
+.plan-suggestion {
+  --accent: #48725a; --surface: #eff3eb; --text: #243e30;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 4px 0 7px; padding: 4px 8px 4px 10px; border-inline-start: 3px solid var(--accent);
+  border-radius: 3px 8px 8px 3px; color: var(--text); background: var(--surface);
+}
+.plan-suggestion.reduce { --accent: #856329; --surface: #f6f1e7; --text: #4d3a1c; }
+.plan-suggestion > div { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.plan-suggestion strong { font-size: .97rem; line-height: 1.35; }
+.plan-suggestion small { color: inherit; font-size: .78rem; }
+.plan-suggestion button {
+  flex: none; min-height: 44px; padding: 4px; border: 0;
+  color: inherit; background: transparent; font-size: .8rem;
+}
+.plan-suggestion button::after { content: '›'; margin-inline-start: 4px; }
+@media (prefers-color-scheme: dark) {
+  .plan-suggestion { --accent: #9fd6aa; --surface: #243a2d; --text: #ecf4ec; }
+  .plan-suggestion.reduce { --accent: #dfba77; --surface: #3c301e; --text: #f9eedb; }
+}
 .plan-drag-handle {
   display: grid; place-items: center; width: 44px; height: 44px; flex: none;
   color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: grab;

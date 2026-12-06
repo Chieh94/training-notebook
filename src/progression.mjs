@@ -304,7 +304,7 @@ function loadChoice(item, load, resetReps, equipment, translate) {
   });
   const weight = `${load} ${equipment.unit}`;
   const label = resetReps == null ? weight : translate('{weight}，每組 {reps} 下', { weight, reps: resetReps });
-  return { label, sets };
+  return { label, sets, load };
 }
 
 function decide(session, ended, item, data, translate) {

@@ -5,7 +5,8 @@ import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.m
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
-import { ruleEditor, changeRuleRole, readRuleEditor } from './progression-ui.mjs';
+import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion } from './progression-ui.mjs';
+import { effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
@@ -774,6 +775,7 @@ function renderPlanMenu(item, index, count) {
     ${index < count - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">${t('下移')}</button>` : ''}
     <button type="button" data-action="plan-exercise-settings" data-id="${esc(item.exerciseId)}">${t('動作設定…')}</button>
     <button type="button" data-action="progression-item" data-id="${id}" aria-haspopup="dialog">${t('升降重規則')}</button>
+    ${item.progression && progressionDraft?.enabled !== false ? `<button type="button" data-action="progression-preview" data-id="${id}" aria-haspopup="dialog">${t('查看升降重結果')}</button>` : ''}
     <button type="button" data-action="remove-item" data-id="${id}">${t('移除動作')}</button></div></details>`;
 }
 function defaultPlanEquipment(move) {
@@ -804,7 +806,7 @@ function renderPlanItem(item, index, count) {
       <div class="plan-item-title"><h3>${esc(move.name)}</h3></div>${renderPlanMenu(item, index, count)}</div>
     <div class="plan-equipment" role="group" aria-label="${esc(t('{name} 使用器材', { name: move.name }))}">${equipment}</div>
     ${hasOldWeight ? `<p class="hint old-weight-hint">${t('這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。')}</p>` : ''}
-    ${item.progression && progressionDraft?.enabled !== false ? `<button type="button" class="small" data-action="progression-preview" data-id="${id}" aria-haspopup="dialog">${t('查看升降重結果')}</button>` : ''}
+    <div data-plan-suggestion>${renderPlanSuggestion(item)}</div>
     ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">${t('＋ 加一組')}</button>
       <div class="plan-rest" role="group" aria-label="${esc(t('{name} 組間休息', { name: move.name }))}">
         <button type="button" data-action="plan-rest-step" data-delta="-30" ${move.restSeconds === 0 ? 'disabled' : ''}>${t('−30 秒')}</button>
@@ -1198,6 +1200,7 @@ function setPlanRest(item, seconds) {
   card.querySelector('[data-plan-rest]').textContent = t('休 {time}', { time: restClock(seconds) });
   card.querySelector('[data-delta="-30"]').disabled = seconds === 0;
   card.querySelector('[data-delta="30"]').disabled = seconds === Number.MAX_SAFE_INTEGER;
+  updatePlanSuggestion(card, item);
   updatePlanSaveNote();
 }
 function showPlanRestDialog(item, seconds) {
@@ -1217,14 +1220,43 @@ function planItem(days, day, id) {
 
 function progressionPreview(day, id) {
   const stored = planItem(program().days, day, id), draft = planItem(planDraft, day, id);
-  const { session, item, result, ongoing } = core.currentProgression(state, day, id, localDate(), t);
-  const differs = JSON.stringify(stored) !== JSON.stringify(draft) ||
-    JSON.stringify(program().progressionDefaults) !== JSON.stringify(progressionDraft);
-  const choices = !differs && result ? result.choices.filter(choice =>
-    JSON.stringify(choice.sets) !== JSON.stringify(item.sets)) : [];
-  const reason = differs ? t('此項目的規則或處方已編輯，請先儲存後重新計算。')
-    : result?.reason ?? t(ongoing ? '此項目的最近一場訓練仍在進行中。' : '尚無相同規則與處方的已結束紀錄。');
-  return { item, result, choices, reason, stamp: JSON.stringify([program().id, day, id, session, item, result, differs]) };
+  const defaults = program().progressionDefaults;
+  const savedRule = effectiveProgression(defaults, stored?.progression);
+  const draftRule = effectiveProgression(progressionDraft, draft?.progression);
+  if (JSON.stringify(stored) !== JSON.stringify(draft) ||
+      (defaults?.enabled === false) !== (progressionDraft?.enabled === false) ||
+      (savedRule && Object.keys(savedRule).some(key => savedRule[key] !== draftRule?.[key]))) {
+    return { choices: [], reason: t('此項目的規則或處方已編輯，請先儲存後重新計算。') };
+  }
+  const { item, session, result, ongoing } = core.currentProgression(state, day, id, localDate(), t);
+  // Options can change formal set count, reps or load (including the original lb value).
+  const choices = result?.choices.filter(choice => choice.sets.length !== item.sets.length || choice.sets.some((set, i) => {
+    const before = item.sets[i];
+    return set.value !== before.value || set.weight !== before.weight ||
+      displayDumbbell(set, result.unit) !== displayDumbbell(before, result.unit);
+  })) ?? [];
+  const reason = result?.reason ?? t(ongoing ? '此項目的最近一場訓練仍在進行中。' : '尚無相同規則與處方的已結束紀錄。');
+  return { item, session, result, choices, reason };
+}
+
+function renderPlanSuggestion(draft) {
+  if (!draft.progression || progressionDraft?.enabled === false) return '';
+  const { item, result, choices } = progressionPreview(selectedPlanDay, draft.id);
+  const suggestion = planSuggestion(item, result, choices);
+  if (!suggestion) return '';
+  return `<div class="plan-suggestion${suggestion.reduction ? ' reduce' : ''}">
+    <div><strong>${esc(suggestion.title)}</strong><small>${esc(suggestion.detail)}</small></div>
+    <button type="button" data-action="progression-preview" data-id="${esc(draft.id)}" aria-haspopup="dialog"
+      aria-label="${esc(t('預覽調整：{name}', { name: item.exercise.name }))}">${t('預覽調整')}</button></div>`;
+}
+
+function updatePlanSuggestion(card, draft) {
+  const slot = card.querySelector('[data-plan-suggestion]');
+  slot.innerHTML = card.querySelector('[data-plan-field]:invalid') ? '' : renderPlanSuggestion(draft);
+}
+
+function previewStamp({ session, item, result }) {
+  return JSON.stringify([program().id, session, item, result]);
 }
 
 function previewSets(move, previous, next) {
@@ -1239,7 +1271,7 @@ function previewSets(move, previous, next) {
 
 function showProgressionPreview(day, id) {
   const preview = progressionPreview(day, id);
-  modalContext = { type: 'progression-preview', id, day, preview };
+  modalContext = { type: 'progression-preview', id, day, preview, stamp: previewStamp(preview) };
   const { choices, reason, result, item } = preview;
   const draft = planItem(planDraft, day, id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
@@ -1256,7 +1288,7 @@ function showProgressionPreview(day, id) {
 }
 
 async function applyProgressionPreview(form) {
-  const { day, id, preview } = modalContext;
+  const { day, id, stamp } = modalContext;
   const submit = form.querySelector('[type=submit]');
   if (!submit || submit.disabled) return;
   const choiceIndex = Number(form.elements.progressionChoice.value);
@@ -1264,7 +1296,7 @@ async function applyProgressionPreview(form) {
   try {
     await saveQueue;
     const fresh = progressionPreview(day, id);
-    if (fresh.stamp !== preview.stamp || !fresh.choices[choiceIndex]) throw new Error(t('資料已變更，請重新核對課表。'));
+    if (previewStamp(fresh) !== stamp || !fresh.choices[choiceIndex]) throw new Error(t('資料已變更，請重新核對課表。'));
     const dirty = planHasEdits();
     const days = clone(program().days);
     planItem(days, day, id).sets = fresh.choices[choiceIndex].sets;
@@ -2067,9 +2099,9 @@ document.addEventListener('input', event => {
     saveActive().catch(() => {});
   }
   if (input.dataset.planField && input.type !== 'checkbox') {
-    if (!input.validity.valid) { updatePlanSaveNote(); return; }
     const card = input.closest('[data-item]');
     const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === card.dataset.item);
+    if (!input.validity.valid) { updatePlanSuggestion(card, item); updatePlanSaveNote(); return; }
     const set = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
     if (input.dataset.planField === 'rackPosition' && !input.value) delete set.rackPosition;
     else if (input.dataset.planField === 'weight') {
@@ -2087,6 +2119,7 @@ document.addEventListener('input', event => {
       hint.hidden = !hasWeight;
       card.querySelector('.plan-grid-head').children[2].textContent = hasWeight ? 'kg' : '';
     }
+    updatePlanSuggestion(card, item);
     updatePlanSaveNote();
   }
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));

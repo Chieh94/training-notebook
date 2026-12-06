@@ -5,6 +5,7 @@ import {
   validateItemProgression, validateProgressionSnapshot, evaluateProgression, sameProgressionPlan,
 } from '../src/progression.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
+import { planSuggestion } from '../src/progression-ui.mjs';
 
 const profile = { barWeight: 20, plates: [1.25, 2.5, 5, 10, 20].map(weight => ({ weight, pairs: 4 })) };
 function attempt(id, options = {}) {
@@ -32,6 +33,30 @@ function attempt(id, options = {}) {
   return { id, date, day, ended, counted: true, plannedItems: [item], rows };
 }
 function evaluation(history, current = history.at(-1)) { return evaluateProgression(history, current, 'slot'); }
+
+test('課表卡依實際可套用的處方顯示磅數、輔助方向、逐組次數或減組', () => {
+  function suggestion(options, count = 1) {
+    const history = Array.from({length: count}, (_, i) => attempt(String(i), options));
+    const result = evaluation(history);
+    return planSuggestion(history.at(-1).plannedItems[0], result, result.choices);
+  }
+  assert.equal(suggestion({}), null); // Only one of two required successes.
+  assert.equal(suggestion({ ended:false }), null);
+  assert.equal(suggestion({ rpes:[9,9,9] }), null);
+  assert.equal(suggestion({ rpes:[7,null,7] }), null);
+  assert.equal(suggestion({ role:'accessory', unilateral:true, reps:[8], done:[[8,10]], loads:[60], rpes:[7] }), null);
+  assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[100], reps:[5], rpes:[7] }), null);
+  assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[5], reps:[5], done:[4], rpes:[9] }, 2), null);
+  assert.equal(suggestion({ kind:'machine', unit:'lb', machineStep:5, loads:[12.25], reps:[4], rpes:[7] }).title, '建議加重至 17.25 lb');
+  assert.equal(suggestion({ role:'accessory', reps:[8,9,10], done:[8,9,10] }).title, '建議維持 60 kg，各組 9／10／11 下');
+  assert.equal(suggestion({ kind:'assisted', loads:[20], reps:[5], rpes:[7] }).title, '建議減少輔助量至 17.5 kg');
+  assert.equal(suggestion({ kind:'added', loads:[-20], reps:[5], done:[4], rpes:[9] }, 2).title, '建議增加輔助量至 22.5 kg');
+  assert.equal(suggestion({ kind:'assisted', done:[3,4,4] }, 2).title, '建議增加輔助量或減一組');
+  assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[5,5,5], done:[3,4,4] }, 2).title, '建議從 3 組減為 2 組');
+  assert.equal(suggestion({ loads:[60], reps:[4], done:[3], rpes:[9] }, 2).title, '建議降重至 55 kg');
+  assert.equal(suggestion({ loads:[100], reps:[4], done:[3], rpes:[9] }, 2).title, '建議降重（3 個可用重量）');
+  assert.deepEqual(suggestion({ done:[3,4,4] }, 2), { title:'建議降重或減一組', detail:'連續 2 次未完成', reduction:true });
+});
 
 test('規則欄位可覆寫，還原繼承及儲存快照的值不互相污染', () => {
   const defaults = progressionDefaults();

@@ -2,6 +2,41 @@ import { t } from './i18n.mjs';
 import { progressionDefaults, validateItemProgression, validateProgressionDefaults } from './progression.mjs';
 
 const roles = { main: '主項', accessory: '輔助動作' };
+
+// 只摘要引擎實際提供的處方。load 使用器材原單位，帶負號的舊額外負重表示輔助量。
+export function planSuggestion(item, result, choices) {
+  if (!choices.length) return null;
+  const { action, baseWeight, unit, maxRpe } = result;
+  const { equipment, rule } = item.progression;
+  const assistance = equipment.kind === 'assisted' || (equipment.kind === 'added' && baseWeight < 0);
+  const weightText = load => `${assistance ? Math.abs(load) : load} ${unit}`;
+  let title, detail;
+  if (action === 'deload') {
+    const loads = choices.filter(choice => choice.load != null);
+    const fewerSets = choices.find(choice => choice.sets.length < item.sets.length);
+    if (fewerSets && loads.length) {
+      title = t(assistance ? '建議增加輔助量或減一組' : '建議降重或減一組');
+    } else if (fewerSets) {
+      const count = fewerSets.sets.filter(set => !set.warmup).length;
+      title = t('建議從 {from} 組減為 {to} 組', { from: count + 1, to: count });
+    } else if (loads.length === 1) {
+      title = t(assistance ? '建議增加輔助量至 {weight}' : '建議降重至 {weight}', { weight: weightText(loads[0].load) });
+    } else {
+      title = t('建議降重（{count} 個可用重量）', { count: loads.length });
+    }
+    detail = t('連續 {count} 次未完成', { count: result.failures });
+  } else if (action === 'reps') {
+    const reps = choices[0].sets.filter(set => !set.warmup).map(set => set.value).join('／');
+    title = baseWeight == null ? t('建議各組目標 {reps} 下', { reps })
+      : t(assistance ? '建議維持輔助量 {weight}，各組 {reps} 下' : '建議維持 {weight}，各組 {reps} 下', { weight: weightText(baseWeight), reps });
+    detail = t('次數上限 {limit} 下 · 最高 RPE {rpe}', { limit: rule.maxReps, rpe: maxRpe });
+  } else {
+    title = t(assistance ? '建議減少輔助量至 {weight}' : '建議加重至 {weight}', { weight: weightText(choices[0].load) });
+    detail = t('連續 {count} 次達標 · 最高 RPE {rpe}', { count: result.successes, rpe: maxRpe });
+  }
+  return { title, detail, reduction: action === 'deload' };
+}
+
 const fields = {
   easyRpe: ['直接加重 RPE 上限', 6, 10, 0.5],
   repeatRpe: ['連續達標 RPE 上限', 6, 10, 0.5],

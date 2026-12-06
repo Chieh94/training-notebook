@@ -124,6 +124,31 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await openSetting('ai');
     assert.equal(weekStart(await value('#week-date')), thisWeek, '本週已計次時預設本週');
   });
+  await check('展開週報的可見高度是原來 3.5 倍，三個個人欄位是 1.5 倍，課表匯出仍維持兩行', async () => {
+    await click('#week-export > summary');
+    await click('#report-profile > summary');
+    await click('#plan-export > summary');
+    for (const width of [320, 390, 1024]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:width < 600 });
+      const sizes = await evaluate(`[...document.querySelectorAll('#weekly-markdown, #plan-markdown, #report-profile textarea')].map(el => {
+        const s = getComputedStyle(el);
+        const twoLines = 2 * parseFloat(s.lineHeight) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom)
+          + parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
+        return { id:el.id, ratio:el.getBoundingClientRect().height / twoLines };
+      })`);
+      assert.equal(sizes.length, 5);
+      for (const { id, ratio } of sizes) {
+        const expected = id === 'weekly-markdown' ? 3.5 : id === 'plan-markdown' ? 1 : 1.5;
+        assert.ok(Math.abs(ratio - expected) < 0.03, `${width} px ${id}: ${ratio}`);
+      }
+      assert.ok(await evaluate(`(() => {
+        const box = document.querySelector('#weekly-markdown');
+        box.scrollTop = box.scrollHeight;
+        return box.scrollTop > 0 && Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) <= 1;
+      })()`));
+    }
+    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+  });
   await check('週報個人資料在手機鍵盤升起、切換欄位與中文輸入時可見，手動捲動後保留位置', async () => {
     const openProfile = async () => {
       await load(fixture);
