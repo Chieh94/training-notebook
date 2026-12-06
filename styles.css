@@ -472,6 +472,15 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 #progression-apply-form .data-table { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
 #progression-apply-form .data-table th:first-child { width: 14%; }
 .dialog-help-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-right: 32px; }
+#exercise-dialog[open]:has(> .progression-dialog-heading) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.progression-dialog-heading { display: flex; flex: none; align-items: center; gap: 8px; margin-bottom: 8px; }
+.progression-dialog-heading h2 { margin: 0; }
+.progression-dialog-heading button { flex: none; width: 44px; height: 44px; padding: 0; font-size: 1.5rem; line-height: 1; }
+.progression-dialog-heading + form { overflow-y: auto; overscroll-behavior: contain; margin-inline: -6px; padding: 6px; }
 .inline-help > summary { list-style: none; cursor: pointer; text-align: center; width: 28px; height: 28px; line-height: 26px; border-radius: 50%; border: 1px solid var(--line); }
 .inline-help > summary::-webkit-details-marker { display: none; }
 .screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createState, currentProgram, currentProgression, deleteExercise, exportWeekly, formatRow, planEquipmentChoices, reviseProgram, startSession, updateExercise } from '../src/core.mjs';
-import { applyCardPrescription, bodyweightOptions, resolveBodyweightChoice } from '../src/bodyweight.mjs';
+import { createState, currentProgram, currentProgression, deleteExercise, exportWeekly, formatRow, planEquipmentChoices, reviseProgram, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { applyCardPrescription, assistanceTargets, bodyweightOptions, currentAssistanceChanges, resolveBodyweightChoice } from '../src/bodyweight.mjs';
 import { planSuggestion } from '../src/progression-ui.mjs';
 import { evaluateProgression } from '../src/progression.mjs';
 import { historyCharts } from '../src/history.mjs';
@@ -27,6 +27,67 @@ const defaults = ['雙槓撐體（胸）', '伏地挺身', '雙槓撐體（三�
   '臀腿抬升', '單腿臀推', '階梯提踵', '懸垂屈膝抬腿', '懸垂直腿抬腿'];
 
 const miss = { reps: [8, 8, 7] };
+test('P199 同單位只改本卡級距，選擇套用才會在達標後從 20 lb 建議到 10 lb', () => {
+  const active = { unit: 'lb', step: 5 }, next = { unit: 'lb', step: 10 };
+  const state = bodyweightPlan('雙槓撐體（胸）', { weight: 20, warmup: 30.125, target: 12,
+    card: { weightBasis: 'assisted', assistanceMachine: active, availableAssistance: active } });
+  const previous = currentProgram(state).days[0].items[0];
+  const presetOnly = configure(state, { availableAssistance: next });
+  const changes = currentAssistanceChanges(previous.sets, 'lb', next, []);
+  assert.ok(!Object.hasOwn(changes, 'sets'));
+  const applied = configure(presetOnly, changes);
+  for (const [plan, expectedLoad] of [[presetOnly, 15], [applied, 10]]) {
+    const card = currentProgram(plan).days[0].items[0];
+    assert.deepEqual(card.sets, previous.sets);
+    assert.deepEqual(currentProgram(plan).days[1], currentProgram(state).days[1]);
+    assert.deepEqual(startSession(plan, 1, '2026-12-03').rows.map(r => r.target.weightLb), [30.125, 20, 20, 20]);
+    assert.equal(resultOf(plan, { date: '2026-12-03' }).choices[0].load, expectedLoad);
+  }
+});
+
+test('P199 換機台重填各種原輔助量，往返 kg、lb 保留分組、原始磅數、既有訓練與其他日', () => {
+  const active = { unit: 'lb', step: 5 }, metric = { unit: 'kg', step: 2.5 };
+  const initial = bodyweightPlan('雙槓撐體（胸）', { weight: 20, warmup: 30.125, target: 12,
+    card: { weightBasis: 'assisted', assistanceMachine: active, availableAssistance: active } });
+  const ended = recordBodyweightSets(initial);
+  const ongoing = startSession(ended, 1, '2026-12-02');
+  ongoing.rows[1] = updateRow(ongoing.rows[1], { value: 9, rpe: 8 }, true);
+  const before = saveSession(ended, ongoing);
+  const sets = currentProgram(before).days[0].items[0].sets;
+  assert.deepEqual(assistanceTargets(sets, 'lb'), [30.125, 20]);
+  for (const invalid of [[15], [null, 10], [15, -1], [15, NaN]]) {
+    assert.throws(() => currentAssistanceChanges(sets, 'lb', metric, invalid));
+  }
+  const changed = configure(before, { ...currentAssistanceChanges(sets, 'lb', metric, [15, 10]), availableAssistance: metric });
+  const after = currentProgram(changed).days[0].items[0];
+  assert.deepEqual(after.sets.map(s => [s.id, s.warmup, s.value]), sets.map(s => [s.id, s.warmup, s.value]));
+  assert.deepEqual(after.sets.map(s => [s.weight, s.weightLb, s.inputWeightBasis]), [15,10,10,10].map(n => [n, undefined, undefined]));
+  const session = startSession(changed, 1, '2026-12-03');
+  assert.deepEqual(session.rows.map(r => r.target.weight), [15, 10, 10, 10]);
+  assert.deepEqual(session.plannedItems[0].progression.equipment, { kind: 'assisted', unit: 'kg', step: 2.5 });
+  const back = configure(changed, { ...currentAssistanceChanges(after.sets, 'kg', active, [22.125, 10.125]), availableAssistance: active });
+  const restored = parseBackup(exportJSON(back));
+  assert.deepEqual(restored, back);
+  assert.deepEqual(restored.sessions, before.sessions);
+  assert.deepEqual(restored.sessions[0].rows.filter(r => !r.warmup).map(r => r.actual.weightLb), [20, 20, 20]);
+  assert.equal(restored.sessions[1].ended, false);
+  assert.deepEqual(currentProgram(restored).days[1], currentProgram(initial).days[1]);
+  assert.deepEqual(startSession(restored, 1, '2026-12-04').rows.map(r => [r.target.weightLb, r.target.weightUnit, r.target.inputWeightBasis]),
+    [22.125, 10.125, 10.125, 10.125].map(n => [n, 'lb', 'assisted']));
+});
+
+test('P199 換單位保留未填目標，明確填零可用，全空卡須輸入新值', () => {
+  const machine = { unit: 'lb', step: 5 };
+  const sets = [{ weight: null }, { weight: 0 }, { weight: 10 }];
+  const update = loads => currentAssistanceChanges(sets, 'kg', machine, loads);
+  assert.deepEqual(assistanceTargets(sets, 'kg'), [null, 0, 10]);
+  assert.deepEqual(update([null, 0, 20]).sets.map(s => s.weightLb), [null, 0, 20]);
+  assert.throws(() => update([null, null, 20]));
+  assert.throws(() => currentAssistanceChanges([sets[0]], 'kg', machine, [null]));
+  assert.equal(currentAssistanceChanges([sets[0]], 'kg', machine, [10]).sets[0].weightLb, 10);
+  assert.throws(() => currentAssistanceChanges([], 'kg', machine, []));
+});
+
 function missTwice(state, data = {}) {
   const first = recordBodyweightSets(state, { ...miss, ...data, date: '2026-12-01' });
   assert.equal(preview(first).result.choices.length, 0);

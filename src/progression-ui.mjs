@@ -1,5 +1,6 @@
 import { t } from './i18n.mjs';
-import { bodyweightOptions, validateBodyweightCard } from './bodyweight.mjs';
+import { assistanceTargets, bodyweightOptions, currentAssistanceChanges, validateBodyweightCard } from './bodyweight.mjs';
+import { snapshotWeightUnit } from './plates.mjs';
 import { progressionDefaults, validateItemProgression, validateProgressionDefaults, stepFields, MAX_PROGRESSION_STEPS } from './progression.mjs';
 
 const roles = { main: '主項', accessory: '輔助動作' };
@@ -117,7 +118,12 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
     const values = selected === role ? item.progression.overrides ?? {} : {};
     return ruleFields(role, roleDefaults, item ? values : null, Boolean(item && selected !== role));
   });
-  return `<h2 id="exercise-dialog-title">${item ? escapedName + ' · ' + t('升降重規則') : t('全域升降重規則')}</h2>
+  const heading = item ? `<h2 id="exercise-dialog-title">${escapedName} · ${t('升降重規則')}</h2>`
+    : `<header class="progression-dialog-heading">
+        <button type="button" class="quiet" data-action="close-dialog" aria-label="${t('關閉')}"><span aria-hidden="true">×</span></button>
+        <h2 id="exercise-dialog-title">${t('全域升降重規則')}</h2>
+      </header>`;
+  return `${heading}
     <form id="progression-form" class="stack">
     ${item ? `<label class="field"><span>${t('此課表項目的角色')}</span><select name="progressionRole">
     ${Object.entries({off:'停用', ...roles}).map(([key,label]) => `<option value="${key}" ${selected === key ? 'selected' : ''}>${t(label)}</option>`).join('')}</select></label>
@@ -137,6 +143,19 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
     <button class="primary" type="submit">${t(fromSettings ? '前往課表儲存' : '更新課表草稿')}</button></div></form>`;
 }
 
+function currentAssistanceEditor(move, item) {
+  const unit = snapshotWeightUnit(move);
+  const step = item.progression?.overrides?.step ?? move.machineStep;
+  const targets = assistanceTargets(item.sets, unit);
+  return `<p class="hint">${t(step == null ? '本卡目前使用 {unit}。' : '本卡目前使用 {unit}，每格 {step} {unit}。', { unit, step })}</p>
+    <label class="check"><input type="checkbox" name="applyAssistanceToCard" data-current-unit="${unit}">${t('也將單位與級距套用到目前這張卡')}</label>
+    <fieldset data-assistance-loads hidden disabled><legend>${t('新機台的實際輔助量')} (<span data-assistance-unit></span>)</legend>
+      ${targets.map(target => `<label class="field"><span>${target == null ? t('原本未填輔助量的組') : t('原輔助 {weight} {unit} 的組', { weight: target, unit })}</span>
+        <input type="number" data-new-assistance min="0" step="any" inputmode="decimal" ${target !== null || targets.length === 1 ? 'required' : ''}></label>`).join('')}
+      ${targets.length ? '' : `<p class="hint">${t('請先新增一組，再更換輔助機單位。')}</p>`}
+    </fieldset>`;
+}
+
 function bodyweightEditor(move, item, role, catalog) {
   const options = bodyweightOptions(move, item, catalog);
   const fixedRack = bodyweightOptions(move, {}, catalog).rack;
@@ -147,10 +166,35 @@ function bodyweightEditor(move, item, role, catalog) {
       <fieldset data-assistance-equipment ${machine ? '' : 'hidden disabled'}><legend>${t('輔助器材設定')}</legend>
         <div class="form-grid"><label class="field"><span>${t('輔助機重量單位')}</span><select name="equipmentAssistUnit">
           <option value="">${t('首次使用時確認')}</option>${['kg','lb'].map(unit => `<option ${machine?.unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></label>
-        <label class="field"><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="equipmentAssistStep" min="0" step="any" inputmode="decimal" value="${machine?.step ?? ''}" ${machine?.unit ? '' : 'disabled'}></label></div></fieldset>` : ''}
+        <label class="field"><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="equipmentAssistStep" min="0" step="any" inputmode="decimal" value="${machine?.step ?? ''}" ${machine?.unit ? '' : 'disabled'}></label></div>
+        <p class="hint">${t('下次從徒手轉用輔助機時，會使用這組設定。')}</p>
+        ${move.weightBasis === 'assisted' ? currentAssistanceEditor(move, item) : ''}</fieldset>` : ''}
     ${fixedRack ? '' : `<label class="check"><input type="checkbox" name="rackProgression" ${options.rack ? 'checked' : ''}>${t('使用可調槓位進階')}</label>`}
     <label class="field" data-hole-order ${options.rack ? '' : 'hidden'}><span>${t('可用孔位（由高到低）')}</span>
       <input name="rackOrder" value="${(item.rackOrder ?? []).join(', ')}" placeholder="10, 8, 6, 4"></label></fieldset>`;
+}
+
+export function updateAssistanceEditor(form, changed) {
+  const fields = form.elements;
+  if (!fields.hasAssistanceEquipment) return;
+  const equipment = form.querySelector('[data-assistance-equipment]');
+  equipment.hidden = equipment.disabled = !fields.hasAssistanceEquipment.checked;
+  const unit = fields.equipmentAssistUnit.value;
+  if (changed === fields.equipmentAssistUnit) fields.equipmentAssistStep.value = '';
+  fields.equipmentAssistStep.disabled = !unit;
+
+  const apply = fields.applyAssistanceToCard;
+  if (!apply) return;
+  const applying = apply.matches(':enabled') && apply.checked;
+  fields.equipmentAssistUnit.required = applying;
+  const stepOverride = fields['accessory.step'];
+  stepOverride.closest('label').hidden = stepOverride.disabled = applying;
+  const loads = form.querySelector('[data-assistance-loads]');
+  loads.hidden = loads.disabled = !applying || !unit || unit === apply.dataset.currentUnit;
+  loads.querySelector('[data-assistance-unit]').textContent = unit;
+  if (changed === fields.equipmentAssistUnit || !applying) {
+    for (const input of loads.querySelectorAll('input')) input.value = '';
+  }
 }
 
 export function bodyweightEditorChanges(form, item) {
@@ -164,6 +208,10 @@ export function bodyweightEditorChanges(form, item) {
       if (fields.equipmentAssistUnit.value) machine.unit = fields.equipmentAssistUnit.value;
       if (machine.unit && fields.equipmentAssistStep.value !== '') machine.step = fields.equipmentAssistStep.valueAsNumber;
       if (!previous || previous.unit !== machine.unit || previous.step !== machine.step) changes.availableAssistance = machine;
+      if (fields.applyAssistanceToCard?.checked) {
+        const loads = Array.from(form.querySelectorAll('[data-new-assistance]'), input => input.value === '' ? null : input.valueAsNumber);
+        Object.assign(changes, currentAssistanceChanges(item.sets, fields.applyAssistanceToCard.dataset.currentUnit, machine, loads));
+      }
     } else if (previous) changes.availableAssistance = undefined;
   }
   if (fields.loadPrompt.checked !== (fields.loadPrompt.dataset.initial === 'true')) changes.loadPrompt = fields.loadPrompt.checked;
@@ -185,6 +233,7 @@ export function changeRuleRole(form) {
   form.querySelector('[data-rule-help]').hidden = selected === 'off';
   const paths = form.querySelector('[data-bodyweight-options]');
   if (paths) paths.hidden = paths.disabled = selected !== 'accessory';
+  updateAssistanceEditor(form);
   form.querySelector('[data-action=inherit-progression]').hidden = selected === 'off';
   form.querySelector('[data-dialog-error]').hidden = true;
 }
@@ -193,7 +242,7 @@ function readFields(form, role) {
   const fields = form.querySelector(`[data-rule-role="${role}"]`).querySelectorAll('[data-rule-field]');
   const values = {};
   for (const input of fields) {
-    if (input.value !== '') values[input.dataset.ruleField] = input.valueAsNumber;
+    if (!input.disabled && input.value !== '') values[input.dataset.ruleField] = input.valueAsNumber;
   }
   return values;
 }

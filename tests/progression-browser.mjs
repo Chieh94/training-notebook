@@ -42,6 +42,89 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     }
   };
   try {
+    const currentMachine = { unit: 'lb', step: 5 };
+    const assistedPlan = () => bodyweightPlan('雙槓撐體（胸）', { weight: 20, target: 12, exercise: { restSeconds: 0 },
+      card: { weightBasis: 'assisted', assistanceMachine: currentMachine, availableAssistance: currentMachine,
+        progression: { role: 'accessory', overrides: { step: 5, failCount: 3 } } } });
+    const openAssistance = async () => {
+      await click('[data-item="bw-slot"] .plan-menu summary');
+      await click(itemButton('bw-slot', 'progression-item'));
+    };
+    const ruleSubmit = '#progression-form [type=submit]';
+    const ruleClosed = "!document.querySelector('#exercise-dialog').open";
+    const optIn = '[name=applyAssistanceToCard]';
+    for (const applyNow of [false, true]) {
+      const expected = applyNow ? 10 : 15;
+      await check(`P199 ${applyNow ? '套用本卡新級距' : '只改下次轉入設定'}，開訓仍為輔助 20 lb，三組各 12 下 RPE 8 後建議 ${expected} lb`, async () => {
+        const initial = assistedPlan();
+        await load(initial); await click('[data-tab=plan]'); await openAssistance();
+        assert.equal(await evaluate(`document.querySelector('${optIn}').checked`), false);
+        await fill('[name=equipmentAssistStep]', 10);
+        if (applyNow) await click(optIn);
+        assert.equal(await evaluate("document.querySelector('[data-assistance-loads]').hidden"), true);
+        await click(ruleSubmit); await waitFor(ruleClosed);
+        assert.deepEqual(currentProgram(await readState()), currentProgram(initial));
+        await click(trigger('save-plan')); await saved();
+        const { days } = currentProgram(await readState());
+        const card = days[0].items[0];
+        assert.deepEqual(card.sets, currentProgram(initial).days[0].items[0].sets);
+        assert.deepEqual(days[1], currentProgram(initial).days[1]);
+        assert.equal(card.availableAssistance.step, 10);
+        assert.equal(card.assistanceMachine.step, applyNow ? 10 : 5);
+        assert.deepEqual(card.progression.overrides, applyNow ? { failCount: 3 } : { step: 5, failCount: 3 });
+        await click('[data-tab=training]'); await fill('#start-form [name=day]', 1); await click('#start-form [type=submit]');
+        const next = '[data-item-id="bw-slot"] .session-row:not(.done)';
+        for (let i = 0; i < 3; i++) {
+          assert.equal(await evaluate(`document.querySelector('${next} [data-actual=weight]').value`), '20');
+          await fill(next + ' [data-actual=value]', 12); await fill(next + ' [data-actual=rpe]', 8);
+          await click(next + ' [data-action=confirm-row]'); await saved();
+          await waitFor(`document.querySelectorAll('[data-item-id="bw-slot"] .session-row.done').length === ${i + 1}`);
+        }
+        await click(trigger('end-session')); await waitFor("document.querySelector('#session-summary').open");
+        await click(trigger('close-summary')); await waitFor("document.querySelector('#start-form')"); await click('[data-tab=plan]');
+        assert.equal(await evaluate("document.querySelector('[data-item=\"bw-slot\"] .plan-suggestion strong').textContent"),
+          `建議減少輔助量至 ${expected} lb`);
+      });
+    }
+    await check('P199 換機台須重填實際量，取消可還原，套用 10 kg 後原 20 lb 紀錄與其他日保留', async () => {
+      const initial = recordBodyweightSets(assistedPlan());
+      await load(initial); await click('[data-tab=plan]'); await openAssistance();
+      const newLoad = '[data-new-assistance]';
+      const unit = '[name=equipmentAssistUnit]';
+      await fill(unit, 'kg'); await fill('[name=equipmentAssistStep]', 2.5);
+      assert.ok(await evaluate("document.querySelector('[data-assistance-loads]').hidden"));
+      await click(optIn);
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-new-assistance]'), input => input.value)"), ['']);
+      await click(ruleSubmit);
+      assert.ok(await evaluate("document.querySelector('#exercise-dialog').open && document.querySelector('[data-new-assistance]').validity.valueMissing"));
+      await fill(newLoad, 10); await fill(unit, 'lb'); await fill(unit, 'kg');
+      assert.equal(await evaluate("document.querySelector('[data-new-assistance]').value"), '');
+      await fill(newLoad, 13); await click('#progression-form [data-action=close-dialog]'); await waitFor(ruleClosed);
+      await openAssistance();
+      assert.equal(await evaluate("document.querySelector('[name=equipmentAssistUnit]').value"), 'lb');
+      assert.equal(await evaluate("document.querySelector('[name=applyAssistanceToCard]').checked"), false);
+      await fill(unit, 'kg'); await fill('[name=equipmentAssistStep]', 2.5);
+      await click(ruleSubmit); await waitFor(ruleClosed);
+      await click(trigger('save-plan')); await saved();
+      const preset = currentProgram(await readState());
+      assert.deepEqual(preset.days[0].items[0].availableAssistance, { unit: 'kg', step: 2.5 });
+      assert.deepEqual(preset.days[0].items[0].assistanceMachine, currentMachine);
+      await openAssistance(); await click(optIn); await fill(newLoad, 10);
+      await click(ruleSubmit); await waitFor(ruleClosed);
+      assert.deepEqual(currentProgram(await readState()), preset);
+      await click(trigger('save-plan')); await saved();
+      const changed = await readState(), plan = currentProgram(changed);
+      assert.deepEqual(plan.days[0].items[0].assistanceMachine, { unit: 'kg', step: 2.5 });
+      assert.deepEqual(changed.sessions, initial.sessions);
+      assert.deepEqual(plan.days[1], currentProgram(initial).days[1]);
+      await click('[data-tab=training]'); await fill('#start-form [name=day]', 1); await click('#start-form [type=submit]');
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.session-row [data-actual=weight]'), input => input.value)"), ['10','10','10']);
+      await click(trigger('confirm-row')); await saved();
+      const [oldSession, newSession] = (await readState()).sessions;
+      assert.deepEqual(oldSession.rows.map(r => r.actual.weightLb), [20, 20, 20]);
+      assert.deepEqual(newSession.plannedItems[0].progression.equipment, { kind: 'assisted', unit: 'kg', step: 2.5 });
+      assert.deepEqual(newSession.rows.map(r => [r.target.weight, r.target.weightLb]), [[10,undefined],[10,undefined],[10,undefined]]);
+    });
     await check('P197 雙槓器材只在本卡儲存後生效，預覽採機台單位，填實際輔助量才可套用', async () => {
       const initial = bodyweightPlan('雙槓撐體（胸）', {
         card: { weightBasis: 'weighted', externalUnit: 'lb', loadPrompt: false }, weight: 0, target: 9, warmup: 2.5,
@@ -303,6 +386,65 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(result.progressionDefaults.main.increment, 5);
       assert.equal(result.days[0].items[0].sets[0].value, 14);
     });
+
+    for (const viewport of [{ width: 390, height: 844, mobile: true }, { width: 1024, height: 768, mobile: false }]) {
+      const input = viewport.mobile ? '手機觸控' : '桌面鍵盤';
+      await check('P198 ' + input + '從全域規則左上角關閉，表單捲到底仍可取消未存修改', async () => {
+        await load(fixture); await click('[data-tab=profile]');
+        const before = await readState();
+        const opener = trigger('progression-defaults');
+        const close = '.progression-dialog-heading [data-action=close-dialog]';
+        const increment = '[name="main.increment"]';
+        const closePosition = () => evaluate(`(() => {
+          const dialog = document.querySelector('#exercise-dialog');
+          const button = dialog.querySelector('${close}');
+          const box = button.getBoundingClientRect(), frame = dialog.getBoundingClientRect();
+          const x = box.left + box.width / 2, y = box.top + box.height / 2;
+          return { x, y, width: box.width, height: box.height, left: box.left - frame.left, top: box.top - frame.top,
+            reachable: button.contains(document.elementFromPoint(x, y)) };
+        })()`);
+        try {
+          await send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1 });
+          await evaluate(`document.querySelector('${opener}').focus()`);
+          await click(opener);
+          assert.equal(await evaluate(`document.querySelector('${close}').getAttribute('aria-label')`), '關閉');
+          const start = await closePosition();
+          assert.ok(start.reachable && start.width >= 44 && start.height >= 44);
+          assert.ok(start.left >= 0 && start.left < 44 && start.top >= 0 && start.top < 44);
+          if (viewport.mobile) await screenshot('p198-global-rules-close.png');
+          const originalValue = await evaluate(`document.querySelector('${increment}').value`);
+          await fill(increment, 6);
+          const scroll = await evaluate(`(() => {
+            const form = document.querySelector('#progression-form');
+            form.scrollTop = form.scrollHeight;
+            return form.scrollTop;
+          })()`);
+          assert.ok(scroll > 0);
+          assert.deepEqual(await closePosition(), start);
+          if (viewport.mobile) {
+            await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+            await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start.x, y: start.y }] });
+            await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          } else {
+            await evaluate(`document.querySelector('${close}').focus()`);
+            const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+            await send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '\r' });
+            await send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+          }
+          await waitFor("!document.querySelector('#exercise-dialog').open");
+          assert.equal(await evaluate('document.activeElement.dataset.action'), 'progression-defaults');
+          assert.ok(await evaluate("!!document.querySelector('.settings-list')"));
+          await click(opener);
+          assert.equal(await evaluate(`document.querySelector('${increment}').value`), originalValue);
+          assert.equal(await evaluate("document.querySelector('#progression-form').scrollTop"), 0);
+          await click(close);
+          assert.deepEqual(await readState(), before);
+        } finally {
+          await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+          await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        }
+      });
+    }
 
     await check('升降重全域與卡片覆寫可留在草稿、還原及儲存；只套用到指定訓練日', async () => {
       await load(fixture); await click('[data-tab=plan]');

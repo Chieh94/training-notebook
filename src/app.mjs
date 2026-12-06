@@ -5,7 +5,7 @@ import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.m
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
-import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, bodyweightEditorChanges } from './progression-ui.mjs';
+import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
 import { applyCardPrescription, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
@@ -2264,12 +2264,8 @@ document.addEventListener('change', async event => {
   const input = event.target;
   try {
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
-    if (input.name === 'hasAssistanceEquipment' || input.name === 'equipmentAssistUnit') {
-      const fields = input.form.elements;
-      const equipment = input.form.querySelector('[data-assistance-equipment]');
-      equipment.hidden = equipment.disabled = !fields.hasAssistanceEquipment.checked;
-      if (input === fields.equipmentAssistUnit) fields.equipmentAssistStep.value = '';
-      fields.equipmentAssistStep.disabled = !fields.equipmentAssistUnit.value;
+    if (['hasAssistanceEquipment', 'equipmentAssistUnit', 'applyAssistanceToCard'].includes(input.name)) {
+      updateAssistanceEditor(input.form, input);
       return;
     }
     if (input.name === 'rackProgression') { input.form.querySelector('[data-hole-order]').hidden = !input.checked; return; }

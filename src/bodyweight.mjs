@@ -1,5 +1,5 @@
 import { t } from './i18n.mjs';
-import { nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
+import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
 // The first installation also seeds two of the library movements with exercise IDs.
 const rows = new Set(['library-back-03', 'library-back-16', 'library-back-17']);
@@ -75,6 +75,32 @@ export function validateBodyweightCard(card, move, catalog) {
 export function usesConfirmedAssistanceFormat(card, move, catalog) {
   return Object.hasOwn(card, 'availableAssistance') ||
     (card.weightBasis === 'assisted' && bodyweightOptions(move, {}, catalog).configurableAssistance);
+}
+
+export function assistanceTargets(sets, unit) {
+  return [...new Set(sets.map(set => dumbbellDisplayWeight(set.weight, unit, set.weightLb) ?? null))];
+}
+
+export function currentAssistanceChanges(sets, oldUnit, machine, newLoads) {
+  const changes = { weightBasis: 'assisted', assistanceMachine: { ...machine } };
+  validateBodyweightCard(changes);
+  if (oldUnit === machine.unit) return changes;
+  const targets = assistanceTargets(sets, oldUnit);
+  if (!targets.length) throw new Error(t('請先新增一組，再更換輔助機單位。'));
+  if (newLoads.length !== targets.length) throw new Error(t('請依新機台標示填寫實際輔助量。'));
+  const replacements = new Map();
+  for (const [i, target] of targets.entries()) {
+    const load = newLoads[i];
+    const keepBlank = load === null && target === null && targets.length > 1;
+    if (!keepBlank && (!Number.isFinite(load) || load < 0)) throw new Error(t('請依新機台標示填寫實際輔助量。'));
+    replacements.set(target, load);
+  }
+  changes.sets = sets.map(set => {
+    const previous = dumbbellDisplayWeight(set.weight, oldUnit, set.weightLb) ?? null;
+    const { weightUnit, inputWeightBasis, ...next } = set;
+    return { ...next, ...nativeWeightFields(replacements.get(previous), machine.unit, 'assisted') };
+  });
+  return changes;
 }
 
 export const usesBodyweightFormat = card => ['loadPrompt','rackProgression','rackOrder','externalUnit'].some(key => Object.hasOwn(card, key)) || card.weightBasis === 'weighted';
