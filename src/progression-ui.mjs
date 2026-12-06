@@ -23,6 +23,13 @@ export function planSuggestion(item, result, choices, catalog) {
   const weightText = load => `${assistance ? Math.abs(load) : load} ${unit}`;
   let title, detail;
   if (action === 'deload') {
+    const transition = choices.find(choice => choice.kind);
+    if (transition) {
+      if (transition.kind === 'raiseRack') title = t('建議升高一孔');
+      else if (transition.kind === 'unload') title = t('建議卸重回徒手');
+      else title = t('建議轉為機台輔助');
+      return { title, detail: result.reason, reduction: true };
+    }
     const loads = choices.filter(choice => choice.load != null);
     const fewerSets = choices.find(choice => choice.sets.length < item.sets.length);
     if (fewerSets && loads.length) {

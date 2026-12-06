@@ -1265,7 +1265,7 @@ function previewStamp({ session, item, result }) {
   return JSON.stringify([program().id, session, item, result]);
 }
 
-function previewSets(move, previous, next, nextMove = move) {
+function previewSets(move, previous, next, nextMove = move, beforeLabel = '目前處方') {
   const formal = sets => sets.filter(set => !set.warmup);
   const oldSets = formal(previous), newSets = formal(next);
   function label(set, exercise) {
@@ -1275,7 +1275,7 @@ function previewSets(move, previous, next, nextMove = move) {
     const rack = set.rackPosition == null ? '' : ' · ' + t('槓位 {value}', { value: set.rackPosition });
     return load + reps + rack;
   }
-  return `<table class="data-table"><thead><tr><th>${t('組')}</th><th>${t('目前處方')}</th><th>${t('套用後')}</th></tr></thead><tbody>${oldSets.map((old, index) => {
+  return `<table class="data-table"><thead><tr><th>${t('組')}</th><th>${t(beforeLabel)}</th><th>${t('套用後')}</th></tr></thead><tbody>${oldSets.map((old, index) => {
     const proposed = newSets.find(set => set.id === old.id);
     return `<tr><th scope="row">${index + 1}</th><td>${esc(label(old, move))}</td><td>${esc(label(proposed, nextMove))}</td></tr>`;
   }).join('')}</tbody></table>`;
@@ -1286,7 +1286,7 @@ function showProgressionPreview(day, id) {
   modalContext = { type: 'progression-preview', id, day, preview, stamp: previewStamp(preview) };
   const { choices, reason, result, item } = preview;
   const manual = choices[0]?.manual;
-  const transition = result?.action === 'bodyweight';
+  const transition = choices.some(choice => choice.kind);
   const draft = planItem(planDraft, day, id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
     <p>${esc(reason)}</p>${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : ''}${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
@@ -1295,20 +1295,22 @@ function showProgressionPreview(day, id) {
       `<option value="${index}">${esc(choice.label)}</option>`).join('')}</select></label>
       ${transition ? `<label class="field" data-load-input hidden><span>${t('實際外加重量')}</span><input type="number" name="externalLoad" inputmode="decimal" min="0" step="any"></label>
         <label class="field" data-unit-input hidden><span>${t('外加重量單位')}</span><select name="externalUnit"><option>kg</option><option>lb</option></select></label>
+        <label class="field" data-step-input hidden><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="assistanceStep" inputmode="decimal" min="0" step="any"></label>
         <label class="field" data-hole-input hidden><span>${t('下一個較低的可用孔位')}</span><input type="number" name="nextHole" inputmode="numeric" min="0" step="1"></label>` : ''}
       <div data-progression-diff>${manual || transition ? '' : previewSets(item.exercise, item.sets, choices[0].sets)}</div>
       ${manual && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     ${(transition && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
-    <div class="actions end"><button type="button" data-action="close-dialog">${t(transition ? (item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : '關閉')}</button>
+    <div class="actions end"><button type="button" data-action="close-dialog">${t(transition ? (result.action === 'deload' || item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : '關閉')}</button>
     ${choices.length ? `<button type="submit" class="primary" ${manual ? 'disabled' : ''}>${t('確認套用至課表')}</button>` : ''}</div></form>`;
   if (transition) updateTransitionPreview(dialog.querySelector('form'), true);
   dialog.showModal();
 }
 
 function transitionInput(form, choice) {
-  return { load: form.elements.externalLoad?.valueAsNumber, unit: choice.unit ?? form.elements.externalUnit?.value,
+  return { load: form.elements.externalLoad?.valueAsNumber, unit: choice.kind === 'machineAssistance' ? form.elements.externalUnit.value : choice.unit ?? form.elements.externalUnit?.value,
+    step: form.elements.assistanceStep?.value ? form.elements.assistanceStep.valueAsNumber : null,
     hole: form.elements.nextHole?.valueAsNumber };
 }
 
@@ -1316,16 +1318,25 @@ function updateTransitionPreview(form, selectionChanged) {
   const { item, choices } = modalContext.preview;
   const selected = form.elements.progressionChoice.value;
   const choice = selected === '' ? null : choices[Number(selected)];
-  const loading = choice?.kind === 'externalLoad';
+  const assistance = choice?.kind === 'machineAssistance';
+  const loading = assistance || choice?.kind === 'externalLoad';
+  const raising = choice?.kind === 'raiseRack';
   for (const [selector, visible] of [['[data-load-input]', loading], ['[data-unit-input]', loading],
-    ['[data-hole-input]', choice?.kind === 'lowerRack' && choice.nextHole == null]]) {
+    ['[data-step-input]', assistance], ['[data-hole-input]', (raising || choice?.kind === 'lowerRack') && choice.nextHole == null]]) {
     const label = form.querySelector(selector);
     label.hidden = !visible;
     label.lastElementChild.disabled = !visible;
   }
-  if (loading && choice.unit) form.elements.externalUnit.value = choice.unit;
-  form.elements.externalUnit.disabled = !loading || Boolean(choice?.unit);
-  if (selectionChanged && loading && !form.elements.externalLoad.value && choice.base > 0)
+  form.querySelector('[data-load-input] span').textContent = t(assistance ? '實際機台輔助量' : '實際外加重量');
+  form.querySelector('[data-unit-input] span').textContent = t(assistance ? '輔助機重量單位' : '外加重量單位');
+  form.querySelector('[data-hole-input] span').textContent = t(raising ? '下一個較高的可用孔位' : '下一個較低的可用孔位');
+  if (assistance && selectionChanged) {
+    form.elements.externalUnit.value = choice.unit ?? 'kg';
+    form.elements.assistanceStep.value = choice.step ?? '';
+    form.elements.externalLoad.value = choice.step ?? '';
+  } else if (!assistance && loading && choice.unit) form.elements.externalUnit.value = choice.unit;
+  form.elements.externalUnit.disabled = !loading || (!assistance && Boolean(choice?.unit));
+  if (selectionChanged && !assistance && loading && !form.elements.externalLoad.value && choice.base > 0)
     form.elements.externalLoad.value = choice.base + item.progression.rule.step;
   const diff = form.querySelector('[data-progression-diff]');
   const submit = form.querySelector('[type=submit]');
@@ -1336,8 +1347,18 @@ function updateTransitionPreview(form, selectionChanged) {
   }
   try {
     const patch = resolveBodyweightChoice(item, choice, transitionInput(form, choice));
-    const nextMove = { ...item.exercise, ...patch };
-    diff.innerHTML = previewSets(item.exercise, item.sets, patch.sets, nextMove);
+    const draft = planItem(planDraft, modalContext.day, item.id);
+    const nextMove = core.planExercise(exercise(draft.exerciseId), { ...draft, ...patch }, state.exercises);
+    const unit = snapshotWeightUnit(item.exercise);
+    const before = item.sets.map(set => {
+      if (set.warmup || !['raiseRack','unload','machineAssistance'].includes(choice.kind)) return set;
+      const actualHole = set.rackPosition == null && choice.hole != null;
+      const actualLoad = set.weight == null && item.exercise.weightBasis !== 'bodyweight';
+      return actualHole || actualLoad ? { ...set, ...(actualHole ? { rackPosition: choice.hole } : {}),
+        ...(actualLoad ? nativeWeightFields(choice.base, unit, item.exercise.weightBasis) : {}) } : set;
+    });
+    diff.innerHTML = previewSets(item.exercise, before, patch.sets, nextMove,
+      before.some((set, i) => set !== item.sets[i]) ? '目前處方（含本場實績）' : '目前處方');
     if (patch.weightBasis && patch.weightBasis !== item.exercise.weightBasis) {
       const warmups = item.sets.filter(s => s.warmup);
       if (warmups.length) diff.innerHTML += `<p>${t('以下熱身組將另存為原記法的熱身項目。')}</p><ul>${warmups.map(s => `<li>${esc(core.formatRow({exercise:item.exercise,target:s},true,t,false))}</li>`).join('')}</ul>`;
@@ -1373,9 +1394,9 @@ async function applyProgressionPreview(form, mute = false) {
     await persist(next, { expectedState: state });
     if (dirty) {
       const active = program();
-      Object.assign(planItem(planDraft, day, id), clone(planItem(active.days, day, id)));
+      const list = planDraft.find(d => d.day === day).items;
+      list[list.findIndex(i => i.id === id)] = clone(planItem(active.days, day, id));
       if (companion) {
-        const list = planDraft.find(d => d.day === day).items;
         list.splice(list.findIndex(i => i.id === id), 0, clone(planItem(active.days, day, companion.id)));
       }
       savedPlan = planFingerprint(active.days, active.progressionDefaults);
@@ -1868,16 +1889,15 @@ document.addEventListener('click', async event => {
       if (basis !== 'weighted' && basis !== 'added' && item.sets.some(set => set.weight < 0)) {
         throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
       }
-      if (basis === 'weighted' && oldMove.weightBasis !== 'weighted' && original.weightBasis !== 'weighted') {
-        const unit = oldMove.weightBasis === 'assisted' ? snapshotWeightUnit(oldMove) : 'kg';
+      if (basis === 'weighted' && oldMove.weightBasis !== 'weighted') {
+        const unit = oldMove.weightBasis === 'assisted' ? snapshotWeightUnit(oldMove) : original.externalUnit ?? 'kg';
         const sets = item.sets.map(s => s.warmup ? s : { ...s, weight: null, weightLb: undefined, weightUnit: undefined, inputWeightBasis: undefined });
         applyCardPrescription(planDraft.find(d => d.day === selectedPlanDay).items, item, original, { weightBasis: basis, externalUnit: unit, sets }, uid('item'));
-      } else if (oldMove.weightBasis === 'weighted' && basis !== 'weighted' && item.externalUnit) {
+      } else if (basis !== oldMove.weightBasis && (item.assistanceMachine || oldMove.weightBasis === 'weighted' && item.externalUnit)) {
         const sets = item.sets.map(s => s.warmup ? s : { ...s, weight: null, weightLb: undefined, weightUnit: undefined, inputWeightBasis: undefined });
         applyCardPrescription(planDraft.find(d => d.day === selectedPlanDay).items, item, original, { weightBasis: basis, sets }, uid('item'));
-        delete item.externalUnit;
       }
-      if (basis === defaultPlanEquipment(original) && !item.externalUnit) delete item.weightBasis;
+      if (basis === defaultPlanEquipment(original) && !item.externalUnit && !item.assistanceMachine) delete item.weightBasis;
       else item.weightBasis = basis;
       render();
       main.querySelector(`[data-item="${CSS.escape(itemId)}"] [data-basis="${basis}"]`).focus({ preventScroll: true });
@@ -2256,7 +2276,7 @@ document.addEventListener('change', async event => {
       card.externalUnit = unit; render(); return;
     }
     if (input.name === 'progressionChoice') {
-      if (modalContext.preview.result?.action === 'bodyweight') { updateTransitionPreview(input.form, true); return; }
+      if (modalContext.preview.choices.some(choice => choice.kind)) { updateTransitionPreview(input.form, true); return; }
       const { item, choices } = modalContext.preview;
       const choice = input.value === '' ? null : choices[Number(input.value)];
       input.form.querySelector('[type=submit]').disabled = !choice;
@@ -2371,8 +2391,13 @@ document.addEventListener('change', async event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
-  if (modalContext?.type === 'progression-preview' && ['externalUnit','externalLoad','nextHole'].includes(input.name))
+  if (modalContext?.type === 'progression-preview' && ['externalUnit','externalLoad','nextHole','assistanceStep'].includes(input.name)) {
+    if (input.name === 'externalUnit' && !input.form.elements.assistanceStep.disabled) {
+      input.form.elements.externalLoad.value = '';
+      input.form.elements.assistanceStep.value = '';
+    }
     updateTransitionPreview(input.form, false);
+  }
 });
 
 async function initialize() {

@@ -42,6 +42,67 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     }
   };
   try {
+    await check('P195 徒手升孔使用土黃邊，預覽補較高孔位與減組，確認後只改本卡', async () => {
+      const initial = bodyweightPlan('反向划船');
+      const miss = { reps: [8, 8, 7], holes: [6, 6, 6] };
+      const state = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
+      await load(state);
+      await click('[data-tab=plan]');
+      const hint = '[data-item="bw-slot"] .plan-suggestion.reduce';
+      assert.match(await evaluate(`document.querySelector('${hint}').textContent`), /升高一孔/);
+      await click(hint + ' button');
+      const submit = '#progression-apply-form [type=submit]';
+      assert.equal(await evaluate("document.querySelector('[data-hole-input]').hidden"), false);
+      assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
+      await fill('[name=progressionChoice]', 1);
+      assert.equal(await evaluate("document.querySelector('[data-hole-input]').hidden"), true);
+      assert.equal(await evaluate(`document.querySelector('${submit}').disabled`), false);
+      await fill('[name=progressionChoice]', 0);
+      await fill('[name=nextHole]', 8);
+      const diff = await evaluate("document.querySelector('[data-progression-diff]').textContent");
+      assert.match(diff, /槓位 6/);
+      assert.match(diff, /槓位 8/);
+      await click(submit); await saved(); await waitFor("!document.querySelector('#exercise-dialog').open");
+      const next = currentProgram(await readState());
+      assert.ok(next.days[0].items[0].sets.every(s => s.rackPosition === 8 && s.value === 8));
+      assert.deepEqual(next.days[1], currentProgram(initial).days[1]);
+    });
+    await check('P196 引體依序卸重、重新累計與切換機台，預覽取消和磅制原值', async () => {
+      const initial = bodyweightPlan('反手引體向上', { card: { weightBasis: 'weighted', externalUnit: 'lb' }, weight: 5, warmup: 2.5 });
+      const miss = { reps: [8, 8, 7] };
+      const loaded = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
+      const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
+      const submit = '#progression-apply-form [type=submit]';
+      await load(loaded); await click('[data-tab=plan]'); await click(open);
+      assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /外加 0 lb/);
+      assert.doesNotMatch(await evaluate("document.querySelector('[name=progressionChoice]').textContent"), /機台輔助/);
+      await click(submit); await saved(); await waitFor("!document.querySelector('#exercise-dialog').open");
+      const zero = await readState();
+      const once = recordBodyweightSets(zero, { ...miss, date: '2026-12-03' });
+      await load(once); await click('[data-tab=plan]');
+      assert.equal(await evaluate(`document.querySelector('${open}')`), null);
+      const ready = recordBodyweightSets(once, { ...miss, date: '2026-12-04' });
+      await load(ready);
+      const beforePreview = await readState();
+      await click('[data-tab=plan]'); await click(open);
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').value"), 'lb');
+      assert.equal(await evaluate("document.querySelector('[name=externalUnit]').disabled"), false);
+      assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
+      await fill('[name=externalLoad]', 10.125); await fill('[name=assistanceStep]', 5);
+      assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /輔助 10\.125 lb/);
+      await fill('[name=externalUnit]', 'kg');
+      assert.equal(await evaluate("document.querySelector('[name=externalLoad]').value"), '');
+      await click('#progression-apply-form [data-action=close-dialog]');
+      assert.deepEqual(await readState(), beforePreview);
+      await click(open); await fill('[name=externalLoad]', 10.125); await fill('[name=assistanceStep]', 5);
+      await click(submit); await saved(); await waitFor("!document.querySelector('#exercise-dialog').open");
+      const result = await readState();
+      const [warm, work] = currentProgram(result).days[0].items;
+      assert.equal(result.schemaVersion, 14);
+      assert.deepEqual([warm.weightBasis, warm.sets[0].weightLb], ['weighted', 2.5]);
+      assert.deepEqual(work.assistanceMachine, { unit: 'lb', step: 5 });
+      assert.ok(work.sets.every(s => s.inputWeightBasis === 'assisted' && s.weightLb === 10.125));
+    });
     await check('零輔助以原磅數預覽，保留熱身、取消與連按確認只存一版', async () => {
       const state = recordBodyweightSets(bodyweightPlan('引體向上', {
         exercise: { machineUnit: 'lb', machineStep: 5 }, weight: 5, warmup: 15,

@@ -5,7 +5,7 @@ import { appendLibraryExercises, appendGripExercises } from './library.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { BODYWEIGHT_PROGRESSION_VERSION } from './core.mjs';
+import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION } from './core.mjs';
 import { cardBodyweightPolicy, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 
@@ -203,6 +203,7 @@ function validateDocument(state, version) {
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
         const originalMove = moves.get(item.exerciseId);
+        if (item.weightBasis === 'assisted' && version < ASSISTED_CARD_VERSION) fail('不支援的資料格式版本');
         if (usesBodyweightFormat(item) && version < BODYWEIGHT_PROGRESSION_VERSION) fail('不支援的資料格式版本');
         validateBodyweightCard(item);
         if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' ||
@@ -247,6 +248,8 @@ function validateDocument(state, version) {
       if (Object.hasOwn(item, 'bodyweightPolicy') && (version < BODYWEIGHT_PROGRESSION_VERSION || !active ||
           !sameProgressionConfig(item.bodyweightPolicy, cardBodyweightPolicy(item.exercise, original, state.exercises)))) fail('計畫項目快照與版本不符');
       if (item.exercise.externalUnit !== original.externalUnit) fail('計畫項目快照與版本不符');
+      if (original.assistanceMachine && ((item.exercise.machineUnit ?? 'kg') !== original.assistanceMachine.unit ||
+          item.exercise.machineStep !== original.assistanceMachine.step)) fail('計畫項目快照與版本不符');
       if (active !== Object.hasOwn(item, 'progression') || item.progressionSince !== (active ? original.progressionSince : undefined)) fail('計畫項目快照與版本不符');
       if (active) {
         validateProgressionSnapshot(item.progression);

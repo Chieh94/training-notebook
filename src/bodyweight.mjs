@@ -51,6 +51,14 @@ export function validateBodyweightCard(card) {
   }
   if (Object.hasOwn(card, 'rackOrder') && !validHoleOrder(card.rackOrder)) throw new Error(t('可用孔位請由高到低填寫，相同孔位只填一次。'));
   if (Object.hasOwn(card, 'externalUnit') && (card.weightBasis !== 'weighted' || !['kg', 'lb'].includes(card.externalUnit))) throw new Error(t('重量單位'));
+  if (Object.hasOwn(card, 'assistanceMachine')) {
+    const machine = card.assistanceMachine;
+    if (card.weightBasis !== 'assisted' || !machine || !['kg','lb'].includes(machine.unit) ||
+        Object.keys(machine).some(key => !['unit','step'].includes(key)) ||
+        (Object.hasOwn(machine, 'step') && !(Number.isFinite(machine.step) && machine.step > 0))) {
+      throw new Error(t('請確認機台輔助量、單位與級距。'));
+    }
+  }
 }
 
 export const usesBodyweightFormat = card => ['loadPrompt','rackProgression','rackOrder','externalUnit'].some(key => Object.hasOwn(card, key)) || card.weightBasis === 'weighted';
@@ -75,12 +83,14 @@ export function bodyweightChoices(item, policy, hole, base, translate) {
 
 export function resolveBodyweightChoice(item, choice, input = {}) {
   if (choice.kind === 'rackLoadStep') return { sets: choice.sets.map(s => s.warmup ? { ...s } : { ...s, rackPosition: choice.hole }) };
+  if (choice.sets) return { sets: choice.sets.map(set => ({ ...set })) };
   const next = { sets: item.sets.map(s => ({ ...s })) };
-  if (choice.kind === 'lowerRack') {
+  if (choice.kind === 'lowerRack' || choice.kind === 'raiseRack') {
+    const raising = choice.kind === 'raiseRack';
     const hole = choice.nextHole ?? input.hole;
-    if (!Number.isSafeInteger(hole) || hole < 0 || hole === choice.hole) throw new Error(t('請填下一個較低的實體孔位。'));
+    if (!Number.isSafeInteger(hole) || hole < 0 || hole === choice.hole) throw new Error(t(raising ? '請填下一個較高的實體孔位。' : '請填下一個較低的實體孔位。'));
     for (const set of next.sets.filter(s => !s.warmup)) {
-      set.value = item.progression.rule.minReps;
+      if (!raising) set.value = item.progression.rule.minReps;
       set.rackPosition = hole;
       if (['weighted', 'added', 'assisted'].includes(item.exercise.weightBasis))
         Object.assign(set, nativeWeightFields(choice.base, snapshotWeightUnit(item.exercise), item.exercise.weightBasis));
@@ -88,17 +98,24 @@ export function resolveBodyweightChoice(item, choice, input = {}) {
     return next;
   }
   const { load, unit } = input;
+  const assisted = choice.kind === 'machineAssistance';
+  const error = assisted ? '請確認機台輔助量、單位與級距。' : '請選擇實際使用的外加重量與單位。';
   if (!['kg','lb'].includes(unit) || !Number.isFinite(load) || load <= (choice.base ?? 0) ||
-      (choice.unit && unit !== choice.unit)) throw new Error(t('請選擇實際使用的外加重量與單位。'));
-  next.weightBasis = 'weighted';
-  next.externalUnit = unit;
-  const fields = nativeWeightFields(load, unit, 'weighted');
-  if (!(fields.weight > 0)) throw new Error(t('請選擇實際使用的外加重量與單位。'));
+      (!assisted && choice.unit && unit !== choice.unit)) throw new Error(t(error));
+  next.weightBasis = assisted ? 'assisted' : 'weighted';
+  if (assisted) {
+    next.assistanceMachine = { unit };
+    if (input.step != null) next.assistanceMachine.step = input.step;
+    validateBodyweightCard(next);
+  } else next.externalUnit = unit;
+  const fields = nativeWeightFields(load, unit, next.weightBasis);
+  if (!(fields.weight > 0)) throw new Error(t(error));
   for (const set of next.sets.filter(s => !s.warmup)) {
     delete set.weightLb;
     delete set.weightUnit;
     delete set.inputWeightBasis;
-    Object.assign(set, fields, { value: item.progression.rule.minReps });
+    Object.assign(set, fields);
+    if (!assisted) set.value = item.progression.rule.minReps;
     if (choice.hole != null) set.rackPosition = choice.hole;
   }
   return next;
@@ -115,6 +132,16 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
     delete companion.progressionSince;
     items.splice(items.indexOf(card), 0, companion);
     patch = { ...patch, sets: patch.sets.filter(set => !set.warmup) };
+  }
+  if (patch.weightBasis && patch.weightBasis !== previousBasis) {
+    delete card.externalUnit;
+    delete card.assistanceMachine;
+    // A hanging-weight step is expressed in the previous equipment's unit.
+    if (patch.assistanceMachine && card.progression?.overrides && Object.hasOwn(card.progression.overrides, 'step')) {
+      const overrides = { ...card.progression.overrides };
+      delete overrides.step;
+      card.progression = { ...card.progression, overrides };
+    }
   }
   Object.assign(card, patch);
   return companion;

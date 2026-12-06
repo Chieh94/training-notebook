@@ -259,7 +259,16 @@ function evidence(session, item, policy, options) {
   const qualifies = complete && allRpe && result.maxRpe <= threshold && (rule.role === 'main' || atTop) && (!policy?.rack || hole != null);
   const performedLoad = planBase != null && actualBase != null && done.every(row => row.target.value != null && row.actual.value >= row.target.value) &&
     (equipment.kind === 'assisted' ? actualBase < planBase : actualBase > planBase) ? actualBase : null;
-  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options,
+  // For a change of difficulty, each formal row must confirm the same condition.
+  // A personal bodyweight reference does not count as an external load.
+  let regressionLoad = null;
+  if (rule.role === 'accessory' && (policy?.rack || options.pull) && incomplete && !unknown &&
+      (!policy?.rack || hole != null)) {
+    if (equipment.kind === 'bodyweight') regressionLoad = 0;
+    else if (['weighted','added'].includes(equipment.kind) && (actualBase > 0 || explicitZero) &&
+        done.every(row => row.target.weight == null || nativeLoad(row.target, equipment) === actualBase)) regressionLoad = actualBase;
+  }
+  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options, regressionLoad,
     actualSignature: uniform(attemptLoads) ?? (attemptLoads.length ? 'mixed' : null), consistentLoads };
 }
 
@@ -408,6 +417,22 @@ function increaseChoices(item, data, translate) {
   return choices;
 }
 
+function bodyweightDeloadChoice(item, data, machine, translate) {
+  const { policy, hole, regressionLoad, equipment } = data;
+  if (policy?.rack && regressionLoad === 0) {
+    const holes = policy.holes ?? [];
+    const index = holes.indexOf(hole);
+    if (index === 0) return null;
+    return { kind: 'raiseRack', hole, nextHole: index < 0 ? null : holes[index - 1], base: 0,
+      label: translate('升高一個可用孔位') };
+  }
+  if (!data.options.pull) return null;
+  if (regressionLoad > 0) return { ...loadChoice(item, 0, null, equipment, translate), kind: 'unload', base: regressionLoad,
+    label: translate('卸重至外加 0 {unit}', { unit: equipment.unit }) };
+  return { kind: 'machineAssistance', base: 0, unit: machine?.unit ?? (equipment.kind === 'bodyweight' ? null : equipment.unit),
+    step: machine?.step ?? null, label: translate('轉為機台輔助') };
+}
+
 function decide(session, ended, item, data, translate) {
   const { rule, equipment, sets, reps, incomplete, complete, allRpe, atTop, comparable, sameRack } = data;
   const r = data.result;
@@ -425,14 +450,24 @@ function decide(session, ended, item, data, translate) {
     if (comparable && sameRack && !missingMachineStep(item)) {
       r.choices = deloadWeights(r.baseWeight, rule, equipment).map(load => loadChoice(item, load, null, equipment, translate));
     }
+    if (data.regressionCount >= rule.failCount) {
+      const choice = bodyweightDeloadChoice(item, data, data.machine, translate);
+      if (choice) r.choices.unshift(choice);
+    }
     if (sets.length > 1) {
       r.choices.push({
         label: translate('減為 {count} 個正式組', { count: sets.length - 1 }),
         sets: item.sets.filter(set => set.id !== sets.at(-1).id).map(set => ({ ...set })),
       });
     }
-    if (!r.choices.length) return finish('deload', '符合降重條件，目前沒有可用的較輕處方');
-    return finish('deload', '連續 {count} 次未完成，符合降重或減組條件', { count: r.failures });
+    finish('deload', r.choices.length ? '連續 {count} 次未完成，符合降重或減組條件' : '符合降重條件，目前沒有可用的較輕處方', { count: r.failures });
+    if (data.policy?.rack && (equipment.kind === 'bodyweight' || data.explicitZero)) {
+      if (data.hole == null || !sameRack) r.reason += ' ' + translate('請補記全數正式組的同一孔位，再比較難度。');
+      else if (data.policy.holes?.[0] === data.hole) r.reason += ' ' + translate('目前已在最高可用孔位。');
+      else if (r.choices.some(choice => choice.kind === 'raiseRack' && choice.nextHole == null))
+        r.reason += ' ' + translate('要升高槓位，請在預覽填寫下一個較高的可用孔位。');
+    }
+    return r;
   }
   if (!sameRack && data.policy?.rack && data.hole == null)
     return finish('insufficient', '請補記全數正式組的同一孔位，再比較難度。');
@@ -530,6 +565,10 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     (other.date < session.date || (other.date === session.date && (boundary < 0 || i < boundary))))
     .sort((a, b) => a.date.localeCompare(b.date));
   let priorIdentity = null, priorActual = null, successes = 0, failures = 0;
+  let priorRegressionLoad = null, regressionCount = 0;
+  const original = options.pull && catalog?.find(move => move.id === current.exercise.id && move.weightBasis === 'assisted');
+  let machine = original && (original.machineUnit || original.machineStep != null)
+    ? { unit: snapshotWeightUnit(original), step: original.machineStep } : null;
   for (const entry of [...chronological, session]) {
     if (entry.day !== session.day) continue;
     const item = entry.plannedItems?.find(p => p.id === itemId);
@@ -539,7 +578,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     }
     const data = evidence(entry, item, previewPolicy === undefined ? item.bodyweightPolicy : previewPolicy, options);
     const identity = [planIdentity(item, false), data.rackSignature];
-    if (!same(identity, priorIdentity)) { successes = 0; failures = 0; priorActual = null; }
+    if (!same(identity, priorIdentity)) { successes = 0; failures = 0; priorActual = null; regressionCount = 0; }
     if (priorActual != null && data.actualSignature != null && priorActual !== data.actualSignature) {
       successes = 0;
       if (data.result.baseSource !== 'plan') failures = 0;
@@ -548,6 +587,15 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     // chronological 中的同課表日場次均早於本場；只有本場需要找截止日前的下一場。
     const ended = entry !== session || isProgressionSessionEnded(sessions, session, asOf);
     const final = ended && hasProgressionRecord(entry);
+    if (options.pull && item.progression.equipment.kind === 'assisted') {
+      machine = { unit: item.progression.equipment.unit,
+        step: item.progression.overridden.includes('step') ? item.progression.rule.step : item.exercise.machineStep };
+    }
+    regressionCount = final && data.regressionLoad != null
+      ? (data.regressionLoad === priorRegressionLoad ? regressionCount + 1 : 1) : 0;
+    priorRegressionLoad = data.regressionLoad;
+    data.regressionCount = regressionCount;
+    data.machine = machine;
     r.successes = final && data.qualifies ? successes + 1 : 0;
     r.failures = final && data.incomplete && item.exercise.mode === 'reps' ? failures + 1 : 0;
     if (entry === session) return decide(entry, ended, item, data, translate);

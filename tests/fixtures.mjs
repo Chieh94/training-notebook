@@ -1,4 +1,4 @@
-import { createState, createPlanItem, reviseProgram, startSession, updateRow, saveSession, setRowRackPosition, updateSessionBodyweight, weightInterpretation } from '../src/core.mjs';
+import { createState, createPlanItem, planExercise, reviseProgram, startSession, updateRow, saveSession, setRowRackPosition, updateSessionBodyweight, weightInterpretation } from '../src/core.mjs';
 import { nativeWeightFields, snapshotWeightUnit } from '../src/plates.mjs';
 import { appendLibraryExercises } from '../src/library.mjs';
 
@@ -11,11 +11,12 @@ export function bodyweightPlan(name, options = {}) {
   Object.assign(move, options.exercise);
   const card = createPlanItem(move, 'bw-slot');
   Object.assign(card, options.card);
-  const unit = snapshotWeightUnit(move);
+  const planned = planExercise(move, card, state.exercises);
+  const unit = snapshotWeightUnit(planned);
   card.sets = [1, 2, 3].map(i => ({ id: 'work-' + i, value: options.target ?? 8, rpe: null, warmup: false,
-    ...nativeWeightFields(options.weight ?? null, unit, move.weightBasis) }));
+    ...nativeWeightFields(options.weight ?? null, unit, planned.weightBasis) }));
   if (options.warmup) card.sets.unshift({ ...card.sets[0], id: 'warm', warmup: true, value: 5,
-    ...nativeWeightFields(options.warmup, unit, move.weightBasis) });
+    ...nativeWeightFields(options.warmup, unit, planned.weightBasis) });
   const other = { ...card, id: 'other-day', sets: card.sets.map(s => ({...s, id: 'other-' + s.id})) };
   return reviseProgram(state, [{ day: 1, items: [card] }, { day: 2, items: [other] }], '2026-11-30');
 }

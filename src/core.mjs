@@ -18,7 +18,8 @@ export const NATIVE_MACHINE_POUNDS_VERSION = 10;
 export const PROGRESSION_SWITCH_VERSION = 11;
 export const MULTI_STEP_VERSION = 12;
 export const BODYWEIGHT_PROGRESSION_VERSION = 13;
-export const SCHEMA_VERSION = BODYWEIGHT_PROGRESSION_VERSION;
+export const ASSISTED_CARD_VERSION = 14;
+export const SCHEMA_VERSION = ASSISTED_CARD_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -45,9 +46,10 @@ export function supportsSetRack(exercise) {
 }
 export function planEquipmentChoices(exercise, card = {}, catalog) {
   const choices = { ...PLAN_EQUIPMENT };
-  const options = bodyweightOptions(card.weightBasis === 'weighted' ? { ...exercise, weightBasis: 'weighted' } : exercise, card, catalog);
+  const options = bodyweightOptions(['weighted','assisted'].includes(card.weightBasis) ? { ...exercise, weightBasis: card.weightBasis } : exercise, card, catalog);
   if (supportsSetRack(exercise) || bodyweightOptions(exercise, {}, catalog).rack) choices.added = WEIGHT_BASES.added;
   if (options.eligible && options.selectable) choices.weighted = WEIGHT_BASES.weighted;
+  if (options.eligible && options.pull && card.weightBasis === 'assisted') choices.assisted = WEIGHT_BASES.assisted;
   return choices;
 }
 export function isRackPosition(value) {
@@ -262,6 +264,13 @@ export function planExercise(exercise, item, catalog) {
   const move = { ...exercise, weightBasis, mode: weightedTimer ? 'seconds' : exercise.mode, restSeconds: item.restSeconds ?? exercise.restSeconds };
   if (item.rackProgression || (!supportsSetRack(move) && bodyweightOptions(exercise, {}, catalog).rack)) move.setRack = true;
   if (weightBasis === 'weighted' && item.externalUnit) move.externalUnit = item.externalUnit;
+  if (weightBasis !== 'weighted') delete move.externalUnit;
+  if (weightBasis === 'assisted' && item.assistanceMachine) {
+    if (item.assistanceMachine.unit === 'lb') move.machineUnit = 'lb';
+    else delete move.machineUnit;
+    if (item.assistanceMachine.step != null) move.machineStep = item.assistanceMachine.step;
+    else delete move.machineStep;
+  }
   if (!supportsMachineUnit(move)) {
     delete move.machineUnit;
     delete move.machineStep;
@@ -277,7 +286,7 @@ function progressionPrescription(item, move, rule) {
       set.weightUnit ?? null, set.inputWeightBasis ?? null, set.rackPosition ?? null]);
   const fields = Object.keys(rule).sort().map(key => [key, rule[key]]);
   return JSON.stringify([item.exerciseId, move.weightBasis, move.mode, move.unilateral, fields, sets,
-    item.rackProgression, item.externalUnit]);
+    item.rackProgression, item.externalUnit, item.assistanceMachine?.unit, item.assistanceMachine?.step]);
 }
 
 export function reviseProgram(state, days, date, defaults) {
@@ -302,10 +311,11 @@ export function reviseProgram(state, days, date, defaults) {
       if (!original) throw new Error(t('課表動作不存在'));
       const overrides = {};
       validateBodyweightCard(item);
-      for (const key of ['loadPrompt','rackProgression','rackOrder','externalUnit']) {
+      for (const key of ['loadPrompt','rackProgression','rackOrder','externalUnit','assistanceMachine']) {
         if (Object.hasOwn(item, key)) overrides[key] = clone(item[key]);
       }
       if (usesBodyweightFormat(item)) schemaVersion = Math.max(schemaVersion, BODYWEIGHT_PROGRESSION_VERSION);
+      if (item.weightBasis === 'assisted') schemaVersion = Math.max(schemaVersion, ASSISTED_CARD_VERSION);
       if (Object.hasOwn(item, 'weightBasis')) {
         if (typeof item.weightBasis !== 'string' || !Object.hasOwn(planEquipmentChoices(original, item, state.exercises), item.weightBasis)) throw new Error(t('動作設定不完整'));
         overrides.weightBasis = item.weightBasis;

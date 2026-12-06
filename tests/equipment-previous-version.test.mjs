@@ -27,6 +27,30 @@ async function loadRelease(t, release, extraFiles = []) {
   };
 }
 
+test('d4cb6b1 可讀寫原格式 13，首次儲存反手引體的單卡機台設定才升到 14', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, 'd4cb6b1', ['rest-bell', 'progression', 'bodyweight']);
+  let baseline = oldCore.createState('2026-12-01');
+  const move = baseline.exercises.find(entry => entry.name === '反手引體向上');
+  const card = oldCore.createPlanItem(move, 'chin');
+  card.weightBasis = 'weighted';
+  card.externalUnit = 'lb';
+  baseline = oldCore.reviseProgram(baseline, [{ day: 1, items: [card] }], '2026-12-01');
+  const restored = parseBackup(oldStorage.exportJSON(baseline));
+  currentProgression(restored, 1, 'chin', '2026-12-02');
+  assert.equal(restored.schemaVersion, 13);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(restored)), baseline);
+  const days = structuredClone(currentProgram(restored).days);
+  const work = days[0].items[0];
+  delete work.externalUnit;
+  work.weightBasis = 'assisted';
+  work.assistanceMachine = { unit: 'lb', step: 5 };
+  assert.throws(() => oldCore.reviseProgram(baseline, days, '2026-12-02'), /動作設定不完整/);
+  const next = reviseProgram(restored, days, '2026-12-02');
+  assert.equal(next.schemaVersion, 14);
+  assert.deepEqual(parseBackup(exportJSON(next)), next);
+  assert.throws(() => oldStorage.parseBackup(exportJSON(next)), /不支援的資料格式版本/);
+});
+
 test('59bbd03 開啟與預覽保留格式 12，首次儲存引體單卡負重後舊版拒絕覆寫', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '59bbd03', ['rest-bell', 'progression']);
   const old = oldCore.createState('2026-12-01');
