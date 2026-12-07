@@ -83,7 +83,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
-      ['空槓', '槓片', '啞鈴（單顆）']);
+      ['空槓', '槓片', '特殊槓空槓重', '啞鈴（單顆）']);
     await click('#settings-back');
     assert.equal(await text('[data-section=ai] > span'), '本週訓練報告');
     await click('[data-section=ai]');

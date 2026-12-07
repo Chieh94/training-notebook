@@ -1,4 +1,4 @@
-import { equipmentIdentity, libraryFamilyId } from './library.mjs';
+import { equipmentIdentity, libraryFamilyId, unclaimedLibraryOrigins } from './library.mjs';
 import { t } from './i18n.mjs';
 import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
@@ -25,6 +25,11 @@ export function hasCustomLibraryId(move, catalog) {
 
 export function bodyweightOptions(move, card = {}, catalog) {
   return optionsForId(move, card, equipmentIdentity(move, catalog));
+}
+
+export function confirmableBodyweightOrigins(move, state) {
+  if (!optionsForId(move, {}, null).eligible) return [];
+  return unclaimedLibraryOrigins(move, state).filter(({ key }) => optionsForId(move, {}, key).selectable);
 }
 
 function optionsForId(move, card, id) {

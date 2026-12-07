@@ -2,6 +2,7 @@ import { bodyweightOptions } from './bodyweight.mjs';
 import { appendLibraryExercises, equipmentIdentity, libraryFamilyId } from './library.mjs';
 
 export const EQUIPMENT_VERSION = 16;
+export const BAR_AND_ORIGIN_VERSION = 17;
 export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '增減重量（舊）', bodyweight: '徒手', assisted: '輔助', weighted: '額外負重' };
 
 const library = new Map(appendLibraryExercises([]).map(move => [move.id, move]));
@@ -10,7 +11,17 @@ const specialLoads = new Map([
   ['library-hamstrings-07', '單顆壺鈴'], ['library-core-14', '單顆壺鈴'], ['library-forearms-03', '單顆壺鈴'],
   ['library-forearms-09', '單手捏片總重'], ['library-forearms-13', '短柄重量'], ['library-forearms-14', '繩端懸重'],
 ]);
-const specialBars = new Set(['library-biceps-02','library-quads-07','library-glutes-05']);
+export const SPECIAL_BAR_LABELS = Object.freeze({
+  'library-biceps-02': 'EZ 槓', 'library-quads-07': '安全槓', 'library-glutes-05': '六角槓',
+});
+const specialBars = new Set(Object.keys(SPECIAL_BAR_LABELS));
+
+export function validSpecialBarWeights(weights) {
+  return weights !== null && typeof weights === 'object' && !Array.isArray(weights) &&
+    Object.entries(weights).every(([id, kg]) => specialBars.has(id) && Number.isFinite(kg) && kg > 0);
+}
+
+export function isSpecialBarOrigin(key) { return specialBars.has(key); }
 const dumbbellOrBody = new Set(['library-shoulders-10','library-quads-09','library-quads-10','library-glutes-09']);
 const hangs = new Set(['library-forearms-04','library-forearms-05','library-forearms-06']);
 const bodyweightPolicies = new Map([...library].map(([key, move]) => [key, bodyweightOptions(move)]));
@@ -90,13 +101,14 @@ export function validateLoadEquipment(move, card) {
 }
 
 export function validCardLoad(move, values) {
-  if (!move.loadEquipment && !(move.mode === 'seconds' && move.weightBasis === 'weighted' && hangs.has(libraryFamilyId(move.id)))) return true;
+  if (!move.loadEquipment && !(move.mode === 'seconds' && move.weightBasis === 'weighted' && hangs.has(move.equipmentOrigin ?? libraryFamilyId(move.id)))) return true;
   const unit = move.loadEquipment?.unit ?? move.externalUnit ?? 'kg';
   return values.weight == null || (values.weightUnit ?? 'kg') === unit &&
     (unit === 'kg' || values.inputWeightBasis === move.weightBasis && Number.isFinite(values.weightLb));
 }
 
 export function unresolvedSpecialEquipment(move, catalog) {
+  if (move.specialBarWeight != null && isSpecialBarOrigin(move.equipmentOrigin)) return false;
   const key = libraryFamilyId(move.id);
   return (specialBars.has(key) || specialLoads.has(key)) && equipmentIdentity(move, catalog) === undefined;
 }
@@ -106,7 +118,10 @@ export function needsCardEquipment(move, catalog) {
 }
 
 export function unknownBarWeight(move, catalog) {
-  return move.weightBasis === 'barbell' && (specialBars.has(libraryEquipmentId(move, catalog)) || unresolvedSpecialEquipment(move, catalog));
+  if (move.weightBasis !== 'barbell') return false;
+  if (!move.customLibraryId && isSpecialBarOrigin(move.equipmentOrigin)) return move.specialBarWeight == null;
+  if (unresolvedSpecialEquipment(move, catalog)) return true;
+  return specialBars.has(libraryEquipmentId(move, catalog)) && move.specialBarWeight == null;
 }
 
 export function weightBasisLabel(move, catalog) {

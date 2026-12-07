@@ -1,4 +1,10 @@
 export const settingsStrings = {
+  '特殊槓空槓重': ['Specialty bar weights', '特殊バーの自重'],
+  'EZ 槓': ['EZ bar', 'EZバー'],
+  '安全槓': ['Safety squat bar', 'セーフティスクワットバー'],
+  '六角槓': ['Trap bar', 'ヘックスバー'],
+  '特殊槓可留白。填入實際空槓重量後，對應動作會在新訓練自動配片。': ['Leave a specialty bar blank if its weight is unknown. Enter its empty weight to calculate plates in new workouts.', '特殊バーの重量が不明なら空欄にしてください。バーの実重量を入力すると、新しいトレーニングでプレートを計算します。'],
+  '特殊槓的空槓重量須大於零，未知可留白。': ['A specialty bar must weigh more than zero. Leave it blank if unknown.', '特殊バーの重量は0より大きい値を入力してください。不明な場合は空欄にできます。'],
   'App 內休息提示音': ['In-app rest sound', 'アプリ内の休憩終了音'],
   '拳擊鈴': ['Boxing bell', 'ボクシングのゴング'],
   '電子嗶聲': ['Electronic beeps', '電子ビープ音'],

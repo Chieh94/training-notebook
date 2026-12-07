@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExercise, createState, createPlanItem, currentProgram, currentProgression, deleteExercise, exportPlan, exportWeekly, personalRecords, statistics, planEquipmentChoices, planExercise, reviseProgram, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExercise, addExtraRows, addSetToItem, createState, createPlanItem, currentProgram, currentProgression, deleteExercise, exportPlan, exportWeekly, personalRecords, statistics, planEquipmentChoices, planExercise, reviseProgram, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { appendLibraryExercises } from '../src/library.mjs';
-import { applyCardPrescription } from '../src/bodyweight.mjs';
+import { applyCardPrescription, bodyweightOptions, confirmableBodyweightOrigins } from '../src/bodyweight.mjs';
 import { libraryEquipmentId, measureLabel, unknownBarWeight, weightBasisLabel } from '../src/plan-equipment.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
+import { recordBodyweightSets } from './fixtures.mjs';
 
 const date = '2026-12-07';
 const names = (state, name) => state.exercises.find(move => move.name === name);
@@ -68,6 +69,44 @@ test('撞 ID、改名與自訂的單卡徒手進階各用自己的設定', () =>
   assert.deepEqual(bases(state, row), ['bodyweight','weighted']);
 });
 
+test('exercise-4 改名懸吊後沿用已記來源，另一支懸吊仍能辨識，同族撞號維持待確認', () => {
+  const base = createState(date);
+  const renamedHang = updateExercise(base, 'library-forearms-04', {name:'我的握力懸吊'});
+  const state = roundTrip(updateExercise(renamedHang, 'exercise-4', {name:'懸吊'}));
+  const kneeRaise = names(state, '懸吊');
+  const hang = names(state, '我的握力懸吊');
+  assert.equal(state.schemaVersion, 16);
+  assert.equal(kneeRaise.equipmentOrigin, 'library-core-01');
+  assert.equal(libraryEquipmentId(kneeRaise, state), 'library-core-01');
+  assert.deepEqual(bases(state, kneeRaise), ['bodyweight', 'weighted']);
+  assert.equal(libraryEquipmentId(hang, state), 'library-forearms-04');
+  const oldRow = {exercise:{id:kneeRaise.id, name:'懸吊'}};
+  assert.equal(libraryEquipmentId(kneeRaise, {...state, sessions:[{rows:[oldRow]}]}), 'library-core-01');
+
+  const duplicate = {...kneeRaise, id:'library-core-01', name:'另一筆抬腿'};
+  const catalog = [kneeRaise, duplicate, hang];
+  assert.equal(libraryEquipmentId(kneeRaise, catalog), null);
+  assert.equal(libraryEquipmentId(duplicate, catalog), null);
+  assert.equal(libraryEquipmentId(hang, catalog), 'library-forearms-04');
+});
+
+test('依同編號場次找回身分時，計畫與實績快照均只採已記來源', () => {
+  const move = {id:'exercise-4', name:'我的練習'};
+  for (const [origin, renamed] of [
+    ['library-core-01', '懸吊'],
+    ['library-forearms-04', '懸垂屈膝抬腿'],
+  ]) {
+    for (const field of ['plannedItems', 'rows']) {
+      const snapshot = {...move, name:renamed, equipmentOrigin:origin};
+      const state = {exercises:[move], sessions:[{[field]:[{exercise:snapshot}]}]};
+      assert.equal(libraryEquipmentId(move, state), origin, field + ' ' + origin);
+      const otherOrigin = origin === 'library-core-01' ? 'library-forearms-04' : 'library-core-01';
+      const current = {...move, equipmentOrigin:otherOrigin};
+      assert.equal(libraryEquipmentId(snapshot, [current]), origin);
+    }
+  }
+});
+
 test('特殊器材依各卡實際級距，級距未知與特殊槓均不產生升降重量', () => {
   const base = createState(date);
   function result(name, weight, step, failed = false) {
@@ -93,6 +132,76 @@ test('特殊器材依各卡實際級距，級距未知與特殊槓均不產生�
     assert.deepEqual(result(name,100).choices, []);
     assert.deepEqual(result(name,100,null,true).choices, []);
   }
+});
+
+test('改名未練的徒手動作由本人確認，撞號、已標自訂或錯選來源都不能認領', () => {
+  const state = createState(date);
+  const move = names(state, '伏地挺身');
+  move.name = '我的推';
+  delete move.equipmentOrigin;
+  assert.equal(bodyweightOptions(move, {}, state).load, false);
+  assert.deepEqual(confirmableBodyweightOrigins(move, state), [{key:move.id,name:'伏地挺身'}]);
+  assert.throws(() => updateExercise(state,move.id,{equipmentOrigin:'library-back-01'}), /無法確認/);
+  const confirmed = roundTrip(updateExercise(state,move.id,{equipmentOrigin:move.id}));
+  const restored = confirmed.exercises.find(entry => entry.id === move.id);
+  assert.equal(restored.name,'我的推');
+  assert.equal(bodyweightOptions(restored,{},confirmed).load,true);
+  assert.deepEqual(confirmed.sessions,[]);
+  for (const [data, offersWeight] of [[state, false], [confirmed, true]]) {
+    const exercise = data.exercises.find(entry => entry.id === move.id);
+    const card = createPlanItem(exercise, 'push', data);
+    card.sets = [1, 2, 3].map(n => working('push-' + n, null, 12, 'kg', 'bodyweight'));
+    const planned = reviseProgram(data, [{items:[card]}], date);
+    const trained = roundTrip(recordBodyweightSets(planned, {date, bodyweight:70}));
+    const choices = currentProgression(trained, 1, 'push', date).result.choices;
+    assert.equal(choices.some(choice => choice.kind === 'externalLoad'), offersWeight);
+  }
+  const claimed = {...move, id:move.id+'-b', name:'伏地挺身'};
+  const conflict = {...state,exercises:[...state.exercises,claimed]};
+  assert.deepEqual(confirmableBodyweightOrigins(move,conflict),[]);
+  assert.throws(() => updateExercise(conflict,move.id,{equipmentOrigin:move.id}),/無法確認/);
+  assert.deepEqual(confirmableBodyweightOrigins({...move,customLibraryId:true},state),[]);
+});
+
+test('三支特殊槓各取設定的實重，開訓與加重依快照，改設定、清空與舊紀錄各自獨立', () => {
+  let state = createState(date);
+  const weights = {'library-biceps-02':10,'library-quads-07':20,'library-glutes-05':30};
+  const cards = Object.keys(weights).map((id,i) => {
+    const move = state.exercises.find(entry => entry.id === id);
+    return {...createPlanItem(move,'bar'+i,state), progression:{role:'main',overrides:{}},
+      sets:[working('s'+i,40,5,'kg','barbell')]};
+  });
+  state = reviseProgram(state,[{items:cards}],date);
+  const old = startSession(state,1,date);
+  assert.ok(old.plannedItems.every(item => unknownBarWeight(item.exercise,state)));
+  state = {...state,schemaVersion:17,profile:{...state.profile,specialBarWeights:weights,plates:[{weight:5,pairs:10}]}};
+  const session = startSession(state,1,date);
+  for (const item of session.plannedItems) {
+    assert.equal(item.exercise.specialBarWeight,weights[item.exercise.id]);
+    assert.equal(item.progression.equipment.bar,weights[item.exercise.id]);
+    assert.equal(unknownBarWeight(item.exercise,state),false);
+  }
+  session.rows = session.rows.map(row=>updateRow(row,{value:5,rpe:7},true));
+  session.ended = true;
+  state = roundTrip(saveSession(state,session));
+  assert.equal(currentProgression(state,1,'bar0',date).result.choices[0].load,50);
+  const updated = {...state,profile:{...state.profile,specialBarWeights:{'library-biceps-02':12.5}}};
+  const extra = addExtraRows(old, state.exercises.find(move => move.id === 'library-biceps-02'), 1, state);
+  const last = extra.rows.at(-1);
+  assert.equal(last.exercise.specialBarWeight, 10);
+  assert.equal(addSetToItem(extra, last.itemId, updated).rows.at(-1).exercise.specialBarWeight, 10);
+  const later = startSession(updated,1,date);
+  assert.equal(later.plannedItems[0].exercise.specialBarWeight,12.5);
+  assert.equal(unknownBarWeight(later.plannedItems[1].exercise,updated),true);
+  assert.equal(currentProgression(updated,1,'bar0',date).result,null);
+  assert.equal(roundTrip(updated).sessions[0].rows[0].exercise.specialBarWeight,10);
+  assert.equal(unknownBarWeight(old.plannedItems[0].exercise,updated),true);
+  for (const bad of [{'library-biceps-02':0},{'library-back-03':15}]) {
+    assert.throws(()=>roundTrip({...state,profile:{...state.profile,specialBarWeights:bad}}),/槓重/);
+  }
+  const corrupt = structuredClone(state);
+  corrupt.sessions[0].rows[0].exercise.specialBarWeight = 30;
+  assert.throws(()=>roundTrip(corrupt),/快照/);
 });
 
 test('純計時衝突在目前課表與草稿的兩個儲存入口都擋下，單卡覆寫與封存快照照存', () => {

@@ -27,6 +27,70 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     return evaluate('document.activeElement.dataset.item');
   };
   const mobile = async width => send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+  await check('設定三種特殊槓後自動配片，清除設定不改當場空槓重量', async () => {
+    await mobile(390);
+    const date = '2026-12-07';
+    const base = createState(date);
+    const ids = ['library-biceps-02','library-quads-07','library-glutes-05'];
+    const cards = ids.map(id => ({
+      ...createPlanItem(base.exercises.find(move => move.id === id), id, base),
+      sets:[{id:'set-'+id,weight:40,value:5,warmup:false}],
+    }));
+    await load(reviseProgram(base,[{items:cards}],date));
+    await openSetting('equipment');
+    const bar = id => `#profile-form [name="bar-${id}"]`;
+    for (const id of ids) assert.equal(await evaluate(`document.querySelector('${bar(id)}').value`), '');
+    for (const [i,id] of ids.entries()) await fill(bar(id), (i+1)*10);
+    await click('#profile-form [type=submit]'); await saved();
+    const withBars = await readState();
+    assert.equal(withBars.schemaVersion,17);
+    assert.deepEqual(withBars.profile.specialBarWeights,Object.fromEntries(ids.map((id,i)=>[id,(i+1)*10])));
+    await click('[data-tab=training]');
+    await fill('#start-form [name=day]',1);
+    await fill('#start-form [name=date]',date);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const plate = id => `[data-item-id="${id}"] .plate-toggle`;
+    for (const [i,id] of ids.entries()) {
+      assert.equal(await evaluate(`document.querySelector('${plate(id)}').textContent.trim()`), '每邊 '+[15,10,5][i]);
+      await click(plate(id));
+      assert.ok((await evaluate("document.querySelector('#plate-result').textContent")).includes('槓 '+((i+1)*10)+' kg'));
+      await click('[data-action=close-plates]');
+    }
+    await openSetting('equipment');
+    await fill(bar(ids[0]),'');
+    await click('#profile-form [type=submit]'); await saved();
+    assert.equal((await readState()).profile.specialBarWeights[ids[0]],undefined);
+    await click('[data-tab=training]');
+    await click(plate(ids[0]));
+    assert.ok((await evaluate("document.querySelector('#plate-result').textContent")).includes('槓 10 kg'));
+    await click('[data-action=close-plates]');
+  });
+  await check('設定動作清單可確認舊改名徒手動作，保留名稱並恢復新卡的轉負重選項', async () => {
+    const state = createState('2026-12-07');
+    const move = state.exercises.find(entry => entry.name === '伏地挺身');
+    move.name = '我的推';
+    delete move.equipmentOrigin;
+    await load(state);
+    await openSetting('exercises');
+    await fill('#exercise-search',move.name);
+    await click(`[data-action=exercise-detail][data-id="${move.id}"]`);
+    await click('[data-action=edit-exercise]');
+    const origin = '#exercise-form [name=equipmentOrigin]';
+    assert.equal(await evaluate(`document.querySelector('${origin}').value`),'');
+    await fill(origin,move.id);
+    await click('#exercise-form [type=submit]');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    const data = await readState();
+    const restored = data.exercises.find(entry => entry.id === move.id);
+    assert.equal(restored.name,move.name);
+    assert.equal(restored.equipmentOrigin,move.id);
+    await click('[data-tab=plan]');
+    await click('[data-action=choose-plan-exercise]');
+    await fill('#exercise-search',move.name);
+    await click(`[data-action=pick-exercise][data-id="${move.id}"]`);
+    const card = selectItem(await evaluate('document.activeElement.dataset.item'));
+    assert.ok(await evaluate(`!!document.querySelector('${card} [data-basis=weighted]')`));
+  });
   await check('P200 固定卡無選單，懸吊手動掛 5 lb，特殊器材可填本卡單位與級距', async () => {
     await mobile(390);
     await load(createState('2026-12-07')); await click('[data-tab=plan]');

@@ -1,4 +1,8 @@
 export const planStrings = {
+  "這個動作原本是（選填）": ["Original exercise (optional)", "元の種目（任意）"],
+  "保持未確認": ["Leave unconfirmed", "未確認のまま"],
+  "選擇原本的內建動作，之後的訓練會使用它的徒手進階規則。": ["Select the original built-in exercise to use its bodyweight progression rules in future workouts.", "元の標準種目を選ぶと、今後のトレーニングでその自重種目の進行ルールを使います。"],
+  "這個內建動作的身分無法確認。": ["The original exercise could not be confirmed.", "元の種目を確認できません。"],
   "請在課表卡確認器材單位與級距後再升降重。": ["Confirm the unit and step on the plan card to enable load changes.","重量を増減するには、メニュー項目で器具の単位と刻み幅を確認してください。"],
   "請先調整使用單卡器材的課表，再改為只記秒數。": ["Update the plan cards using equipment before switching to time only.","器具設定のあるメニュー項目を変更してから、秒数のみに切り替えてください。"],
   "器材來源尚未確認，請手填重量。": ["Enter the load manually until the equipment is identified.","器具を特定できるまでは重量を手入力してください。"],

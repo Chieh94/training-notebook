@@ -228,6 +228,26 @@ test('逐組槓位隨格式 7 課表同步，格式 6 裝置先提示更新並�
   assert.equal(a.server.calls.upload.length, 1);
 });
 
+test('特殊槓設定以格式 17 同步，格式 16 裝置提示更新並保留本機與遠端', async () => {
+  const source = state('各支空槓實重');
+  source.schemaVersion = 17;
+  source.profile.specialBarWeights = {'library-biceps-02':12.5};
+  const writer = setup();
+  await writer.store.save(source);
+  await writer.controller.sync();
+  const store = memoryStore('格式 16');
+  const before = await store.loadBundle();
+  const older = setup({server:writer.server,store,supportedVersion:16});
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status,'請更新 App');
+  assert.deepEqual(await store.loadBundle(),before);
+  older.controller.dispose();
+  const updated = setup({server:writer.server,store});
+  await updated.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state,source);
+  assert.equal(writer.server.calls.upload.length,1);
+});
+
 test('無法從公斤還原的課表磅數以格式 8 同步，格式 7 裝置保留本機資料並提示更新', async () => {
   const original = state('精確磅數');
   const days = structuredClone(currentProgram(original).days);

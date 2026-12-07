@@ -28,6 +28,62 @@ async function loadRelease(t, release, extraFiles = []) {
   };
 }
 
+test('階段一懸吊依唯一原名找回，讀舊檔維持格式，改新卡與場次才擋格式 16 舊端', async t => {
+  const date = '2026-12-07';
+  const source = execFileSync('git', ['show', '3096eb7:src/core.mjs'], { cwd: new URL('../', import.meta.url), windowsHide: true });
+  const v1 = await import('data:text/javascript;base64,' + source.toString('base64'));
+  const { oldStorage } = await loadRelease(t, '2a04bf6', ['rest-bell','progression','bodyweight','plan-equipment']);
+  const old = v1.createState(date);
+  old.programs[0].days[0].items[3].sets = [{ id:'s-hang', weight:-5, value:30, rpe:null, warmup:false }];
+  const state = parseBackup(JSON.stringify(old));
+  const move = state.exercises.find(entry => entry.id === 'exercise-4');
+  assert.equal(libraryEquipmentId(move, state), 'library-forearms-04');
+  assert.equal(state.schemaVersion, 5);
+  assert.equal(move.equipmentOrigin, undefined);
+  assert.deepEqual(Object.keys(planEquipmentChoices(move, {}, state)).sort(), ['bodyweight','weighted']);
+  assert.equal(oldStorage.parseBackup(exportJSON(state)).programs[0].days[0].items[3].sets[0].weight, -5);
+  const duplicate = {...move, id:'library-forearms-04'};
+  for (const catalog of [[move, duplicate], [duplicate, move]]) {
+    assert.equal(libraryEquipmentId(move, catalog), null);
+    assert.equal(libraryEquipmentId(duplicate, catalog), null);
+  }
+  const custom = {...move,customLibraryId:true};
+  assert.equal(libraryEquipmentId(custom,[custom]),null);
+  const days = structuredClone(currentProgram(state).days);
+  Object.assign(days[0].items[3], {weightBasis:'weighted',externalUnit:'kg'});
+  days[0].items[3].sets[0].weight = 5;
+  const next = reviseProgram(state,days,date);
+  assert.equal(next.schemaVersion,17);
+  let session = startSession(next,1,date);
+  session.rows = session.rows.map(row => updateRow(row,{value:30},true));
+  const saved = parseBackup(exportJSON(saveSession(next,session)));
+  assert.equal(saved.sessions[0].plannedItems[3].exercise.equipmentOrigin,'library-forearms-04');
+  assert.equal(saved.programs[0].days[0].items[3].sets[0].weight,-5);
+  const format17 = exportJSON(saved);
+  assert.throws(() => oldStorage.parseBackup(format17), /不支援的資料格式版本/);
+  // Run the actual format-16 importer. Rejection must precede any IndexedDB transaction.
+  const transaction = t.mock.fn(() => assert.fail('舊版拒絕新版時不應開啟資料庫交易'));
+  const previousIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', {configurable:true, value:{open() {
+    const request = {result:{transaction, close() {}}};
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }}});
+  try {
+    const oldStore = await oldStorage.openStore('format-16-import');
+    try {
+      await assert.rejects(async () => oldStore.importJSON(format17), /不支援的資料格式版本/);
+      assert.equal(transaction.mock.callCount(), 0);
+    } finally { oldStore.close(); }
+  } finally {
+    if (previousIndexedDB) Object.defineProperty(globalThis, 'indexedDB', previousIndexedDB);
+    else delete globalThis.indexedDB;
+  }
+  const renamed = updateExercise(state,move.id,{name:'我的握力練習'});
+  assert.equal(renamed.schemaVersion,17);
+  assert.equal(libraryEquipmentId(parseBackup(exportJSON(renamed)).exercises.find(e=>e.id===move.id),renamed),'library-forearms-04');
+});
+
 test('格式 16 舊器械可往返舊版，缺單卡級距時不升降重、不採認新重量，仍可進階次數或減組', async t => {
   const {oldCore, oldStorage} = await loadRelease(t, 'e6f88e3', ['rest-bell','progression','bodyweight','plan-equipment']);
   const date = '2026-12-07';

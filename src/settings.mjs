@@ -1,5 +1,6 @@
 import { t, getLanguage } from './i18n.mjs';
 import { dumbbellWeights, plateInventory, zoneLabels } from './plates.mjs';
+import { SPECIAL_BAR_LABELS } from './plan-equipment.mjs';
 import { DEFAULT_REST_SOUND, REST_SOUND_IDS } from './rest-bell.mjs';
 
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
@@ -88,10 +89,14 @@ export function addDumbbellInput(section) {
 
 function equipmentFields(profile) {
   const zones = profileZones(profile);
+  const specialBars = Object.entries(SPECIAL_BAR_LABELS).map(([key, label]) =>
+    numberSetting(label, 'bar-' + key, profile.specialBarWeights?.[key], 'min="0" step="any"', 'kg')).join('');
   return `<section class="card"><h2>${t('空槓')}</h2>${numberSetting('槓重', 'barWeight', profile.barWeight, 'min="0" step="any" required', 'kg')}</section>
     <section class="card"><h2>${t('槓片')}</h2><div class="plate-line plate-labels"><span>kg</span><span>${t('對數')}</span><span>${t(zoneLabels.squat)}</span><span>${t(zoneLabels.bench)}</span></div>
     <div id="plate-inventory">${profile.plates.map(plate => plateFields(plate, zones)).join('')}</div>
     <button type="button" class="quiet" data-action="add-plate">${t('＋ 加一種槓片')}</button></section>
+    <section class="card"><h2>${t('特殊槓空槓重')}</h2>${specialBars}
+    <p class="hint">${t('特殊槓可留白。填入實際空槓重量後，對應動作會在新訓練自動配片。')}</p></section>
     <section class="card"><h2>${t('啞鈴（單顆）')}</h2>
       ${dumbbellZoneFields(zones.lb, 'lb')}${dumbbellZoneFields(zones.kg, 'kg')}</section>`;
 }
@@ -181,7 +186,16 @@ export function readProfilePatch(form, savedProfile) {
         if (pending !== null) list.push(pending);
         equipmentZones[section.dataset.dumbbellZone] = list.sort((a, b) => a - b);
       }
-      return { barWeight: num(inputs.barWeight), plates, equipmentZones };
+      const specialBarWeights = {};
+      for (const key of Object.keys(SPECIAL_BAR_LABELS)) {
+        const kg = num(inputs['bar-' + key]);
+        if (kg != null) specialBarWeights[key] = kg;
+      }
+      const patch = { barWeight: num(inputs.barWeight), plates, equipmentZones };
+      if (Object.keys(SPECIAL_BAR_LABELS).some(key => specialBarWeights[key] !== savedProfile.specialBarWeights?.[key])) {
+        patch.specialBarWeights = specialBarWeights;
+      }
+      return patch;
     }
     case 'shortcut':
       return { restSound: inputs.restSound.value, shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };

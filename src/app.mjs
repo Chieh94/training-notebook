@@ -1,13 +1,13 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
-import { standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, weightBasisLabel } from './plan-equipment.mjs';
+import { BAR_AND_ORIGIN_VERSION, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
 import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
 import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, matchesDumbbellKg, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
 import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
-import { applyCardPrescription, resolveBodyweightChoice } from './bodyweight.mjs';
+import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
@@ -402,11 +402,12 @@ function persist(next, { profilePatch, updateBodyweights, expectedState } = {}) 
   const saving = saveQueue.catch(() => {}).then(async () => {
     // 分頁只合併最後成功寫入的欄位，連續儲存也不會帶回被丟棄的草稿。
     snapshot.profile = profilePatch ? { ...savedProfile, ...profilePatch } : savedProfile;
+    if (Object.hasOwn(snapshot.profile, 'specialBarWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, BAR_AND_ORIGIN_VERSION);
     snapshot.bodyweights = updateBodyweights ? updateBodyweights(state.bodyweights) : state.bodyweights;
     const saved = await store.save(snapshot, { expectedState });
     if (expectedState) state = nextState;
     savedProfile = saved.profile;
-    state = { ...state, profile: saved.profile, bodyweights: saved.bodyweights,
+    state = { ...state, schemaVersion: Math.max(state.schemaVersion, saved.schemaVersion), profile: saved.profile, bodyweights: saved.bodyweights,
       meta: editVersion === localEditVersion ? saved.meta : state.meta };
     const shortcutActions = main.querySelector('#shortcut-actions');
     if (shortcutActions) shortcutActions.innerHTML = renderShortcutActions(savedProfile);
@@ -646,7 +647,7 @@ function sessionPlateZone(move, itemId) {
 }
 function sessionPlateLabel(row) {
   if (!row) return t('槓片');
-  return plateButtonLabel(row.actual.weight, state.profile.barWeight, plateInventory(state.profile, sessionPlateZone(row.exercise, row.itemId)), t);
+  return plateButtonLabel(row.actual.weight, row.exercise.specialBarWeight ?? state.profile.barWeight, plateInventory(state.profile, sessionPlateZone(row.exercise, row.itemId)), t);
 }
 function renderPlateButton(itemId, formalRows) {
   const row = formalRows.find(row => !row.confirmed) ?? formalRows.at(-1);
@@ -949,8 +950,9 @@ function renderPlateResult() {
     return;
   }
   const itemId = plateDialog.dataset.itemId;
-  const barWeight = state.profile.barWeight;
-  const plates = plateInventory(state.profile, sessionPlateZone(sessionItemExercise(itemId), itemId));
+  const move = sessionItemExercise(itemId);
+  const barWeight = move.specialBarWeight ?? state.profile.barWeight;
+  const plates = plateInventory(state.profile, sessionPlateZone(move, itemId));
   const { total, exact, perSide } = calculatePlates(Number(input.value), barWeight, plates);
   if (total === null) {
     output.textContent = t('低於空槓 {weight} kg，沒有可配重量。',{weight:barWeight});
@@ -1186,11 +1188,15 @@ async function persistExerciseList(next) {
 }
 function showExerciseDialog(move, context) {
   modalContext = context;
+  const origins = move.id ? confirmableBodyweightOrigins(move, state) : [];
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉動作設定')}">✕</button>
     <div class="dialog-help-heading"><h2 id="exercise-dialog-title">${move.id ? t('編輯動作') : t('第一次使用這個動作')}</h2>
       <details class="inline-help"><summary aria-label="${t('動作設定說明')}">?</summary><p class="hint">${t('機台輔助填機器提供的輔助量。額外負重填身體以外的重量，可用 kg 或 lb，留白代表未填。增減重量（舊）以負數記輔助，留白代表徒手。')}</p></details></div>
     <form id="exercise-form"><div class="form-grid">
       <div class="wide">${field('動作名稱', 'name', move.name, 'required')}</div>
+      ${origins.length ? `<label class="field wide"><span>${t('這個動作原本是（選填）')}</span><select name="equipmentOrigin">
+        <option value="">${t('保持未確認')}</option>${origins.map(({key, name}) => `<option value="${esc(key)}">${esc(name)}</option>`).join('')}</select>
+        <small>${t('選擇原本的內建動作，之後的訓練會使用它的徒手進階規則。')}</small></label>` : ''}
       <label class="field"><span>${t('主要肌群')}</span><select name="muscle">${options(Object.fromEntries(MUSCLES.map(value => [value, value])), move.muscle)}</select></label>
       <label class="field"><span>${t('記錄方式')}</span><select name="mode">${options(MODES, move.mode)}</select></label>
       <label class="field"><span>${t('重量口徑')}</span><select name="weightBasis">${weightBasisOptions(move.mode, move.weightBasis, move)}</select></label>
@@ -1577,7 +1583,7 @@ function addPlanItem(move) {
   card.focus({ preventScroll: true });
   card.scrollIntoView({ block: 'center' });
 }
-async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state.sessions, state.bodyweights)); render(); }
+async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state)); render(); }
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
   const found = state.exercises.find(move => move.name.trim() === clean);
@@ -2203,6 +2209,7 @@ document.addEventListener('submit', async event => {
       const data = { name: String(values.get('name')).trim(), muscle: String(values.get('muscle')), mode: String(values.get('mode')), weightBasis: String(values.get('weightBasis')), unilateral: values.has('unilateral'),
         note: String(values.get('note')).trim(), restSeconds: Number(values.get('restSeconds')), trackRack: values.has('trackRack') };
       if (values.has('equipmentZone')) data.equipmentZone = String(values.get('equipmentZone'));
+      if (values.get('equipmentOrigin')) data.equipmentOrigin = String(values.get('equipmentOrigin'));
       if (values.has('machineUnit')) {
         data.machineUnit = String(values.get('machineUnit'));
         data.machineStep = number(values.get('machineStep'));
@@ -2247,6 +2254,7 @@ document.addEventListener('submit', async event => {
         if (input.value !== '') addDumbbellInput(input.closest('[data-dumbbell-zone]'));
       }
       const patch = readProfilePatch(form, savedProfile);
+      if (patch.specialBarWeights && !validSpecialBarWeights(patch.specialBarWeights)) throw new Error(t('特殊槓的空槓重量須大於零，未知可留白。'));
       if (patch.shortcutName !== undefined && !patch.shortcutName.trim()) throw new Error(t('請填捷徑名稱。'));
       if (patch.plates?.some(plate => !(plate.weight > 0) || !Number.isSafeInteger(plate.pairs))) throw new Error(t('槓片重量須大於零，庫存對數須為非負整數。'));
       if (patch.plates && new Set(patch.plates.map(plate => plate.weight)).size !== patch.plates.length) throw new Error(t('同重量的槓片請合併填寫庫存對數。'));

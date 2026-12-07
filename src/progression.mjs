@@ -106,7 +106,7 @@ export function makeProgressionSnapshot(defaults, config, exercise, profile) {
   const equipment = { kind, unit: snapshotWeightUnit(exercise) };
   if (kind === 'barbell') {
     equipment.zone = equipmentZone(exercise);
-    equipment.bar = profile.barWeight;
+    equipment.bar = exercise.specialBarWeight ?? profile.barWeight;
     equipment.plates = plateInventory(profile, equipment.zone).map(({ weight, pairs }) => ({ weight, pairs })).sort((a, b) => a.weight - b.weight);
   } else if (kind === 'dumbbell') {
     equipment.weights = dumbbellWeights(profile, equipment.unit);
@@ -186,7 +186,7 @@ function planIdentity(item, exact, catalog) {
     s.rackPosition ?? null, s.weight ?? null, s.weightUnit, s.inputWeightBasis, nativeLoad(s, progression.equipment),
   ]);
   return [item.id, item.progressionSince, exercise.id, exercise.mode, exercise.unilateral, exercise.weightBasis,
-    progression.rule, exercise.loadEquipment, missingMachineStep(item, catalog), exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
+    progression.rule, exercise.loadEquipment, exercise.specialBarWeight, missingMachineStep(item, catalog), exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
 }
 
 export function sameProgressionPlan(previous, current, catalog) {

@@ -229,30 +229,55 @@ const originalNames = new Map([...library, ...gripExercises].flatMap(([, entries
 const seedKeys = ['quads-01', 'hamstrings-01', 'glutes-08', 'core-01', 'chest-01', 'back-01', 'chest-07',
   'back-08', 'glutes-01', 'quads-05', 'hamstrings-08', 'forearms-01', 'shoulders-01', 'core-14'];
 const seedIds = new Map(seedKeys.map((key, i) => ['exercise-' + (i + 1), 'library-' + key]));
+// Phase one used this order before the v1.2 template. Only exact catalogue names have a second identity.
+const earlySeeds = new Map([
+  ['exercise-2', 'library-quads-05'], ['exercise-3', 'library-shoulders-01'],
+  ['exercise-4', 'library-forearms-04'], ['exercise-11', 'library-glutes-01'],
+  ['exercise-12', 'library-quads-06'], ['exercise-13', 'library-forearms-01'],
+]);
+
+export function isEarlySeedOrigin(id, key) {
+  return Boolean(key && earlySeeds.get(id) === key);
+}
 
 export function libraryFamilyId(id) {
   const key = seedIds.get(id) ?? id?.replace(/^(library-[a-z]+-\d+)-[a-z]+$/, '$1');
   return originalNames.has(key) ? key : null;
 }
 
-const recordedNames = new WeakMap();
+const recordedOrigins = new WeakMap();
 const restoredHistory = new WeakMap();
+
+function recordOrigin(move) {
+  if (!move || move.customLibraryId) return null;
+  const current = libraryFamilyId(move.id);
+  if (Object.hasOwn(move, 'equipmentOrigin')) {
+    const origin = move.equipmentOrigin;
+    return origin === current || isEarlySeedOrigin(move.id, origin) ? origin : null;
+  }
+  const name = move.name?.trim();
+  if (current && originalNames.get(current) === name) return current;
+  const early = earlySeeds.get(move.id);
+  return early && originalNames.get(early) === name ? early : null;
+}
 
 function historicalIds(sessions) {
   if (!Array.isArray(sessions)) return;
-  if (!recordedNames.has(sessions)) {
-    const ids = new Set();
+  if (!recordedOrigins.has(sessions)) {
+    const ids = new Map();
     function remember(move) {
-      const key = libraryFamilyId(move?.id);
-      if (key && !move.customLibraryId && move.name?.trim() === originalNames.get(key)) ids.add(move.id);
+      const key = recordOrigin(move);
+      if (!key) return;
+      if (!ids.has(move.id)) ids.set(move.id, new Set());
+      ids.get(move.id).add(key);
     }
     for (const session of sessions) {
       for (const item of Array.isArray(session?.plannedItems) ? session.plannedItems : []) remember(item?.exercise);
       for (const row of Array.isArray(session?.rows) ? session.rows : []) remember(row?.exercise);
     }
-    recordedNames.set(sessions, ids);
+    recordedOrigins.set(sessions, ids);
   }
-  return recordedNames.get(sessions);
+  return recordedOrigins.get(sessions);
 }
 
 // Array-only callers can use a restored catalogue without writing inferred identity to the backup.
@@ -260,23 +285,54 @@ export function rememberLibraryHistory(state) {
   restoredHistory.set(state.exercises, historicalIds(state.sessions));
 }
 
-// A key identifies a unique built-in. null is a custom movement; undefined is an unresolved family.
-export function equipmentIdentity(move, catalog) {
-  const key = libraryFamilyId(move.id);
-  if (!key || move.customLibraryId) return null;
-  const entries = catalog?.exercises ?? catalog;
-  const history = catalog?.sessions ? historicalIds(catalog.sessions) : restoredHistory.get(entries);
-  const hasEvidence = entry => entry.equipmentOrigin === key || entry.name?.trim() === originalNames.get(key) || history?.has(entry.id);
-  if (!entries) return hasEvidence(move) ? key : undefined;
-  if (entries.some(entry => entry.id === move.id && entry.customLibraryId)) return null;
+function hasOriginEvidence(entry, key, history) {
+  return !entry.customLibraryId && (libraryFamilyId(entry.id) === key || isEarlySeedOrigin(entry.id, key)) &&
+    (recordOrigin(entry) === key || !Object.hasOwn(entry, 'equipmentOrigin') && history?.get(entry.id)?.has(key));
+}
+
+function familyOwner(move, key, entries, history) {
+  if (!entries) return hasOriginEvidence(move, key, history) ? key : undefined;
   let owner;
   for (const entry of entries) {
-    if (entry.customLibraryId || libraryFamilyId(entry.id) !== key || !hasEvidence(entry)) continue;
+    if (!hasOriginEvidence(entry, key, history)) continue;
     if (owner !== undefined) return undefined;
     owner = entry.id;
   }
   if (owner === undefined) return undefined;
   return owner === move.id ? key : null;
+}
+
+// A key identifies a unique built-in. null is a custom movement; undefined is an unresolved family.
+export function equipmentIdentity(move, catalog) {
+  const key = libraryFamilyId(move.id);
+  if (!key || move.customLibraryId) return null;
+  const entries = catalog?.exercises ?? catalog;
+  const current = entries?.find(other => other.id === move.id);
+  const entry = Object.hasOwn(move, 'equipmentOrigin') ? move : current ?? move;
+  if (entry.customLibraryId) return null;
+  const history = catalog?.sessions ? historicalIds(catalog.sessions) : restoredHistory.get(entries);
+  if (Object.hasOwn(entry, 'equipmentOrigin')) {
+    const origin = recordOrigin(entry);
+    if (!origin || entries?.some(other => other.id !== move.id && hasOriginEvidence(other, origin, history))) return undefined;
+    return origin;
+  }
+  const standard = familyOwner(entry, key, entries, history);
+  const early = earlySeeds.get(move.id);
+  if (!early) return standard;
+  if (hasOriginEvidence(entry, key, history) && hasOriginEvidence(entry, early, history)) return undefined;
+  const legacy = familyOwner(entry, early, entries, history);
+  if (standard || legacy) return standard || legacy;
+  return standard === null && legacy === null ? null : undefined;
+}
+
+// Manual confirmation is offered only for an unclaimed family without contradicting recorded evidence.
+export function unclaimedLibraryOrigins(move, state) {
+  if (equipmentIdentity(move, state) !== undefined) return [];
+  const history = historicalIds(state.sessions);
+  const keys = [libraryFamilyId(move.id), earlySeeds.get(move.id)].filter(Boolean);
+  if (keys.some(key => hasOriginEvidence(move, key, history))) return [];
+  return keys.filter(key => !state.exercises.some(entry => hasOriginEvidence(entry, key, history)))
+    .map(key => ({ key, name: originalNames.get(key) }));
 }
 
 export function appendGripExercises(exercises) {
