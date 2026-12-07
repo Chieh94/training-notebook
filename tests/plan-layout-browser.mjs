@@ -311,10 +311,12 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     })()`);
     for (const [width, height] of [[1905,959], [750,844], [390,844]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
-      await click('[data-tab=training]');
-      const trainingOffsets = await buttonOffsets();
-      await click('[data-tab=plan]');
-      assert.deepEqual(await buttonOffsets(), trainingOffsets);
+      await click('[data-tab=history]');
+      const referenceOffsets = await buttonOffsets();
+      for (const tab of ['training', 'plan']) {
+        await click(`[data-tab=${tab}]`);
+        assert.deepEqual(await buttonOffsets(), referenceOffsets, `${width}px ${tab}`);
+      }
 
       const covered = await evaluate(`(() => {
         const nav = document.querySelector('.bottom-nav');

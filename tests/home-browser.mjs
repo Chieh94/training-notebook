@@ -189,6 +189,31 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await viewport(390); await reload(original);
   });
 
+  await check('桌面訓練首頁的頁首、卡片、圖解入口與底部導覽列都對齊課表', async () => {
+    const original = await readState();
+    await reload(createState('2026-12-01'));
+    const edges = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), element => {
+      const { left, right } = element.getBoundingClientRect();
+      const center = document.documentElement.clientWidth / 2;
+      return [left - center, right - center];
+    })`);
+    for (const width of [1920, 1365, 1024, 864]) {
+      await viewport(width, 960);
+      await click('[data-tab=plan]');
+      const [plan] = await edges('.plan-page');
+      assert.deepEqual(await edges('.bottom-nav'), [plan], `${width}px 課表與導覽列`);
+      await click('[data-tab=training]');
+      for (const selector of ['.app-header', '.home-hero', '.day-card', '.home-guide-entry', '.bottom-nav']) {
+        const bounds = await edges(selector);
+        assert.ok(bounds.length > 0, selector);
+        for (const row of bounds) assert.deepEqual(row, plan, `${width}px ${selector}`);
+      }
+      if (width === 1920) await screenshot('desktop-training-aligned.png');
+    }
+    await viewport(390);
+    await reload(original);
+  });
+
   await check('英日文四步圖解可翻頁，試勾保留進行中的訓練實績與正式組休', async () => {
     const original = await readState();
     await reload(createState('2026-12-01'));
