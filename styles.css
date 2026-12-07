@@ -370,8 +370,10 @@ html { touch-action: pan-x pan-y; }
 .header-action { margin: 0; border-radius: 999px; padding: 4px 13px; font-size: var(--secondary-size); }
 .icon-library { position: absolute; width: 0; height: 0; overflow: hidden; }
 .bottom-nav {
-  width: min(100%, 700px); grid-template-columns: repeat(4,minmax(0,1fr));
-  padding: 4px 8px max(5px,env(safe-area-inset-bottom)); border-radius: 0; border-inline: 0;
+  --nav-width: 700px;
+  --nav-inline-padding: 8px;
+  width: min(100%, var(--nav-width)); grid-template-columns: repeat(4,minmax(0,1fr));
+  padding: 4px var(--nav-inline-padding) max(5px,env(safe-area-inset-bottom)); border-radius: 0; border-inline: 0;
 }
 .bottom-nav button {
   display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -529,8 +531,18 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .setting-row.update-check > .setting-detail { font-size: inherit; }
 #bodyweight-records [data-action=add-bodyweight] { color: var(--green); background: var(--pale); border: 0; }
 
-.app-shell:has(.plan-page) { padding-bottom: calc(var(--nav-height, 70px) + 16px); }
-.plan-page { margin: 0 auto; max-width: 790px; padding-bottom: 112px; }
+.app-shell:has(.plan-page) {
+  --plan-width: 790px;
+  padding-bottom: calc(var(--nav-height, 70px) + 16px);
+}
+.app-shell:has(.plan-page) .bottom-nav {
+  width: min(100%, var(--plan-width));
+  background-color: var(--card);
+  /* 導覽列覆蓋整張課表，四個頁籤的點擊位置與其他頁面對齊。 */
+  grid-template-columns: repeat(4, minmax(0, calc((var(--nav-width) - 2 * var(--nav-inline-padding)) / 4)));
+  justify-content: center;
+}
+.plan-page { margin: 0 auto; max-width: var(--plan-width); padding-bottom: 112px; }
 .plan-day-row, .plan-item-heading, .plan-set-actions {
   display: flex; align-items: center; gap: 6px; justify-content: space-between;
 }
@@ -624,7 +636,7 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .new-plan-item { width: 100%; color: var(--green); }
 .plan-save {
   position: fixed; bottom: var(--nav-height, 60px); left: 50%; transform: translateX(-50%);
-  width: min(100%, 790px); z-index: 4; padding: 6px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
+  width: min(100%, var(--plan-width)); z-index: 4; padding: 6px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
   border: 0; border-radius: 0; background: var(--paper); text-align: center;
 }
 .plan-save button { width: 100%; }

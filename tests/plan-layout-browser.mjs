@@ -300,6 +300,40 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
         })`), true);
     }
   });
+  await check('課表底部遮住單側標籤與移除鍵，四個導覽按鈕切頁時仍對齊', async () => {
+    await load(createState('2026-12-07'));
+    const buttonOffsets = () => evaluate(`(() => {
+      const center = document.documentElement.clientWidth / 2;
+      return Array.from(document.querySelectorAll('.bottom-nav button'), button => {
+        const { left, right } = button.getBoundingClientRect();
+        return [left - center, right - center];
+      });
+    })()`);
+    for (const [width, height] of [[1905,959], [750,844], [390,844]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
+      await click('[data-tab=training]');
+      const trainingOffsets = await buttonOffsets();
+      await click('[data-tab=plan]');
+      assert.deepEqual(await buttonOffsets(), trainingOffsets);
+
+      const covered = await evaluate(`(() => {
+        const nav = document.querySelector('.bottom-nav');
+        const label = [...document.querySelectorAll('.shared-sides')].at(-1);
+        const row = label.closest('.set-editor');
+        const remove = row.querySelector('[data-action=remove-set]');
+        const bounds = row.getBoundingClientRect(), bar = nav.getBoundingClientRect();
+        window.scrollBy(0, bounds.top + bounds.height / 2 - (bar.top + bar.height / 2));
+        const firstLetter = document.createRange();
+        firstLetter.setStart(label.firstChild, 0);
+        firstLetter.setEnd(label.firstChild, 1);
+        return [firstLetter, remove].map(item => {
+          const { left, top, width, height } = item.getBoundingClientRect();
+          return nav.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        });
+      })()`);
+      assert.deepEqual(covered, [true, true], `${width}px 課表底部兩側`);
+    }
+  });
   await check('390×844 課表輸入期間儲存列隨頁面捲動，鍵盤收起後恢復固定', async () => {
     await mobile(390);
     await load(fixture); await click('[data-tab=plan]');
