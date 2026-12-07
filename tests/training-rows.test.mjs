@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addExtraRows, addSetToItem, currentProgram, exportWeekly, previousExercise, reviseProgram, rowRackPosition, rowStatus, saveSession, sessionSummary, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { farmerRows, fixtureState, legacyState, makeRow, rowSession, WEEK } from './fixtures.mjs';
+import { legacyEquipmentRevision, farmerRows, fixtureState, legacyState, makeRow, rowSession, WEEK } from './fixtures.mjs';
 
 test('同一動作各訓練日使用各自的器材與休息，舊紀錄及加做組沿用當場設定', () => {
   const source = fixtureState();
@@ -12,7 +12,8 @@ test('同一動作各訓練日使用各自的器材與休息，舊紀錄及加�
   const days = structuredClone(currentProgram(saved).days);
   Object.assign(days[0].items[0], { weightBasis: 'dumbbell', restSeconds: 90 });
   Object.assign(days[1].items[0], { weightBasis: 'bodyweight', restSeconds: 0 });
-  const revised = reviseProgram(saved, days, '2026-12-03');
+  const prior = legacyEquipmentRevision(saved, days, 6, WEEK);
+  const revised = reviseProgram(prior, days, '2026-12-03');
   const loaded = parseBackup(exportJSON(revised));
   assert.deepEqual(loaded.sessions, saved.sessions);
   assert.deepEqual(loaded.programs[0], currentProgram(saved));
@@ -42,7 +43,8 @@ test('儲存課表與匯入備份均拒絕無效的器材、休息秒數及有�
   const days = structuredClone(currentProgram(source).days);
   days[0].items[0].sets[0].weight = -10;
   days[0].items[0].weightBasis = 'barbell';
-  assert.throws(() => reviseProgram(source, days, WEEK), /負數/);
+  const old = legacyEquipmentRevision(source, days, 6, WEEK);
+  assert.throws(() => reviseProgram(old, days, WEEK), /負數/);
 });
 
 const session = (id, date, rows) => ({ ...rowSession(rows, date), id });
@@ -63,7 +65,7 @@ test('三種反向划船的逐組架位獨立於次數、體重與外加公斤�
       weight: index === 1 ? 5 + setIndex : null, rpe: null, warmup: false,
     })),
   }));
-  const revised = reviseProgram(source, [{ items }], WEEK);
+  const revised = reviseProgram(legacyEquipmentRevision(source, [{ items }], 7, WEEK), [{ items }], WEEK);
   assert.equal(revised.schemaVersion, 7);
   let session = startSession(revised, 1, WEEK);
   assert.deepEqual(session.rows.map(row => rowRackPosition(session, row)), [8, 5, 8, 5, 8, 5]);

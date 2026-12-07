@@ -100,8 +100,10 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     }));
     await load(state);
     await click('[data-tab=plan]');
-    await click('[data-item="body"] [data-basis=bodyweight]');
-    await click('[data-item="loaded"] [data-basis=added]');
+    assert.equal(await evaluate('document.querySelector(\'[data-item="body"] .plan-equipment\').open'), false);
+    await click('[data-item="loaded"] .plan-equipment summary');
+    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(\'[data-item="loaded"] [data-basis]\'), el => el.dataset.basis)'), ['bodyweight','weighted']);
+    await click('[data-item="loaded"] [data-basis=weighted]');
     const holes = [4, 6, 3, 5];
     const sets = day.items.flatMap(item => item.sets);
     for (const [i, set] of sets.entries()) {
@@ -112,7 +114,7 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=plan]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-plan-field=rackPosition]'), input => Number(input.value))"), holes);
-    assert.equal(await evaluate("document.querySelector('[data-item=\"loaded\"] [data-basis=added]').getAttribute('aria-pressed')"), 'true');
+    assert.equal(await evaluate("document.querySelector('[data-item=\"loaded\"] [data-basis=weighted]').getAttribute('aria-pressed')"), 'true');
 
     await click('[data-tab=training]');
     await fill('#start-form [name=day]', 1);

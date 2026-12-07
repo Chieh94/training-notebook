@@ -165,7 +165,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
       await fill('[name=externalLoad]', 10);
       const diff = await evaluate("document.querySelector('[data-progression-diff]').textContent");
-      assert.match(diff, /外加 0 lb/);
+      assert.match(diff, /額外負重 0 lb/);
       assert.match(diff, /輔助 10 kg/);
       await click('#progression-apply-form [data-action=close-dialog]'); await waitFor(closed);
       assert.deepEqual(await readState(), configured);
@@ -230,7 +230,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
       const submit = '#progression-apply-form [type=submit]';
       await load(loaded); await click('[data-tab=plan]'); await click(open);
-      assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /外加 0 lb/);
+      assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /額外負重 0 lb/);
       assert.doesNotMatch(await evaluate("document.querySelector('[name=progressionChoice]').textContent"), /機台輔助/);
       await click(submit); await saved(); await waitFor("!document.querySelector('#exercise-dialog').open");
       const zero = await readState();
@@ -282,7 +282,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(open);
       await fill('[name=externalLoad]', 5.125);
       const diff = await evaluate("document.querySelector('[data-progression-diff]').textContent");
-      assert.match(diff, /外加 5.125 lb/);
+      assert.match(diff, /額外負重 5.125 lb/);
       assert.match(diff, /輔助 15 lb/);
       await click(form + ' [data-action=close-dialog]');
       assert.equal((await readState()).programs.length, state.programs.length);
@@ -495,13 +495,12 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await fill('[name=progressionRole]', 'main');
       assert.equal(await fieldValue(), '');
       await click(cancel);
-      const basis = itemButton(press.id, 'plan-weight-basis');
-      await click(basis + '[data-basis=dumbbell]');
+      assert.equal(await evaluate(`document.querySelector('[data-item="${press.id}"] .plan-equipment')`), null);
       await openRule(press);
       await fill('[name=progressionRole]', 'main');
       assert.equal(await fieldValue(), '');
       await click(cancel);
-      await click(basis + '[data-basis=barbell]');
+      // Reopen the same fixed-barbell card with an accessory role.
       await openRule(press);
       await fill('[name=progressionRole]', 'accessory');
       assert.equal(await fieldValue(), '');
@@ -531,10 +530,12 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     });
 
     await check('器械與輔助機選 lb 時級距必填且須為正數，補填後可儲存', async () => {
-      for (const basis of ['machine', 'assisted']) {
+      for (const [basis, day, id] of [['machine',3,'exercise-11'], ['assisted',2,'exercise-6']]) {
+        const card = currentProgram(fixture).days[day-1].items.find(item => item.exerciseId === id);
         await load(fixture); await click('[data-tab=plan]');
-        await click(`[data-item="${first.id}"] .plan-menu summary`);
-        await click(itemButton(first.id, 'plan-exercise-settings'));
+        await click(`[data-action=select-plan-day][data-day="${day}"]`);
+        await click(`[data-item="${card.id}"] .plan-menu summary`);
+        await click(itemButton(card.id, 'plan-exercise-settings'));
         await fill('#exercise-form [name=weightBasis]', basis);
         await fill('#exercise-form [name=machineUnit]', 'lb');
         await evaluate('window.confirm = () => true');
@@ -550,7 +551,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         await fill('#exercise-form [name=machineStep]', 5);
         await click('#exercise-form [type=submit]');
         await waitFor("!document.querySelector('#exercise-dialog').open");
-        const move = (await readState()).exercises.find(entry => entry.id === first.exerciseId);
+        const move = (await readState()).exercises.find(entry => entry.id === id);
         assert.deepEqual([move.weightBasis, move.machineUnit, move.machineStep], [basis, 'lb', 5]);
       }
     });

@@ -1,5 +1,6 @@
 import { calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
+import { unknownBarWeight } from './plan-equipment.mjs';
 import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
 // The preview lists each selectable equipment step, as it does for deload weights.
@@ -93,6 +94,7 @@ export function effectiveProgression(defaults, config) {
 
 // 格式 10 的舊快照可能把全域 step 存在 equipment.step。以同一份快照的來源判斷有無明訂級距。
 export function missingMachineStep(item) {
+  if (item.exercise.loadEquipment) return item.exercise.loadEquipment.step == null;
   return item.exercise.machineUnit === 'lb' && item.exercise.machineStep == null && !item.progression.overridden.includes('step');
 }
 
@@ -108,7 +110,7 @@ export function makeProgressionSnapshot(defaults, config, exercise, profile) {
   } else if (kind === 'dumbbell') {
     equipment.weights = dumbbellWeights(profile, equipment.unit);
   } else if (kind === 'machine' || kind === 'assisted') {
-    equipment.step = config.overrides?.step ?? exercise.machineStep ?? rule.step;
+    equipment.step = exercise.loadEquipment?.step ?? config.overrides?.step ?? exercise.machineStep ?? rule.step;
   }
   return { version: rule.maxSteps == null ? 1 : 2, rule, overridden: Object.keys(config.overrides ?? {}).sort(), equipment };
 }
@@ -183,7 +185,7 @@ function planIdentity(item, exact) {
     s.rackPosition ?? null, s.weight ?? null, s.weightUnit, s.inputWeightBasis, nativeLoad(s, progression.equipment),
   ]);
   return [item.id, item.progressionSince, exercise.id, exercise.mode, exercise.unilateral, exercise.weightBasis,
-    progression.rule, missingMachineStep(item), exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
+    progression.rule, exercise.loadEquipment, missingMachineStep(item), exact ? progression.equipment : [progression.equipment.unit, progression.equipment.zone, progression.equipment.step], sets];
 }
 
 export function sameProgressionPlan(previous, current) {
@@ -451,9 +453,10 @@ function decide(session, ended, item, data, translate) {
   if (!hasProgressionRecord(session)) return finish('insufficient', '本場沒有已保存的有效確認');
   if (!sets.length) return finish('insufficient', '尚未設定正式組數');
   if (item.exercise.mode !== 'reps') return finish('insufficient', '此記錄方式未設定次數進階規則');
+  const canAdjustLoad = !unknownBarWeight(item.exercise) && !missingMachineStep(item);
   if (incomplete) {
     if (r.failures < rule.failCount) return finish('incomplete', '正式組未完成，本次不加重');
-    if (comparable && sameRack && !missingMachineStep(item)) {
+    if (comparable && sameRack && canAdjustLoad) {
       r.choices = deloadWeights(r.baseWeight, rule, equipment).map(load => loadChoice(item, load, null, equipment, translate));
     }
     if (data.regressionCount >= rule.failCount) {
@@ -487,7 +490,7 @@ function decide(session, ended, item, data, translate) {
     r.bodyweightNotice = translate('已能徒手，可改用負重紀錄，目前外加 0 {unit}。', { unit: equipment.unit });
     if (r.baseWeight !== 0) { r.baseWeight = 0; r.baseSource = 'actual'; }
   }
-  if (item.progression.version === 2 && data.performedLoad != null && !zeroAssistance) {
+  if (item.progression.version === 2 && data.performedLoad != null && !zeroAssistance && canAdjustLoad) {
     r.choices = [loadChoice(item, data.performedLoad, null, equipment, translate)];
     return finish('matchActual', '所有正式組以相同實做負荷達標，可先將課表更新至本次實績。');
   }
@@ -497,7 +500,7 @@ function decide(session, ended, item, data, translate) {
       return finish('reps', '左右側下次目標不同，各組（左／右）為 {targets} 下', { targets: targets.map(group => group.join('／')).join('、') });
     }
     const byId = new Map(sets.map((set, i) => [set.id, targets[i][0]]));
-    const saveActualBase = r.baseSource === 'actual' && (zeroAssistance || !(equipment.kind === 'added' && r.baseWeight === 0));
+    const saveActualBase = canAdjustLoad && r.baseSource === 'actual' && (zeroAssistance || !(equipment.kind === 'added' && r.baseWeight === 0));
     const next = item.sets.map(set => {
       if (set.warmup) return { ...set };
       const target = saveActualBase ? setLoad(set, r.baseWeight, equipment) : { ...set };
@@ -540,7 +543,8 @@ function decide(session, ended, item, data, translate) {
   if (equipment.kind === 'bodyweight' || (['added', 'assisted'].includes(equipment.kind) && r.baseWeight === 0)) {
     return finish('hold', '已達徒手界線，此處方沒有下一個負重級距');
   }
-  if (missingMachineStep(item)) return finish('insufficient', '磅制器材級距未設定，請先填寫級距');
+  if (unknownBarWeight(item.exercise)) return finish('insufficient', '這支槓的自重尚未設定，請手填總重。');
+  if (missingMachineStep(item)) return finish('insufficient', item.exercise.loadEquipment ? '請填寫這張卡的實際器材級距，才能建議升降重。' : '磅制器材級距未設定，請先填寫級距');
   r.choices = increaseChoices(item, data, translate);
   if (!r.choices.length) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
   const first = r.choices[0], load = first.load;

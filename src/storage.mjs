@@ -1,7 +1,8 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, planEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, legacyPlanEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises } from './library.mjs';
+import { EQUIPMENT_VERSION, matchesLibraryId, supportsStoredBasis, validateLoadEquipment, validCardLoad } from './plan-equipment.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
@@ -50,6 +51,9 @@ function exercise(value, version) {
   if (Object.hasOwn(value, 'customLibraryId') && (version < BODYWEIGHT_PROGRESSION_VERSION || value.customLibraryId !== true)) fail('動作設定');
   if (Object.hasOwn(value, 'externalUnit') && (version < BODYWEIGHT_PROGRESSION_VERSION ||
       value.weightBasis !== 'weighted' || !['kg','lb'].includes(value.externalUnit))) fail('重量單位');
+  if (Object.hasOwn(value, 'equipmentOrigin') && (value.customLibraryId || !matchesLibraryId(value, value.equipmentOrigin))) fail('動作設定');
+  if (Object.hasOwn(value, 'loadEquipment') && (version < EQUIPMENT_VERSION || !validateLoadEquipment(value, value) ||
+      value.loadEquipment.unit !== (value.machineUnit ?? 'kg') || value.loadEquipment.step !== value.machineStep)) fail('動作設定');
   if (Object.hasOwn(value, 'setRack') && (version < 7 || value.setRack !== true)) fail('動作設定');
   if (Object.hasOwn(value, 'machineUnit') && (version < NATIVE_MACHINE_POUNDS_VERSION || value.machineUnit !== 'lb' || !supportsMachineUnit(value))) fail('重量單位');
   if (Object.hasOwn(value, 'machineStep') && (!supportsMachineUnit(value) || !Number.isFinite(value.machineStep) || value.machineStep <= 0)) fail('器材級距須為正數');
@@ -174,7 +178,10 @@ function validateDocument(state, version) {
     }
   }
   const exerciseIds = unique(state.exercises, '動作清單');
-  state.exercises.forEach(move => exercise(move, version));
+  for (const move of state.exercises) {
+    exercise(move, version);
+    if (Object.hasOwn(move, 'loadEquipment')) fail('動作設定');
+  }
   const moves = new Map(state.exercises.map(move => [move.id, move]));
   const programIds = unique(state.programs, '課表版本');
   if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
@@ -207,8 +214,12 @@ function validateDocument(state, version) {
         if (item.weightBasis === 'assisted' && version < ASSISTED_CARD_VERSION) fail('不支援的資料格式版本');
         if (usesBodyweightFormat(item) && version < BODYWEIGHT_PROGRESSION_VERSION) fail('不支援的資料格式版本');
         validateBodyweightCard(item, originalMove, state.exercises);
-        if (Object.hasOwn(item, 'weightBasis') && (version < 6 || typeof item.weightBasis !== 'string' ||
-            !Object.hasOwn(planEquipmentChoices(originalMove, item, state.exercises), item.weightBasis) || (version < 7 && item.weightBasis === 'added'))) fail('動作設定');
+        if (Object.hasOwn(item, 'loadEquipment') && (version < EQUIPMENT_VERSION || !validateLoadEquipment(originalMove, item))) fail('動作設定');
+        if (Object.hasOwn(item, 'weightBasis')) {
+          const legacy = Object.hasOwn(legacyPlanEquipmentChoices(originalMove, item, state.exercises), item.weightBasis);
+          const modern = version >= EQUIPMENT_VERSION && (item.loadEquipment || supportsStoredBasis(originalMove, item, state.exercises));
+          if (version < 6 || typeof item.weightBasis !== 'string' || (!legacy && !modern) || (version < 7 && item.weightBasis === 'added')) fail('動作設定');
+        }
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
         const move = planExercise(originalMove, item, state.exercises);
         unique(item.sets, '計畫組');
@@ -218,6 +229,7 @@ function validateDocument(state, version) {
           // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
           const signed = program.id !== state.currentProgramId || canAssist(move);
           values(set, '計畫組', move, version, signed); bool(set.warmup, '計畫組熱身設定');
+          if ((item.loadEquipment || item.weightBasis === 'weighted' && version >= EQUIPMENT_VERSION) && !validCardLoad(move, set)) fail('原始磅數與公斤數不符');
           if (version < EXACT_PLAN_POUNDS_VERSION && needsExactPlanPounds(set)) fail('不支援的資料格式版本');
         }
       }
@@ -248,7 +260,7 @@ function validateDocument(state, version) {
       const active = !paused && Object.hasOwn(original, 'progression');
       if (Object.hasOwn(item, 'bodyweightPolicy') && (version < BODYWEIGHT_PROGRESSION_VERSION || !active ||
           !sameProgressionConfig(item.bodyweightPolicy, cardBodyweightPolicy(item.exercise, original, state.exercises)))) fail('計畫項目快照與版本不符');
-      if (item.exercise.externalUnit !== original.externalUnit) fail('計畫項目快照與版本不符');
+      if (item.exercise.externalUnit !== original.externalUnit || !sameProgressionConfig(item.exercise.loadEquipment, original.loadEquipment)) fail('計畫項目快照與版本不符');
       if (original.assistanceMachine && ((item.exercise.machineUnit ?? 'kg') !== original.assistanceMachine.unit ||
           item.exercise.machineStep !== original.assistanceMachine.step)) fail('計畫項目快照與版本不符');
       if (active !== Object.hasOwn(item, 'progression') || item.progressionSince !== (active ? original.progressionSince : undefined)) fail('計畫項目快照與版本不符');
@@ -267,7 +279,7 @@ function validateDocument(state, version) {
         if (equipment.kind !== item.exercise.weightBasis) fail('計畫項目快照與版本不符');
         if (equipment.kind === 'weighted' && equipment.unit !== (item.exercise.externalUnit ?? 'kg')) fail('計畫項目快照與版本不符');
         if (supportsMachineUnit(item.exercise) && (equipment.unit !== (item.exercise.machineUnit ?? 'kg') ||
-            equipment.step !== (original.progression.overrides?.step ?? item.exercise.machineStep ?? rule.step))) fail('計畫項目快照與版本不符');
+            equipment.step !== (item.exercise.loadEquipment?.step ?? original.progression.overrides?.step ?? item.exercise.machineStep ?? rule.step))) fail('計畫項目快照與版本不符');
         if (Object.keys(rule).some(key => rule[key] !== item.progression.rule[key]) ||
             JSON.stringify([...item.progression.overridden].sort()) !== JSON.stringify(overrides)) fail('計畫項目快照與版本不符');
       }
@@ -312,7 +324,8 @@ function validateDocument(state, version) {
         if (!sameOriginalMachineWeight(row.target, set)) fail('歷史目標與引用版本不符');
         if (row.plannedWarmup !== set.warmup) fail('計畫熱身快照與引用版本不符');
         const snapshot = session.plannedItems.find(i => i.id === row.itemId).exercise;
-        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral', 'machineUnit', 'machineStep','externalUnit'].some(key => row.exercise[key] !== snapshot[key])) fail('組動作與計畫快照不符');
+        if (['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral', 'machineUnit', 'machineStep','externalUnit','equipmentOrigin'].some(key => row.exercise[key] !== snapshot[key]) ||
+            !sameProgressionConfig(row.exercise.loadEquipment, snapshot.loadEquipment)) fail('組動作與計畫快照不符');
       }
       const pairKey = `${row.itemId}\u0000${row.setId}`;
       if (!pairs.has(pairKey)) pairs.set(pairKey, []);

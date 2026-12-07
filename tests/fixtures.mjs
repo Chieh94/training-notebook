@@ -5,11 +5,17 @@ import { appendLibraryExercises } from '../src/library.mjs';
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+// These progression scenarios start with an installed format-12 plan and exercise its later upgrades.
 export function bodyweightPlan(name, options = {}) {
   const state = createState('2026-11-30');
+  const carry = state.programs[0].days[3].items.at(-1);
+  delete carry.loadEquipment;
+  delete carry.weightBasis;
+  state.schemaVersion = 12;
   const move = state.exercises.find(exercise => exercise.name === name);
   Object.assign(move, options.exercise);
   const card = createPlanItem(move, 'bw-slot');
+  if (options.exercise?.weightBasis === 'added') delete card.weightBasis;
   Object.assign(card, options.card);
   const planned = planExercise(move, card, state.exercises);
   const unit = snapshotWeightUnit(planned);
@@ -18,7 +24,12 @@ export function bodyweightPlan(name, options = {}) {
   if (options.warmup) card.sets.unshift({ ...card.sets[0], id: 'warm', warmup: true, value: 5,
     ...nativeWeightFields(options.warmup, unit, planned.weightBasis) });
   const other = { ...card, id: 'other-day', sets: card.sets.map(s => ({...s, id: 'other-' + s.id})) };
-  return reviseProgram(state, [{ day: 1, items: [card] }, { day: 2, items: [other] }], '2026-11-30');
+  const days = [{ day: 1, items: [card] }, { day: 2, items: [other] }];
+  if (options.exercise?.weightBasis === 'added') {
+    state.programs[0].days = structuredClone(days);
+    for (const day of state.programs[0].days) day.items[0].progressionSince = state.currentProgramId;
+  }
+  return reviseProgram(state, days, '2026-11-30');
 }
 
 export function recordBodyweightSets(state, options = {}) {
@@ -35,6 +46,12 @@ export function recordBodyweightSets(state, options = {}) {
   session.ended = true;
   if (options.light) session.lightDay = true;
   return saveSession(state, session);
+}
+
+// A historical format-6/7 revision, including overrides that its writer allowed.
+export function legacyEquipmentRevision(state, days, version, date) {
+  const program = { id: 'legacy-equipment', effectiveDate: date, days: structuredClone(days).map((day, i) => ({ ...day, day: i + 1 })) };
+  return { ...state, schemaVersion: version, programs: [...state.programs, program], currentProgramId: program.id };
 }
 
 export function legacyProgressionDefaults() {

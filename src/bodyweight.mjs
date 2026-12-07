@@ -168,7 +168,10 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
   const previousBasis = card.weightBasis ?? exercise.weightBasis;
   const warmups = card.sets.filter(set => set.warmup);
   let companion = null;
-  if (patch.weightBasis && patch.weightBasis !== previousBasis && warmups.length) {
+  const changed = patch.weightBasis && (patch.weightBasis !== previousBasis ||
+    patch.loadEquipment && patch.loadEquipment.unit !== card.loadEquipment?.unit ||
+    patch.externalUnit && patch.externalUnit !== (card.externalUnit ?? exercise.externalUnit ?? 'kg'));
+  if (changed && warmups.length) {
     companion = { ...card, id: warmupId, sets: warmups };
     delete companion.progression;
     delete companion.progressionSince;
@@ -176,11 +179,12 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
     items.splice(items.indexOf(card), 0, companion);
     patch = { ...patch, sets: patch.sets.filter(set => !set.warmup) };
   }
-  if (patch.weightBasis && patch.weightBasis !== previousBasis) {
+  if (changed) {
+    delete card.loadEquipment;
     delete card.externalUnit;
     delete card.assistanceMachine;
     // A hanging-weight step is expressed in the previous equipment's unit.
-    if (patch.assistanceMachine && card.progression?.overrides && Object.hasOwn(card.progression.overrides, 'step')) {
+    if ((patch.assistanceMachine || patch.loadEquipment || patch.externalUnit) && card.progression?.overrides && Object.hasOwn(card.progression.overrides, 'step')) {
       const overrides = { ...card.progression.overrides };
       delete overrides.step;
       card.progression = { ...card.progression, overrides };

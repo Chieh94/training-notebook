@@ -24,7 +24,7 @@ export function historyCharts(sessions) {
       const { exerciseId, name, mode, weightBasis, side, loadKind, row } = best;
       if (!charts.has(exerciseId)) charts.set(exerciseId, { exerciseId, name, series: new Map() });
       const chart = charts.get(exerciseId);
-      const pounds = ['weighted', 'assisted'].includes(weightBasis) && row.actual.inputWeightBasis === weightBasis && row.actual.weightUnit === 'lb';
+      const pounds = (row.exercise.loadEquipment || ['weighted', 'assisted'].includes(weightBasis)) && row.actual.inputWeightBasis === weightBasis && row.actual.weightUnit === 'lb';
       const key = JSON.stringify(pounds ? [exerciseId, mode, weightBasis, side, 'lb'] : [exerciseId, mode, weightBasis, side]);
       if (!chart.series.has(key)) {
         chart.series.set(key, { key, mode, weightBasis, side, loadKind, points: [], ...(pounds ? {unit:'lb'} : {}) });

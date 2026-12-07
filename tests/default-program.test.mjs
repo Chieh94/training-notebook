@@ -29,7 +29,7 @@ test('預設課表保留左右目標、共用動作及獨立組，每組 RPE 皆
       ['引體向上', '背', 'reps', false, 'assisted', 'kg', 4, 8, 120, 'accessory'],
       ['槓鈴站姿肩推', '肩', 'reps', false, 'barbell', 'kg', 4, 8, 120, 'main'],
       ['反向划船', '背', 'reps', false, 'bodyweight', 'kg', 4, 8, 120, 'accessory'],
-      ['單手屈肘壺鈴行走', '核心', 'steps', true, 'dumbbell', 'kg', 3, 50, 90, 'accessory'],
+      ['單手屈肘壺鈴行走', '核心', 'steps', true, 'machine', 'kg', 3, 50, 90, 'accessory'],
     ],
   ];
   const state = createState('2026-11-30');

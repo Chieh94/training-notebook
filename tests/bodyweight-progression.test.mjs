@@ -159,7 +159,7 @@ test('P197 掛重卸至零重新累計，沿用外加單位、優先採用機台
   assert.deepEqual(trained.sessions.slice(0, ready.sessions.length), ready.sessions);
   assert.deepEqual(parseBackup(exportJSON(trained)), trained);
   const week = exportWeekly(trained, '2026-12-01', '2026-12-06');
-  assert.match(week, /外加 5 lb/);
+  assert.match(week, /額外負重 5 lb/);
   assert.match(week, /輔助 10\.125 lb/);
 });
 
@@ -287,7 +287,7 @@ test('P196 負重、外加零與機台輔助分段累計，保留原磅數、熱
   assert.deepEqual(trained.sessions.slice(0, state.sessions.length), state.sessions);
   assert.equal(trained.sessions.at(-1).plannedItems.at(-1).progression.equipment.step, 2.5);
   const week = exportWeekly(trained, '2026-12-01', '2026-12-06');
-  assert.match(week, /外加 5 lb/);
+  assert.match(week, /額外負重 5 lb/);
   assert.match(week, /輔助 10\.125 kg/);
   const series = historyCharts(trained.sessions).find(chart => chart.exerciseId === work.exerciseId).series;
   assert.ok(series.some(line => line.weightBasis === 'weighted' && line.unit === 'lb'));
@@ -478,8 +478,8 @@ test('P193 熱身留在輔助模式，另一天沿用原課表，磅數原值與
   const after = recordBodyweightSets(next, { date: '2026-12-03' });
   assert.deepEqual(parseBackup(exportJSON(after)), after);
   assert.deepEqual(after.sessions[0], state.sessions[0]);
-  assert.match(formatRow(after.sessions[1].rows.find(r => !r.warmup)), /外加 5.125 lb/);
-  assert.match(exportWeekly(after, '2026-12-01', '2026-12-06'), /外加 5.125 lb/);
+  assert.match(formatRow(after.sessions[1].rows.find(r => !r.warmup)), /額外負重 5.125 lb/);
+  assert.match(exportWeekly(after, '2026-12-01', '2026-12-06'), /額外負重 5.125 lb/);
   assert.ok(historyCharts(after.sessions).find(c => c.exerciseId === work.exerciseId).series.some(s => s.unit === 'lb' && s.points[0].value === 5.125));
   const pure = recordBodyweightSets(bodyweightPlan('伏地挺身'), { bodyweight: 70 });
   const first = preview(pure);

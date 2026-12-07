@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { currentProgram, reviseProgram } from '../src/core.mjs';
+import { createState, currentProgram, reviseProgram } from '../src/core.mjs';
 import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
@@ -26,6 +26,83 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     return evaluate('document.activeElement.dataset.item');
   };
   const mobile = async width => send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+  await check('P200 固定卡無選單，懸吊手動掛 5 lb，特殊器材可填本卡單位與級距', async () => {
+    await mobile(390);
+    await load(createState('2026-12-07')); await click('[data-tab=plan]');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.plan-item'), el => !!el.querySelector('.plan-equipment'))"), [false,false,false,true]);
+    const hold = selectItem(await addMove('懸吊', '懸吊'));
+    const choices = hold + ' .plan-equipment';
+    await evaluate(`document.querySelector('${choices} summary').focus()`);
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    assert.equal(await evaluate(`document.querySelector('${choices}').open`), true);
+    await click(choices + ' [data-basis=weighted]');
+    await fill(hold + ' [data-external-unit]', 'lb');
+    await click(hold + ' [data-action=add-set]');
+    await fill(hold + ' [data-plan-field=value]', 30);
+    await fill(hold + ' [data-plan-field=weight]', 5);
+    const kb = selectItem(await addMove('壺鈴擺盪','壺鈴擺盪'));
+    assert.equal(await evaluate(`document.querySelector('${kb} .plan-equipment')`),null);
+    await click(kb + ' .load-equipment summary');
+    await fill(kb + ' [data-load-unit]', 'lb');
+    await click(kb + ' .load-equipment summary');
+    await fill(kb + ' [data-load-step]', 4);
+    await click(kb + ' [data-action=add-set]');
+    await fill(kb + ' [data-plan-field=weight]', 17.125);
+    await click('[data-action=save-plan]'); await saved();
+    const cards = currentProgram(await readState()).days[0].items;
+    const savedHold = cards.find(c => c.exerciseId === 'library-forearms-04');
+    const savedKb = cards.find(c => c.exerciseId === 'library-hamstrings-07');
+    await screenshot('p200-plan-equipment.png');
+    assert.deepEqual([savedHold.sets.at(-1).value,savedHold.sets.at(-1).weightLb], [30,5]);
+    assert.deepEqual([savedKb.loadEquipment.unit,savedKb.loadEquipment.step,savedKb.sets.at(-1).weightLb], ['lb',4,17.125]);
+    await click('[data-tab=training]'); await fill('#start-form [name=day]',1); await click('#start-form [type=submit]');
+    assert.match(await evaluate(`document.querySelector('[data-item-id="${savedHold.id}"] .col-weight').textContent`), /額外負重 lb/);
+    assert.equal(await evaluate(`document.querySelector('[data-item-id="${savedKb.id}"] :is(.plate-toggle,[data-action=open-dumbbell])')`),null);
+  });
+  await check('P200 舊深蹲卡可取消切換，確認後只清正式組，熱身保留 17.125 lb', async () => {
+    const source = structuredClone(fixture);
+    source.schemaVersion = 8;
+    const original = currentProgram(source).days[0].items[0];
+    original.weightBasis = 'dumbbell';
+    for (const set of original.sets) Object.assign(set,{weight:7.77,weightLb:17.125});
+    original.sets[0].warmup = true;
+    await load(source); await click('[data-tab=plan]');
+    const card = selectItem(original.id);
+    assert.match(await evaluate(`document.querySelector('${card} .plan-equipment summary').textContent`),/舊記法.*單顆啞鈴/);
+    await click(card + ' .plan-equipment summary');
+    await evaluate('window.confirm = () => false');
+    await click(card + ' [data-basis=barbell]');
+    assert.equal(await evaluate(`document.querySelector('${card} [data-plan-field=weight]').value`),'17.125');
+    await evaluate('window.confirm = () => true');
+    await click(card + ' [data-basis=barbell]');
+    assert.equal(await evaluate(`document.querySelector('${card} [data-plan-field=weight]').value`),'');
+    await click('[data-action=save-plan]'); await saved();
+    const after = await readState();
+    assert.deepEqual(after.programs[0],source.programs[0]);
+    const [warm,work] = currentProgram(after).days[0].items;
+    assert.deepEqual([warm.weightBasis,warm.sets[0].weightLb,work.id,work.sets[0].weight],['dumbbell',17.125,original.id,null]);
+  });
+  await check('P200 手選引體機台須確認輔助量與單位，取消保留徒手', async () => {
+    await load(createState('2026-12-07')); await click('[data-tab=plan]');
+    const card = selectItem(await addMove('反手引體向上','反手引體向上'));
+    const choose = async () => {
+      if (!await evaluate(`document.querySelector('${card} .plan-equipment').open`)) await click(card + ' .plan-equipment summary');
+      await click(card + ' [data-basis=assisted]');
+    };
+    await choose();
+    assert.equal(await evaluate("document.querySelector('#plan-assistance-form').checkValidity()"),false);
+    await click('#plan-assistance-form [data-action=close-dialog]');
+    assert.equal(await evaluate(`document.querySelector('${card} [data-basis=bodyweight]').getAttribute('aria-pressed')`),'true');
+    await choose();
+    await fill('#plan-assistance-form [name=unit]', 'lb');
+    await fill('#plan-assistance-form [name=load]', 20);
+    await fill('#plan-assistance-form [name=step]', 5);
+    await click('#plan-assistance-form [type=submit]');
+    await click('[data-action=save-plan]'); await saved();
+    const savedPull = currentProgram(await readState()).days[0].items.at(-1);
+    assert.deepEqual([savedPull.weightBasis,savedPull.assistanceMachine,savedPull.sets[0].weightLb], ['assisted',{unit:'lb',step:5},20]);
+  });
   await check('P151 課表沒有目標 RPE，390 px 無水平捲動，儲存只清空新版本各天的 RPE', async () => {
     const legacy = structuredClone(fixture);
     const oldProgram = currentProgram(legacy);
@@ -174,7 +251,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await load(state);
     await click('[data-tab=plan]');
     for (const [lang, title, sides] of [
-      ['en', 'Bar kg', 'Both sides'], ['ja', 'バー kg', '左右共通'], ['zh-Hant', '槓鈴 kg', '左右共用'],
+      ['en', 'Total barbell weight kg', 'Both sides'], ['ja', 'バーベル総重量 kg', '左右共通'], ['zh-Hant', '槓鈴總重 kg', '左右共用'],
     ]) {
       await evaluate(`import('./src/i18n.mjs').then(m => m.setLanguage('${lang}'))`);
       assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), title);
@@ -261,7 +338,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(configured.schemaVersion, 10);
     assert.equal(currentProgram(configured).progressionDefaults, undefined);
     assert.equal(configured.exercises.find(move => move.id === item.exerciseId).machineStep, 5);
-    assert.equal(await evaluate(`document.querySelector('${card} .plan-grid-head').children[2].textContent`), '器械 lb');
+    assert.equal(await evaluate(`document.querySelector('${card} .plan-grid-head').children[2].textContent`), '機台重量 lb');
     await fill(card + ' [data-plan-field=weight]', 16.35);
     await click('[data-action=save-plan]'); await saved();
     await click('[data-tab=training]');
@@ -350,8 +427,9 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
   });
   await check('§18 課表動作設定提示一次，四天共用改動，訓練快照維持原口徑', async () => {
     const state = structuredClone(fixture);
-    const row = moveNamed('單手啞鈴划船');
-    state.exercises.push({ ...row, id: 'other-row-with-same-name' });
+    const builtin = moveNamed('單手啞鈴划船');
+    const row = { ...builtin, id: 'other-row-with-same-name' };
+    state.exercises.push(row);
     for (const day of currentProgram(state).days) day.items[0].exerciseId = row.id;
     await load(state); await evaluate("document.querySelector('#start-form').requestSubmit()");
     await click('[data-action=confirm-row]'); await saved();
@@ -366,7 +444,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), '器械 kg');
     }
     assert.equal((await readState()).sessions[0].plannedItems[0].exercise.weightBasis, 'dumbbell');
-    assert.equal((await readState()).exercises.find(move => move.id === 'other-row-with-same-name').weightBasis, 'dumbbell');
+    assert.equal((await readState()).exercises.find(move => move.id === builtin.id).weightBasis, 'dumbbell');
     await click('[data-tab=training]');
     assert.equal(await evaluate("document.querySelector('.set-columns .col-weight').textContent"), '單顆 lb');
   });
@@ -394,15 +472,22 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await waitFor("!document.querySelector('#exercise-form [data-dialog-error]').hidden");
     await click('#exercise-dialog [data-action=close-dialog]');
     await click('[data-action=select-plan-day][data-day="1"]');
-    assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), '額外 kg');
+    assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), '增減重量（舊） kg');
     await click('.plan-menu summary'); await click('[data-action=plan-exercise-settings]');
     await fill('#exercise-form [name=weightBasis]', 'machine');
     await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
     assert.equal((await readState()).exercises[0].weightBasis, 'machine');
   });
   await check('課表內切換器材與組間休息，草稿可放棄，儲存後新訓練採用各項設定', async () => {
-    await load(fixture); await click('[data-tab=plan]');
+    const source = structuredClone(fixture);
+    const days = currentProgram(source).days;
     const [first, second, third] = days[0].items;
+    Object.assign(first, { exerciseId: moveNamed('走路弓箭步').id, weightBasis: 'bodyweight' });
+    source.exercises.find(move => move.id === first.exerciseId).weightBasis = 'bodyweight';
+    second.exerciseId = moveNamed('登階').id;
+    third.exerciseId = moveNamed('低背槓深蹲').id;
+    source.schemaVersion = 6;
+    await load(source); await click('[data-tab=plan]');
     const card = selectItem(first.id);
     const basis = value => `[data-action=plan-weight-basis][data-basis="${value}"]`;
     const restStep = delta => `${card} [data-action=plan-rest-step][data-delta="${delta}"]`;
@@ -414,8 +499,9 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       await click('#plan-rest-form [type=submit]');
       await waitFor("!document.querySelector('#exercise-dialog').open");
     };
-    assert.equal(await pressed('barbell'), 'true');
+    assert.equal(await pressed('bodyweight'), 'true');
     assert.equal(await firstRest(), '3:00');
+    await click(card + ' .plan-equipment summary');
     await click(card + ' ' + basis('dumbbell'));
     await click(restStep(-30));
     assert.equal(await pressed('dumbbell'), 'true');
@@ -426,11 +512,13 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(await firstRest(), '2:30');
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=plan]');
-    assert.equal(await pressed('barbell'), 'true');
+    assert.equal(await pressed('bodyweight'), 'true');
     assert.equal(await firstRest(), '3:00');
+    await click(card + ' .plan-equipment summary');
     await click(card + ' ' + basis('dumbbell'));
+    await click(selectItem(second.id) + ' .plan-equipment summary');
     await click(selectItem(second.id) + ' ' + basis('bodyweight'));
-    await click(selectItem(third.id) + ' ' + basis('barbell'));
+    assert.equal(await evaluate(`document.querySelector('${selectItem(third.id)} .plan-equipment')`), null);
     await setRest(15); await click(restStep(-30));
     assert.equal(await firstRest(), '0:00');
     assert.equal(await evaluate(`document.querySelector('${restStep(-30)}').disabled`), true);
@@ -445,9 +533,9 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     const after = await readState();
     assert.equal(after.programs.length, fixture.programs.length + 1);
     const item = currentProgram(after).days[0].items[0];
-    assert.equal(item.weightBasis, 'dumbbell');
+    assert.equal(item.weightBasis ?? after.exercises.find(move => move.id === item.exerciseId).weightBasis, 'dumbbell');
     assert.equal(item.restSeconds, 137);
-    assert.deepEqual(after.exercises, fixture.exercises);
+    assert.deepEqual(after.exercises, source.exercises);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=plan]');
     assert.equal(await pressed('dumbbell'), 'true');
@@ -470,7 +558,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-action=close-plates]');
     await click(workoutCard(first.id) + ' [data-action=confirm-row]'); await saved();
     const stored = await readState(), session = stored.sessions.at(-1);
-    assert.deepEqual(stored.exercises, fixture.exercises);
+    assert.deepEqual(stored.exercises, source.exercises);
     const row = session.rows.find(row => row.itemId === first.id);
     assert.equal(row.actual.weight, 12);
     assert.equal(row.exercise.equipmentZone, 'kg');

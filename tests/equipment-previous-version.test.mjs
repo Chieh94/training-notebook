@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createState, currentProgram, currentProgression, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
-import { dumbbellWeightFields, equipmentZone } from '../src/plates.mjs';
+import { dumbbellWeightFields, equipmentZone, nativeWeightFields } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { legacyProgressionDefaults } from './fixtures.mjs';
+import { asFormat2Backup, legacyState, legacyEquipmentRevision, legacyProgressionDefaults } from './fixtures.mjs';
 
 async function loadRelease(t, release, extraFiles = []) {
   const dir = await mkdtemp(join(tmpdir(), 'training-notebook-release-'));
@@ -26,6 +26,54 @@ async function loadRelease(t, release, extraFiles = []) {
     oldStorage: await import(pathToFileURL(join(dir, 'storage.mjs'))),
   };
 }
+
+test('f85805c 的舊卡原樣續練；首次寫入新的懸吊掛重或單端掛片才升格式 16', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t,'f85805c',['rest-bell','progression','bodyweight']);
+  const date = '2026-12-07';
+  const old = oldStorage.parseBackup(JSON.stringify(asFormat2Backup(legacyState(date))));
+  assert.equal(old.exercises.filter(move => move.weightBasis === 'added').length,19);
+  const byName = name => old.exercises.find(move => move.name === name).id;
+  const card = (id, name, weights, basis) => ({ id, exerciseId:byName(name), ...(basis ? {weightBasis:basis} : {}),
+    sets:weights.map((w,i) => ({id:id+i,value:30,weight:w,rpe:null,warmup:false})) });
+  const signed = card('hang','懸吊',[-5,0,null,5]);
+  const squat = card('squat','低背槓深蹲',[null],'dumbbell');
+  Object.assign(squat.sets[0],dumbbellWeightFields(17.125,'lb'));
+  const timers = ['棒式','側棒式','L 坐撐','跳繩','原地彈跳'].map((name,i) => {
+    const timer = card('timer'+i,name,[null],'dumbbell');
+    Object.assign(timer.sets[0],dumbbellWeightFields(17.125,'lb'));
+    return timer;
+  });
+  const previous = oldCore.reviseProgram(old,[{items:[signed,squat,...timers]}],date);
+  const restored = parseBackup(oldStorage.exportJSON(previous));
+  const unchanged = reviseProgram(restored,currentProgram(restored).days,date);
+  assert.equal(unchanged.schemaVersion,previous.schemaVersion);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(unchanged)),unchanged);
+  const session = startSession(unchanged,1,date);
+  assert.deepEqual(session.plannedItems[0].sets.map(s => s.weight),[-5,0,null,5]);
+  assert.ok(session.plannedItems.slice(2).every(c => c.exercise.mode === 'seconds' && c.sets[0].weightLb === 17.125));
+  session.rows = session.rows.map(row => updateRow(row,{value:30},true));
+  const saved = parseBackup(exportJSON(saveSession(unchanged,session)));
+  assert.deepEqual(saved.sessions[0].rows.map(r => r.target.weight),session.rows.map(r => r.target.weight));
+  for (const fresh of [card('bad','低背槓深蹲',[10],'dumbbell'),card('bad','反向划船',[5],'added')]) {
+    assert.throws(() => reviseProgram(saved,[{items:[fresh]}],date), /動作設定/);
+  }
+  const weighted = card('weighted','懸吊',[null],'weighted');
+  weighted.externalUnit = 'lb';
+  Object.assign(weighted.sets[0],nativeWeightFields(5,'lb','weighted'));
+  const singleEnd = card('plates','T 槓划船',[10],'machine');
+  singleEnd.loadEquipment = {id:byName('T 槓划船'),unit:'kg'};
+  for (const fresh of [weighted,singleEnd]) {
+    const days = [{items:[fresh]}];
+    assert.throws(() => oldCore.reviseProgram(saved,days,date),/動作設定/);
+    const changed = reviseProgram(saved,days,date);
+    assert.equal(changed.schemaVersion,16);
+    const json = exportJSON(changed);
+    assert.deepEqual(parseBackup(json),changed);
+    assert.deepEqual(changed.sessions,saved.sessions);
+    assert.throws(() => oldStorage.parseBackup(json),/不支援的資料格式版本/);
+    assert.throws(() => parseBackup(exportJSON({...changed,schemaVersion:15})));
+  }
+});
 
 test('9a6e28c 可雙向讀寫原格式 14，確認新器材才升到 15 並防止舊版覆寫', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, '9a6e28c', ['rest-bell', 'progression', 'bodyweight']);
@@ -338,7 +386,8 @@ test('1a3afe7 與新版互讀未覆寫器材及休息的格式 5，遇到任一�
   for (const override of [{ weightBasis: 'dumbbell' }, { restSeconds: 0 }]) {
     const plan = structuredClone(currentProgram(reopened).days);
     Object.assign(plan[0].items[0], override);
-    const backup = exportJSON(reviseProgram(reopened, plan, '2026-12-03'));
+    const previous = override.weightBasis ? legacyEquipmentRevision(reopened, plan, 6, '2026-12-03') : reopened;
+    const backup = exportJSON(reviseProgram(previous, plan, '2026-12-03'));
     const restored = parseBackup(backup);
     assert.equal(restored.schemaVersion, 6);
     assert.deepEqual(currentProgram(restored).days, plan);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { currentProgram, reviseProgram, startSession, updateExercise, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
-import { asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
+import { legacyEquipmentRevision, asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { dumbbellWeightFields, nativeWeightFields } from '../src/plates.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
@@ -157,7 +157,7 @@ test('課表覆寫器材與休息後，更新過的裝置下載同一課表，�
   const original = state('課表');
   const days = structuredClone(currentProgram(original).days);
   Object.assign(days[1].items[0], { weightBasis: 'dumbbell', restSeconds: 90 });
-  const revised = reviseProgram(original, days, '2026-12-01');
+  const revised = reviseProgram(legacyEquipmentRevision(original, days, 6, '2026-12-01'), days, '2026-12-01');
   await a.store.save(revised);
   await a.controller.sync();
   assert.equal(a.server.documents.get('a').schema_version, 6);
@@ -179,6 +179,28 @@ test('課表覆寫器材與休息後，更新過的裝置下載同一課表，�
   assert.equal(a.server.calls.upload.length, 1);
 });
 
+test('格式 16 掛重計秒可同步，格式 15 裝置提示更新且保留本機與雲端', async () => {
+  const original = state('掛重計秒');
+  const hold = original.exercises.find(move => move.name === '懸吊');
+  const set = {id:'hold-1',value:30,...nativeWeightFields(5,'lb','weighted'),rpe:null,warmup:false};
+  const next = reviseProgram(original,[{items:[{id:'hold',exerciseId:hold.id,weightBasis:'weighted',externalUnit:'lb',sets:[set]}]}],'2026-12-07');
+  const uploader = setup();
+  await uploader.store.save(next);
+  await uploader.controller.sync();
+  assert.equal(uploader.server.documents.get('a').schema_version,16);
+  const store = memoryStore('第二台');
+  const before = await store.loadBundle();
+  const older = setup({store,server:uploader.server,supportedVersion:15});
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status,'請更新 App');
+  assert.deepEqual(await store.loadBundle(),before);
+  older.controller.dispose();
+  const reader = setup({store,server:uploader.server});
+  await reader.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state,next);
+  assert.equal(uploader.server.calls.upload.length,1);
+});
+
 test('逐組槓位隨格式 7 課表同步，格式 6 裝置先提示更新並保留本機資料', async () => {
   const original = state('逐組孔位');
   const move = original.exercises.find(exercise => exercise.name === '反向划船');
@@ -188,7 +210,7 @@ test('逐組槓位隨格式 7 課表同步，格式 6 裝置先提示更新並�
   item.weightBasis = 'added';
   Object.assign(item.sets[0], { weight: 5, rackPosition: 8 });
   Object.assign(item.sets[1], { weight: 7.5, rackPosition: 6 });
-  const changed = reviseProgram(original, days, '2026-12-03');
+  const changed = reviseProgram(legacyEquipmentRevision(original, days, 7, '2026-12-03'), days, '2026-12-03');
   const a = setup();
   await a.store.save(changed);
   await a.controller.sync();

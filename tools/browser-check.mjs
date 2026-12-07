@@ -229,7 +229,7 @@ try {
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
-  await check('額外負重可填輔助重量，槓鈴與單顆啞鈴拒絕負數', async () => {
+  await check('增減重量（舊）可填負數輔助，槓鈴與單顆啞鈴拒絕負數', async () => {
     const original = await readState();
     const legacy = structuredClone(original);
     const item = legacy.programs.find(plan => plan.id === legacy.currentProgramId).days[0].items.at(-1);
@@ -478,13 +478,12 @@ try {
     await openDetails('.exercise-group[data-muscle="股四頭"]');
     await click('[data-action="exercise-detail"][data-id="exercise-1"]');
     await click('[data-action="edit-exercise"][data-id="exercise-1"]');
-    assert.equal(await evaluate("document.querySelector('#exercise-form [name=weightBasis] option[value=machine]').textContent"), '器械');
+    assert.deepEqual(await evaluate("Array.from(document.querySelector('#exercise-form [name=weightBasis]').options, o=>o.value)"), ['barbell']);
     await fill('#exercise-form [name="name"]', '更名深蹲');
     await fill('#exercise-form [name="note"]', '握距 81 cm');
     await fill('#exercise-form [name="restSeconds"]', 135);
     await fill('#exercise-form [name="muscle"]', '臀');
     await fill('#exercise-form [name="mode"]', 'distance');
-    await fill('#exercise-form [name="weightBasis"]', 'dumbbell');
     await evaluate("document.querySelector('#exercise-form').requestSubmit()");
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '更名深蹲');
