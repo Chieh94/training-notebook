@@ -5,8 +5,9 @@ import { mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createState, currentProgram, currentProgression, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { createState, createPlanItem, currentProgram, currentProgression, planEquipmentChoices, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { dumbbellWeightFields, equipmentZone, nativeWeightFields } from '../src/plates.mjs';
+import { libraryEquipmentId, unknownBarWeight } from '../src/plan-equipment.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { asFormat2Backup, legacyState, legacyEquipmentRevision, legacyProgressionDefaults } from './fixtures.mjs';
 
@@ -26,6 +27,66 @@ async function loadRelease(t, release, extraFiles = []) {
     oldStorage: await import(pathToFileURL(join(dir, 'storage.mjs'))),
   };
 }
+
+test('格式 16 舊器械可往返舊版，缺單卡級距時不升降重、不採認新重量，仍可進階次數或減組', async t => {
+  const {oldCore, oldStorage} = await loadRelease(t, 'e6f88e3', ['rest-bell','progression','bodyweight','plan-equipment']);
+  const date = '2026-12-07';
+  const base = oldCore.createState(date);
+  const kb = base.exercises.find(m => m.name === '壺鈴擺盪');
+  // This release could explicitly write an ordinary machine card, even if the shared mode later went back to reps.
+  const seconds = oldCore.updateExercise(base, kb.id, {mode:'seconds', weightBasis:'machine', machineStep:2.5});
+  for (const explicit of [true, false]) {
+    const card = {id:'old', exerciseId:kb.id, ...(explicit ? {weightBasis:'machine'} : {}),
+      progression:{role:'main', overrides:{failCount:1}}, sets:[1,2].map(i => ({id:'s'+i,value:5,weight:16,warmup:false}))};
+    const old = oldCore.updateExercise(oldCore.reviseProgram(seconds, [{items:[card]}], date), kb.id, {mode:'reps'});
+    let state = parseBackup(oldStorage.exportJSON(old));
+    state = reviseProgram(state, currentProgram(state).days, date);
+    assert.deepEqual(oldStorage.parseBackup(exportJSON(state)), state);
+    function run(source, reps, load) {
+      const session = startSession(source, 1, date);
+      session.rows = session.rows.map(row => updateRow(row, {value:reps, weight:load, rpe:7}, true));
+      session.ended = true;
+      const saved = parseBackup(exportJSON(saveSession(source, session)));
+      return currentProgression(saved, 1, 'old', date).result;
+    }
+    assert.deepEqual(run(state,5,16).choices, []);
+    assert.deepEqual(run(state,5,20).choices, []);
+    const deload = run(state,1,16);
+    assert.equal(deload.choices.length,1);
+    assert.equal(deload.choices[0].sets.length,1);
+    const days = structuredClone(currentProgram(state).days);
+    days[0].items[0].progression = {role:'accessory', overrides:{}};
+    days[0].items[0].sets.forEach(s => { s.value = 8; });
+    const reps = run(reviseProgram(state,days,date),8,16);
+    assert.equal(reps.action, 'reps');
+    assert.ok(reps.choices[0].sets.every(set => set.value === 9 && set.weight === 16));
+    assert.throws(() => reviseProgram(state,[{items:[{...card, id:'new', weightBasis:'machine'}]}],date), /動作設定/);
+  }
+});
+
+test('前版改名以完整 ID 的場次找回，讀檔保留原資料，實際編輯才補記來源', async t => {
+  const {oldCore, oldStorage} = await loadRelease(t, 'f85805c', ['rest-bell','progression','bodyweight']);
+  const date = '2026-12-07';
+  let old = oldCore.createState(date);
+  const moves = ['反向划船','EZ 槓彎舉','壺鈴擺盪'].map(name => old.exercises.find(m=>m.name === name));
+  const cards = moves.map((move,i) => ({id:'c'+i,exerciseId:move.id,sets:[{id:'s'+i,value:5,weight:i?40:null,warmup:false}]}));
+  old = oldCore.reviseProgram(old, [{items:cards}], date);
+  const session = oldCore.startSession(old,1,date);
+  session.rows = session.rows.map(row=>oldCore.updateRow(row,{value:5,rpe:7},true));
+  session.ended=true;
+  old = oldCore.saveSession(old,session);
+  for (const move of moves) old = oldCore.updateExercise(old,move.id,{name:'我的'+move.name});
+  const state = parseBackup(oldStorage.exportJSON(old));
+  assert.deepEqual(state,old);
+  const [row,ez,kb] = moves.map(m=>state.exercises.find(e=>e.id===m.id));
+  assert.deepEqual(Object.keys(planEquipmentChoices(row,{},state.exercises)).sort(), ['bodyweight','weighted']);
+  assert.equal(unknownBarWeight(ez, state),true);
+  assert.equal(createPlanItem(kb,'new', state).loadEquipment.id,kb.id);
+  const edited = updateExercise(state,kb.id,{note:'確認'});
+  assert.equal(edited.exercises.find(e=>e.id===kb.id).equipmentOrigin,kb.id);
+  assert.equal(libraryEquipmentId(row,structuredClone(state)),row.id);
+  assert.deepEqual(edited.sessions,old.sessions);
+});
 
 test('f85805c 的舊卡原樣續練；首次寫入新的懸吊掛重或單端掛片才升格式 16', async t => {
   const { oldCore, oldStorage } = await loadRelease(t,'f85805c',['rest-bell','progression','bodyweight']);

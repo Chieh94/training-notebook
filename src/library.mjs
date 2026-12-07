@@ -214,7 +214,7 @@ function appendEntries(exercises, groups, { legacy = false, grip = false } = {})
       for (let index = 2; ids.has(id); index++) id = `${fixedId}-${collisionSuffix(index)}`;
       let weightBasis = oldBasis;
       if (!legacy && oldBasis === 'added') weightBasis = fixedId === 'library-core-03' ? 'weighted' : 'bodyweight';
-      const move = { id, name, muscle, mode, weightBasis, unilateral, note: '', restSeconds: 180 };
+      const move = { id, name, muscle, mode, weightBasis, unilateral, note: '', restSeconds: 180, equipmentOrigin: fixedId };
       if (!legacy) move.trackRack = grip;
       if (grip) move.note = '手肘貼身偏闊背、手肘外張偏上背';
       result.push(move);
@@ -223,6 +223,60 @@ function appendEntries(exercises, groups, { legacy = false, grip = false } = {})
     }
   }
   return result;
+}
+
+const originalNames = new Map([...library, ...gripExercises].flatMap(([, entries]) => entries.map(([id, name]) => [id, name])));
+const seedKeys = ['quads-01', 'hamstrings-01', 'glutes-08', 'core-01', 'chest-01', 'back-01', 'chest-07',
+  'back-08', 'glutes-01', 'quads-05', 'hamstrings-08', 'forearms-01', 'shoulders-01', 'core-14'];
+const seedIds = new Map(seedKeys.map((key, i) => ['exercise-' + (i + 1), 'library-' + key]));
+
+export function libraryFamilyId(id) {
+  const key = seedIds.get(id) ?? id?.replace(/^(library-[a-z]+-\d+)-[a-z]+$/, '$1');
+  return originalNames.has(key) ? key : null;
+}
+
+const recordedNames = new WeakMap();
+const restoredHistory = new WeakMap();
+
+function historicalIds(sessions) {
+  if (!Array.isArray(sessions)) return;
+  if (!recordedNames.has(sessions)) {
+    const ids = new Set();
+    function remember(move) {
+      const key = libraryFamilyId(move?.id);
+      if (key && !move.customLibraryId && move.name?.trim() === originalNames.get(key)) ids.add(move.id);
+    }
+    for (const session of sessions) {
+      for (const item of Array.isArray(session?.plannedItems) ? session.plannedItems : []) remember(item?.exercise);
+      for (const row of Array.isArray(session?.rows) ? session.rows : []) remember(row?.exercise);
+    }
+    recordedNames.set(sessions, ids);
+  }
+  return recordedNames.get(sessions);
+}
+
+// Array-only callers can use a restored catalogue without writing inferred identity to the backup.
+export function rememberLibraryHistory(state) {
+  restoredHistory.set(state.exercises, historicalIds(state.sessions));
+}
+
+// A key identifies a unique built-in. null is a custom movement; undefined is an unresolved family.
+export function equipmentIdentity(move, catalog) {
+  const key = libraryFamilyId(move.id);
+  if (!key || move.customLibraryId) return null;
+  const entries = catalog?.exercises ?? catalog;
+  const history = catalog?.sessions ? historicalIds(catalog.sessions) : restoredHistory.get(entries);
+  const hasEvidence = entry => entry.equipmentOrigin === key || entry.name?.trim() === originalNames.get(key) || history?.has(entry.id);
+  if (!entries) return hasEvidence(move) ? key : undefined;
+  if (entries.some(entry => entry.id === move.id && entry.customLibraryId)) return null;
+  let owner;
+  for (const entry of entries) {
+    if (entry.customLibraryId || libraryFamilyId(entry.id) !== key || !hasEvidence(entry)) continue;
+    if (owner !== undefined) return undefined;
+    owner = entry.id;
+  }
+  if (owner === undefined) return undefined;
+  return owner === move.id ? key : null;
 }
 
 export function appendGripExercises(exercises) {

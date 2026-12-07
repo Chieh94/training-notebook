@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExercise, createState, createPlanItem, currentProgram, currentProgression, deleteExercise, exportPlan, exportWeekly, planEquipmentChoices, planExercise, reviseProgram, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExercise, createState, createPlanItem, currentProgram, currentProgression, deleteExercise, exportPlan, exportWeekly, personalRecords, statistics, planEquipmentChoices, planExercise, reviseProgram, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { historyCharts } from '../src/history.mjs';
 import { appendLibraryExercises } from '../src/library.mjs';
 import { applyCardPrescription } from '../src/bodyweight.mjs';
 import { libraryEquipmentId, measureLabel, unknownBarWeight, weightBasisLabel } from '../src/plan-equipment.mjs';
@@ -52,10 +53,15 @@ test('撞 ID、改名與自訂的單卡徒手進階各用自己的設定', () =>
   const id = 'library-quads-08';
   const original = state.exercises.find(m => m.id === id);
   const occupied = {...original, name:'我的徒手練習', weightBasis:'bodyweight'};
+  delete occupied.equipmentOrigin; // The older custom movement predates recorded origins.
   const catalog = appendLibraryExercises([occupied]);
   const built = catalog.find(m => m.name === original.name);
   assert.equal(built.id, id + '-b');
   assert.equal(libraryEquipmentId(occupied, catalog), null);
+  const oldState = { ...state, exercises: [...state.exercises.filter(move => move.id !== id), occupied, built] };
+  const edited = roundTrip(updateExercise(oldState, occupied.id, { note:'已編輯' }));
+  assert.equal(edited.exercises.find(move => move.id === occupied.id).customLibraryId, true);
+  assert.equal(oldState.exercises.find(move => move.id === occupied.id).customLibraryId, undefined);
   assert.equal(libraryEquipmentId({...built, name:'已改名'}, catalog), id);
   state = updateExercise(state, 'library-back-03', {name:'低槓反向划船'});
   const row = roundTrip(state).exercises.find(m => m.id === 'library-back-03');
@@ -87,6 +93,150 @@ test('特殊器材依各卡實際級距，級距未知與特殊槓均不產生�
     assert.deepEqual(result(name,100).choices, []);
     assert.deepEqual(result(name,100,null,true).choices, []);
   }
+});
+
+test('純計時衝突在目前課表與草稿的兩個儲存入口都擋下，單卡覆寫與封存快照照存', () => {
+  const base = createState(date);
+  const specials = base.exercises.filter(move => createPlanItem(move,'test',base).loadEquipment);
+  assert.equal(specials.length,9);
+  for (const move of specials) {
+    const card = createPlanItem(move,'test',base);
+    card.loadEquipment = {...card.loadEquipment,unit:'lb',step:4};
+    card.sets = [working('s',16,5,'lb','machine')];
+    const days = [{items:[card]}];
+    const state = reviseProgram(base,days,date);
+    assert.throws(()=>updateExercise(state,move.id,{mode:'time'}),/單卡器材/);
+    assert.throws(()=>updateExercise(base,move.id,{mode:'time'},days),/單卡器材/);
+    const empty = reviseProgram(base,[{items:[]}],date);
+    const timer = updateExercise(empty,move.id,{mode:'time',weightBasis:'machine'});
+    assert.throws(()=>reviseProgram(timer,days,date),/單卡器材/);
+    const edited = updateExercise(state,move.id,{weightBasis:'machine',machineUnit:'kg',machineStep:2,note:'測試'});
+    const session = startSession(edited,1,date);
+    session.rows = session.rows.map(r=>updateRow(r,{value:5,rpe:7},true));
+    session.ended = true;
+    const saved = roundTrip(saveSession(edited,session));
+    const archived = reviseProgram(saved,[{items:[]}],date);
+    const after = roundTrip(updateExercise(archived,move.id,{mode:'time'}));
+    assert.equal(after.sessions[0].plannedItems[0].exercise.machineStep,4);
+    assert.equal(after.sessions[0].rows[0].actual.weightLb,16);
+  }
+  for (const name of ['懸吊','單手懸吊','毛巾懸吊']) {
+    const move = names(base,name);
+    const card = {...createPlanItem(move,'h',base),weightBasis:'weighted',externalUnit:'lb',sets:[working('s',5,30,'lb','weighted')]};
+    const days = [{items:[card]}];
+    assert.throws(()=>updateExercise(reviseProgram(base,days,date),move.id,{mode:'time'}),/只記秒數/);
+    assert.throws(()=>reviseProgram(updateExercise(base,move.id,{mode:'time'}),days,date),/只記秒數/);
+  }
+});
+
+test('器械採本身單位與級距，兩個方向都不受舊啞鈴區影響', () => {
+  const base = createState(date), kb = names(base,'壺鈴擺盪');
+  for (const [zone,unit,step] of [['lb','kg',4],['kg','lb',5]]) {
+    const state = updateExercise(base,kb.id,{equipmentZone:zone,weightBasis:'machine',machineUnit:unit,machineStep:step});
+    const card = createPlanItem(names(state,kb.name),'kb',state);
+    assert.deepEqual(card.loadEquipment,{id:kb.id,unit,step});
+    card.sets = [working('s',16,5,unit,'machine')];
+    const next = roundTrip(reviseProgram(state,[{items:[card]}],date));
+    assert.equal(startSession(next,1,date).plannedItems[0].exercise.machineUnit ?? 'kg',unit);
+    assert.ok(exportPlan(next).includes('16 '+unit));
+  }
+});
+
+test('同族衝突、倒序與無歷史只保留可證實的來源，已標記自訂照常進階', () => {
+  const base = createState(date);
+  const row = names(base,'反向划船'), bar = names(base,'EZ 槓彎舉');
+  for (const move of [row,bar]) {
+    const occupant = {...move,id:move.id+'-b',name:'我的動作'};
+    const real = {...move};
+    delete real.equipmentOrigin;
+    for (const catalog of [[real,occupant],[occupant,real]]) {
+      for (const entry of catalog) assert.equal(libraryEquipmentId(entry,catalog),null);
+      if (move === bar) assert.ok(catalog.every(entry=>unknownBarWeight(entry,catalog)));
+      else {
+        assert.ok(catalog.every(entry=>!planEquipmentChoices(entry,{},catalog).weighted));
+        const session = {rows:[{id:'r',exercise:real,target:{},actual:{}}]};
+        assert.throws(()=>setRowRackPosition(session,'r',3,catalog),/找不到/);
+      }
+      const marked = {...occupant,customLibraryId:true};
+      delete marked.equipmentOrigin;
+      assert.equal(libraryEquipmentId(real,[marked,real]),real.id);
+      assert.equal(unknownBarWeight(marked,[marked,real]),false);
+    }
+    delete occupant.equipmentOrigin;
+    for (const catalog of [[real,occupant],[occupant,real]]) {
+      assert.equal(libraryEquipmentId(real,catalog),move.id);
+      assert.equal(libraryEquipmentId(occupant,catalog),null);
+      assert.equal(unknownBarWeight(occupant,catalog),false);
+    }
+  }
+  for (const [marked,expected] of [[false,0],[true,1]]) {
+    const kb = names(base,'壺鈴擺盪');
+    const move = {...kb, name:'我的單手重量', equipmentZone:'kg', ...(marked?{customLibraryId:true}:{})};
+    delete move.equipmentOrigin;
+    const state = {...base,exercises:base.exercises.map(e=>e.id===kb.id?move:e)};
+    const card = createPlanItem(move,'kb',state);
+    card.sets = [working('s',16,5,'kg','dumbbell')];
+    card.progression = {role:'main',overrides:{failCount:1}};
+    const planned = reviseProgram(state,[{items:[card]}],date);
+    const session = startSession(planned,1,date);
+    session.rows = session.rows.map(r=>updateRow(r,{value:5,rpe:7},true));
+    session.ended = true;
+    const result = currentProgression(roundTrip(saveSession(planned,session)),1,'kb',date).result;
+    assert.equal(result.choices.length,expected);
+  }
+});
+
+test('舊器械與單卡器材各自建立 PR、單側最佳、歷史圖及週報，換級距沿用同口徑', () => {
+  for (const name of ['T 槓划船','單手屈肘壺鈴行走']) {
+    let state = createState(date);
+    const move = names(state,name);
+    state = updateExercise(state,move.id,{mode:'seconds',weightBasis:'machine'});
+    for (const [i,load] of [10,15,20].entries()) {
+      const card = createPlanItem(names(state,name),'c'+i,state);
+      if (card.loadEquipment) card.loadEquipment.step = i===1 ? 5 : 2.5;
+      card.sets = [working('s'+i,load,5,'kg','machine')];
+      state = reviseProgram(state,[{items:[card]}],date);
+      if (!i) state = updateExercise(state,move.id,{mode:move.mode});
+      const session = startSession(state,1,date);
+      session.rows = session.rows.map(row=>updateRow(row,{value:5,rpe:7},true));
+      session.ended=true;
+      state=roundTrip(saveSession(state,session));
+    }
+    const records=personalRecords(state.sessions), sides=move.unilateral?2:1;
+    assert.deepEqual(state.sessions.map(s=>records.get(s.id).size),[0,0,sides]);
+    const stats=statistics(state.sessions);
+    assert.equal(stats.best.length,2*sides);
+    const series=historyCharts(state.sessions).find(c=>c.exerciseId===move.id).series;
+    assert.deepEqual(series.map(s=>s.points.map(p=>p.value)),sides===1?[[10],[15,20]]:[[10],[10],[15,20],[15,20]]);
+    if (move.unilateral) {
+      assert.deepEqual(stats.sides.map(s=>s.sets),[1,1,2,2]);
+      assert.match(exportWeekly(state,date,date),/單顆壺鈴）.*左組數 2/);
+    }
+  }
+});
+
+test('同場同器材的兩種單位各留圖點，公斤卡可由備份取回原始磅數', () => {
+  const base = createState(date);
+  const row = names(base,'T 槓划船'), hold = names(base,'懸吊');
+  const cards = [['kg',15],['lb',45]].map(([unit,load],i) => {
+    const card = createPlanItem(row,'tbar-'+unit,base);
+    card.loadEquipment.unit = unit;
+    card.sets = [working('w'+i,load,5,unit,'machine')];
+    return card;
+  });
+  cards.push({id:'hang',exerciseId:hold.id,weightBasis:'weighted',externalUnit:'kg',
+    sets:[{id:'w2',value:30,weight:7.77,weightLb:17.125,warmup:false}]});
+  const state = roundTrip(reviseProgram(base,[{items:cards}],date));
+  const session = startSession(state,1,date);
+  session.rows = session.rows.map(r => updateRow(r,{value:r.target.value,rpe:7},true));
+  session.ended = true;
+  const after = roundTrip(saveSession(state,session));
+  const actual = after.sessions[0].rows.at(-1).actual;
+  assert.deepEqual([actual.weight,actual.weightLb,actual.weightUnit,actual.inputWeightBasis],[7.77,17.125,undefined,undefined]);
+  const charts = historyCharts(after.sessions);
+  const points = charts.find(chart=>chart.exerciseId === row.id).series.map(line => [line.unit,line.points[0].value]);
+  assert.deepEqual(points,[['kg',15],['lb',45]]);
+  assert.equal(statistics(after.sessions).best.filter(best=>best.exerciseId === row.id).length,1);
 });
 
 test('單卡改器材單位保留熱身、其他日及原始磅數，計秒無次數升降重', () => {

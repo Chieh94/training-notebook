@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { createState, currentProgram, reviseProgram } from '../src/core.mjs';
+import { createPlanItem, createState, currentProgram, reviseProgram, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { nativeWeightFields } from '../src/plates.mjs';
 import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
@@ -59,6 +60,92 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-tab=training]'); await fill('#start-form [name=day]',1); await click('#start-form [type=submit]');
     assert.match(await evaluate(`document.querySelector('[data-item-id="${savedHold.id}"] .col-weight').textContent`), /額外負重 lb/);
     assert.equal(await evaluate(`document.querySelector('[data-item-id="${savedKb.id}"] :is(.plate-toggle,[data-action=open-dumbbell])')`),null);
+  });
+  await check('覆核 121 舊壺鈴器械卡轉換需選實物單位，取消無變更，熱身保持原磅數', async () => {
+    const date = '2026-12-07';
+    let source = createState(date);
+    const kb = source.exercises.find(move => move.name === '壺鈴擺盪');
+    source = updateExercise(source, kb.id, { mode:'seconds', weightBasis:'machine', machineUnit:'lb', machineStep:5 });
+    const original = { id:'legacy-kb', exerciseId:kb.id, weightBasis:'machine', sets:[
+      { id:'warm', value:5, warmup:true, ...nativeWeightFields(10.125, 'lb', 'machine') },
+      { id:'work', value:5, warmup:false, ...nativeWeightFields(20, 'lb', 'machine') }
+    ] };
+    source = updateExercise(reviseProgram(source, [{ items:[original] }], date), kb.id, { mode:'reps' });
+    await load(source); await click('[data-tab=plan]');
+    const card = selectItem(original.id);
+    const field = card + ' [data-plan-field=weight]';
+    const convert = card + ' [data-action=convert-card-equipment]';
+    await click(convert);
+    assert.equal(await evaluate("document.querySelector('#card-equipment-form').checkValidity()"),false);
+    await click('#card-equipment-form [data-action=close-dialog]');
+    assert.equal(await evaluate("document.querySelector('" + field + "').value"), '20');
+    assert.match(await evaluate("document.querySelector('" + card + " .hint').textContent"), /10\.125 lb/);
+    await click(convert);
+    await fill('#card-equipment-form [name=unit]', 'kg');
+    await fill('#card-equipment-form [name=step]', 4);
+    await click('#card-equipment-form [type=submit]');
+    assert.equal(await evaluate("document.querySelector('" + field + "').value"),'');
+    await fill(field, 16);
+    await click('[data-action=save-plan]'); await saved();
+    const after = await readState();
+    const [warm, work] = currentProgram(after).days[0].items;
+    assert.deepEqual(after.programs.slice(0,-1), source.programs);
+    assert.deepEqual([warm.sets[0].weightLb,warm.sets[0].weightUnit,warm.loadEquipment], [10.125,'lb',undefined]);
+    assert.deepEqual([work.id,work.loadEquipment,work.sets[0].weight], [original.id,{ id:kb.id, unit:'kg', step:4 },16]);
+    await click('[data-tab=training]'); await click('#start-form [type=submit]');
+    assert.match(await evaluate("document.querySelector('[data-item-id=legacy-kb] .col-weight').textContent"), /單顆壺鈴.*kg/);
+  });
+  await check('覆核 121 懸吊 17.125 lb 切 kg 儲存重開仍精確，公斤草稿可往返、重填及清空', async () => {
+    const date = '2026-12-07';
+    const source = createState(date), hold = source.exercises.find(move => move.name === '懸吊');
+    const original = { id:'hold-units', exerciseId:hold.id, weightBasis:'weighted', externalUnit:'lb',
+      sets:[{ id:'hold-set', value:30, warmup:false, ...nativeWeightFields(17.125,'lb','weighted') }] };
+    await load(reviseProgram(source,[{items:[original]}],date)); await click('[data-tab=plan]');
+    const card = selectItem(original.id), weight = card + ' [data-plan-field=weight]', unit = card + ' [data-external-unit]';
+    const readWeight = () => evaluate("document.querySelector('" + weight + "').value");
+    await fill(unit,'kg');
+    assert.equal(await readWeight(),'7.77');
+    await click('[data-action=save-plan]'); await saved();
+    const after = await readState(), set = currentProgram(after).days[0].items[0].sets[0];
+    assert.deepEqual([set.weight,set.weightLb,set.weightUnit,set.inputWeightBasis],[7.77,17.125,undefined,undefined]);
+    await load(after); await click('[data-tab=plan]'); await fill(unit,'lb');
+    assert.equal(await readWeight(),'17.125');
+    await fill(unit,'kg'); await fill(weight,2.125); await fill(unit,'lb');
+    assert.equal(await readWeight(),'4.68');
+    await fill(unit,'kg'); assert.equal(await readWeight(),'2.125');
+    await fill(unit,'lb'); await fill(weight,6); await fill(unit,'kg');
+    assert.equal(await readWeight(),'2.72');
+    await fill(weight,''); await fill(unit,'lb'); assert.equal(await readWeight(),'');
+    await click('[data-action=save-plan]'); await saved();
+    assert.equal(currentProgram(await readState()).days[0].items[0].sets[0].weightLb,undefined);
+  });
+  await check('覆核 121 歷史面板分開舊器械與單端掛片，只有同口徑 20 kg 標 PR', async () => {
+    const date = '2026-12-07';
+    let source = createState(date);
+    const row = source.exercises.find(move => move.name === 'T 槓划船');
+    source = updateExercise(source,row.id,{mode:'seconds',weightBasis:'machine'});
+    for (const [index,load] of [10,15,20].entries()) {
+      const move = source.exercises.find(entry => entry.id === row.id);
+      const card = createPlanItem(move,'row',source);
+      if (card.loadEquipment) card.loadEquipment.step = index === 1 ? 5 : 2.5;
+      card.sets = [{id:'row-set',value:5,weight:load,warmup:false}];
+      source = reviseProgram(source,[{items:[card]}],date);
+      if (!index) source = updateExercise(source,row.id,{mode:'reps'});
+      const session = startSession(source,1,date);
+      session.rows = session.rows.map(r => updateRow(r,{value:5,rpe:7},true));
+      session.ended = true;
+      source = saveSession(source,session);
+    }
+    // The home history chart displays only the five featured names. Historical labels come from the saved rows.
+    await load(updateExercise(source,row.id,{name:'硬舉'})); await click('[data-tab=history]');
+    const panels = await evaluate(`Array.from(document.querySelectorAll('.history-chart .chart-panel'), panel => ({
+      label:panel.querySelector('.hint').textContent, points:panel.querySelectorAll('.chart-point').length,
+      pr:Array.from(panel.querySelectorAll('.chart-point')).filter(point=>point.querySelector('.pr-star')).map(point=>point.getAttribute('aria-label'))
+    }))`);
+    assert.deepEqual(panels.map(p=>p.points),[1,2]);
+    assert.match(panels[0].label,/機台重量/); assert.match(panels[1].label,/單端掛片重量/);
+    assert.deepEqual(panels.map(p=>p.pr.length),[0,1]);
+    assert.match(panels[1].pr[0],/單端掛片重量 20 kg.*PR/);
   });
   await check('P200 舊深蹲卡可取消切換，確認後只清正式組，熱身保留 17.125 lb', async () => {
     const source = structuredClone(fixture);

@@ -51,6 +51,7 @@ export const appStrings = {
   "輔助 lb": ["Assist lb", "補助 lb"],
   "器械 {weight} lb": ["Machine {weight} lb", "マシン {weight} lb"],
   "輔助 {weight} lb": ["{weight} lb assistance", "補助 {weight} lb"],
+  "器材級距": ["Equipment increment", "器具の重量刻み"],
   "器材級距（{unit}）": ["Equipment increment ({unit})", "器具の重量刻み（{unit}）"],
   "器材級距須為正數": ["The equipment increment must be positive.", "器具の重量刻みには正の数を入力してください。"],
   "磅制器材必須填寫級距": ["Enter the equipment increment in lb.", "ポンド表示の器具には重量刻みを入力してください。"],

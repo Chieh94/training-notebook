@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { needsCardEquipment } from './plan-equipment.mjs';
 import { assistanceTargets, bodyweightOptions, currentAssistanceChanges, validateBodyweightCard } from './bodyweight.mjs';
 import { snapshotWeightUnit } from './plates.mjs';
 import { progressionDefaults, validateItemProgression, validateProgressionDefaults, stepFields, MAX_PROGRESSION_STEPS } from './progression.mjs';
@@ -113,9 +114,10 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
   const base = defaults ?? progressionDefaults();
   const selected = item?.progression?.role || 'off';
   const machineStep = ['machine', 'assisted'].includes(move?.weightBasis) ? move.machineStep : null;
+  const pendingEquipment = move && needsCardEquipment(move, catalog);
   const sections = Object.keys(roles).map(role => {
     const roleDefaults = { ...base[role] };
-    if (move?.loadEquipment) delete roleDefaults.step;
+    if (move?.loadEquipment || (pendingEquipment && !item?.progression?.overrides?.step)) delete roleDefaults.step;
     else if (machineStep != null || move?.machineUnit === 'lb') roleDefaults.step = machineStep;
     const values = selected === role ? item.progression.overrides ?? {} : {};
     return ruleFields(role, roleDefaults, item ? values : null, Boolean(item && selected !== role));
@@ -137,6 +139,7 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
       <small id="progression-switch-hint"><span class="when-on">${t('動作清單中的所有卡預設啟用。只評估已排入練習課表的動作。')}</span><span class="when-off">${t('暫停課表動作的升降評估，保留各卡設定。')}</span></small>
     </label>`}
     ${move?.loadEquipment ? `<p class="hint">${t(machineStep == null ? '本卡目前使用 {unit}。' : '本卡目前使用 {unit}，每格 {step} {unit}。', {unit: move.loadEquipment.unit, step: machineStep})}</p>`
+      : pendingEquipment ? `<p class="hint">${t('請在課表卡確認器材單位與級距後再升降重。')}</p>`
       : machineStep ? `<p class="hint">${t('此器材的共用級距為 {step} {unit}，可在本項覆寫。', { step: machineStep, unit: move.machineUnit ?? 'kg' })}</p>` : ''}
     ${item && move && bodyweightOptions(move, item, catalog).eligible ? bodyweightEditor(move, item, selected, catalog) : ''}
     ${sections.join('')}

@@ -1,13 +1,13 @@
 import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
-import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, legacyPlanEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, supportsSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
-import { appendLibraryExercises, appendGripExercises } from './library.mjs';
+import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, legacyPlanEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, storedSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
+import { appendLibraryExercises, appendGripExercises, libraryFamilyId, rememberLibraryHistory } from './library.mjs';
 import { EQUIPMENT_VERSION, matchesLibraryId, supportsStoredBasis, validateLoadEquipment, validCardLoad } from './plan-equipment.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
 import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION } from './core.mjs';
-import { cardBodyweightPolicy, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
+import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -71,7 +71,7 @@ function exercise(value, version) {
 }
 function values(value, label, move, version, signedWeight = canAssist(move), allowClearedRack = false) {
   object(value, label);
-  if (Object.hasOwn(value, 'rackPosition') && (version < 7 || !supportsSetRack(move) ||
+  if (Object.hasOwn(value, 'rackPosition') && (version < 7 || !storedSetRack(move) ||
       !(isRackPosition(value.rackPosition) || (allowClearedRack && value.rackPosition === null)))) fail('架位須為非負整數');
   number(value.value, label, false, false, '{label}主要數值');
   number(value.weight, label, false, signedWeight, '{label}重量');
@@ -210,18 +210,19 @@ function validateDocument(state, version) {
         itemIds.add(item.id);
         if (!exerciseIds.has(item.exerciseId)) fail('課表引用不存在的動作');
         const originalMove = moves.get(item.exerciseId);
-        if (version < CONFIRMED_ASSISTANCE_VERSION && usesConfirmedAssistanceFormat(item, originalMove, state.exercises)) fail('不支援的資料格式版本');
+        if (version < CONFIRMED_ASSISTANCE_VERSION && (Object.hasOwn(item, 'availableAssistance') ||
+            item.weightBasis === 'assisted' && storedBodyweightOptions(originalMove, {}, state.exercises).configurableAssistance)) fail('不支援的資料格式版本');
         if (item.weightBasis === 'assisted' && version < ASSISTED_CARD_VERSION) fail('不支援的資料格式版本');
         if (usesBodyweightFormat(item) && version < BODYWEIGHT_PROGRESSION_VERSION) fail('不支援的資料格式版本');
-        validateBodyweightCard(item, originalMove, state.exercises);
+        validateBodyweightCard(item, originalMove, state, true);
         if (Object.hasOwn(item, 'loadEquipment') && (version < EQUIPMENT_VERSION || !validateLoadEquipment(originalMove, item))) fail('動作設定');
         if (Object.hasOwn(item, 'weightBasis')) {
-          const legacy = Object.hasOwn(legacyPlanEquipmentChoices(originalMove, item, state.exercises), item.weightBasis);
-          const modern = version >= EQUIPMENT_VERSION && (item.loadEquipment || supportsStoredBasis(originalMove, item, state.exercises));
+          const legacy = Object.hasOwn(legacyPlanEquipmentChoices(originalMove, item), item.weightBasis);
+          const modern = version >= EQUIPMENT_VERSION && (item.loadEquipment || supportsStoredBasis(originalMove, item, state));
           if (version < 6 || typeof item.weightBasis !== 'string' || (!legacy && !modern) || (version < 7 && item.weightBasis === 'added')) fail('動作設定');
         }
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
-        const move = planExercise(originalMove, item, state.exercises);
+        const move = planExercise(originalMove, item, state);
         unique(item.sets, '計畫組');
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
@@ -258,8 +259,15 @@ function validateDocument(state, version) {
       exercise(item.exercise, version); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
       const active = !paused && Object.hasOwn(original, 'progression');
-      if (Object.hasOwn(item, 'bodyweightPolicy') && (version < BODYWEIGHT_PROGRESSION_VERSION || !active ||
-          !sameProgressionConfig(item.bodyweightPolicy, cardBodyweightPolicy(item.exercise, original, state.exercises)))) fail('計畫項目快照與版本不符');
+      if (Object.hasOwn(item, 'bodyweightPolicy')) {
+        // A previous writer could have assigned the family policy to either occupant of a collision.
+        const family = libraryFamilyId(item.exercise.id);
+        const collision = family && state.exercises.some(move => move.id !== item.exercise.id && !move.customLibraryId && libraryFamilyId(move.id) === family);
+        const matchesPolicy = options => sameProgressionConfig(item.bodyweightPolicy, cardBodyweightPolicy(item.exercise, original, state, options));
+        if (version < BODYWEIGHT_PROGRESSION_VERSION || !active || !(matchesPolicy() ||
+            matchesPolicy(storedBodyweightOptions(item.exercise, original)) ||
+            collision && matchesPolicy(storedBodyweightOptions({ ...item.exercise, customLibraryId: true }, original)))) fail('計畫項目快照與版本不符');
+      }
       if (item.exercise.externalUnit !== original.externalUnit || !sameProgressionConfig(item.exercise.loadEquipment, original.loadEquipment)) fail('計畫項目快照與版本不符');
       if (original.assistanceMachine && ((item.exercise.machineUnit ?? 'kg') !== original.assistanceMachine.unit ||
           item.exercise.machineStep !== original.assistanceMachine.step)) fail('計畫項目快照與版本不符');
@@ -433,6 +441,7 @@ function cleanState(state) {
       if (usesBodyweightReference(row)) row.actual.weight = session.bodyweight ?? row.bodyweightReference;
     }
   }
+  rememberLibraryHistory(snapshot);
   return snapshot;
 }
 export function exportJSON(state) {

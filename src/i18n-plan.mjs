@@ -1,4 +1,10 @@
 export const planStrings = {
+  "請在課表卡確認器材單位與級距後再升降重。": ["Confirm the unit and step on the plan card to enable load changes.","重量を増減するには、メニュー項目で器具の単位と刻み幅を確認してください。"],
+  "請先調整使用單卡器材的課表，再改為只記秒數。": ["Update the plan cards using equipment before switching to time only.","器具設定のあるメニュー項目を変更してから、秒数のみに切り替えてください。"],
+  "器材來源尚未確認，請手填重量。": ["Enter the load manually until the equipment is identified.","器具を特定できるまでは重量を手入力してください。"],
+  "改用單卡器材": ["Set equipment for this card","この項目の器具を設定"],
+  "請選擇重量單位": ["Choose a weight unit","重量単位を選択"],
+  "請依實物選擇單位，套用後重填正式組重量。原有熱身組會保留。": ["Choose the unit marked on the equipment. Re-enter working-set loads after applying. Warm-up sets keep their original loads.","器具に表示された単位を選び、適用後に本セットの重量を入力してください。ウォームアップは元の重量を保持します。"],
   "第一個正式組的實際輔助量": ["Actual assistance for the first working set", "最初のワーキングセットの実際の補助重量"],
   "單顆": ["Each","片手分"],
   "機台重量": ["Machine load","マシン重量"],

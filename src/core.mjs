@@ -1,8 +1,8 @@
 import { sourceText, t } from './i18n.mjs';
-import { appendLibraryExercises } from './library.mjs';
-import { EQUIPMENT_VERSION, WEIGHT_BASES, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, unknownBarWeight, validCardLoad, weightBasisLabel } from './plan-equipment.mjs';
+import { appendLibraryExercises, libraryFamilyId } from './library.mjs';
+import { EQUIPMENT_VERSION, WEIGHT_BASES, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, weightBasisLabel } from './plan-equipment.mjs';
 export { WEIGHT_BASES, planEquipmentChoices };
-import { bodyweightOptions, cardBodyweightPolicy, hasCustomLibraryId, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
+import { bodyweightOptions, cardBodyweightPolicy, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
@@ -44,13 +44,17 @@ export function isWeightBasisAllowed(mode, basis) {
 }
 // 舊版遇到同名自訂動作會沿用它，預建 ID 衝突時也會改配 ID。
 const invertedRowNames = new Set(['反向划船', '反向划船（正手）', '反向划船（反手）']);
-export function supportsSetRack(exercise) {
-  return exercise.setRack === true || invertedRowNames.has(exercise.name.trim());
+export function supportsSetRack(exercise, catalog) {
+  return exercise.setRack === true || bodyweightOptions(exercise, {}, catalog).rack;
+}
+
+export function storedSetRack(exercise) {
+  return supportsSetRack(exercise) || invertedRowNames.has(exercise.name.trim());
 }
 export function legacyPlanEquipmentChoices(exercise, card = {}, catalog) {
   const choices = { ...PLAN_EQUIPMENT };
-  const options = bodyweightOptions(['weighted','assisted'].includes(card.weightBasis) ? { ...exercise, weightBasis: card.weightBasis } : exercise, card, catalog);
-  if (supportsSetRack(exercise) || bodyweightOptions(exercise, {}, catalog).rack) choices.added = WEIGHT_BASES.added;
+  const options = storedBodyweightOptions(['weighted','assisted'].includes(card.weightBasis) ? { ...exercise, weightBasis: card.weightBasis } : exercise, card, catalog);
+  if (storedSetRack(exercise) || storedBodyweightOptions(exercise, {}, catalog).rack) choices.added = WEIGHT_BASES.added;
   if (options.eligible && options.selectable) choices.weighted = WEIGHT_BASES.weighted;
   if (options.eligible && card.weightBasis === 'assisted' && (options.pull || (options.configurableAssistance && card.assistanceMachine))) {
     choices.assisted = WEIGHT_BASES.assisted;
@@ -172,8 +176,10 @@ export function createState(date) {
     ['槓鈴站姿肩推', '肩', 'reps', 'barbell'],
     ['單手屈肘壺鈴行走', '核心', 'steps', 'dumbbell', true, 'kg'],
   ];
-  const exercises = appendLibraryExercises(specs.map(([name, muscle, mode, weightBasis, unilateral = false, zone], index) =>
-    validateExercise({ id: `exercise-${index + 1}`, name, muscle, mode, weightBasis, unilateral, ...(zone ? { equipmentZone: zone } : {}) })));
+  const exercises = appendLibraryExercises(specs.map(([name, muscle, mode, weightBasis, unilateral = false, zone], index) => {
+    const id = `exercise-${index + 1}`;
+    return validateExercise({ id, name, muscle, mode, weightBasis, unilateral, equipmentOrigin: libraryFamilyId(id), ...(zone ? { equipmentZone: zone } : {}) });
+  }));
   const byName = new Map(exercises.map(move => [move.name, move]));
   // 處理 100 §8、提案 102。正式組只帶入次數或步數，左右側開練時才拆列。
   const schedule = [
@@ -211,31 +217,46 @@ export function currentProgram(state) {
 export function addExercise(state, data) {
   const exercise = validateExercise({ mode: 'reps', muscle: '胸', weightBasis: 'barbell', unilateral: false, ...data, id: data.id || id('exercise', state.exercises.map(entry => entry.id)) });
   if (state.exercises.some(entry => entry.id === exercise.id)) throw new Error(t('動作 ID 重複'));
+  delete exercise.equipmentOrigin;
   if (possibleLibraryId(exercise)) exercise.customLibraryId = true;
   const schemaVersion = Math.max(state.schemaVersion, exercise.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     exercise.customLibraryId ? BODYWEIGHT_PROGRESSION_VERSION : 0);
   return { ...state, schemaVersion, exercises: [...state.exercises, exercise] };
 }
 
+function validateCardMode(move, item) {
+  if (move.mode !== 'time') return;
+  if (item.loadEquipment) throw new Error(t('請先調整使用單卡器材的課表，再改為只記秒數。'));
+  if (['weighted','assisted'].includes(item.weightBasis)) throw new Error(t('只記秒數不能使用輔助或負重'));
+}
+
 export function updateExercise(state, exerciseId, patch, planDraft = []) {
   const existing = state.exercises.find(entry => entry.id === exerciseId);
   if (!existing) throw new Error(t('找不到動作'));
   const input = { ...existing, ...patch, id: existing.id };
-  const origin = libraryEquipmentId(existing, state.exercises);
-  if (origin && input.name.trim() !== existing.name) input.equipmentOrigin = origin;
+  const origin = libraryEquipmentId(existing, state);
+  if (origin) input.equipmentOrigin = origin;
+  else if (hasCustomLibraryId(existing, state)) {
+    input.customLibraryId = true;
+    delete input.equipmentOrigin;
+  }
   if ((input.machineUnit ?? 'kg') !== (existing.machineUnit ?? 'kg')) input.machineStep = patch.machineStep;
   const editsEquipment = ['mode', 'weightBasis', 'machineUnit', 'machineStep', 'equipmentZone'].some(key => Object.hasOwn(patch, key));
   const updated = validateExercise(input, editsEquipment);
   const days = [...currentProgram(state).days, ...(planDraft ?? [])];
-  if (updated.mode === 'time' && days.some(day => day.items.some(item => item.exerciseId === exerciseId &&
-      ['weighted','assisted'].includes(item.weightBasis)))) throw new Error(t('只記秒數不能使用輔助或負重'));
-  if (supportsSetRack(existing) && !supportsSetRack(updated)) updated.setRack = true;
+  if (updated.mode !== existing.mode && updated.mode === 'time') {
+    for (const day of days) for (const item of day.items) {
+      if (item.exerciseId === exerciseId) validateCardMode(updated, item);
+    }
+  }
+  if (supportsSetRack(existing, state) && input.name.trim() !== existing.name) updated.setRack = true;
   if (days.some(day => day.items.some(item =>
     item.exerciseId === exerciseId && item.sets.some(set => set.weight < 0) &&
     ((item.weightBasis ?? updated.weightBasis) !== 'added' || updated.mode === 'time')))) {
     throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
   }
-  const schemaVersion = Math.max(state.schemaVersion, updated.setRack ? 7 : 0, updated.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0);
+  const schemaVersion = Math.max(state.schemaVersion, updated.setRack ? 7 : 0, updated.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0,
+    updated.customLibraryId ? BODYWEIGHT_PROGRESSION_VERSION : 0);
   return { ...state, schemaVersion,
     exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
 }
@@ -252,13 +273,14 @@ export function deleteExercise(state, exerciseId, drafts) {
   if (exerciseInUse(state, exerciseId, drafts)) throw new Error(t('已用於課表或紀錄'));
   const remaining = state.exercises.filter(move => move.id !== exerciseId);
   const removed = state.exercises.find(move => move.id === exerciseId);
-  const origin = removed && libraryEquipmentId(removed, state.exercises);
-  if (!removed || (!origin && !bodyweightOptions(removed, {}, state.exercises).selectable)) return { ...state, exercises: remaining };
+  const origin = removed && libraryEquipmentId(removed, state);
+  if (!origin) return { ...state, exercises: remaining };
   let schemaVersion = state.schemaVersion;
   const exercises = remaining.map(move => {
-    if (move.customLibraryId || !(origin && move.id.startsWith('library-') && matchesLibraryId(move, origin)) && !hasCustomLibraryId(move, [move, removed])) return move;
+    if (move.customLibraryId || !matchesLibraryId(move, origin)) return move;
     schemaVersion = Math.max(schemaVersion, BODYWEIGHT_PROGRESSION_VERSION);
-    return { ...move, customLibraryId: true };
+    const { equipmentOrigin, ...custom } = move;
+    return { ...custom, customLibraryId: true };
   });
   return { ...state, schemaVersion, exercises };
 }
@@ -273,7 +295,12 @@ export function planExercise(exercise, item, catalog) {
   const weightBasis = item.weightBasis ?? exercise.weightBasis;
   const weightedTimer = exercise.mode === 'time' && (item.weightBasis === 'barbell' || item.weightBasis === 'dumbbell');
   const move = { ...exercise, weightBasis, mode: weightedTimer ? 'seconds' : exercise.mode, restSeconds: item.restSeconds ?? exercise.restSeconds };
-  if (item.rackProgression || (!supportsSetRack(move) && bodyweightOptions(exercise, {}, catalog).rack)) move.setRack = true;
+  const origin = libraryEquipmentId(exercise, catalog);
+  if (origin && origin !== move.equipmentOrigin) move.equipmentOrigin = origin;
+  const rack = bodyweightOptions(exercise, {}, catalog).rack;
+  const retainedRack = !rack && (invertedRowNames.has(exercise.name.trim()) || storedBodyweightOptions(exercise).rack) &&
+    item.sets?.some(set => isRackPosition(set.rackPosition));
+  if (item.rackProgression || retainedRack || (rack && !invertedRowNames.has(exercise.name.trim()))) move.setRack = true;
   if (weightBasis === 'weighted' && item.externalUnit) move.externalUnit = item.externalUnit;
   if (weightBasis !== 'weighted') delete move.externalUnit;
   if (item.loadEquipment && weightBasis === 'machine') {
@@ -333,32 +360,34 @@ export function reviseProgram(state, days, date, defaults) {
       const previousItem = previousItems.get(item.id);
       const prior = previousItem?.exerciseId === item.exerciseId ? previousItem : null;
       const warmupSource = !prior && item.sets.length && item.sets.every(set => set.warmup) && dayItems.find(entry =>
-        entry.exerciseId === item.exerciseId && entry.weightBasis === item.weightBasis &&
-        item.sets.every(set => entry.sets.some(old => old.warmup && old.id === set.id)));
-      if (!prior && !warmupSource && !Object.hasOwn(item, 'weightBasis')) item = { ...item, ...newCardEquipment(original, state.exercises) };
+        entry.exerciseId === item.exerciseId && entry.weightBasis === item.weightBasis && entry.externalUnit === item.externalUnit &&
+        sameProgressionConfig(entry.loadEquipment, item.loadEquipment) && item.sets.every(set => entry.sets.some(old => old.warmup && old.id === set.id)));
+      if (!prior && !warmupSource && !Object.hasOwn(item, 'weightBasis')) item = { ...item, ...newCardEquipment(original, state) };
+      validateCardMode(original, item);
       const effectiveBasis = item.weightBasis ?? original.weightBasis;
-      if (prior && prior.weightBasis !== item.weightBasis && !Object.hasOwn(planEquipmentChoices(original, item, state.exercises), effectiveBasis)) throw new Error(t('動作設定不完整'));
-      if (prior?.loadEquipment && effectiveBasis === 'machine' && !item.loadEquipment) throw new Error(t('動作設定不完整'));
+      if (prior && prior.weightBasis !== item.weightBasis && !Object.hasOwn(planEquipmentChoices(original, item, state), effectiveBasis)) throw new Error(t('動作設定不完整'));
+      if (effectiveBasis === 'machine' && !item.loadEquipment && (prior?.loadEquipment ||
+          (!warmupSource && prior?.weightBasis !== item.weightBasis && newCardEquipment(original, state).loadEquipment))) throw new Error(t('動作設定不完整'));
       const overrides = {};
       if (Object.hasOwn(item, 'loadEquipment')) {
         if (!validateLoadEquipment(original, item) || (prior?.loadEquipment?.id !== item.loadEquipment.id &&
-            warmupSource?.loadEquipment?.id !== item.loadEquipment.id && libraryEquipmentId(original, state.exercises) !== item.loadEquipment.id)) throw new Error(t('動作設定不完整'));
+            warmupSource?.loadEquipment?.id !== item.loadEquipment.id && libraryEquipmentId(original, state) !== item.loadEquipment.id)) throw new Error(t('動作設定不完整'));
         overrides.loadEquipment = clone(item.loadEquipment);
         schemaVersion = Math.max(schemaVersion, EQUIPMENT_VERSION);
       }
-      validateBodyweightCard(item, original, state.exercises);
+      const previousAssistance = (prior || warmupSource)?.availableAssistance;
+      validateBodyweightCard(item, original, state, previousAssistance && sameProgressionConfig(previousAssistance, item.availableAssistance));
       for (const key of ['loadPrompt','rackProgression','rackOrder','externalUnit','assistanceMachine','availableAssistance']) {
         if (Object.hasOwn(item, key)) overrides[key] = clone(item[key]);
       }
       if (usesBodyweightFormat(item)) schemaVersion = Math.max(schemaVersion, BODYWEIGHT_PROGRESSION_VERSION);
       if (item.weightBasis === 'assisted') schemaVersion = Math.max(schemaVersion, ASSISTED_CARD_VERSION);
-      if (usesConfirmedAssistanceFormat(item, original, state.exercises)) schemaVersion = Math.max(schemaVersion, CONFIRMED_ASSISTANCE_VERSION);
+      if (usesConfirmedAssistanceFormat(item, original, state)) schemaVersion = Math.max(schemaVersion, CONFIRMED_ASSISTANCE_VERSION);
       if (Object.hasOwn(item, 'weightBasis')) {
         const legacy = Object.hasOwn(legacyPlanEquipmentChoices(original, item, state.exercises), item.weightBasis);
-        const available = Object.hasOwn(planEquipmentChoices(original, item, state.exercises), item.weightBasis);
+        const available = Object.hasOwn(planEquipmentChoices(original, item, state), item.weightBasis);
         const retained = prior?.weightBasis === item.weightBasis || Boolean(warmupSource);
-        if (typeof item.weightBasis !== 'string' || (!available && !retained) ||
-            (!retained && item.weightBasis === 'machine' && newCardEquipment(original, state.exercises).loadEquipment && !item.loadEquipment)) throw new Error(t('動作設定不完整'));
+        if (typeof item.weightBasis !== 'string' || (!available && !retained)) throw new Error(t('動作設定不完整'));
         if (!legacy) schemaVersion = Math.max(schemaVersion, EQUIPMENT_VERSION);
         overrides.weightBasis = item.weightBasis;
         schemaVersion = Math.max(schemaVersion, item.weightBasis === 'added' ? 7 : 6);
@@ -368,7 +397,7 @@ export function reviseProgram(state, days, date, defaults) {
         overrides.restSeconds = item.restSeconds;
         schemaVersion = Math.max(schemaVersion, 6);
       }
-      const exercise = planExercise(original, item, state.exercises);
+      const exercise = planExercise(original, item, state);
       const itemId = item.id || id('item', [...itemIds]);
       if (itemIds.has(itemId)) throw new Error(t('課表項目 ID 重複'));
       itemIds.add(itemId);
@@ -395,7 +424,7 @@ export function reviseProgram(state, days, date, defaults) {
         const rule = effectiveProgression(defaults, normalized.progression);
         const oldRule = old?.progression && effectiveProgression(previous.progressionDefaults, old.progression);
         const changedRack = old?.rackOrder?.length && !sameProgressionConfig(old.rackOrder, normalized.rackOrder);
-        const continuous = oldRule && !changedRack && progressionPrescription(old, planExercise(original, old, state.exercises), oldRule) === progressionPrescription(normalized, exercise, rule);
+        const continuous = oldRule && !changedRack && progressionPrescription(old, planExercise(original, old, state), oldRule) === progressionPrescription(normalized, exercise, rule);
         normalized.progressionSince = continuous ? old.progressionSince : programId;
       }
       return normalized;
@@ -491,9 +520,9 @@ export function rowRackPosition(session, row) {
   return row.target.rackPosition ?? rackPosition(session, row.itemId);
 }
 
-export function setRowRackPosition(session, rowId, value) {
+export function setRowRackPosition(session, rowId, value, catalog) {
   const row = session.rows.find(entry => entry.id === rowId);
-  if (!row || !supportsSetRack(row.exercise)) throw new Error(t('找不到這次訓練的動作項目'));
+  if (!row || !supportsSetRack(row.exercise, catalog)) throw new Error(t('找不到這次訓練的動作項目'));
   if (value !== null && !isRackPosition(value)) throw new Error(t('架位須為非負整數'));
   if (rowRackPosition(session, row) === value) return session;
   return { ...session, rows: session.rows.map(entry => entry === row
@@ -524,12 +553,12 @@ export function setRackPosition(session, itemId, value) {
 }
 
 function plannedItemSnapshot(state, program, item) {
-  const exercise = clone(planExercise(state.exercises.find(entry => entry.id === item.exerciseId), item, state.exercises));
+  const exercise = clone(planExercise(state.exercises.find(entry => entry.id === item.exerciseId), item, state));
   const snapshot = { id: item.id, exercise, sets: item.sets.map(set => ({ ...clone(set), rpe: null })) };
   if (item.progression && program.progressionDefaults?.enabled !== false) {
     snapshot.progression = makeProgressionSnapshot(program.progressionDefaults, item.progression, exercise, state.profile);
     snapshot.progressionSince = item.progressionSince;
-    const policy = cardBodyweightPolicy(exercise, item, state.exercises);
+    const policy = cardBodyweightPolicy(exercise, item, state);
     if (policy) snapshot.bodyweightPolicy = policy;
   }
   return snapshot;
@@ -549,8 +578,8 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   }
   const source = latest?.plannedItems.find(entry => entry.id === itemId);
   const ongoing = !!latest && !isProgressionSessionEnded(state.sessions, latest, asOf);
-  const result = item.progression && !ongoing && sameProgressionPlan(source, item)
-    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state.exercises) : null;
+  const result = item.progression && !ongoing && sameProgressionPlan(source, item, state)
+    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state) : null;
   return { item, session: latest, result, ongoing };
 }
 
@@ -673,7 +702,8 @@ export function saveSession(state, session) {
   const sessions = [...state.sessions];
   if (index < 0) sessions.push(saved);
   else sessions[index] = saved;
-  const hasSetRack = saved.rows.some(row => Object.hasOwn(row.actual, 'rackPosition') || Object.hasOwn(row.target, 'rackPosition'));
+  const hasSetRack = saved.plannedItems.some(item => item.exercise.setRack) ||
+    saved.rows.some(row => row.exercise.setRack || Object.hasOwn(row.actual, 'rackPosition') || Object.hasOwn(row.target, 'rackPosition'));
   const hasMachineLb = saved.plannedItems?.some(item => item.exercise.machineUnit === 'lb') ||
     saved.rows.some(row => row.exercise.machineUnit === 'lb' || row.target.weightUnit === 'lb' || row.actual.weightUnit === 'lb');
   const usesNewRules = saved.lightDay || saved.plannedItems.some(item => item.progression?.version === 2);
@@ -815,13 +845,19 @@ function rpeSummary(rows) {
   return { average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
 }
 
+export function performanceGroup(exercise, side) {
+  const group = [exercise.id, exercise.mode, exercise.weightBasis, side];
+  if (exercise.loadEquipment) group.push(exercise.loadEquipment.id);
+  return group;
+}
+
 // 回傳本列是否超越既有最佳。第一次可比較的成績只建立基準。
-function recordBestSet(best, row) {
+function recordBestSet(best, row, groupForRow) {
   if (row.warmup || !rowStatus(row).done) return false;
   const { loadKind, effectiveWeight } = weightInterpretation(row.exercise, row.actual);
   if (effectiveWeight === null) return false;
   const { id: exerciseId, name, mode, weightBasis } = row.exercise;
-  const key = JSON.stringify([exerciseId, mode, weightBasis, row.side]);
+  const key = JSON.stringify(groupForRow ? groupForRow(row) : performanceGroup(row.exercise, row.side));
   const previous = best.get(key);
   if (previous) {
     const worseLoad = weightBasis === 'assisted' ? effectiveWeight > previous.weight : effectiveWeight < previous.weight;
@@ -831,9 +867,9 @@ function recordBestSet(best, row) {
   return Boolean(previous);
 }
 
-function bestResults(rows) {
+export function bestResults(rows, groupForRow) {
   const best = new Map();
-  for (const row of rows) recordBestSet(best, row);
+  for (const row of rows) recordBestSet(best, row, groupForRow);
   return [...best.values()].map(({ weight, ...result }) => ({ ...result, row: clone(result.row) }));
 }
 
@@ -872,7 +908,7 @@ export function statistics(sessions) {
     if (row.exercise.unilateral) {
       // 每個曾出現的單側動作都預留左右列，避免把未確認的一側藏起來。
       for (const side of ['left', 'right']) {
-        const key = JSON.stringify([row.exercise.id, row.exercise.mode, row.exercise.weightBasis, side]);
+        const key = JSON.stringify(performanceGroup(row.exercise, side));
         if (!sideGroups.has(key)) sideGroups.set(key, { exercise: row.exercise, side, rows: [] });
         if (row.side === side) sideGroups.get(key).rows.push(row);
       }
@@ -889,6 +925,7 @@ export function statistics(sessions) {
     })),
     sides: [...sideGroups.values()].map(({ exercise, side, rows: group }) => ({
       exerciseId: exercise.id, name: exercise.name, mode: exercise.mode, weightBasis: exercise.weightBasis, side,
+      basisLabel: weightBasisLabel(exercise),
       sets: group.filter(row => !row.warmup && rowStatus(row).done).length, rpe: rpeSummary(group), best: bestResults(group),
     })),
     best: bestResults(rows),
@@ -991,7 +1028,7 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
     lines.push('', `## ${trainingDayLabel(day.day)}`, '');
     if (!day.items.length) lines.push('尚未安排動作。');
     for (const [index, item] of day.items.entries()) {
-      const move = planExercise(exercises.get(item.exerciseId), item, state.exercises);
+      const move = planExercise(exercises.get(item.exerciseId), item, state);
       const sets = item.sets.filter(set => !set.warmup);
       // 課表每筆是左右共用的一組；開訓後拆成兩筆各 0.5 組，正式組數相同。
       muscles.set(move.muscle, (muscles.get(move.muscle) ?? 0) + sets.length);
@@ -1132,7 +1169,7 @@ const progressionFields = {
   multiStepRpe: '多階加重 RPE 上限', maxSteps: '最多加重階數', preferredIncreasePct: '優先建議增幅上限', maxIncreasePct: '可選增幅上限',
 };
 
-function ruleDescription(item) {
+function ruleDescription(item, catalog) {
   const { rule, overridden, equipment } = item.progression;
   if (item.exercise.mode !== 'reps') return '此記錄方式未設定次數進階規則。';
   let bands = rule.role === 'main'
@@ -1149,9 +1186,10 @@ function ruleDescription(item) {
   const source = sources.length ? [...sources, '其餘沿用全域'].join('，') : '全域';
   const step = equipment.step ?? rule.step;
   const fail = `連續 ${rule.failCount} 次未完成`;
-  if (unknownBarWeight(item.exercise)) return `${bands}。這支槓的自重尚未設定，請手填總重。`;
-  if (missingMachineStep(item)) {
-    if (item.exercise.loadEquipment) return `${bands}。請填寫這張卡的實際器材級距，才能建議升降重。`;
+  if (unresolvedSpecialEquipment(item.exercise, catalog)) return '器材來源尚未確認，請手填重量。';
+  if (unknownBarWeight(item.exercise, catalog)) return `${bands}。這支槓的自重尚未設定，請手填總重。`;
+  if (missingMachineStep(item, catalog)) {
+    if (item.exercise.loadEquipment || needsCardEquipment(item.exercise, catalog)) return `${bands}。請填寫這張卡的實際器材級距，才能建議升降重。`;
     return `${bands}。磅制器材級距未設定，暫無升降重量處方。規則來源：${source}。`;
   }
   if (item.bodyweightPolicy && ['bodyweight','assisted','added','weighted'].includes(equipment.kind)) {
@@ -1191,7 +1229,7 @@ function weeklyProgression(state, summary) {
   const rules = new Map();
   if (program.progressionDefaults?.enabled === false) lines.push('目前全域升降重已關閉。訓練照常記錄。', '');
   function ruleNumber(item) {
-    const text = `${ruleDescription(item)}規則格式 v${item.progression.version}。`;
+    const text = `${ruleDescription(item, state)}規則格式 v${item.progression.version}。`;
     if (!rules.has(text)) rules.set(text, rules.size + 1);
     return `規則 ${rules.get(text)}`;
   }
@@ -1227,7 +1265,7 @@ function weeklyProgression(state, summary) {
         lines.push(title + reason);
         continue;
       }
-      const result = evaluateProgression(state.sessions, session, item.id, sourceText, cutoff, undefined, state.exercises);
+      const result = evaluateProgression(state.sessions, session, item.id, sourceText, cutoff, undefined, state);
       lines.push(title + ruleNumber(item) + '。' + (result.action === 'ongoing' ? '進行中。' : progressionResultText(item, result)));
     }
     const extras = new Set(session.rows.filter(row => row.added && !row.warmup && !session.plannedItems.some(item => item.id === row.itemId)).map(row => row.exercise.name));
@@ -1296,7 +1334,7 @@ export function exportWeekly(state, date, asOf) {
   if (!summary.stats.sides.length) lines.push('無單側動作。');
   for (const side of summary.stats.sides) {
     const best = side.best.map(result => `${bestLoadLabel(result)}：${formatRow(result.row)}`).join('；') || '無可比較記錄';
-    lines.push(`- ${markdownText(side.name)}（${MODES[side.mode]}／${WEIGHT_BASES[side.weightBasis]}）：${sideLabel(side.side)}組數 ${side.sets}；平均 RPE ${rpeText(side.rpe)}；最佳 ${markdownText(best)}。`);
+    lines.push(`- ${markdownText(side.name)}（${MODES[side.mode]}／${side.basisLabel}）：${sideLabel(side.side)}組數 ${side.sets}；平均 RPE ${rpeText(side.rpe)}；最佳 ${markdownText(best)}。`);
   }
   lines.push('', '### 最佳結果', '');
   if (!summary.stats.best.length) lines.push('無可比較的有做正式組。');

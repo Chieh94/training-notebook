@@ -65,6 +65,7 @@ export function legacyProgressionDefaults() {
 // 9f78e74 建立的四日空白課表，供舊格式備份、同步與升版案例使用。
 export function legacyState(date) {
   const state = createState(date);
+  for (const move of state.exercises) delete move.equipmentOrigin;
   state.schemaVersion = 5;
   state.exercises.find(move => move.id === 'exercise-6').weightBasis = 'bodyweight';
   delete state.exercises.find(move => move.id === 'exercise-14').equipmentZone;

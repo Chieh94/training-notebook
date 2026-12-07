@@ -1,32 +1,33 @@
+import { equipmentIdentity, libraryFamilyId } from './library.mjs';
 import { t } from './i18n.mjs';
 import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
-// The first installation also seeds two of the library movements with exercise IDs.
 const rows = new Set(['library-back-03', 'library-back-16', 'library-back-17']);
-const pulling = new Set(['exercise-6', 'library-back-01', 'library-back-02']);
-const loadable = new Set(['exercise-4', 'library-chest-09', 'library-chest-10',
+const pulling = new Set(['library-back-01', 'library-back-02']);
+const loadable = new Set(['library-chest-09', 'library-chest-10',
   'library-triceps-08', 'library-triceps-09', 'library-hamstrings-13', 'library-hamstrings-14',
   'library-glutes-10', 'library-calves-11', 'library-core-01', 'library-core-02']);
 const optional = new Set(['library-triceps-10', 'library-hamstrings-12']);
 const eligibleBases = ['bodyweight', 'assisted', 'added', 'weighted'];
 
-function libraryFamily(id) {
-  return (id ?? '').replace(/^(library-[a-z]+-\d+)-[a-z]+$/, '$1');
+// Older writers could assign a family policy by ID alone. Only backup validation uses that interpretation.
+export function storedBodyweightOptions(move, card = {}, catalog) {
+  const key = libraryFamilyId(move.id);
+  // Formats 13–15 used the last occupant when assigning a library family.
+  const oldOwner = catalog && move.id.startsWith('library-') && catalog.findLast(entry =>
+    !entry.customLibraryId && libraryFamilyId(entry.id) === key);
+  return optionsForId(move, card, move.customLibraryId || (oldOwner && oldOwner.id !== move.id) ? null : key);
 }
 
-// Library migration appends its exercise after the entries that occupied its IDs.
-// This order survives renaming and backup. It also covers gaps in the suffixes.
 export function hasCustomLibraryId(move, catalog) {
-  if (move.customLibraryId) return true;
-  if (!catalog || !move.id?.startsWith('library-')) return false;
-  const family = libraryFamily(move.id);
-  if (!rows.has(family) && !pulling.has(family) && !loadable.has(family) && !optional.has(family)) return false;
-  const owner = catalog.findLast(entry => !entry.customLibraryId && libraryFamily(entry.id) === family);
-  return owner?.id !== move.id && catalog.some(entry => entry.id === move.id);
+  return Boolean(move.customLibraryId || (libraryFamilyId(move.id) && equipmentIdentity(move, catalog) === null));
 }
 
 export function bodyweightOptions(move, card = {}, catalog) {
-  const id = hasCustomLibraryId(move, catalog) ? null : libraryFamily(move.id);
+  return optionsForId(move, card, equipmentIdentity(move, catalog));
+}
+
+function optionsForId(move, card, id) {
   const rack = rows.has(id) || card.rackProgression === true;
   const usual = rack || pulling.has(id) || loadable.has(id);
   return { eligible: move.mode === 'reps' && eligibleBases.includes(move.weightBasis),
@@ -35,8 +36,8 @@ export function bodyweightOptions(move, card = {}, catalog) {
     selectable: usual || optional.has(id) || typeof card.loadPrompt === 'boolean' && (card.loadPrompt || card.weightBasis === 'weighted') };
 }
 
-export function cardBodyweightPolicy(move, card, catalog) {
-  const { eligible, rack, load, configurableAssistance } = bodyweightOptions(move, card, catalog);
+export function cardBodyweightPolicy(move, card, catalog, options = bodyweightOptions(move, card, catalog)) {
+  const { eligible, rack, load, configurableAssistance } = options;
   const equipment = configurableAssistance && card.availableAssistance;
   if (!eligible || card.progression?.role !== 'accessory' || (!rack && !load && !equipment)) return null;
   return { rack, load, ...(rack && card.rackOrder?.length ? { holes: [...card.rackOrder] } : {}),
@@ -56,7 +57,7 @@ function validAssistanceEquipment(machine, requireUnit) {
     (!Object.hasOwn(machine, 'step') || (Number.isFinite(machine.step) && machine.step > 0));
 }
 
-export function validateBodyweightCard(card, move, catalog) {
+export function validateBodyweightCard(card, move, catalog, stored = false) {
   for (const key of ['loadPrompt', 'rackProgression']) {
     if (Object.hasOwn(card, key) && typeof card[key] !== 'boolean') throw new Error(t('動作設定不完整'));
   }
@@ -67,7 +68,7 @@ export function validateBodyweightCard(card, move, catalog) {
     throw new Error(t('請確認機台輔助量、單位與級距。'));
   }
   if (Object.hasOwn(card, 'availableAssistance') && (!validAssistanceEquipment(card.availableAssistance, false) ||
-      (move && !bodyweightOptions(move, {}, catalog).configurableAssistance))) {
+      (move && !(stored ? storedBodyweightOptions(move) : bodyweightOptions(move, {}, catalog)).configurableAssistance))) {
     throw new Error(t('請確認機台輔助量、單位與級距。'));
   }
 }

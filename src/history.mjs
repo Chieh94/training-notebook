@@ -1,4 +1,4 @@
-import { personalRecords, statistics, UNITS } from './core.mjs';
+import { bestResults, performanceGroup, personalRecords, UNITS } from './core.mjs';
 
 function pointRange(points) {
   let min = Infinity, max = -Infinity;
@@ -7,6 +7,18 @@ function pointRange(points) {
     max = Math.max(max, value);
   }
   return { min, max };
+}
+
+function chartWeightUnit(row) {
+  const { loadEquipment, weightBasis } = row.exercise;
+  const native = loadEquipment || weightBasis === 'weighted' || weightBasis === 'assisted';
+  return native && row.actual.weightUnit === 'lb' && row.actual.inputWeightBasis === weightBasis ? 'lb' : 'kg';
+}
+
+function chartGroup(row) {
+  const group = performanceGroup(row.exercise, row.side);
+  if (chartWeightUnit(row) === 'lb') group.push('lb');
+  return group;
 }
 
 // 每次訓練沿用 E9／G6 的最佳組，只轉換成圖表資料，不更動統計或原始記錄。
@@ -20,14 +32,13 @@ export function historyCharts(sessions) {
     if (session.bodyweight != null) {
       bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
     }
-    for (const best of statistics([session]).best) {
+    for (const best of bestResults(session.rows, chartGroup)) {
       const { exerciseId, name, mode, weightBasis, side, loadKind, row } = best;
       if (!charts.has(exerciseId)) charts.set(exerciseId, { exerciseId, name, series: new Map() });
       const chart = charts.get(exerciseId);
-      const pounds = (row.exercise.loadEquipment || ['weighted', 'assisted'].includes(weightBasis)) && row.actual.inputWeightBasis === weightBasis && row.actual.weightUnit === 'lb';
-      const key = JSON.stringify(pounds ? [exerciseId, mode, weightBasis, side, 'lb'] : [exerciseId, mode, weightBasis, side]);
+      const key = JSON.stringify(chartGroup(row));
       if (!chart.series.has(key)) {
-        chart.series.set(key, { key, mode, weightBasis, side, loadKind, points: [], ...(pounds ? {unit:'lb'} : {}) });
+        chart.series.set(key, { key, mode, weightBasis, side, loadKind, unit: chartWeightUnit(row), points: [], ...(row.exercise.loadEquipment ? { equipmentId: row.exercise.loadEquipment.id } : {}) });
       }
       chart.series.get(key).points.push({
         sessionId: session.id, date: session.date, row, isPR: records.get(session.id).has(row.id),
@@ -45,7 +56,7 @@ export function historyCharts(sessions) {
     for (const line of series) {
       if (line.weightBasis === 'added') line.loadKind = addedWeightModes.has(line.mode) ? 'weighted' : 'bodyweight';
       const weighted = line.loadKind === 'weighted';
-      line.unit = weighted ? line.unit ?? 'kg' : UNITS[line.mode];
+      if (!weighted) line.unit = UNITS[line.mode];
       for (const point of line.points) {
         point.value = line.unit === 'lb' ? point.row.actual.weightLb : weighted ? (point.row.actual.weight ?? 0) : point.row.actual.value;
       }
