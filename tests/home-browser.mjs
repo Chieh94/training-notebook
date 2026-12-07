@@ -69,4 +69,162 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     assert.deepEqual((await readState()).progress, state.progress);
     await reload(original);
   });
+
+  const entry = '[data-action=open-home-guide]';
+  const textOf = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent.trim()`);
+  const stepIs = number => waitFor(`document.querySelector('#home-guide[open] .guide-header > span')?.textContent === '${number}／4'`);
+  const bottom = () => evaluate('new Promise(resolve => { window.scrollTo(0, document.scrollingElement.scrollHeight); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
+  async function tap(selector) {
+    const center = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)}), r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return { x, y, reachable: el.contains(document.elementFromPoint(x, y)) };
+    })()`);
+    assert.ok(center.reachable, selector + ' must receive the tap');
+    await send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{x:center.x, y:center.y}] });
+    await send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+  }
+  async function checkEntryLayout() {
+    await bottom();
+    const geometry = await evaluate(`(() => {
+      const entry = document.querySelector('[data-action=open-home-guide]'), nav = document.querySelector('.bottom-nav');
+      const last = [...document.querySelectorAll('#main .home-hero, #main .day-card')].at(-1);
+      const card = last.getBoundingClientRect(), b = entry.getBoundingClientRect();
+      const hit = el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)); };
+      return { height:b.height, above:b.top-card.bottom, below:nav.getBoundingClientRect().top-b.bottom,
+        reachable:[last,entry,...nav.querySelectorAll('button')].every(hit), fits:document.documentElement.scrollWidth===innerWidth };
+    })()`);
+    assert.equal(geometry.height, 26);
+    assert.ok(geometry.above >= 15.5 && geometry.below >= 15.5 && geometry.reachable && geometry.fits, JSON.stringify(geometry));
+    return geometry;
+  }
+  function unfinishedHome() {
+    let data = createState('2026-12-01');
+    for (const day of [1,2,3,4]) data = record(data, day, '2026-12-0'+day, 1, false);
+    return data;
+  }
+  await check('圖解入口在清單末端隨捲動，320 與 390 寬的末張卡、入口和四頁籤可各自點到', async () => {
+    const original = await readState();
+    for (const [hasSessions, data] of [[false,createState('2026-12-01')],[true,unfinishedHome()]]) {
+      await reload(data);
+      for (const [w,h] of [[320,568],[390,844]]) {
+        await viewport(w,h);
+        assert.equal(await textOf(entry), '？ 看圖解');
+        const layout = await checkEntryLayout();
+        if (hasSessions) {
+          const fromBottom = await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top");
+          await evaluate('window.scrollBy(0,-48)');
+          assert.ok(await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top") > fromBottom+40);
+          await bottom();
+          console.log(`首頁圖解 ${w}×${h}：高 ${layout.height}，上 ${layout.above}，下 ${layout.below} CSS px`);
+          await screenshot('guide-entry-'+w+'.png');
+        }
+      }
+    }
+    await reload(original);
+  });
+
+  await check('手機試勾儲存並倒數，同組不重啟，離開與完成後從第一張重看', async () => {
+    const original = await readState(), fixture = unfinishedHome();
+    await reload(fixture);
+    const workout = await readState(), rest = () => evaluate("sessionStorage.getItem('fitness.active-rest')");
+    const originalRest = await rest();
+    await send('Emulation.setTouchEmulationEnabled', { enabled:true, maxTouchPoints:2 });
+    for (const [w,h] of [[320,568],[390,844]]) {
+      await viewport(w,h); await bottom(); await tap(entry); await stepIs(1);
+      await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
+      assert.equal(await evaluate("document.querySelector('[data-guide=previous]') === null"), true);
+      assert.equal(await evaluate("Math.abs(document.querySelector('#home-guide').getBoundingClientRect().bottom-innerHeight)<1"), true);
+      await tap('[data-guide=next]'); await stepIs(2);
+      assert.equal(await textOf('[data-guide-count]'), '0／5 組');
+      assert.equal(await evaluate("document.querySelector('.guide-rest').hidden"), true);
+      await tap('[data-guide=check]');
+      await waitFor("document.querySelector('[data-guide=check]').getAttribute('aria-checked') === 'true'");
+      assert.equal(await textOf('[data-guide-count]'), '1／5 組');
+      assert.equal(await textOf('.guide-feedback'), '第 1 組已儲存');
+      assert.equal(await textOf('.guide-rest [role=timer]'), '3:00');
+      await waitFor("document.querySelector('.guide-rest [role=timer]').textContent==='2:59'");
+      const visible = await evaluate(`['.guide-feedback','.guide-rest'].every(s => {
+        const el=document.querySelector(s), r=el.getBoundingClientRect();
+        return r.top>=0 && r.bottom<=innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })`);
+      assert.ok(visible, 'saved feedback and timer simultaneously visible');
+      await screenshot('guide-saved-rest-'+w+'.png');
+      await tap('[data-guide=check]');
+      assert.equal(await textOf('[data-guide-count]'), '1／5 組');
+      assert.match(await textOf('.guide-rest [role=timer]'), /^2:/);
+      await tap('[data-guide=next]'); await stepIs(3);
+      assert.match(await textOf('.guide-example'), /40 kg.*42\.5 kg/s);
+      assert.equal(await evaluate("document.querySelector('.guide-example button')"), null);
+      await tap('[data-guide=previous]'); await stepIs(2);
+      assert.equal(await textOf('[data-guide-count]'), '1／5 組');
+      assert.match(await textOf('.guide-rest [role=timer]'), /^2:/);
+      await tap('[data-guide=close]');
+      await waitFor("!document.querySelector('#home-guide').open && document.activeElement.matches('[data-action=open-home-guide]')");
+      assert.equal(await textOf(entry), '？ 看圖解');
+    }
+    await tap(entry); await stepIs(1);
+    await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
+    for (const n of [2,3,4]) { await tap('[data-guide=next]'); await stepIs(n); }
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-example .guide-sample-action'),s=>s.textContent)"), ['複製週報']);
+    await tap('[data-guide=finish]'); await waitFor("!document.querySelector('#home-guide').open");
+    assert.equal(await textOf(entry), '？ 使用指引');
+    await send('Page.reload'); await waitFor("document.querySelector('[data-action=open-home-guide]')");
+    assert.equal(await textOf(entry), '？ 使用指引');
+    for (const [w,h] of [[320,568],[390,844]]) { await viewport(w,h); await checkEntryLayout(); }
+    await screenshot('guide-completed.png');
+    assert.deepEqual(await readState(), workout);
+    assert.equal(await rest(), originalRest);
+    await send('Emulation.setTouchEmulationEnabled', { enabled:false });
+    await viewport(1365,950); await click(entry); await stepIs(1);
+    await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
+    assert.ok(await evaluate("Math.abs(document.querySelector('#home-guide').getBoundingClientRect().left-document.querySelector('.home-guide-entry').getBoundingClientRect().left)<1"));
+    for (const [key,code] of [['ArrowRight',39],['ArrowLeft',37],['Escape',27]]) {
+      await send('Input.dispatchKeyEvent', {type:'keyDown',key,windowsVirtualKeyCode:code});
+      await send('Input.dispatchKeyEvent', {type:'keyUp',key,windowsVirtualKeyCode:code});
+      if (key==='ArrowRight') { await stepIs(2); assert.equal(await textOf('[data-guide-count]'), '0／5 組'); }
+      if (key==='ArrowLeft') await stepIs(1);
+    }
+    await waitFor("!document.querySelector('#home-guide').open && document.activeElement.matches('[data-action=open-home-guide]')");
+    await viewport(390); await reload(original);
+  });
+
+  await check('英日文四步圖解可翻頁，試勾保留進行中的訓練實績與正式組休', async () => {
+    const original = await readState();
+    await reload(createState('2026-12-01'));
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor("document.querySelector('[data-action=confirm-row]')");
+    assert.equal(await evaluate("document.querySelector('[data-action=open-home-guide]')"), null);
+    await click('[data-action=confirm-row]');
+    await waitFor("!document.querySelector('#rest-bar').hidden && document.querySelector('#save-status').dataset.saved === 'true'");
+    await click('[data-action=leave-session]');
+    const workout = await readState();
+    const realRest = await evaluate("sessionStorage.getItem('fitness.active-rest')");
+    assert.ok(JSON.parse(realRest).endsAt > Date.now());
+    await viewport(320,568);
+    const setLanguage = code => evaluate(`import('./src/i18n.mjs').then(m=>m.setLanguage(${JSON.stringify(code)}))`);
+    for (const [language, blank, saved, last, finish] of [
+      ['en','Unset','Set 1 saved','Copy weekly report','Finish'],
+      ['ja','未入力','1セット目を保存しました','週報をコピー','完了'],
+    ]) {
+      await setLanguage(language); await bottom();
+      assert.ok(await evaluate("document.querySelector('[data-action=open-home-guide]').getBoundingClientRect().bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top"));
+      await click(entry); await stepIs(1);
+      assert.equal(await evaluate("document.querySelector('.guide-field[role=img]').getAttribute('aria-label')"), blank);
+      await click('[data-guide=next]'); await stepIs(2);
+      await click('[data-guide=check]');
+      assert.equal(await textOf('.guide-feedback'), saved);
+      await click('[data-guide=next]'); await stepIs(3);
+      assert.ok(await evaluate("document.querySelector('.guide-body').textContent.includes(document.querySelector('.guide-example .guide-primary').textContent)"));
+      await click('[data-guide=next]'); await stepIs(4);
+      assert.equal(await textOf('.guide-copy'), last);
+      assert.equal(await textOf('[data-guide=finish]'), finish);
+      assert.ok(await evaluate("document.querySelector('.guide-content').scrollWidth === document.querySelector('.guide-content').clientWidth"));
+      await click('[data-guide=close]');
+    }
+    assert.deepEqual(await readState(), workout);
+    assert.equal(await evaluate("sessionStorage.getItem('fitness.active-rest')"), realRest);
+    await setLanguage('zh-Hant'); await click('[data-action=skip-rest]');
+    await viewport(390); await reload(original);
+  });
 }

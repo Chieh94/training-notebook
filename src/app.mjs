@@ -1,7 +1,8 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { BAR_AND_ORIGIN_VERSION, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
-import { createRestTimer, firstEffectiveConfirmation, shortcutURL } from './rest.mjs';
+import { createRestTimer, firstEffectiveConfirmation, restClock, shortcutURL } from './rest.mjs';
+import { createHomeGuide } from './home-guide.mjs';
 import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, matchesDumbbellKg, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
@@ -33,6 +34,7 @@ const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const weightDialog = document.querySelector('#bodyweight-dialog');
 const restBar = document.querySelector('#rest-bar');
 const bottomNav = document.querySelector('.bottom-nav');
+const homeGuide = createHomeGuide(document.querySelector('#home-guide'));
 const bellStartGraceMs = 1000;
 let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview, pendingImmediateSound;
 let timerStorage;
@@ -128,9 +130,6 @@ navigator.serviceWorker?.addEventListener('message', async event => {
   }
   reply.postMessage(matches() && lastSoundedDeadline === message.deadline);
 });
-function restClock(seconds) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
 function refreshRestPushState() {
   const label = restBar.querySelector('#rest-push-state');
   const endsAt = restTimer.endsAt;
@@ -581,7 +580,8 @@ function renderTraining() {
       const { actual, planned } = core.sessionSummary(session);
       return `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${shortDate(session.date)} · ${dayName(session.day)}</strong><small>${t('已記 {actual}／{planned} 組', { actual, planned })}</small><span aria-hidden="true">›</span></button>`;
-    }).join('')}</section>` : ''}`;
+    }).join('')}</section>` : ''}
+    ${homeGuide.entry()}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
 const invalidSessionFields = '[data-actual]:invalid, [data-session-field]:invalid';
@@ -1776,6 +1776,7 @@ document.addEventListener('click', async event => {
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
+    if (action === 'open-home-guide') { homeGuide.open(); return; }
     if (action === 'start-day') {
       const form = document.querySelector('#start-form');
       if (form.reportValidity()) {
@@ -2632,6 +2633,7 @@ function translateShell() {
 window.addEventListener('ui-language-change', () => {
   translateShell();
   if (state) render();
+  homeGuide.refreshLanguage();
 });
 translateShell();
 initialize();

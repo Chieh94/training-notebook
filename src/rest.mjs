@@ -4,6 +4,10 @@ import { rowStatus } from './core.mjs';
 const storageKey = 'fitness.active-rest';
 const finishedDisplayMs = 4000;
 
+export function restClock(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 export function firstEffectiveConfirmation(before, after) {
   return !before.confirmed && !before.confirmedAt && Boolean(after.confirmedAt) && rowStatus(after).done;
 }
