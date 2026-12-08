@@ -8,12 +8,16 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await evaluate(`(async()=>{const store=await (await import('./src/storage.mjs')).openStore(); await store.save(${JSON.stringify(state)}); store.close()})()`);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
   };
-  const viewport = (width, height = 844) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:width < 700 });
+  const viewport = (width, height = 844) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:width <= 680 });
   const edges = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), element => {
     const { left, right } = element.getBoundingClientRect();
-    const center = document.documentElement.clientWidth / 2;
-    return [left - center, right - center];
+    return [left, right];
   })`);
+  const expectEdges = async (selector, expected, label) => {
+    const bounds = await edges(selector);
+    assert.ok(bounds.length > 0, `${label} ${selector}`);
+    for (const pair of bounds) assert.deepEqual(pair, expected, `${label} ${selector}`);
+  };
   const record = (state, day, date, completed, ended) => {
     const session = startSession(state, day, date);
     session.rows = session.rows.map((row, i) => i < completed ? updateRow(row, {value:5,weight:40}, true) : row);
@@ -194,22 +198,69 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await viewport(390); await reload(original);
   });
 
-  await check('桌面訓練首頁的頁首、卡片、圖解入口與底部導覽列都對齊課表', async () => {
+  await check('四個頁籤的頁首、內容與導覽列切換時對齊，窄螢幕保留內容邊距', async () => {
     const original = await readState();
     await reload(createState('2026-12-01'));
-    for (const width of [1920, 1365, 1024, 864]) {
-      await viewport(width, 960);
+    const pages = [
+      ['training', ['.home-hero', '.day-card', '.home-guide-entry']],
+      ['plan', ['.plan-page', '.plan-item']],
+      ['history', ['.week-card', '.history-charts', '#history-list']],
+      ['profile', ['.settings-list', '.settings-group']],
+    ];
+    for (const [width, height] of [[1920, 960], [1365, 960], [1024, 960], [864, 960], [750, 844], [681, 844], [390, 844], [320, 568]]) {
+      await viewport(width, height);
       await click('[data-tab=plan]');
-      const [plan] = await edges('.plan-page');
-      assert.deepEqual(await edges('.bottom-nav'), [plan], `${width}px 課表與導覽列`);
-      await click('[data-tab=training]');
-      for (const selector of ['.app-header', '.home-hero', '.day-card', '.home-guide-entry', '.bottom-nav']) {
-        const bounds = await edges(selector);
-        assert.ok(bounds.length > 0, selector);
-        for (const row of bounds) assert.deepEqual(row, plan, `${width}px ${selector}`);
+      const available = await evaluate('document.body.clientWidth');
+      const navInset = Math.max(0, (available - 790) / 2);
+      const contentInset = Math.max(width <= 680 ? 16 : 28, navInset);
+      const tabs = await edges('.bottom-nav button');
+      for (const [tab, selectors] of pages) {
+        await click(`[data-tab=${tab}]`);
+        await waitFor(`document.querySelector(${JSON.stringify(selectors[0])})`);
+        const label = `${width}px ${tab}`;
+        for (const selector of ['.app-header', ...selectors]) {
+          await expectEdges(selector, [contentInset, available - contentInset], label);
+        }
+        await expectEdges('.bottom-nav', [navInset, available - navInset], label);
+        assert.deepEqual(await edges('.bottom-nav button'), tabs, label);
+        if (tab === 'history' || tab === 'profile') await screenshot(`${tab}-aligned-${width}.png`);
+        if (tab === 'training' && width === 1920) await screenshot('desktop-training-aligned.png');
       }
-      if (width === 1920) await screenshot('desktop-training-aligned.png');
     }
+    await viewport(390);
+    await reload(original);
+  });
+
+  await check('組休中開歷史週報、設定器材與動作詳情，桌面卡片、儲存列和浮窗仍對齊', async () => {
+    const original = await readState();
+    await viewport(1365, 960);
+    await reload(createState('2026-12-01'));
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await click('[data-action=confirm-row]');
+    await waitFor("document.querySelector('.session-row.done') && document.querySelector('#rest-bar:not([hidden])')");
+    const [reference] = await edges('.session-card');
+    const checkPage = async (label, selectors) => {
+      for (const selector of ['.app-header', '#rest-bar:not([hidden])', '.bottom-nav', ...selectors]) {
+        await expectEdges(selector, reference, label);
+      }
+    };
+    await click('[data-tab=history]');
+    await checkPage('歷史', ['#history-list']);
+    await click('[data-action=open-history-ai]');
+    await waitFor("document.querySelector('#report-profile')");
+    await checkPage('週報', ['.week-card', '#report-profile', '.ai-exports']);
+    await click('[data-tab=profile]');
+    await waitFor("document.querySelector('.settings-list')");
+    await click('[data-action=open-setting][data-section=equipment]');
+    await waitFor("document.querySelector('.setting-save')");
+    await checkPage('器材', ['#profile-form', '#profile-form > .card', '.setting-save button']);
+    await click('#settings-back');
+    await waitFor("document.querySelector('.settings-list')");
+    await click('[data-action=open-setting][data-section=exercises]');
+    await fill('#exercise-search', '低背槓深蹲');
+    await click('[data-action=exercise-detail]');
+    await checkPage('動作詳情', ['.exercise-detail', '.exercise-records']);
+    await click('[data-action=skip-rest]');
     await viewport(390);
     await reload(original);
   });
@@ -219,10 +270,8 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const fixture = createState('2026-12-01');
     const assertEdges = async (selector, width, mobileInset) => {
       const halfWidth = width <= 680 ? width / 2 - mobileInset : 790 / 2;
-      const bounds = await edges(selector);
-      const label = `${width}px ${selector}`;
-      assert.ok(bounds.length > 0, label);
-      for (const pair of bounds) assert.deepEqual(pair, [-halfWidth, halfWidth], label);
+      const center = await evaluate('document.body.clientWidth / 2');
+      await expectEdges(selector, [center - halfWidth, center + halfWidth], `${width}px`);
     };
     for (const [width, height] of [[1920, 960], [1365, 960], [1024, 960], [864, 960], [390, 844], [320, 568]]) {
       await viewport(width, height);

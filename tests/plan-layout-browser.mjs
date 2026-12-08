@@ -302,20 +302,17 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
   });
   await check('課表底部遮住單側標籤與移除鍵，四個導覽按鈕切頁時仍對齊', async () => {
     await load(createState('2026-12-07'));
-    const buttonOffsets = () => evaluate(`(() => {
-      const center = document.documentElement.clientWidth / 2;
-      return Array.from(document.querySelectorAll('.bottom-nav button'), button => {
-        const { left, right } = button.getBoundingClientRect();
-        return [left - center, right - center];
-      });
-    })()`);
+    const buttonEdges = () => evaluate(`Array.from(document.querySelectorAll('.bottom-nav button'), button => {
+      const { left, right } = button.getBoundingClientRect();
+      return [left, right];
+    })`);
     for (const [width, height] of [[1905,959], [750,844], [390,844]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
       await click('[data-tab=history]');
-      const referenceOffsets = await buttonOffsets();
+      const referenceEdges = await buttonEdges();
       for (const tab of ['training', 'plan']) {
         await click(`[data-tab=${tab}]`);
-        assert.deepEqual(await buttonOffsets(), referenceOffsets, `${width}px ${tab}`);
+        assert.deepEqual(await buttonEdges(), referenceEdges, `${width}px ${tab}`);
       }
 
       const covered = await evaluate(`(() => {
