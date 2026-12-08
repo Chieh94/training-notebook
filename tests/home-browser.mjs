@@ -9,6 +9,11 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
   };
   const viewport = (width, height = 844) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:width < 700 });
+  const edges = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), element => {
+    const { left, right } = element.getBoundingClientRect();
+    const center = document.documentElement.clientWidth / 2;
+    return [left - center, right - center];
+  })`);
   const record = (state, day, date, completed, ended) => {
     const session = startSession(state, day, date);
     session.rows = session.rows.map((row, i) => i < completed ? updateRow(row, {value:5,weight:40}, true) : row);
@@ -192,11 +197,6 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
   await check('桌面訓練首頁的頁首、卡片、圖解入口與底部導覽列都對齊課表', async () => {
     const original = await readState();
     await reload(createState('2026-12-01'));
-    const edges = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), element => {
-      const { left, right } = element.getBoundingClientRect();
-      const center = document.documentElement.clientWidth / 2;
-      return [left - center, right - center];
-    })`);
     for (const width of [1920, 1365, 1024, 864]) {
       await viewport(width, 960);
       await click('[data-tab=plan]');
@@ -209,6 +209,47 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         for (const row of bounds) assert.deepEqual(row, plan, `${width}px ${selector}`);
       }
       if (width === 1920) await screenshot('desktop-training-aligned.png');
+    }
+    await viewport(390);
+    await reload(original);
+  });
+
+  await check('訓練中的儲存提示、卡片、組休與導覽列桌面對齊，切到課表仍對齊，手機保留各自邊距', async () => {
+    const original = await readState();
+    const fixture = createState('2026-12-01');
+    const assertEdges = async (selector, width, mobileInset) => {
+      const halfWidth = width <= 680 ? width / 2 - mobileInset : 790 / 2;
+      const bounds = await edges(selector);
+      const label = `${width}px ${selector}`;
+      assert.ok(bounds.length > 0, label);
+      for (const pair of bounds) assert.deepEqual(pair, [-halfWidth, halfWidth], label);
+    };
+    for (const [width, height] of [[1920, 960], [1365, 960], [1024, 960], [864, 960], [390, 844], [320, 568]]) {
+      await viewport(width, height);
+      await reload(fixture);
+      await evaluate("document.querySelector('#start-form').requestSubmit()");
+      await click('[data-action=confirm-row]');
+      await waitFor("document.querySelector('.session-row.done') && document.querySelector('#rest-bar:not([hidden])')");
+
+      await click('[data-tab=plan]');
+      await assertEdges('.plan-item', width, 16);
+      await assertEdges('#rest-bar:not([hidden])', width, 8);
+      await assertEdges('.bottom-nav', width, 0);
+      const planTabs = await edges('.bottom-nav button');
+      await screenshot(`plan-rest-${width}.png`);
+
+      await click('[data-action=save-plan]');
+      await waitFor("document.querySelector('#notice:not([hidden])')?.textContent === '已儲存'");
+      await click('[data-tab=training]');
+      await assertEdges('#notice:not([hidden])', width, 12);
+      assert.equal(await textOf('#notice'), '已儲存');
+      await assertEdges('.session-card', width, 12);
+      await assertEdges('.session-heading', width, 12);
+      await assertEdges('#rest-bar:not([hidden])', width, 8);
+      await assertEdges('.bottom-nav', width, 0);
+      assert.deepEqual(await edges('.bottom-nav button'), planTabs, `${width}px 四個頁籤切頁位置`);
+      await screenshot(`recording-rest-${width}.png`);
+      await click('[data-action=skip-rest]');
     }
     await viewport(390);
     await reload(original);

@@ -84,7 +84,7 @@ details.exercise-group {
   --confirm-width: 44px;
   --col-gap: clamp(3px, 1.25vw, 10px);
 }
-.session-toolbar, .session-card, .session-details { max-width: 790px; margin-inline: auto; }
+.session-toolbar, .session-card, .session-details { max-width: var(--workout-content-width); margin-inline: auto; }
 .session-toolbar {
   position: sticky;
   top: env(safe-area-inset-top, 0px);
@@ -610,11 +610,16 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .app-shell:has(.home-hero, .plan-page) {
   padding-bottom: calc(var(--nav-height, 70px) + 16px);
 }
-.app-shell:has(.home-hero, .plan-page) .bottom-nav {
-  width: min(100%, var(--workout-content-width));
-  /* 導覽列涵蓋內容寬度，四個頁籤的點擊位置與其他頁面對齊。 */
-  grid-template-columns: repeat(4, minmax(0, calc((var(--nav-width) - 2 * var(--nav-inline-padding)) / 4)));
-  justify-content: center;
+@media (min-width: 681px) {
+  .app-shell:has(.session-toolbar) #notice { max-width: var(--workout-content-width); margin-inline: auto; }
+  .app-shell:has(.home-hero, .plan-page, .session-toolbar) :is(#rest-bar, .bottom-nav) {
+    width: min(100%, var(--workout-content-width));
+  }
+  .app-shell:has(.home-hero, .plan-page, .session-toolbar) .bottom-nav {
+    /* 導覽列涵蓋內容寬度，四個頁籤的點擊位置與其他頁面對齊。 */
+    grid-template-columns: repeat(4, minmax(0, calc((var(--nav-width) - 2 * var(--nav-inline-padding)) / 4)));
+    justify-content: center;
+  }
 }
 .app-shell:has(.plan-page) .bottom-nav { background-color: var(--card); }
 .plan-page { margin: 0 auto; max-width: var(--workout-content-width); padding-bottom: 112px; }
