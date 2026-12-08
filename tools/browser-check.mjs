@@ -47,7 +47,7 @@ const server = createServer({ transform(name, data) {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = spawn(executable, [
-  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${path.join(output, 'profile')}`,
+  '--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${path.join(output, 'profile')}`,
   '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps',
   '--no-first-run', '--no-default-browser-check', '--disable-domain-reliability', '--disable-breakpad',
   '--disable-client-side-phishing-detection', '--disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication',
