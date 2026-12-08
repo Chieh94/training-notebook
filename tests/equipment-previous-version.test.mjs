@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createState, createPlanItem, currentProgram, currentProgression, planEquipmentChoices, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { appendDrop, createState, createPlanItem, currentProgram, currentProgression, planEquipmentChoices, exportPlan, exportWeekly, formatRow, reviseProgram, rowRackPosition, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { dumbbellWeightFields, equipmentZone, nativeWeightFields } from '../src/plates.mjs';
 import { libraryEquipmentId, unknownBarWeight } from '../src/plan-equipment.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
@@ -27,6 +27,48 @@ async function loadRelease(t, release, extraFiles = []) {
     oldStorage: await import(pathToFileURL(join(dir, 'storage.mjs'))),
   };
 }
+
+async function assertImportRejectedBeforeWrite(t, oldStorage, backup) {
+  const transaction = t.mock.fn(() => assert.fail('舊版拒絕新版時不應開啟資料庫交易'));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { open() {
+    const request = { result: { transaction, close() {} } };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  } } });
+  try {
+    const store = await oldStorage.openStore('previous-format-import');
+    try {
+      await assert.rejects(async () => store.importJSON(backup), /不支援的資料格式版本/);
+      assert.equal(transaction.mock.callCount(), 0);
+    } finally { store.close(); }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+    else delete globalThis.indexedDB;
+  }
+}
+
+test('格式 17 備份一般開訓往返仍為 17，首次臨時接遞減升 18，舊版拒絕該備份', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, 'f02ada4', ['rest-bell','progression','bodyweight','plan-equipment']);
+  const date = '2026-12-08';
+  const old = oldCore.createState(date);
+  old.schemaVersion = 17;
+  old.profile.specialBarWeights = { 'library-biceps-02': 12.5 };
+  const imported = parseBackup(oldStorage.exportJSON(old));
+  const session = startSession(imported, 1, date);
+  session.rows[0] = updateRow(session.rows[0], { value: 5 }, true);
+  const ordinary = saveSession(imported, session);
+  assert.equal(ordinary.schemaVersion, 17);
+  assert.deepEqual(oldStorage.parseBackup(exportJSON(ordinary)), ordinary);
+  const dropped = saveSession(ordinary, appendDrop(ordinary.sessions[0], session.rows[0].id));
+  assert.equal(dropped.schemaVersion, 18);
+  const backup = exportJSON(dropped);
+  assert.deepEqual(parseBackup(backup), dropped);
+  assert.throws(() => oldStorage.parseBackup(backup), /不支援的資料格式版本/);
+  await assertImportRejectedBeforeWrite(t, oldStorage, backup);
+  assert.deepEqual(oldStorage.parseBackup(oldStorage.exportJSON(ordinary)), ordinary);
+  assert.deepEqual(dropped.programs, ordinary.programs);
+});
 
 test('階段一懸吊依唯一原名找回，讀舊檔維持格式，改新卡與場次才擋格式 16 舊端', async t => {
   const date = '2026-12-07';
@@ -61,24 +103,7 @@ test('階段一懸吊依唯一原名找回，讀舊檔維持格式，改新卡�
   assert.equal(saved.programs[0].days[0].items[3].sets[0].weight,-5);
   const format17 = exportJSON(saved);
   assert.throws(() => oldStorage.parseBackup(format17), /不支援的資料格式版本/);
-  // Run the actual format-16 importer. Rejection must precede any IndexedDB transaction.
-  const transaction = t.mock.fn(() => assert.fail('舊版拒絕新版時不應開啟資料庫交易'));
-  const previousIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
-  Object.defineProperty(globalThis, 'indexedDB', {configurable:true, value:{open() {
-    const request = {result:{transaction, close() {}}};
-    queueMicrotask(() => request.onsuccess());
-    return request;
-  }}});
-  try {
-    const oldStore = await oldStorage.openStore('format-16-import');
-    try {
-      await assert.rejects(async () => oldStore.importJSON(format17), /不支援的資料格式版本/);
-      assert.equal(transaction.mock.callCount(), 0);
-    } finally { oldStore.close(); }
-  } finally {
-    if (previousIndexedDB) Object.defineProperty(globalThis, 'indexedDB', previousIndexedDB);
-    else delete globalThis.indexedDB;
-  }
+  await assertImportRejectedBeforeWrite(t, oldStorage, format17);
   const renamed = updateExercise(state,move.id,{name:'我的握力練習'});
   assert.equal(renamed.schemaVersion,17);
   assert.equal(libraryEquipmentId(parseBackup(exportJSON(renamed)).exercises.find(e=>e.id===move.id),renamed),'library-forearms-04');

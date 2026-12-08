@@ -393,6 +393,32 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       const offset = first - Date.parse(deadline);
       assert.ok(offset >= -150 && offset <= 750, `第一個有聲波形相對於截止時間為 ${offset} 毫秒`);
     };
+    await check('臨時加段撤銷主組待發推播，中段維持安靜，末段從確認時間重新排程', async () => {
+      const id = await addRestRow();
+      const scheduled = await confirmRestRow(id);
+      async function append() {
+        await click('[data-action=session-options]');
+        await click('[data-action=append-drop]');
+        await waitFor("!document.querySelector('#exercise-dialog').open");
+      }
+      await append();
+      await waitFor(() => schedules().at(-1).body.p_deadline === null);
+      assert.ok(schedules().at(-1).body.p_version > scheduled.p_version);
+      const count = schedules().length;
+      await append();
+      const drops = (await readState()).sessions.at(-1).rows.filter(r => r.dropOf === id);
+      assert.equal(drops.length, 2);
+      const fillDrop = async r => { await fill('[data-row=' + JSON.stringify(r.id) + '] [data-actual=value]', 8); await saved(); };
+      await fillDrop(drops[0]); await tapConfirm(drops[0].id); await saved();
+      assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
+      assert.equal(schedules().length, count);
+      await fillDrop(drops[1]);
+      const last = await confirmRestRow(drops[1].id);
+      const stored = (await readState()).sessions.at(-1).rows.find(r => r.id === drops[1].id);
+      assert.equal(Date.parse(last.p_deadline), Date.parse(stored.confirmedAt) + stored.exercise.restSeconds * 1000);
+      await click('[data-action=skip-rest]');
+      await waitFor(() => schedules().at(-1).body.p_deadline === null);
+    });
     await evaluate('(' + monitorRestOutput.toString() + ')()');
     await check('三秒到期前保持安靜，前景無須再點擊便輸出所選雙音鈴，同版推播不重播', async () => {
       await send('Page.bringToFront');
@@ -510,6 +536,53 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await evaluate('window.restOutput?.restore()');
     await send('Target.detachFromTarget', { sessionId }, null);
   }
+
+  await check('換動作 15 秒與輪間 120 秒共用推播排程，補記另一張卡及 0 秒換側均保留正確收據', async () => {
+    await click('[data-action=leave-session]');
+    await click('[data-tab=plan]');
+    await click('[data-action=select-plan-day][data-day="1"]');
+    await click('.plan-item .plan-menu summary'); await click('.plan-item [data-action=link-next]');
+    for (const [key, seconds] of [['transitionSeconds',15],['roundRestSeconds',120]]) {
+      await click('[data-action=edit-group-rest][data-key=' + key + ']');
+      await fill('#plan-rest-form input', seconds); await click('#plan-rest-form [type=submit]');
+    }
+    const splitSquat = (await readState()).exercises.find(move => move.name === '啞鈴保加利亞分腿蹲' && move.unilateral);
+    await click('[data-action=choose-plan-exercise]'); await fill('#exercise-search', splitSquat.name);
+    await click('[data-action=pick-exercise][data-id="' + splitSquat.id + '"]');
+    const sideId = await evaluate('document.activeElement.dataset.item');
+    const planSideCard = '[data-item="' + sideId + '"]';
+    await click(planSideCard + ' [data-action=add-set]'); await fill(planSideCard + ' [data-plan-field=value]', 8);
+    await click('[data-action=save-plan]'); await saved();
+    await click('[data-tab=training]'); await fill('#start-form [name=day]', 1);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    const cards = await evaluate("Array.from(document.querySelectorAll('.session-heading'), card => '[data-item-id=' + JSON.stringify(card.dataset.itemId) + ']')");
+    const confirm = async selector => {
+      await click(selector + ' [data-action=confirm-row]');
+      await saved();
+    };
+    for (const [index, seconds] of [[0,15],[1,120]]) {
+      const previous = schedules().length;
+      await confirm(cards[index]);
+      await waitFor(() => schedules().length > previous && schedules().at(-1).body.p_deadline != null);
+      const s = (await readState()).sessions.at(-1);
+      const row = s.rows.find(r => r.itemId === s.plannedItems[index].id && r.confirmed);
+      assert.equal(Date.parse(schedules().at(-1).body.p_deadline), Date.parse(row.confirmedAt) + seconds * 1000);
+    }
+    const round = schedules().at(-1).body;
+    await click(cards[0] + ' [data-action=session-options]'); await click('[data-action=append-drop]');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    const drop = cards[0] + ' .drop-row';
+    await fill(drop + ' [data-actual=value]', 8); await saved(); await confirm(drop);
+    assert.deepEqual(schedules().at(-1).body, round);
+    assert.equal(await deadline(), Date.parse(round.p_deadline));
+    const sideCard = '[data-item-id="' + sideId + '"]';
+    assert.equal(await evaluate(`document.querySelector('${sideCard} [data-action=edit-side-rest]').textContent`), '左右 0:00');
+    assert.equal(await evaluate(`document.querySelectorAll('${sideCard} [data-action=confirm-row]').length`), 2);
+    const beforeSide = schedules().length;
+    await confirm(sideCard);
+    await waitFor(() => schedules().length > beforeSide && schedules().at(-1).body.p_deadline === null);
+    assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
+  });
 
   await check('關閉鎖屏推播後捷徑維持關閉', async () => {
     await openSetting('shortcut');

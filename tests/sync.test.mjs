@@ -228,6 +228,33 @@ test('逐組槓位隨格式 7 課表同步，格式 6 裝置先提示更新並�
   assert.equal(a.server.calls.upload.length, 1);
 });
 
+test('組合與遞減快照以格式 18 同步，格式 17 舊端保留資料並停止上下載', async () => {
+  const base = state('組合練法');
+  const days = structuredClone(currentProgram(base).days);
+  const [first, second] = days[0].items;
+  Object.assign(first, { group: 'A', transitionSeconds: 15, roundRestSeconds: 120 });
+  second.group = 'A';
+  first.sets[0].dropCount = 2;
+  const program = reviseProgram(base, days, '2026-12-01');
+  const session = startSession(program, 1, '2026-12-01');
+  session.rows[0] = updateRow(session.rows[0], { value: 10 }, true);
+  const source = saveSession(program, session);
+  const writer = setup();
+  await writer.store.save(source); await writer.controller.sync();
+  const store = memoryStore('17');
+  const before = await store.loadBundle(), remote = clone(writer.server.documents.get('a'));
+  const older = setup({ server:writer.server, store, supportedVersion:17 });
+  await older.controller.sync();
+  assert.equal(older.controller.getSnapshot().status, '請更新 App');
+  assert.deepEqual(await store.loadBundle(), before);
+  assert.deepEqual(writer.server.documents.get('a'), remote);
+  assert.equal(writer.server.calls.upload.length, 1);
+  const updated = setup({ server:writer.server, store });
+  await updated.controller.sync();
+  assert.deepEqual((await store.loadBundle()).state, source);
+  for (const device of [writer, older, updated]) device.controller.dispose();
+});
+
 test('特殊槓設定以格式 17 同步，格式 16 裝置提示更新並保留本機與遠端', async () => {
   const source = state('各支空槓實重');
   source.schemaVersion = 17;

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
 import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
+import { checkTrainingGroups } from '../tests/training-groups-browser.mjs';
 import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
 import { checkSessionRepair } from '../tests/session-repair-browser.mjs';
@@ -228,6 +229,7 @@ try {
   await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
+  await checkTrainingGroups({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await check('增減重量（舊）可填負數輔助，槓鈴與單顆啞鈴拒絕負數', async () => {
     const original = await readState();

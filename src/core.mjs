@@ -5,6 +5,7 @@ export { WEIGHT_BASES, planEquipmentChoices };
 import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
+import { TRAINING_GROUP_VERSION, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
@@ -22,7 +23,7 @@ export const MULTI_STEP_VERSION = 12;
 export const BODYWEIGHT_PROGRESSION_VERSION = 13;
 export const ASSISTED_CARD_VERSION = 14;
 export const CONFIRMED_ASSISTANCE_VERSION = 15;
-export const SCHEMA_VERSION = BAR_AND_ORIGIN_VERSION;
+export const SCHEMA_VERSION = TRAINING_GROUP_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -409,6 +410,12 @@ export function reviseProgram(state, days, date, defaults) {
         schemaVersion = Math.max(schemaVersion, 6);
       }
       const exercise = planExercise(original, item, state);
+      Object.assign(overrides, groupFields(item));
+      if (Object.hasOwn(item, 'sideRestSeconds')) {
+        if (!validSeconds(item.sideRestSeconds)) throw new Error(t('休息秒數請填非負整數'));
+        if (exercise.unilateral) overrides.sideRestSeconds = item.sideRestSeconds;
+      }
+      if (item.group || Object.hasOwn(overrides, 'sideRestSeconds')) schemaVersion = Math.max(schemaVersion, TRAINING_GROUP_VERSION);
       const itemId = item.id || id('item', [...itemIds]);
       if (itemIds.has(itemId)) throw new Error(t('課表項目 ID 重複'));
       itemIds.add(itemId);
@@ -421,6 +428,11 @@ export function reviseProgram(state, days, date, defaults) {
         if (target.weightUnit === 'lb') schemaVersion = Math.max(schemaVersion, target.inputWeightBasis === 'weighted' ? BODYWEIGHT_PROGRESSION_VERSION : NATIVE_MACHINE_POUNDS_VERSION);
         if (Object.hasOwn(target, 'rackPosition')) schemaVersion = Math.max(schemaVersion, 7);
         if (needsExactPlanPounds(target)) schemaVersion = Math.max(schemaVersion, EXACT_PLAN_POUNDS_VERSION);
+        if (Object.hasOwn(set, 'dropCount')) {
+          if (set.warmup || !validDropCount(set.dropCount)) throw new Error(t('遞減段數須為 0–3'));
+          target.dropCount = set.dropCount;
+          schemaVersion = Math.max(schemaVersion, TRAINING_GROUP_VERSION);
+        }
         return { id: setId, ...target, warmup: Boolean(set.warmup) };
       }) };
       if (Object.hasOwn(item, 'progression')) {
@@ -441,6 +453,7 @@ export function reviseProgram(state, days, date, defaults) {
       return normalized;
     }),
   }));
+  if (normalizedDays.some(day => !validGroups(day.items))) throw new Error(t('組合設定不完整'));
   const program = { id: programId, effectiveDate: date, days: normalizedDays };
   if (defaults !== undefined) program.progressionDefaults = clone(defaults);
   return { ...state, schemaVersion,
@@ -462,6 +475,7 @@ export function weightInterpretation(exercise, actual) {
 
 export function updateRow(row, actual, confirmed = row.confirmed, at) {
   const input = { ...row.actual, ...actual };
+  if (!isMainRow(row)) input.rpe = null;
   if (actual && Object.hasOwn(actual, 'weight') && !Object.hasOwn(actual, 'weightLb')) delete input.weightLb;
   if (actual && Object.hasOwn(actual, 'weight') && !Object.hasOwn(actual, 'weightUnit')) {
     delete input.weightUnit;
@@ -512,6 +526,26 @@ function makeRows(exercise, itemId, set, added, existingIds = [], reference = nu
     }
     return updateRow(row, row.actual, false);
   });
+}
+
+function makeDrop(parent, index, existingIds) {
+  const actual = emptyValues();
+  if (usesBodyweightReference(parent)) actual.weight = parent.actual.weight;
+  const row = { ...parent, id: id('drop', existingIds), dropOf: parent.id, dropIndex: index,
+    target: emptyValues(), actual, confirmed: false, confirmedAt: null, failed: false };
+  delete row.confirmedBeforeTracking;
+  return updateRow(row, actual, false);
+}
+
+export function appendDrop(session, parentId) {
+  const parent = session.rows.find(row => row.id === parentId);
+  if (!parent || !isMainRow(parent) || parent.warmup || parent.plannedWarmup || !rowStatus(parent).done) throw new Error(t('請先確認主組'));
+  const chain = dropsOf(session.rows, parent.id);
+  if (chain.length >= 3) throw new Error(t('遞減段數須為 0–3'));
+  const drop = makeDrop(parent, chain.length + 1, session.rows.map(row => row.id));
+  const rows = session.rows.slice();
+  rows.splice(rows.indexOf(chain.at(-1) ?? parent) + 1, 0, drop);
+  return { ...session, rows };
 }
 
 function earlierSessions(sessions, current) {
@@ -565,7 +599,8 @@ export function setRackPosition(session, itemId, value) {
 
 function plannedItemSnapshot(state, program, item) {
   const exercise = clone(planExercise(state.exercises.find(entry => entry.id === item.exerciseId), item, state));
-  const snapshot = { id: item.id, exercise, sets: item.sets.map(set => ({ ...clone(set), rpe: null })) };
+  const snapshot = { id: item.id, exercise, ...groupFields(item), sets: item.sets.map(set => ({ ...clone(set), rpe: null })) };
+  if (exercise.unilateral && Object.hasOwn(item, 'sideRestSeconds')) snapshot.sideRestSeconds = item.sideRestSeconds;
   if (item.progression && program.progressionDefaults?.enabled !== false) {
     snapshot.progression = makeProgressionSnapshot(program.progressionDefaults, item.progression, exercise, state.profile);
     snapshot.progressionSince = item.progressionSince;
@@ -601,7 +636,18 @@ export function startSession(state, day, date, sessionId) {
   if (!planDay) throw new Error(t('課表沒有這一天'));
   const plannedItems = planDay.items.map(item => plannedItemSnapshot(state, program, item));
   const reference = plannedItems.some(item => item.exercise.weightBasis === 'bodyweight') ? bodyweightAtDate(state, date, sessionId) : null;
-  const rows = plannedItems.flatMap(item => item.sets.flatMap(set => makeRows(item.exercise, item.id, set, false, [], reference)));
+  const rows = [];
+  const dropIds = new Set();
+  for (const item of plannedItems) for (const set of item.sets) {
+    for (const parent of makeRows(item.exercise, item.id, set, false, [], reference)) {
+      rows.push(parent);
+      for (let i = 1; i <= (set.dropCount ?? 0); i++) {
+        const drop = makeDrop(parent, i, dropIds);
+        rows.push(drop);
+        dropIds.add(drop.id);
+      }
+    }
+  }
   const session = { id: sessionId || id('session', state.sessions.map(entry => entry.id)), date, day, programId: program.id, planIncludesRpe: false, plannedItems, rows, rackPositions: {}, bodyweight: null, notes: '', manualDuration: null, counted: false, ended: false };
   if (program.progressionDefaults?.enabled === false) session.progressionPaused = true;
   const tracked = plannedItems.filter(item => item.exercise.trackRack);
@@ -679,15 +725,15 @@ function programSets(program) {
 export function saveSession(state, session) {
   const index = state.sessions.findIndex(entry => entry.id === session.id);
   const wasCounted = index >= 0 && state.sessions[index].counted;
-  if (!wasCounted && !session.rows.some(row => rowStatus(row).done)) return state;
+  if (!wasCounted && !session.rows.some(row => isMainRow(row) && rowStatus(row).done)) return state;
   const saved = { ...clone(session), counted: true };
   const sourceDay = state.programs.find(p => p.id === saved.programId)?.days.find(d => d.day === saved.day);
   for (const item of saved.plannedItems) {
-    const confirmed = saved.rows.some(row => row.itemId === item.id && !row.added && !row.plannedWarmup && !row.warmup && row.confirmed);
+    const confirmed = saved.rows.some(row => isMainRow(row) && row.itemId === item.id && !row.added && !row.plannedWarmup && !row.warmup && row.confirmed);
     const previous = state.sessions[index]?.plannedItems.find(p => p.id === item.id);
     if (!confirmed && !previous?.bodyweightPolicy) delete item.bodyweightPolicy;
     if (confirmed && !item.bodyweightPolicy && item.progression &&
-        !state.sessions[index]?.rows.some(row => row.itemId === item.id && !row.added && !row.warmup && row.confirmed)) {
+        !state.sessions[index]?.rows.some(row => isMainRow(row) && row.itemId === item.id && !row.added && !row.warmup && row.confirmed)) {
       const card = sourceDay?.items.find(p => p.id === item.id);
       const policy = card && cardBodyweightPolicy(item.exercise, card, state.exercises);
       if (policy) item.bodyweightPolicy = policy;
@@ -723,7 +769,9 @@ export function saveSession(state, session) {
     saved.rows.some(row => row.actual.inputWeightBasis === 'weighted' || row.target.inputWeightBasis === 'weighted');
   const needsNewEquipment = move => move.specialBarWeight != null || isEarlySeedOrigin(move.id, move.equipmentOrigin);
   const hasNewEquipment = saved.plannedItems.some(item => needsNewEquipment(item.exercise)) || saved.rows.some(row => needsNewEquipment(row.exercise));
-  const schemaVersion = Math.max(state.schemaVersion, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
+  const hasTrainingGroups = saved.plannedItems.some(item => item.group || Object.hasOwn(item, 'sideRestSeconds') || item.sets.some(set => Object.hasOwn(set, 'dropCount'))) ||
+    saved.rows.some(row => !isMainRow(row) || Object.hasOwn(row.exercise, 'sideRestSeconds'));
+  const schemaVersion = Math.max(state.schemaVersion, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
@@ -740,7 +788,7 @@ export function deleteSession(state, sessionId) {
 
 export function previousExercise(sessions, current, exercise) {
   const earlier = earlierSessions(sessions, current);
-  const matches = row => !row.warmup && row.exercise.id === exercise.id &&
+  const matches = row => isMainRow(row) && !row.warmup && row.exercise.id === exercise.id &&
     row.exercise.mode === exercise.mode && row.exercise.weightBasis === exercise.weightBasis &&
     row.exercise.loadEquipment?.id === exercise.loadEquipment?.id && row.exercise.loadEquipment?.unit === exercise.loadEquipment?.unit;
   for (let i = earlier.length - 1; i >= 0; i--) {
@@ -749,6 +797,7 @@ export function previousExercise(sessions, current, exercise) {
     const rows = formalRows.filter(row => rowStatus(row).done);
     if (!rows.length) continue;
     const byRowId = new Map();
+    const currentDrops = dropsByParent(current.rows), previousDrops = dropsByParent(session.rows);
     // 每一側按正式列的原順序對應，保留中間沒做的空位，亦涵蓋重複動作與加做列。
     const currentRows = current.rows.filter(matches);
     for (const side of new Set(currentRows.map(row => row.side))) {
@@ -756,6 +805,13 @@ export function previousExercise(sessions, current, exercise) {
       currentRows.filter(row => row.side === side).forEach((row, index) => {
         const source = previous[index];
         if (source && rowStatus(source).done) byRowId.set(row.id, source);
+        if (source) {
+          const priorChain = previousDrops.get(source.id);
+          for (const drop of currentDrops.get(row.id) ?? []) {
+            const last = priorChain?.find(entry => entry.dropIndex === drop.dropIndex);
+            if (last && rowStatus(last).done) byRowId.set(drop.id, last);
+          }
+        }
       });
     }
     return { date: session.date, session, formalRows, rows, byRowId };
@@ -815,6 +871,7 @@ const plannedWarmup = row => row.plannedWarmup ?? row.warmup;
 
 export function sessionSummary(session) {
   return session.rows.reduce((summary, row) => {
+    if (!isMainRow(row)) return summary;
     const amount = fraction(row);
     const status = rowStatus(row);
     if (!row.added && !plannedWarmup(row)) {
@@ -867,7 +924,7 @@ export function performanceGroup(exercise, side) {
 
 // 回傳本列是否超越既有最佳。第一次可比較的成績只建立基準。
 function recordBestSet(best, row, groupForRow) {
-  if (row.warmup || !rowStatus(row).done) return false;
+  if (!isMainRow(row) || row.warmup || !rowStatus(row).done) return false;
   const { loadKind, effectiveWeight } = weightInterpretation(row.exercise, row.actual);
   if (effectiveWeight === null) return false;
   const { id: exerciseId, name, mode, weightBasis } = row.exercise;
@@ -902,7 +959,7 @@ export function personalRecords(sessions) {
 }
 
 export function recordSetLabel(session, row, translate = sourceText) {
-  const rows = session.rows.filter(entry => !entry.warmup && entry.exercise.id === row.exercise.id);
+  const rows = session.rows.filter(entry => isMainRow(entry) && !entry.warmup && entry.exercise.id === row.exercise.id);
   const items = [...new Set(rows.map(entry => entry.itemId))];
   const sets = [...new Set(rows.filter(entry => entry.itemId === row.itemId).map(entry => entry.setId))];
   const item = items.length > 1 ? ` · ${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })}` : '';
@@ -912,7 +969,7 @@ export function recordSetLabel(session, row, translate = sourceText) {
 }
 
 export function statistics(sessions) {
-  const rows = sessions.flatMap(session => session.rows).filter(row => !row.warmup || (!row.added && !plannedWarmup(row)));
+  const rows = sessions.flatMap(session => session.rows).filter(row => isMainRow(row) && (!row.warmup || (!row.added && !plannedWarmup(row))));
   const done = rows.filter(row => !row.warmup && rowStatus(row).done);
   const muscleGroups = new Map();
   const sideGroups = new Map();
@@ -950,7 +1007,7 @@ export function muscleIntervals(sessions) {
   const dates = new Map();
   for (const session of sessions) {
     for (const row of session.rows) {
-      if (row.warmup || !rowStatus(row).done) continue;
+      if (!isMainRow(row) || row.warmup || !rowStatus(row).done) continue;
       const key = JSON.stringify([session.date, row.exercise.muscle]);
       dates.set(key, { date: session.date, muscle: row.exercise.muscle });
     }
@@ -1032,6 +1089,11 @@ function trainingBackground(profile, historical = false) {
   return lines.length ? [historical ? '## 訓練背景（目前個人資料）' : '## 訓練背景', '', ...lines, ''] : [];
 }
 
+function exportGroupTitle({ name, letter, head, members }) {
+  const trap = members.length === 3 && head.transitionSeconds === 0 ? 'trap set，' : '';
+  return `${name} ${letter}（${trap}組內 ${head.transitionSeconds} 秒、輪間 ${head.roundRestSeconds} 秒）`;
+}
+
 export function exportPlan(state, { days = currentProgram(state).days, draft = false } = {}) {
   const title = draft ? '課表草稿（尚未儲存）' : `目前課表（自 ${currentProgram(state).effectiveDate} 起）`;
   const lines = [`# ${title}`, '', ...trainingBackground(state.profile),
@@ -1039,6 +1101,7 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
   const muscles = new Map();
   const exercises = new Map(state.exercises.map(move => [move.id, move]));
   for (const day of days) {
+    const groups = groupMembership(day.items);
     lines.push('', `## ${trainingDayLabel(day.day)}`, '');
     if (!day.items.length) lines.push('尚未安排動作。');
     for (const [index, item] of day.items.entries()) {
@@ -1051,7 +1114,13 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
       const seconds = move.restSeconds ?? DEFAULT_REST_SECONDS;
       const rest = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
       const note = move.note?.trim();
-      lines.push(`${index + 1}. ${markdownText(move.name)}（${labels.join('・')}）：${planSetText(move, sets)}；休息 ${rest}${note ? `；備註：${markdownText(note)}` : ''}`);
+      const group = groups.get(item.id);
+      if (group && group.head.id === item.id) lines.push('', '**' + exportGroupTitle(group) + '**', '');
+      const parts = [planSetText(move, sets), '休息 ' + rest];
+      if (move.unilateral) parts.push(`左右 ${item.sideRestSeconds ?? 0} 秒`);
+      sets.forEach((set, i) => { if (set.dropCount) parts.push(`第 ${i + 1} 組接遞減 ${set.dropCount} 段`); });
+      if (note) parts.push('備註：' + markdownText(note));
+      lines.push(`${index + 1}. ${group ? group.prefix + ' ' : ''}${markdownText(move.name)}（${labels.join('・')}）：${parts.join('；')}`);
     }
   }
   lines.push('', '## 每週計畫組數（依肌群）', '', '| 主要肌群 | 計畫組數 |', '|---|---:|');
@@ -1069,7 +1138,8 @@ function bestLoadLabel(result) {
 }
 
 function rowTable(session, plannedOnly = false) {
-  const rows = session.rows.filter(row => !row.warmup);
+  const rows = session.rows.filter(row => isMainRow(row) && !row.warmup);
+  const drops = dropsByParent(session.rows);
   if (!rows.length) return ['無。'];
   const includePlanRpe = session.planIncludesRpe !== false;
   const planColumn = includePlanRpe ? '計畫（含目標 RPE）' : '計畫';
@@ -1078,9 +1148,16 @@ function rowTable(session, plannedOnly = false) {
     '|---|---|---|---|---|---|---|',
   ];
   const itemNumbers = new Map();
+  const groups = groupMembership(session.plannedItems ?? []);
+  const shownGroups = new Set();
   const setNumbers = new Map();
   const withSetRack = new Set(rows.filter(row => Object.hasOwn(row.target, 'rackPosition') || Object.hasOwn(row.actual, 'rackPosition')).map(row => row.itemId));
   for (const row of rows) {
+    const group = groups.get(row.itemId);
+    if (group && !shownGroups.has(group.head.id)) {
+      lines.push(`| **${exportGroupTitle(group)}** | | | | | | |`);
+      shownGroups.add(group.head.id);
+    }
     const firstRow = !itemNumbers.has(row.itemId);
     if (firstRow) itemNumbers.set(row.itemId, itemNumbers.size + 1);
     const key = `${row.itemId}\u0000${row.setId}`;
@@ -1095,17 +1172,25 @@ function rowTable(session, plannedOnly = false) {
     } else if (!plannedOnly && firstRow && rackPosition(session, row.itemId) != null) {
       rack = `（架位 ${rackPosition(session, row.itemId)}）`;
     }
-    const name = `${row.exercise.name}${rack}・項目 ${itemNumbers.get(row.itemId)} 第 ${setNumbers.get(key)} 組${row.added ? '（加做）' : ''}${!row.added && !plannedWarmup(row) && row.warmup ? '（原計畫正式組未完成）' : ''}${!row.added && plannedWarmup(row) && !row.warmup ? '（原計畫熱身組）' : ''}`;
+    if (!plannedOnly) for (const drop of drops.get(row.id) ?? []) {
+      if (rowStatus(drop).done) actual += ' → 遞減 ' + formatRow(drop, false, sourceText, false);
+    }
+    const name = `${group ? group.prefix + ' ' : ''}${row.exercise.name}${rack}・項目 ${itemNumbers.get(row.itemId)} 第 ${setNumbers.get(key)} 組${row.added ? '（加做）' : ''}${!row.added && !plannedWarmup(row) && row.warmup ? '（原計畫正式組未完成）' : ''}${!row.added && plannedWarmup(row) && !row.warmup ? '（原計畫熱身組）' : ''}`;
     lines.push(`| ${markdownText(name)} | ${markdownText(row.exercise.muscle)} | ${MODES[row.exercise.mode]}／${exportWeightBasis(row.exercise)} | ${sideLabel(row.side)} | ${markdownText(planned)} | ${markdownText(actual)} | ${plannedOnly ? '未完成' : STATUS_LABELS[status.status]} |`);
   }
   return lines;
 }
 
 function emptyPlannedItems(session, rackPositions = {}) {
+  const groups = groupMembership(session.plannedItems ?? []);
+  const reported = new Set(session.rows.filter(row => !row.warmup).map(row => groups.get(row.itemId)?.head.id));
   return (session.plannedItems || []).filter(item => !item.sets.length).map(item => {
+    const group = groups.get(item.id);
+    const heading = group && !reported.has(group.head.id) ? '**' + exportGroupTitle(group) + '**\n\n' : '';
+    if (group) reported.add(group.head.id);
     const shownInTable = session.rows.some(row => row.itemId === item.id && !row.warmup);
     const rack = !shownInTable && Object.hasOwn(rackPositions, item.id) ? `／架位 ${rackPositions[item.id]}` : '';
-    return `- ${markdownText(item.exercise.name)}（${markdownText(item.exercise.muscle)}／${MODES[item.exercise.mode]}／${exportWeightBasis(item.exercise)}${item.exercise.unilateral ? '／單側' : ''}${rack}）：尚未設定組數。`;
+    return `${heading}- ${group ? group.prefix + ' ' : ''}${markdownText(item.exercise.name)}（${markdownText(item.exercise.muscle)}／${MODES[item.exercise.mode]}／${exportWeightBasis(item.exercise)}${item.exercise.unilateral ? '／單側' : ''}${rack}）：尚未設定組數。`;
   });
 }
 

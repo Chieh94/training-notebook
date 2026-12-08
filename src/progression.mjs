@@ -1,5 +1,6 @@
 import { calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
+import { isMainRow } from './training-groups.mjs';
 import { needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
 import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
@@ -168,7 +169,7 @@ export { same as sameProgressionConfig };
 const official = item => item.sets.filter(set => !set.warmup);
 const uniform = values => values.length && values[0] != null && values.every(v => v === values[0]) ? values[0] : null;
 const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
-export const hasProgressionRecord = session => session.counted && session.rows.some(confirmedResult);
+export const hasProgressionRecord = session => session.counted && session.rows.some(row => isMainRow(row) && confirmedResult(row));
 
 // P181 A：同課表日後續已計次即可證明前場結束；同日期依首次計次順序，不寫回場次。
 export function isProgressionSessionEnded(sessions, session, asOf) {
@@ -199,7 +200,7 @@ function evidence(session, item, policy, options) {
   const plannedLoad = sets.map(set => nativeLoad(set, equipment));
   const allPlanBlank = sets.every(set => set.weight == null);
   const expectedRows = sets.length * (item.exercise.unilateral ? 2 : 1);
-  const rows = session.rows.filter(row => row.itemId === item.id && !row.added && !(row.plannedWarmup ?? row.warmup));
+  const rows = session.rows.filter(row => isMainRow(row) && row.itemId === item.id && !row.added && !(row.plannedWarmup ?? row.warmup));
   // Imported rows can appear in either order. Report each set in planned order and its left side first.
   const setOrder = new Map(sets.map((set, index) => [set.id, index]));
   rows.sort((a, b) => setOrder.get(a.setId) - setOrder.get(b.setId) || Number(a.side === 'right') - Number(b.side === 'right'));

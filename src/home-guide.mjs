@@ -73,6 +73,20 @@ function iphoneExample() {
     <span>${t('回到主畫面，點「健身紀錄」圖示就能開啟。')}</span></p>`;
 }
 
+function groupExample() {
+  const exercises = ['上斜啞鈴臥推', '胸靠划船', '繩索三頭下壓'];
+  return `<ol class="guide-combo">
+    <li><strong>${t('點「⋯」')}</strong>
+      <div class="guide-mini-card guide-highlight"><span>${t(exercises[0])}</span><b>⋯</b></div>
+      <div class="guide-mini-card"><span>${t(exercises[1])}</span><span>⋯</span></div></li>
+    <li><strong>${t('選「與下一張連成一組」')}</strong>
+      <div class="guide-mini-menu"><span>${t('升降重規則')}</span><b>${t('與下一張連成一組')}</b><span>${t('設定遞減組')}</span></div></li>
+    <li><strong>${t('在第二張卡再連一次，就變成三連組')}</strong>
+      <div class="guide-mini-group"><div class="group-heading"><strong>${t('三連組')} A</strong><span>${t('組內')} 0:00</span><span>${t('輪間')} 2:30</span></div>
+        ${exercises.map((name, i) => `<div class="guide-mini-card">A${i + 1} ${t(name)}<span>⋯</span></div>`).join('')}</div></li>
+  </ol>`;
+}
+
 const iphoneGuide = {
   title: '把健身紀錄加到 iPhone 主畫面',
   body: () => t('從其他 App 開啟時，可長按網址複製，再貼到 Safari。'),
@@ -99,6 +113,11 @@ const steps = [
     title: '複製週報給 AI',
     body: () => t('到「{settings} › {report}」，按「{copy}」，貼到你的 AI。', { settings: t('設定'), report: t('本週訓練報告'), copy: t('複製週報') }),
     example: weekExample,
+  },
+  {
+    title: '把動作連成一組',
+    body: () => t('在課表點卡片右上「⋯」，選「與下一張連成一組」。連 2 張是超級組；在第二張再連一次，3 張就是三連組。'),
+    example: groupExample,
   },
   iphoneGuide,
 ];

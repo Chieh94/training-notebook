@@ -81,7 +81,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
 
   const entry = '[data-action=open-home-guide]';
   const textOf = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent.trim()`);
-  const stepIs = number => waitFor(`document.querySelector('#home-guide[open] .guide-header > span')?.textContent === '${number}／5'`);
+  const stepIs = number => waitFor(`document.querySelector('#home-guide[open] .guide-header > span')?.textContent === '${number}／6'`);
   const bottom = () => evaluate('new Promise(resolve => { window.scrollTo(0, document.scrollingElement.scrollHeight); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
   async function tap(selector) {
     const center = await evaluate(`(() => {
@@ -138,7 +138,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     for (const [width, height] of [[320,568],[390,844]]) {
       await viewport(width,height); await bottom(); await tap(entry); await stepIs(1);
       await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
-      await tap('[data-guide=install]'); await stepIs(5);
+      await tap('[data-guide=install]'); await stepIs(6);
       assert.equal(await textOf('#home-guide-title'), '把健身紀錄加到 iPhone 主畫面');
       assert.equal(await evaluate("document.querySelector('.guide-ios-toolbar a').href"), 'https://chieh94.github.io/training-notebook/');
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-install-steps li > strong'), el=>el.textContent)"), [
@@ -210,8 +210,15 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-example .guide-sample-action'),s=>s.textContent)"), ['複製週報']);
     await tap('[data-guide=next]'); await stepIs(5);
     assert.equal(await textOf('[data-guide=previous]'), '上一步');
+    assert.equal(await textOf('#home-guide-title'), '把動作連成一組');
+    assert.equal(await evaluate("document.querySelectorAll('.guide-combo li').length"), 3);
+    assert.equal(await evaluate("document.querySelector('.guide-combo button, .guide-combo a, .guide-combo input')"), null);
+    assert.match(await textOf('.guide-combo li:last-child'), /在第二張卡再連一次.*三連組.*A1.*A2.*A3/s);
+    await screenshot('guide-combo.png');
     await tap('[data-guide=previous]'); await stepIs(4);
     await tap('[data-guide=next]'); await stepIs(5);
+    await tap('[data-guide=next]'); await stepIs(6);
+    assert.equal(await textOf('#home-guide-title'), '把健身紀錄加到 iPhone 主畫面');
     await tap('[data-guide=finish]'); await waitFor("!document.querySelector('#home-guide').open");
     assert.equal(await textOf(entry), '？ 使用指引');
     await send('Page.reload'); await waitFor("document.querySelector('[data-action=open-home-guide]')");
@@ -340,7 +347,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await reload(original);
   });
 
-  await check('英日文五張圖解可翻頁，試勾保留進行中的訓練實績與正式組休', async () => {
+  await check('英日文六張圖解可翻頁，試勾保留進行中的訓練實績與正式組休', async () => {
     const original = await readState();
     await reload(createState('2026-12-01'));
     await evaluate("document.querySelector('#start-form').requestSubmit()");
@@ -370,6 +377,8 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await click('[data-guide=next]'); await stepIs(4);
       assert.equal(await textOf('.guide-copy'), copy);
       await click('[data-guide=next]'); await stepIs(5);
+      assert.equal(await textOf('#home-guide-title'), language === 'en' ? 'Link exercises into a group' : '種目をグループにまとめる');
+      await click('[data-guide=next]'); await stepIs(6);
       assert.equal(await textOf('.guide-ios-row + .guide-ios-row span'), webApp);
       assert.equal(await textOf('[data-guide=finish]'), finish);
       assert.ok(await evaluate("document.querySelector('.guide-content').scrollWidth === document.querySelector('.guide-content').clientWidth"));

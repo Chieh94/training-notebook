@@ -17,14 +17,28 @@ export function shortcutURL(name, seconds) {
 }
 
 // 每個分頁保留自己的截止時刻。重新載入時只讀取此短期狀態，不放入訓練資料或備份。
-export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} } = {}) {
+export function createRestTimer({ storage, sourceStorage, now = Date.now, onElapsed = () => {} } = {}) {
   let active = null;
+  let sourceRowId;
+  const sourcePrefix = 'fitness.rest-source.';
   try {
     const saved = JSON.parse(storage?.getItem(storageKey) ?? 'null');
     if (Number.isFinite(saved?.endsAt) && typeof saved.notified === 'boolean') active = saved;
+    if (active?.sourceKey?.startsWith(sourcePrefix)) {
+      const source = JSON.parse(sourceStorage?.getItem(active.sourceKey) ?? 'null');
+      if (source?.endsAt === active.endsAt) sourceRowId = source.sourceRowId;
+    }
+    // Closed tabs may leave a receipt. Only discard expired receipts from this timer.
+    for (let i = (sourceStorage?.length ?? 0) - 1; i >= 0; i--) {
+      const key = sourceStorage.key(i);
+      if (key?.startsWith(sourcePrefix) && JSON.parse(sourceStorage.getItem(key))?.endsAt <= now()) sourceStorage.removeItem(key);
+    }
   } catch { /* 儲存無法使用時，頁面內仍可計時。 */ }
 
   function persist() {
+    if (active?.sourceKey && sourceRowId) {
+      try { sourceStorage?.setItem(active.sourceKey, JSON.stringify({ sourceRowId, endsAt: active.endsAt })); } catch { /* Keep the in-memory source. */ }
+    }
     try {
       if (active) storage?.setItem(storageKey, JSON.stringify(active));
       else storage?.removeItem(storageKey);
@@ -32,7 +46,11 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
   }
 
   function skip() {
+    if (active?.sourceKey?.startsWith(sourcePrefix)) {
+      try { sourceStorage?.removeItem(active.sourceKey); } catch { /* Keep the per-tab reset. */ }
+    }
     active = null;
+    sourceRowId = undefined;
     persist();
     return null;
   }
@@ -49,9 +67,15 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
     return { endsAt: active.endsAt, remaining: Math.max(0, Math.ceil(difference / 1000)), finished: difference <= 0 };
   }
 
-  function start(seconds, confirmedAtMs = now(), sessionId) {
+  function start(seconds, confirmedAtMs = now(), sessionId, position) {
     if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isFinite(confirmedAtMs)) throw new Error(t('請填有效的休息秒數與確認時間'));
+    if (active) skip();
     active = { endsAt: confirmedAtMs + seconds * 1000, notified: false, sessionId };
+    if (position) {
+      sourceRowId = position.sourceRowId;
+      Object.assign(active, { kind: position.kind, nextRowId: position.nextRowId });
+      if (sourceStorage) active.sourceKey = sourcePrefix + crypto.randomUUID();
+    }
     persist();
     return read();
   }
@@ -79,5 +103,9 @@ export function createRestTimer({ storage, now = Date.now, onElapsed = () => {} 
     }
   }
   return { start, add30, skip, read, restoreSessionId,
+    owns(sessionId, rowId, endsAt) {
+      return !!active && active.sessionId === sessionId && sourceRowId === rowId && active.endsAt === endsAt && endsAt > now();
+    },
+    get kind() { return active?.kind; }, get nextRowId() { return active?.nextRowId; },
     get sessionId() { return active?.sessionId; }, get endsAt() { return active?.endsAt; } };
 }

@@ -1,4 +1,5 @@
 import { equipmentIdentity, libraryFamilyId, unclaimedLibraryOrigins } from './library.mjs';
+import { clearGroup, insertBeforeGroup } from './training-groups.mjs';
 import { t } from './i18n.mjs';
 import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
@@ -179,10 +180,11 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
     patch.externalUnit && patch.externalUnit !== (card.externalUnit ?? exercise.externalUnit ?? 'kg'));
   if (changed && warmups.length) {
     companion = { ...card, id: warmupId, sets: warmups };
+    clearGroup(companion);
     delete companion.progression;
     delete companion.progressionSince;
     delete companion.availableAssistance;
-    items.splice(items.indexOf(card), 0, companion);
+    insertBeforeGroup(items, card, companion);
     patch = { ...patch, sets: patch.sets.filter(set => !set.warmup) };
   }
   if (changed) {

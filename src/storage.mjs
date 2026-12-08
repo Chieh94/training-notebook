@@ -9,6 +9,7 @@ import { REST_SOUND_IDS } from './rest-bell.mjs';
 import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
+import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
@@ -68,6 +69,8 @@ function exercise(value, version, snapshot = false) {
     if (!isWeightBasisAllowed(value.mode, value.weightBasis)) fail('只記秒數不能使用輔助或負重');
   }
   bool(value.unilateral, '動作單側設定');
+  if (Object.hasOwn(value, 'sideRestSeconds') && (!snapshot || version < TRAINING_GROUP_VERSION ||
+      !value.unilateral || !validSeconds(value.sideRestSeconds))) fail('休息秒數');
   string(value.note, '動作備註', true);
   if (/[\r\n]/.test(value.note)) fail('動作備註限一行');
   if (!Number.isSafeInteger(value.restSeconds) || value.restSeconds < 0) fail('休息秒數');
@@ -140,6 +143,19 @@ function validateRackPositions(session) {
   }
 }
 
+function validateTrainingCards(items, version) {
+  if (!validGroups(items)) fail('組合設定不完整');
+  for (const item of items) {
+    if (item.group && version < TRAINING_GROUP_VERSION) fail('不支援的資料格式版本');
+    if (Object.hasOwn(item, 'sideRestSeconds') && (version < TRAINING_GROUP_VERSION || !validSeconds(item.sideRestSeconds))) fail('休息秒數');
+    array(item.sets, '計畫組');
+    for (const set of item.sets) {
+      object(set, '計畫組');
+      if (Object.hasOwn(set, 'dropCount') && (version < TRAINING_GROUP_VERSION || set.warmup || !validDropCount(set.dropCount))) fail('遞減段數須為 0–3');
+    }
+  }
+}
+
 export function validateState(state) {
   const version = state?.schemaVersion;
   if (!Number.isInteger(version) || version < BASE_SCHEMA_VERSION || version > SCHEMA_VERSION) fail('不支援的資料格式版本');
@@ -205,6 +221,7 @@ function validateDocument(state, version) {
       object(day, '課表日');
       if (day.day !== index + 1) fail('課表日必須依序為第 1～N 天');
       unique(day.items, '課表項目');
+      validateTrainingCards(day.items, version);
       for (const item of day.items) {
         if (Object.hasOwn(item, 'progression')) {
           if (version < PROGRESSION_VERSION || !program.progressionDefaults) fail('不支援的資料格式版本');
@@ -258,11 +275,15 @@ function validateDocument(state, version) {
     number(session.bodyweight, '體重'); string(session.notes, '備註', true);
     number(session.manualDuration, '手動時長');
     unique(session.plannedItems, '計畫項目快照');
+    validateTrainingCards(session.plannedItems, version);
     const originalItems = program.days[session.day - 1].items;
     if (session.plannedItems.length !== originalItems.length) fail('計畫項目快照不完整');
     for (const [index, item] of session.plannedItems.entries()) {
       exercise(item.exercise, version, true); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
+      if (groupKeys.some(key => item[key] !== original[key]) || Object.hasOwn(item.exercise, 'sideRestSeconds') ||
+          (Object.hasOwn(item, 'sideRestSeconds') && !item.exercise.unilateral) ||
+          (item.exercise.unilateral && Object.hasOwn(original, 'sideRestSeconds') && !Object.hasOwn(item, 'sideRestSeconds'))) fail('計畫項目快照與版本不符');
       const active = !paused && Object.hasOwn(original, 'progression');
       if (Object.hasOwn(item, 'bodyweightPolicy')) {
         // A previous writer could have assigned the family policy to either occupant of a collision.
@@ -302,12 +323,15 @@ function validateDocument(state, version) {
       for (const [setIndex, set] of item.sets.entries()) {
         values(set, '計畫組快照', item.exercise, version); bool(set.warmup, '計畫組快照熱身');
         if (session.planIncludesRpe === false && set.rpe !== null) fail('計畫組快照與版本不符');
-        if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
+        if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition', 'dropCount'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
         if (!sameOriginalMachineWeight(set, original.sets[setIndex])) fail('計畫組快照與版本不符');
       }
     }
     unique(session.rows, '訓練組');
     const pairs = new Map();
+    const mainRows = new Map(session.rows.filter(isMainRow).map(row => [row.id, row]));
+    const drops = new Map();
+    const extraSideRests = new Map();
     for (const row of session.rows) {
       string(row.itemId, '訓練項目 id'); string(row.setId, '訓練組 id');
       exercise(row.exercise, version, true);
@@ -330,6 +354,23 @@ function validateDocument(state, version) {
       object(row.weightInterpretation, '重量口徑判讀');
       const expected = weightInterpretation(row.exercise, row.actual);
       if (row.weightInterpretation.loadKind !== expected.loadKind || row.weightInterpretation.effectiveWeight !== expected.effectiveWeight) fail('重量口徑判讀與原值不符');
+      if (row.added && !session.plannedItems.some(item => item.id === row.itemId)) {
+        if (extraSideRests.has(row.itemId) && extraSideRests.get(row.itemId) !== row.exercise.sideRestSeconds) fail('休息秒數');
+        extraSideRests.set(row.itemId, row.exercise.sideRestSeconds);
+      } else if (Object.hasOwn(row.exercise, 'sideRestSeconds')) fail('休息秒數');
+      if (!isMainRow(row)) {
+        const parent = mainRows.get(row.dropOf);
+        if (version < TRAINING_GROUP_VERSION || !parent || parent.warmup || parent.plannedWarmup ||
+            !Number.isInteger(row.dropIndex) || row.dropIndex < 1 || row.dropIndex > 3 ||
+            row.itemId !== parent.itemId || row.setId !== parent.setId || row.side !== parent.side ||
+            row.added !== parent.added || row.warmup || row.plannedWarmup || row.actual.rpe !== null ||
+            row.bodyweightReference !== parent.bodyweightReference || !sameProgressionConfig(row.exercise, parent.exercise) ||
+            !sameProgressionConfig(row.target, { value: null, weight: null, rpe: null })) fail('遞減子列與主組不符');
+        if (!drops.has(parent.id)) drops.set(parent.id, []);
+        drops.get(parent.id).push(row.dropIndex);
+        continue;
+      }
+      if (Object.hasOwn(row, 'dropIndex')) fail('遞減子列與主組不符');
       if (!row.added) {
         const item = program.days[session.day - 1].items.find(i => i.id === row.itemId);
         const set = item?.sets.find(s => s.id === row.setId);
@@ -352,9 +393,14 @@ function validateDocument(state, version) {
       } else if (rows.length !== 1) fail('雙側組重複');
     }
     const day = program.days[session.day - 1];
+    for (const indices of drops.values()) {
+      if (indices.sort((a, b) => a - b).some((value, index) => value !== index + 1)) fail('遞減子列與主組不符');
+    }
     if (version >= 5) validateRackPositions(session);
     for (const item of day.items) for (const set of item.sets) {
-      if (!session.rows.some(r => !r.added && r.itemId === item.id && r.setId === set.id)) fail('訓練缺少原計畫組');
+      const parents = pairs.get(`${item.id}\u0000${set.id}`);
+      if (!parents || parents[0].added) fail('訓練缺少原計畫組');
+      if (set.dropCount && parents.some(row => (drops.get(row.id)?.length ?? 0) < set.dropCount)) fail('遞減子列與主組不符');
     }
   }
   object(state.progress, '排程進度');
