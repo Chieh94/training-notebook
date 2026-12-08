@@ -1380,7 +1380,7 @@ function renderPlanSuggestion(draft) {
   const suggestion = planSuggestion(item, result, choices, state);
   if (!suggestion) return '';
   return `<div class="plan-suggestion${suggestion.reduction ? ' reduce' : ''}">
-    <div><strong>${esc(suggestion.title)}</strong><small>${esc(suggestion.detail)}</small>${result.bodyweightNotice && choices.length ? `<small>${esc(result.bodyweightNotice)}</small>` : ''}</div>
+    <div><strong>${esc(suggestion.title)}</strong><small>${esc(suggestion.detail)}</small>${choices[0]?.repScheme ? `<small>${esc(choices[0].label)}</small>` : ''}${choices[0]?.workSummary && !choices[0].manual ? `<small>${esc(choices[0].workSummary)}</small>` : ''}${result.bodyweightNotice && choices.length ? `<small>${esc(result.bodyweightNotice)}</small>` : ''}</div>
     <button type="button" data-action="progression-preview" data-id="${esc(draft.id)}" aria-haspopup="dialog"
       aria-label="${esc(t('預覽調整：{name}', { name: item.exercise.name }))}">${t('預覽調整')}</button></div>`;
 }
@@ -1394,7 +1394,7 @@ function previewStamp({ session, item, result }) {
   return JSON.stringify([program().id, session, item, result]);
 }
 
-function previewSets(move, previous, next, nextMove = move, beforeLabel = '目前處方') {
+function previewSets(move, previous, next, nextMove = move, beforeLabel = '目前處方', workSummary = '') {
   const formal = sets => sets.filter(set => !set.warmup);
   const oldSets = formal(previous), newSets = formal(next);
   function label(set, exercise) {
@@ -1407,7 +1407,7 @@ function previewSets(move, previous, next, nextMove = move, beforeLabel = '目�
   return `<table class="data-table"><thead><tr><th>${t('組')}</th><th>${t(beforeLabel)}</th><th>${t('套用後')}</th></tr></thead><tbody>${oldSets.map((old, index) => {
     const proposed = newSets.find(set => set.id === old.id);
     return `<tr><th scope="row">${index + 1}</th><td>${esc(label(old, move))}</td><td>${esc(label(proposed, nextMove))}</td></tr>`;
-  }).join('')}</tbody></table>`;
+  }).join('')}</tbody></table>${workSummary ? `<p data-progression-work>${esc(workSummary)}</p>` : ''}`;
 }
 
 function showProgressionPreview(day, id) {
@@ -1427,8 +1427,8 @@ function showProgressionPreview(day, id) {
         <label class="field" data-unit-input hidden><span>${t('外加重量單位')}</span><select name="externalUnit">${chooseMachineUnit ? `<option value="">${t('請選擇機台單位')}</option>` : ''}<option>kg</option><option>lb</option></select></label>
         <label class="field" data-step-input hidden><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="assistanceStep" inputmode="decimal" min="0" step="any"></label>
         <label class="field" data-hole-input hidden><span>${t('下一個較低的可用孔位')}</span><input type="number" name="nextHole" inputmode="numeric" min="0" step="1"></label>` : ''}
-      <div data-progression-diff>${manual || transition ? '' : previewSets(item.exercise, item.sets, choices[0].sets)}</div>
-      ${manual && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
+      <div data-progression-diff>${manual || transition ? '' : previewSets(item.exercise, item.sets, choices[0].sets, item.exercise, '目前處方', choices[0].workSummary)}</div>
+      ${choices[0]?.oversized && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     ${(transition && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
@@ -1488,7 +1488,7 @@ function updateTransitionPreview(form, selectionChanged) {
         ...(actualLoad ? nativeWeightFields(choice.base, unit, item.exercise.weightBasis) : {}) } : set;
     });
     diff.innerHTML = previewSets(item.exercise, before, patch.sets, nextMove,
-      before.some((set, i) => set !== item.sets[i]) ? '目前處方（含本場實績）' : '目前處方');
+      before.some((set, i) => set !== item.sets[i]) ? '目前處方（含本場實績）' : '目前處方', choice.workSummary);
     if (patch.weightBasis && patch.weightBasis !== item.exercise.weightBasis) {
       const warmups = item.sets.filter(s => s.warmup);
       if (warmups.length) diff.innerHTML += `<p>${t('以下熱身組將另存為原記法的熱身項目。')}</p><ul>${warmups.map(s => `<li>${esc(core.formatRow({exercise:item.exercise,target:s},true,t,false))}</li>`).join('')}</ul>`;
@@ -2556,7 +2556,7 @@ document.addEventListener('change', async event => {
       const { item, choices } = modalContext.preview;
       const choice = input.value === '' ? null : choices[Number(input.value)];
       input.form.querySelector('[type=submit]').disabled = !choice;
-      input.form.querySelector('[data-progression-diff]').innerHTML = choice ? previewSets(item.exercise, item.sets, choice.sets) : '';
+      input.form.querySelector('[data-progression-diff]').innerHTML = choice ? previewSets(item.exercise, item.sets, choice.sets, item.exercise, '目前處方', choice.workSummary) : '';
       return;
     }
     if (input.dataset.sessionField === 'lightDay' && activeSession) {

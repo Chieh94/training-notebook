@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { createState, currentProgram, currentProgression, exportWeekly, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
 
@@ -586,6 +586,11 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         const labels = await evaluate(`Array.from(document.querySelector('${select}').options, option => option.textContent)`);
         assert.ok(labels.includes(label));
         await fill(select, labels.indexOf(label));
+        const result = currentProgression(finished, 1, squat.id, '2026-11-03').result;
+        const chosen = result.choices.find(choice => choice.label === label);
+        assert.equal(await evaluate("document.querySelector('[data-progression-work]').textContent"), chosen.workSummary);
+        assert.ok(exportWeekly(finished, '2026-11-03', '2026-11-03').includes(chosen.workSummary));
+        assert.ok(await evaluate(`document.querySelector('[data-item="${squat.id}"] .plan-suggestion').textContent.includes(${JSON.stringify(result.choices[0].workSummary)})`));
         const preview = await evaluate("Array.from(document.querySelectorAll('[data-progression-diff] tbody td:last-child'), cell => cell.textContent)");
         assert.deepEqual(preview, Array.from({ length: 5 }, (_, i) => i < reps.length ? `${weight} kg × ${reps[i]} 下` : '—'));
         await click('#progression-apply-form [type=submit]'); await saved();
@@ -637,28 +642,71 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(currentProgram(after).days[0].items[0].sets[0].weight,107.5);
       assert.equal(after.sessions[0].rows[0].actual.weight,100);
     });
-    await check('啞鈴達次數上限後遇到大級距，預設維持原重，可改此卡規則或明確選取試重', async () => {
+    await check('輔助啞鈴 25 → 30 lb，繼承上限預選，單卡明訂同值須手選，確認才儲存', async () => {
       let state = createState('2026-11-01');
-      const plans=structuredClone(currentProgram(state).days);
-      const db=plans[1].items[2];
-      for (const set of db.sets) Object.assign(set,dumbbellWeightFields(25,'lb'));
-      state=reviseProgram(state,plans,'2026-11-02');
-      const lift=startSession(state,2,'2026-11-03');
-      lift.rows=lift.rows.map(row=>row.itemId===db.id ? updateRow(row,{value:12,rpe:9},true) : row);
-      await load(saveSession(state,{...lift,ended:true})); await click('[data-tab=plan]');
-      await click('[data-action=select-plan-day][data-day="2"]');
-      const prompt = `[data-item="${db.id}"] .plan-suggestion`;
-      assert.match(await evaluate(`document.querySelector('${prompt}').textContent`),/30 lb（\+20%）/);
-      await click(prompt+' button');
-      const submit='#progression-apply-form [type=submit]';
-      assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
-      await click('#progression-apply-form [data-action=progression-item]');
-      await waitFor("document.querySelector('[name=progressionRole]').value==='accessory'");
-      await click('#progression-form [data-action=close-dialog]');
-      await click(prompt+' button'); await fill('[name=progressionChoice]',0);
-      assert.ok(await evaluate(`!document.querySelector('${submit}').disabled`));
-      await click(submit); await saved();
-      assert.deepEqual(currentProgram(await readState()).days[1].items[2].sets.map(s=>[s.weightLb,s.value]),[[30,8],[30,8],[30,8]]);
+      const plans = structuredClone(currentProgram(state).days);
+      const db = plans[1].items[2];
+      for (const set of db.sets) Object.assign(set, dumbbellWeightFields(25,'lb'), {value:12});
+      state = reviseProgram(state,plans,'2026-11-02');
+      const lift = startSession(state,2,'2026-11-03');
+      lift.rows = lift.rows.map(row=>row.itemId===db.id ? updateRow(row,{value:12,rpe:9},true) : row);
+      const finished = saveSession(state,{...lift,ended:true});
+      for (const custom of [false,true]) {
+        const nextPlans = structuredClone(currentProgram(finished).days);
+        nextPlans[1].items[2].progression.overrides.maxIncreasePct = 10;
+        const before = custom ? reviseProgram(finished,nextPlans,'2026-11-04') : finished;
+        await load(before); await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="2"]');
+        const prompt = `[data-item="${db.id}"] .plan-suggestion`;
+        assert.match(await evaluate(`document.querySelector('${prompt}').textContent`), /30 lb（\+20%）/);
+        await click(prompt+' button');
+        const submit = '#progression-apply-form [type=submit]';
+        const select = '[name=progressionChoice]';
+        assert.equal(await evaluate(`document.querySelector('${submit}').disabled`), custom);
+        assert.equal(await evaluate(`document.querySelector('${select}').value`), custom ? '' : '0');
+        await click('#progression-apply-form [data-action=progression-item]');
+        await waitFor("document.querySelector('[name=progressionRole]').value==='accessory'");
+        await click('#progression-form [data-action=close-dialog]');
+        assert.deepEqual((await readState()).programs, before.programs);
+        await click(prompt+' button');
+        if (custom) await fill(select,0);
+        assert.match(await evaluate("document.querySelector('[data-progression-work]').textContent"), /900 → 720 單顆 lb/);
+        await click(submit); await saved();
+        const after = await readState();
+        assert.equal(after.programs.length,before.programs.length+1);
+        assert.deepEqual(currentProgram(after).days[1].items[2].sets.map(s=>[s.weightLb,s.value]),[[30,8],[30,8],[30,8]]);
+        assert.deepEqual(after.sessions,before.sessions);
+      }
+    });
+    await check('主項停滯可從卡片讀原因，只有超幅手選時預設維持', async () => {
+      for (const tiny of [true,false]) {
+        let state = createState('2026-11-01');
+        state.profile.plates = [{weight:20,pairs:2},{weight:2.5,pairs:1},{weight:0.1,pairs:1}];
+        const plans = structuredClone(currentProgram(state).days);
+        const day = tiny ? 1 : 3;
+        const card = tiny ? plans[0].items[0] : plans[2].items[2];
+        if (!tiny) state.exercises.find(ex=>ex.id===card.exerciseId).machineStep = 10;
+        card.progression = {role:'main',overrides:{}};
+        card.sets = card.sets.slice(0,tiny ? 4 : 3).map(set=>({...set, weight:tiny ? 105 : 40, value:6}));
+        state = reviseProgram(state,plans,'2026-11-02');
+        const lift = startSession(state,day,'2026-11-03');
+        lift.rows = lift.rows.map(row=>row.itemId===card.id ? updateRow(row,{rpe:7.5},true) : row);
+        const finished = saveSession(state,{...lift,ended:true});
+        await load(finished); await click('[data-tab=plan]');
+        await click(`[data-action=select-plan-day][data-day="${day}"]`);
+        const prompt = `[data-item="${card.id}"] .plan-suggestion`;
+        const reason = tiny ? /0.2 kg.*1.25 kg.*6 下/ : /50 kg.*25%.*10%/;
+        assert.match(await evaluate(`document.querySelector('${prompt}').textContent`),reason);
+        await click(prompt+' button');
+        assert.match(await evaluate("document.querySelector('#exercise-dialog p').textContent"),reason);
+        if (tiny) assert.equal(await evaluate("document.querySelector('#progression-apply-form [type=submit]')"),null);
+        else {
+          assert.ok(await evaluate("document.querySelector('#progression-apply-form [type=submit]').disabled"));
+          await fill('[name=progressionChoice]',0);
+          assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"),/50 kg × 6/);
+        }
+        await click('#progression-apply-form [data-action=close-dialog]');
+        assert.deepEqual((await readState()).programs,finished.programs);
+      }
     });
     await check('訓練中可將本場標為輕量日，儲存、續練及取消標記均保留原本實績', async () => {
       await load(configured);
@@ -762,6 +810,18 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await openReason(first.id);
       assert.ok(await evaluate("!document.querySelector('#progression-apply-form [type=submit]')"));
       await click('#progression-apply-form [data-action=close-dialog]');
+    });
+    await check('另一分頁已儲存新處方，舊預覽確認保留新版本與實績', async () => {
+      await load(complete); await click('[data-tab=plan]'); await click(hint+' button');
+      const edited = structuredClone(currentProgram(complete).days);
+      edited[0].items[0].sets[0].value += 1;
+      const newer = reviseProgram(complete,edited,'2026-12-05');
+      await evaluate(`(async()=>{const s=await(await import('./src/storage.mjs')).openStore();try{await s.save(${JSON.stringify(newer)})}finally{s.close()}})()`);
+      await click('#progression-apply-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      const after = await readState();
+      assert.deepEqual(after.programs,newer.programs);
+      assert.deepEqual(after.sessions,complete.sessions);
     });
     await check('P181 同訓練日再開場後，上一場未勾累計為未完成，首頁仍可續練', async () => {
       await load(configured);

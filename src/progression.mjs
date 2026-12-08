@@ -273,7 +273,10 @@ function evidence(session, item, policy, options) {
   const atTop = reps.length > 0 && reps.every(group => group.length && group.every(v => v >= rule.maxReps));
   const allRpe = rpes.length === expectedRows && expectedRows > 0;
   const threshold = rule.role === 'main' ? rule.repeatRpe : rule.topRpe;
-  const qualifies = complete && allRpe && result.maxRpe <= threshold && (rule.role === 'main' || atTop) && (!policy?.rack || hole != null);
+  const otherwiseQualified = complete && (result.maxRpe == null || result.maxRpe <= threshold) &&
+    (rule.role === 'main' || atTop) && (!policy?.rack || hole != null);
+  const qualifies = allRpe && otherwiseQualified;
+  const missingRpeOnly = item.progression.version === 2 && !allRpe && otherwiseQualified;
   const performedLoad = planBase != null && actualBase != null && done.every(row => row.target.value != null && row.actual.value >= row.target.value) &&
     (equipment.kind === 'assisted' ? actualBase < planBase : actualBase > planBase) ? actualBase : null;
   // For a change of difficulty, each formal row must confirm the same condition.
@@ -285,13 +288,22 @@ function evidence(session, item, policy, options) {
     else if (['weighted','added'].includes(equipment.kind) && (actualBase > 0 || explicitZero) &&
         done.every(row => row.target.weight == null || nativeLoad(row.target, equipment) === actualBase)) regressionLoad = actualBase;
   }
-  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options, regressionLoad,
+  return { result, sets, rule, equipment, reps, complete, incomplete, qualifies, missingRpeOnly, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options, regressionLoad,
     actualSignature: uniform(attemptLoads) ?? (attemptLoads.length ? 'mixed' : null), consistentLoads };
 }
 
 const roundLoad = value => Number(value.toPrecision(13));
 const near = (a, b) => Math.abs(a - b) <= Number.EPSILON * 16 * Math.max(1, Math.abs(a), Math.abs(b));
 const increasePercent = (base, load) => roundLoad((load - base) / base * 100);
+
+function displayIncrease(percent, rule) {
+  const rounded = Number(percent.toFixed(2));
+  // Keep a visible distinction when rounding would put the value on the other side of a limit.
+  for (const limit of [rule.preferredIncreasePct, rule.maxIncreasePct]) {
+    if (Math.sign(percent - limit) !== Math.sign(rounded - limit)) return percent;
+  }
+  return percent > 0 && rounded === 0 ? '<0.01' : rounded;
+}
 
 function stockTotal(equipment) {
   return roundLoad(equipment.bar + equipment.plates.reduce((sum, plate) => sum + 2 * plate.weight * plate.pairs, 0));
@@ -340,6 +352,34 @@ function nextEquipmentStep(base, rule, equipment) {
   if (equipment.kind === 'barbell') return barCeiling(base, equipment, true);
   if (equipment.kind === 'dumbbell') return equipment.weights.find(weight => weight > base);
   return roundLoad(base + (equipment.step ?? rule.step));
+}
+
+function ordinaryLoad(item, base) {
+  return item.progression.version === 2 && base > 0 && !['assisted', 'bodyweight'].includes(item.progression.equipment.kind);
+}
+
+// Inventory weights are absolute. Machine ticks start at the observed load.
+function equipmentBound(base, target, rule, equipment, upper) {
+  if (equipment.kind === 'barbell') return upper ? barCeiling(target, equipment) : barFloor(target, equipment);
+  if (equipment.kind === 'dumbbell') {
+    return upper ? equipment.weights.find(w => w >= target) : equipment.weights.findLast(w => w <= target);
+  }
+  const step = equipment.step ?? rule.step;
+  const ticks = roundLoad((target - base) / step);
+  return roundLoad(base + (upper ? Math.ceil(ticks) : Math.floor(ticks)) * step);
+}
+
+function closestIncrease(base, first, rule, equipment) {
+  const firstPct = increasePercent(base, first);
+  if (firstPct > rule.maxIncreasePct) return first;
+  const limit = firstPct <= rule.preferredIncreasePct ? rule.preferredIncreasePct : rule.maxIncreasePct;
+  const target = roundLoad(base + rule.increment);
+  const probe = Math.min(target, roundLoad(base * (1 + limit / 100)));
+  const down = equipmentBound(base, probe, rule, equipment, false);
+  const up = equipmentBound(base, probe, rule, equipment, true);
+  const lower = down >= first ? down : first;
+  if (up == null || up < first || increasePercent(base, up) > limit) return lower;
+  return roundLoad(Math.abs(target - lower)) <= roundLoad(Math.abs(up - target)) ? lower : up;
 }
 
 function deloadWeights(base, rule, e) {
@@ -403,28 +443,32 @@ function loadChoice(item, load, resetReps, equipment, translate) {
   return { label, sets, load };
 }
 
-function sameWeightRepChoices(session, item, data, translate, currentItem) {
-  const { equipment, rule, reps, result, sets } = data;
-  if (item.progression.version !== 2 || rule.role !== 'main' || equipment.kind !== 'barbell' ||
-      item.exercise.unilateral || !(result.baseWeight > 0) ||
-      [item, currentItem].some(card => card && (card.group || card.sets.some(set => set.dropCount > 0)))) return [];
-  if (session.rows.some(row => row.itemId === item.id && !row.warmup && (row.added || !isMainRow(row)) && confirmedResult(row))) return [];
+function allowsMainRepChanges(session, item, currentItem, base) {
+  if (!ordinaryLoad(item, base) || item.progression.rule.role !== 'main' || item.exercise.unilateral) return false;
+  if ([item, currentItem].some(card => card && (card.group || card.sets.some(set => set.dropCount > 0)))) return false;
+  return !session.rows.some(row => row.itemId === item.id && !row.warmup && (row.added || !isMainRow(row)) && confirmedResult(row));
+}
 
+function sameWeightRepChoices(item, data, allowFixedSets, translate) {
+  const { equipment, reps, result, sets } = data;
   const completed = reps.map(group => group[0]);
   if (!completed.every(positiveInteger)) return [];
   const peak = Math.max(...completed);
-  if (peak - Math.min(...completed) > 1) return [];
   const total = completed.reduce((sum, value) => sum + value, 0);
   const perSet = peak + 1;
   const count = Math.ceil(total / perSet);
-  if (count < 2 || count >= sets.length) return [];
 
   function option(values, label) {
-    const targets = new Map(sets.slice(0, count).map((set, index) => [set.id, values[index]]));
+    const targets = new Map(sets.slice(0, values.length).map((set, index) => [set.id, values[index]]));
     const next = item.sets.filter(set => set.warmup || targets.has(set.id)).map(set => set.warmup ? { ...set }
       : { ...setLoad(set, result.baseWeight, equipment), value: targets.get(set.id) });
     return { repScheme: true, sets: next, label: translate(label, { weight: `${result.baseWeight} ${equipment.unit}`,
-      reps: values.join('／'), count, perSet, total: values.reduce((sum, value) => sum + value, 0) }) };
+      reps: values.join('／'), count: values.length, perSet, total: values.reduce((sum, value) => sum + value, 0) }) };
+  }
+  if (peak - Math.min(...completed) > 1 || count < 2 || count >= sets.length) {
+    if (!allowFixedSets || !sets.every(set => positiveInteger(set.value)) || sets.every(set => set.value >= 6)) return [];
+    const values = sets.map(set => set.value < 6 ? set.value + 1 : set.value);
+    return [option(values, '同重 {weight}，維持 {count} 組，各組 {reps} 下（共 {total} 下）')];
   }
   const even = Math.floor(total / count);
   const balanced = Array.from({ length: count }, (_, i) => even + Number(i < total % count));
@@ -439,53 +483,58 @@ function preferFiveKg(choices, item, data, translate) {
   const { equipment, rule, result } = data;
   const target = roundLoad(result.baseWeight + 5);
   const percent = increasePercent(result.baseWeight, target);
-  if (percent > rule.preferredIncreasePct || choices[0]?.load >= target) return;
+  if (percent > rule.preferredIncreasePct || !calculatePlates(target, equipment.bar, equipment.plates).exact) return;
   const index = choices.findIndex(choice => choice.load === target);
-  if (index >= 0) {
-    choices.unshift(...choices.splice(index, 1));
-  } else if (calculatePlates(target, equipment.bar, equipment.plates).exact) {
-    const choice = loadChoice(item, target, null, equipment, translate);
-    choice.percent = Number(percent.toFixed(2));
+  let choice;
+  if (index >= 0) [choice] = choices.splice(index, 1);
+  else {
+    choice = loadChoice(item, target, null, equipment, translate);
+    choice.percent = displayIncrease(percent, rule);
     choice.label = translate('{target}（+{percent}%）', { target: choice.label, percent: choice.percent });
-    choices.unshift({ ...choice, lowerBodyIncrease: true });
   }
+  choice.lowerBodyIncrease = true;
+  choices.splice(result.maxRpe <= rule.easyRpe ? 0 : Math.min(1, choices.length), 0, choice);
 }
 
 // Percentages use the total change from the session's baseline, in its native unit.
-function increaseChoices(item, data, translate) {
+function increaseChoices(item, data, translate, currentItem) {
   const { rule, equipment, result } = data;
   const base = result.baseWeight;
   const reset = rule.role === 'accessory' ? rule.minReps : null;
-  const percentageApplies = item.progression.version === 2 && base > 0 && equipment.kind !== 'assisted';
-  const multi = percentageApplies && result.maxRpe <= rule.multiStepRpe && rule.maxSteps > 1;
+  if (!ordinaryLoad(item, base)) {
+    const load = nextLoad(base, rule, equipment);
+    return Number.isFinite(load) && load !== base ? [loadChoice(item, load, reset, equipment, translate)] : [];
+  }
+  const minimum = roundLoad(base + rule.increment / 2);
+  const first = equipmentBound(base, minimum, rule, equipment, true);
+  if (!Number.isFinite(first) || first <= base) return [];
+  const multi = result.maxRpe <= rule.multiStepRpe && rule.maxSteps > 1;
   const count = multi ? rule.maxSteps : 1;
+  const source = currentItem?.progression ?? item.progression;
+  const manualLimit = rule.role === 'main' || source.overridden.includes('maxIncreasePct');
   const choices = [];
-  let previous = base, preferred = 0;
+  let load = multi ? first : closestIncrease(base, first, rule, equipment);
+  let preferred = 0;
   for (let step = 1; step <= count; step++) {
-    let load = multi ? nextEquipmentStep(previous, rule, equipment) : nextLoad(base, rule, equipment);
-    if (!multi && percentageApplies && load > base && increasePercent(base, load) > rule.maxIncreasePct) {
-      // An ordinary configured increase may skip available weights. Try the actual
-      // next step before presenting an oversized single step for manual selection.
-      const nearest = nextEquipmentStep(base, rule, equipment);
-      if (nearest > base && nearest < load) load = nearest;
-    }
-    if (!Number.isFinite(load) || load === previous || (multi && load < previous)) break;
-    const percent = percentageApplies ? increasePercent(base, load) : null;
-    const large = percent != null && percent > rule.maxIncreasePct;
+    const percent = increasePercent(base, load);
+    const large = percent > rule.maxIncreasePct;
     if (step > 1 && large) break;
     const choice = loadChoice(item, load, reset, equipment, translate);
-    if (percent != null) {
-      choice.percent = percent > 0 && percent < 0.01 ? '<0.01' : Number(percent.toFixed(2));
-      choice.label = multi
-        ? translate('{target}（{steps} 階，+{percent}%）', { target: choice.label, steps: step, percent: choice.percent })
-        : translate('{target}（+{percent}%）', { target: choice.label, percent: choice.percent });
-      if (multi) choice.steps = step;
-      if (large) choice.manual = true;
-      if (percent <= rule.preferredIncreasePct) preferred = choices.length;
+    choice.percent = displayIncrease(percent, rule);
+    choice.label = multi
+      ? translate('{target}（{steps} 階，+{percent}%）', { target: choice.label, steps: step, percent: choice.percent })
+      : translate('{target}（+{percent}%）', { target: choice.label, percent: choice.percent });
+    if (multi) choice.steps = step;
+    if (large) {
+      choice.oversized = true;
+      if (manualLimit) choice.manual = true;
     }
+    if (percent <= rule.preferredIncreasePct) preferred = choices.length;
     choices.push(choice);
-    previous = load;
-    if (large) break;
+    if (large || step === count) break;
+    const next = nextEquipmentStep(load, rule, equipment);
+    if (!Number.isFinite(next) || next <= load) break;
+    load = next;
   }
   if (preferred > 0) choices.unshift(...choices.splice(preferred, 1));
   return choices;
@@ -529,17 +578,37 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   const canAdjustLoad = !unresolved && !unknownBarWeight(item.exercise, catalog) && !missingMachineStep(item, catalog);
   if (incomplete) {
     if (r.failures < rule.failCount) return finish('incomplete', '正式組未完成，本次不加重');
-    if (comparable && sameRack && canAdjustLoad) {
+    const knownLoad = comparable && sameRack && canAdjustLoad;
+    if (knownLoad) {
       r.choices = deloadWeights(r.baseWeight, rule, equipment).map(load => loadChoice(item, load, null, equipment, translate));
     }
     if (!unresolved && data.regressionCount >= rule.failCount) {
       r.choices.unshift(...bodyweightDeloadChoices(item, data, translate));
     }
+    const specialRegression = rule.role === 'accessory' && (data.policy?.rack || data.options.pull);
+    const outsideRange = knownLoad && ordinaryLoad(item, r.baseWeight) && !specialRegression && !r.choices.length;
     if (sets.length > 1) {
       r.choices.push({
         label: translate('減為 {count} 個正式組', { count: sets.length - 1 }),
         sets: item.sets.filter(set => set.id !== sets.at(-1).id).map(set => ({ ...set })),
       });
+    } else if (outsideRange && rule.role === 'main' && sets[0].value > 1) {
+      const choice = loadChoice(item, r.baseWeight, sets[0].value - 1, equipment, translate);
+      r.choices.push({ ...choice, fewerReps: true });
+    }
+    if (outsideRange) {
+      let lighter;
+      if (equipment.kind === 'barbell') lighter = barFloor(r.baseWeight - Number.EPSILON * Math.max(1, r.baseWeight) * 16, equipment);
+      else if (equipment.kind === 'dumbbell') lighter = equipment.weights.findLast(weight => weight < r.baseWeight);
+      else lighter = roundLoad(r.baseWeight - (equipment.step ?? rule.step));
+      if (Number.isFinite(lighter) && lighter >= 0 && lighter < r.baseWeight) {
+        const choice = loadChoice(item, lighter, null, equipment, translate);
+        const percent = Number((-increasePercent(r.baseWeight, lighter)).toFixed(2));
+        choice.manual = true;
+        choice.label = translate('{target}（−{percent}%，手選）', { target: choice.label, percent });
+        r.choices.push(choice);
+      }
+      r.showReason = !r.choices.length;
     }
     finish('deload', r.choices.length ? '連續 {count} 次未完成，符合降重或減組條件' : '符合降重條件，目前沒有可用的較輕處方', { count: r.failures });
     if (data.policy?.rack && (equipment.kind === 'bodyweight' || data.explicitZero)) {
@@ -556,7 +625,13 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   if (!complete) return finish('insufficient', '正式組目標、實績或一致的負荷基準不足');
   const threshold = rule.role === 'main' ? rule.holdRpe : rule.topRpe;
   if (r.maxRpe != null && r.maxRpe > threshold) return finish('hold', '已記錄的最高 RPE {rpe} 超過門檻 {threshold}，維持處方', { rpe: r.maxRpe, threshold });
-  if (!allRpe) return finish('insufficient', '正式組 RPE 不完整（{count}／{total}）', { count: r.rpeCount, total: r.expectedRows });
+  if (!allRpe) {
+    if (data.missingRpeOnly && r.successes > 0) {
+      r.showReason = true;
+      return finish('insufficient', '正式組 RPE 不完整（{count}／{total}），保留前次 {success} 次達標。', { count: r.rpeCount, total: r.expectedRows, success: r.successes });
+    }
+    return finish('insufficient', '正式組 RPE 不完整（{count}／{total}）', { count: r.rpeCount, total: r.expectedRows });
+  }
   const policy = rule.role === 'accessory' && (data.policy?.rack || data.policy?.load) ? data.policy : null;
   const { options, legacyAssistance, zeroAssistance } = data;
   if (zeroAssistance && !atTop && options.earlyNotice) {
@@ -569,10 +644,11 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   }
   if (rule.role === 'accessory' && !atTop) {
     const targets = reps.map(group => group.map(value => Math.min(value + 1, rule.maxReps)));
-    if (targets.some(group => uniform(group) == null)) {
+    if (item.progression.version === 1 && targets.some(group => uniform(group) == null)) {
       return finish('reps', '左右側下次目標不同，各組（左／右）為 {targets} 下', { targets: targets.map(group => group.join('／')).join('、') });
     }
-    const byId = new Map(sets.map((set, i) => [set.id, targets[i][0]]));
+    const sharedTargets = targets.map(group => Math.min(...group));
+    const byId = new Map(sets.map((set, i) => [set.id, sharedTargets[i]]));
     const saveActualBase = canAdjustLoad && r.baseSource === 'actual' && (zeroAssistance || !(equipment.kind === 'added' && r.baseWeight === 0));
     const next = item.sets.map(set => {
       if (set.warmup) return { ...set };
@@ -580,7 +656,10 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
       return { ...target, value: byId.get(set.id) };
     });
     if (saveActualBase || sets.some(set => set.value !== byId.get(set.id))) {
-      r.choices = [{ label: translate('維持重量，各組 {reps} 下', { reps: targets.map(group => group[0]).join('／') }), sets: next }];
+      r.choices = [{ label: translate('維持重量，各組 {reps} 下', { reps: sharedTargets.join('／') }), sets: next }];
+    }
+    if (item.progression.version === 2 && item.exercise.unilateral) {
+      return finish('reps', '尚有一側未達上限，各組取較弱側實做加一下，最多 {limit} 下。', { limit: rule.maxReps });
     }
     return finish('reps', '尚有正式組未達次數上限，各組依實際次數加一下');
   }
@@ -599,7 +678,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     r.choices = bodyweightChoices(item, policy, policy.rack ? data.hole : null, unloaded ? 0 : data.actualBase, translate);
     if (!unloaded) {
       r.choices = r.choices.filter(c => c.kind === 'lowerRack');
-      for (const choice of increaseChoices(item, data, translate)) r.choices.push({ ...choice, kind: 'rackLoadStep', hole: data.hole,
+      for (const choice of increaseChoices(item, data, translate, currentItem)) r.choices.push({ ...choice, kind: 'rackLoadStep', hole: data.hole,
         label: translate('同孔加重至 {target}', { target: choice.label }) });
     }
     if (r.choices.length) {
@@ -616,31 +695,42 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   if (equipment.kind === 'bodyweight' || (['added', 'assisted'].includes(equipment.kind) && r.baseWeight === 0)) {
     return finish('hold', '已達徒手界線，此處方沒有下一個負重級距');
   }
+  if (!canAdjustLoad && item.progression.version === 2) r.showReason = true;
   if (unresolved) return finish('insufficient', '器材來源尚未確認，請手填重量。');
   if (unknownBarWeight(item.exercise, catalog)) return finish('insufficient', '這支槓的自重尚未設定，請手填總重。');
   if (missingMachineStep(item, catalog)) return finish('insufficient', item.exercise.loadEquipment || needsCardEquipment(item.exercise, catalog) ? '請填寫這張卡的實際器材級距，才能建議升降重。' : '磅制器材級距未設定，請先填寫級距');
-  const weights = increaseChoices(item, data, translate);
-  const lowerBody = r.baseWeight > 0 && lowerBodyLoadPolicy(item, catalog);
-  if (lowerBody === 'prefer5kg') preferFiveKg(weights, item, data, translate);
-  const repChoices = sameWeightRepChoices(session, item, data, translate, currentItem);
-  if (lowerBody && weights.length && weights.every(choice => roundLoad(choice.load - r.baseWeight) < rule.increment)) {
-    for (const choice of weights) Object.assign(choice, { manual: true, smallIncrement: true });
-    r.choices = [...repChoices, ...weights];
-    return finish(repChoices.length ? 'reps' : 'increase',
-      '最高 RPE {rpe}。目前可選的加重幅度低於設定的 {increment} kg，可維持 {base} kg，或自行選取較小增量。',
-      { rpe: r.maxRpe, increment: rule.increment, base: r.baseWeight });
+  const weights = increaseChoices(item, data, translate, currentItem);
+  const policyItem = currentItem?.progression ? currentItem : item;
+  if (r.baseWeight > 0 && lowerBodyLoadPolicy(policyItem, catalog) === 'prefer5kg') preferFiveKg(weights, item, data, translate);
+  const allowReps = allowsMainRepChanges(session, item, currentItem, r.baseWeight);
+  const hasWeight = weights.some(choice => !choice.manual);
+  const repChoices = allowReps ? sameWeightRepChoices(item, data, !hasWeight, translate) : [];
+  r.choices = hasWeight ? [...weights, ...repChoices] : [...repChoices, ...weights];
+  if (!weights.length && ordinaryLoad(item, r.baseWeight)) {
+    const next = nextEquipmentStep(r.baseWeight, rule, equipment);
+    r.showReason = true;
+    const unit = equipment.unit;
+    r.reason = next > r.baseWeight
+      ? translate('下一格 {next} {unit}（+{delta} {unit}），低於本卡門檻 {minimum} {unit}。', {
+        next, unit, delta: roundLoad(next - r.baseWeight), minimum: roundLoad(rule.increment / 2) })
+      : translate('此器材庫存沒有高於 {base} {unit} 的可用重量。', { base: r.baseWeight, unit });
+    if (allowReps && !repChoices.length && sets.every(set => set.value >= 6)) r.reason += ' ' + translate('每組已達 6 下。');
+    r.action = repChoices.length ? 'reps' : 'hold';
+    return r;
   }
-  r.choices = [...weights, ...repChoices];
-  if (!weights.length) {
-    if (repChoices.length) return finish('reps', '槓架沒有更重的可用重量，可維持重量並調整每組次數。');
-    return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
-  }
+  if (!weights.length) return finish('hold', '已達加重條件，但此器材沒有可用的下一級');
   const first = weights[0], load = first.load;
   if (policy && load === 0 && (equipment.kind === 'assisted' || legacyAssistance)) {
     r.unassistedNext = true;
     return finish('increase', '已達最後一格輔助，下次可試徒手，每組 {reps} 下。', { reps: rule.minReps });
   }
-  if (first.manual) return finish('increase', '下一個重量增加 {percent}%，超過可選增幅 {limit}%。可保留原重，或自行選擇試重。', { percent: first.percent, limit: rule.maxIncreasePct });
+  if (first.oversized) {
+    const params = { weight: load, unit: equipment.unit, percent: first.percent, limit: rule.maxIncreasePct, reps: rule.minReps };
+    if (!first.manual) return finish('increase', '下一格 {weight} {unit}（+{percent}%）超過全域上限 {limit}%，全組達標，預選此格並回到每組 {reps} 下。', params);
+    finish(repChoices.length ? 'reps' : 'increase', '下一格 {weight} {unit}（+{percent}%）超過本卡上限 {limit}%，試重須手選。', params);
+    if (allowReps && !repChoices.length && sets.every(set => set.value >= 6)) r.reason += ' ' + translate('每組已達 6 下。');
+    return r;
+  }
   if (first.lowerBodyIncrease) return finish('increase', '正式組全部達標，最高 RPE {rpe}。槓鈴主項可加 5 kg 至 {weight} kg（+{percent}%）。',
     { rpe: r.maxRpe, weight: load, percent: first.percent });
   if (weights.length > 1) return finish('increase', '最高 RPE {rpe}，可依器材選擇加重階數。優先建議 {weight}。', { rpe: r.maxRpe, weight: `${load} ${equipment.unit}` });
@@ -649,9 +739,11 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     if (equipment.kind === 'barbell' && item.progression.version === 2 && first.steps == null) {
       const target = roundLoad(r.baseWeight + rule.increment);
       const capped = r.baseWeight > 0 && increasePercent(r.baseWeight, target) > rule.maxIncreasePct;
-      const reason = capped
-        ? '最高 RPE {rpe}。設定加重 {increment} 至 {target}，超過 {limit}% 增幅上限。建議 {weight}（+{delta}）。'
-        : '最高 RPE {rpe}。設定加重 {increment}，這個槓架配不出目標 {target}。建議 {weight}（+{delta}）。';
+      let reason = '最高 RPE {rpe}。設定加重 {increment}，這個槓架配不出目標 {target}。建議 {weight}（+{delta}）。';
+      if (capped) reason = '最高 RPE {rpe}。設定加重 {increment} 至 {target}，超過 {limit}% 增幅上限。建議 {weight}（+{delta}）。';
+      else if (calculatePlates(target, equipment.bar, equipment.plates).exact) {
+        reason = '最高 RPE {rpe}。按優先增幅選 {weight}（+{delta}）。';
+      }
       const weightText = value => `${value} ${equipment.unit}`;
       return finish('increase', reason, { rpe: r.maxRpe, increment: weightText(rule.increment), target: weightText(target),
         limit: rule.maxIncreasePct, weight: weightText(load), delta: weightText(delta) });
@@ -659,6 +751,37 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     return finish('increase', '正式組全部達標，最高 RPE {rpe}。依器材可用重量，實際增加 {delta} {unit}', { rpe: r.maxRpe, delta, unit: equipment.unit });
   }
   return finish('increase', '正式組全部達標，最高 RPE {rpe}，符合進階條件', { rpe: r.maxRpe });
+}
+
+// The comparison starts with confirmed performance, even if the plan targets were blank or exceeded.
+function addWorkComparisons(item, data, translate) {
+  const { result, actualBase, equipment, reps } = data;
+  const sides = item.exercise.unilateral ? 2 : 1;
+  if (!result.choices.length || !ordinaryLoad(item, actualBase) || !data.comparable || !data.sameRack ||
+      reps.some(group => group.length !== sides)) return;
+  const actualReps = reps.flat().reduce((sum, value) => sum + value, 0);
+  const actualVolume = roundLoad(actualBase * actualReps);
+  if (!(actualVolume > 0)) return;
+  const signed = value => value > 0 ? '+' + value : String(value);
+  let unit = equipment.unit;
+  if (equipment.kind === 'dumbbell') unit = translate('單顆 {unit}', { unit });
+  if (['added','weighted'].includes(equipment.kind)) unit = translate('外加 {unit}', { unit });
+  for (const choice of result.choices) {
+    if (!choice.sets) continue;
+    let count = 0, volume = 0;
+    for (const set of choice.sets.filter(s => !s.warmup)) {
+      const weight = nativeLoad(set, equipment);
+      if (weight == null || !positiveInteger(set.value)) { volume = NaN; break; }
+      count += set.value * sides;
+      volume += weight * set.value * sides;
+    }
+    if (!Number.isFinite(volume)) continue;
+    volume = roundLoad(volume);
+    choice.workSummary = translate('正式組 {fromReps} → {toReps} 下（{repDelta}）。總量 {from} → {to} {unit}·下（{delta}，{pct}%）。', {
+      fromReps: actualReps, toReps: count, repDelta: signed(count - actualReps), from: actualVolume, to: volume, unit,
+      delta: signed(roundLoad(volume - actualVolume)), pct: signed(Number(increasePercent(actualVolume, volume).toFixed(2))),
+    });
+  }
 }
 
 // 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
@@ -710,9 +833,14 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     data.regressionCount = regressionCount;
     data.machine = machine;
     data.externalUnit = externalUnit;
-    r.successes = final && data.qualifies ? successes + 1 : 0;
+    if (final && data.qualifies) r.successes = successes + 1;
+    else if (final && data.missingRpeOnly) r.successes = successes;
     r.failures = final && data.incomplete && item.exercise.mode === 'reps' ? failures + 1 : 0;
-    if (entry === session) return decide(entry, ended, item, data, translate, catalog, currentItem);
+    if (entry === session) {
+      const result = decide(entry, ended, item, data, translate, catalog, currentItem);
+      addWorkComparisons(item, data, translate);
+      return result;
+    }
     successes = r.successes;
     failures = r.failures;
     priorIdentity = identity;

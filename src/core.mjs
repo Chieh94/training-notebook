@@ -1277,9 +1277,11 @@ function ruleDescription(item, catalog) {
   if (item.progression.version === 2 && !['assisted', 'bodyweight'].includes(equipment.kind)) {
     if (rule.maxSteps > 1) bands += `。負重為正且達加重條件、最高 RPE ≤ ${rule.multiStepRpe}，可選最多 ${rule.maxSteps} 階，優先總增幅 ≤${rule.preferredIncreasePct}%，可選至 ${rule.maxIncreasePct}%`;
     else bands += '。每次按設定幅度加重一次';
-    bands += `。下一級超過 ${rule.maxIncreasePct}% 時由使用者選擇是否試重。所有正式組用同一較高負荷達標時，先採認實做重量`;
+    if (rule.role === 'main' || overridden.includes('maxIncreasePct')) bands += `。下一級超過本卡上限 ${rule.maxIncreasePct}% 時須手選`;
+    else bands += `。全組達標且只有超過全域上限 ${rule.maxIncreasePct}% 的重量時，預選第一格並回到每組 ${rule.minReps} 下`;
+    bands += `。最小有效加幅 ${rule.increment / 2} ${equipment.unit}。所有正式組用同一較高負荷達標時，先採認實做重量`;
   }
-  if (lowerBodyLoadPolicy(item, catalog) === 'prefer5kg') bands += '。深蹲或硬舉主項能配出加 5 kg 且在優先增幅內時，優先列入建議';
+  if (lowerBodyLoadPolicy(item, catalog) === 'prefer5kg') bands += '。深蹲或硬舉主項可配加 5 kg 且在優先增幅內時，一次達標優先加 5 kg，連續達標優先一般幅度';
   const sources = [];
   if (overridden.length) sources.push(`個別覆寫（${overridden.map(key => progressionFields[key]).join('、')}）`);
   if (supportsMachineUnit(item.exercise) && item.exercise.machineStep != null && !overridden.includes('step')) sources.push(item.exercise.loadEquipment ? '級距沿用本卡器材設定' : '級距沿用共用器材設定');
@@ -1317,7 +1319,11 @@ function progressionResultText(item, result) {
   if (result.action === 'light') return result.reason;
   const rpe = result.maxRpe == null ? '—' : result.maxRpe;
   const baseline = result.baseWeight == null ? '' : `；基準 ${result.baseWeight} ${result.unit}（${result.baseSource === 'actual' ? '依本次實際重量' : '依課表重量'}）`;
-  const choices = result.choices.map(choice => choice.kind ? choice.label : `${choice.label}（${planSetText(item.exercise, choice.sets.filter(set => !set.warmup))}）`);
+  const choices = result.choices.map(choice => {
+    const text = choice.kind ? choice.label : `${choice.label}（${planSetText(item.exercise, choice.sets.filter(set => !set.warmup))}）`;
+    const manual = choice.manual && choice.oversized ? '（手選）' : '';
+    return text + manual + (choice.workSummary ? ' ' + choice.workSummary : '');
+  });
   return `最高 RPE ${rpe}（${result.rpeCount}／${result.expectedRows} 筆），連續達標 ${result.successes ?? '—'} 次、未完成 ${result.failures ?? '—'} 次${baseline}。規則結果：${markdownText(result.reason)}${result.bodyweightNotice ? ' ' + markdownText(result.bodyweightNotice) : ''}${choices.length ? '。可選處方：' + markdownText(choices.join('；')) : ''}。`;
 }
 

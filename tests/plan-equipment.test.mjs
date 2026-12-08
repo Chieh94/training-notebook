@@ -125,7 +125,8 @@ test('特殊器材依各卡實際級距，級距未知與特殊槓均不產生�
   for (const [name,weight] of [['壺鈴擺盪',16],['T 槓划船',15]]) {
     assert.deepEqual(result(name,weight).choices, [], name);
     assert.deepEqual(result(name,weight,null,true).choices, [], name);
-    assert.equal(result(name,weight,4).choices[0].load,weight+4);
+    const choices = result(name,weight,4).choices;
+    assert.deepEqual(choices.map(c=>[c.sets[0].weight,c.sets[0].value,!!c.manual]),[[weight,6,false],[weight+4,5,true]]);
   }
   for (const id of ['library-biceps-02','library-quads-07','library-glutes-05']) {
     const name = base.exercises.find(m => m.id === id).name;
@@ -184,7 +185,8 @@ test('三支特殊槓各取設定的實重，開訓與加重依快照，改設�
   session.rows = session.rows.map(row=>updateRow(row,{value:5,rpe:7},true));
   session.ended = true;
   state = roundTrip(saveSession(state,session));
-  assert.equal(currentProgression(state,1,'bar0',date).result.choices[0].load,50);
+  const choices = currentProgression(state,1,'bar0',date).result.choices;
+  assert.deepEqual(choices.map(c=>[c.sets[0].weight,c.sets[0].value,!!c.manual]),[[40,6,false],[50,5,true]]);
   const updated = {...state,profile:{...state.profile,specialBarWeights:{'library-biceps-02':12.5}}};
   const extra = addExtraRows(old, state.exercises.find(move => move.id === 'library-biceps-02'), 1, state);
   const last = extra.rows.at(-1);
@@ -278,7 +280,7 @@ test('同族衝突、倒序與無歷史只保留可證實的來源，已標記�
       assert.equal(unknownBarWeight(occupant,catalog),false);
     }
   }
-  for (const [marked,expected] of [[false,0],[true,1]]) {
+  for (const marked of [false,true]) {
     const kb = names(base,'壺鈴擺盪');
     const move = {...kb, name:'我的單手重量', equipmentZone:'kg', ...(marked?{customLibraryId:true}:{})};
     delete move.equipmentOrigin;
@@ -291,7 +293,7 @@ test('同族衝突、倒序與無歷史只保留可證實的來源，已標記�
     session.rows = session.rows.map(r=>updateRow(r,{value:5,rpe:7},true));
     session.ended = true;
     const result = currentProgression(roundTrip(saveSession(planned,session)),1,'kb',date).result;
-    assert.equal(result.choices.length,expected);
+    assert.deepEqual(result.choices.map(c=>[c.sets[0].weight,c.sets[0].value,!!c.manual]),marked ? [[16,6,false],[18,5,true]] : []);
   }
 });
 

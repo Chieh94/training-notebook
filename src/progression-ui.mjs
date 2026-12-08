@@ -18,7 +18,8 @@ export function planSuggestion(item, result, choices, catalog) {
     return { title, detail: result.reason, reduction: false };
   }
   if (!choices.length && result?.bodyweightNotice) return { title: result.bodyweightNotice, detail: '', reduction: false };
-  if (!choices.length) return null;
+  if (!choices.length) return result?.showReason
+    ? { title: t('維持目前處方'), detail: result.reason, reduction: false } : null;
   const { action, baseWeight, unit, maxRpe } = result;
   const { equipment, rule } = item.progression;
   const assistance = equipment.kind === 'assisted' || (equipment.kind === 'added' && baseWeight < 0);
@@ -38,7 +39,13 @@ export function planSuggestion(item, result, choices, catalog) {
       else title = t('建議轉為機台輔助');
       return { title, detail: result.reason, reduction: true };
     }
-    const loads = choices.filter(choice => choice.load != null);
+    const first = choices[0];
+    if (first.fewerReps || first.manual) {
+      const title = first.manual ? t('維持目前處方') : first.label;
+      const detail = first.manual ? first.label : result.reason;
+      return { title, detail, reduction: true };
+    }
+    const loads = choices.filter(choice => choice.load != null && !choice.manual);
     const fewerSets = choices.find(choice => choice.sets.length < item.sets.length);
     if (fewerSets && loads.length) {
       title = t(assistance ? '建議增加輔助量或減一組' : '建議降重或減一組');
@@ -58,18 +65,18 @@ export function planSuggestion(item, result, choices, catalog) {
     const reps = choices[0].sets.filter(set => !set.warmup).map(set => set.value).join('／');
     title = baseWeight == null ? t('建議各組目標 {reps} 下', { reps })
       : t(assistance ? '建議維持輔助量 {weight}，各組 {reps} 下' : '建議維持 {weight}，各組 {reps} 下', { weight: weightText(baseWeight), reps });
-    detail = t('次數上限 {limit} 下 · 最高 RPE {rpe}', { limit: rule.maxReps, rpe: maxRpe });
+    detail = item.exercise.unilateral && item.progression.version === 2 ? result.reason
+      : t('次數上限 {limit} 下 · 最高 RPE {rpe}', { limit: rule.maxReps, rpe: maxRpe });
   } else if (action === 'matchActual') {
     const assistedLoad = equipment.kind === 'assisted' || (equipment.kind === 'added' && choices[0].load < 0);
     title = t(assistedLoad ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: weightText(choices[0].load) });
     detail = t('所有正式組均已用此負荷完成');
-  } else if (choices[0].smallIncrement) {
-    title = t('可維持 {weight} 或選較小增量', { weight: weightText(baseWeight) });
+  } else if (choices[0].oversized) {
+    const first = choices[0];
+    title = first.manual ? t('下一個重量 {weight}（+{percent}%）', { weight: weightText(first.load), percent: first.percent })
+      : t('建議加重至 {weight}', { weight: weightText(first.load) });
     detail = result.reason;
-  } else if (choices[0].manual) {
-    title = t('下一個重量 {weight}（+{percent}%）', { weight: weightText(choices[0].load), percent: choices[0].percent });
-    detail = t('增幅較大，可維持原重或自行選擇試重');
-  } else if (choices[0].lowerBodyIncrease) {
+  } else if (choices[0].lowerBodyIncrease && !choices[0].steps) {
     title = t('建議加重至 {weight}', { weight: weightText(choices[0].load) });
     detail = result.reason;
   } else if (choices.length > 1) {
@@ -117,9 +124,10 @@ function ruleFields(role, base, overrides, hidden) {
   return `<fieldset class="progression-fields" data-rule-role="${role}" ${hidden ? 'hidden disabled' : ''}>
     <legend>${t(roles[role])}</legend><div class="form-grid">${inputs.join('')}</div>
     <details class="progression-steps"><summary>${t('加重階數與增幅')}</summary>
-      <p class="hint">${t('填 1 時沿用一般加重幅度。多階按器材逐階計算，預選優先範圍內最高一階。若下一級已超過可選上限，可自行選擇試重。')}</p>
-      ${role === 'main' ? `<p class="hint">${t('槓鈴深蹲與硬舉主項沿用 2.5 kg 時，若槓架可配且在優先增幅內，會優先列入加 5 kg 的選項。可在單卡指定加重幅度。')}</p>` : ''}
-      ${role === 'accessory' ? `<p class="hint">${t('輔助動作須先全組達次數上限。輔助機每次減少一格輔助量。')}</p>` : ''}
+      <p class="hint">${t('加重至少達本卡設定幅度的一半。多階按器材逐階計算，預選優先範圍內最高一階。')}</p>
+      <p class="hint">${t(role === 'main'
+        ? '主項超過可選增幅時須手選。深蹲與硬舉沿用 2.5 kg 且可配 +5 kg 時，一次達標優先 +5，連續達標優先一般加幅。'
+        : '輔助動作全組達上限後，只有大格時會預選一格並回到次數下限。超過單卡明訂上限的重量須手選。輔助機依級距減少輔助量。')}</p>
       <div class="form-grid">${stepFields.map(inputFor).join('')}</div></details></fieldset>`;
 }
 
