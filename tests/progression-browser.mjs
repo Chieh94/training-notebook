@@ -564,6 +564,36 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     const session = startSession(configured, 1, '2026-11-03');
     session.rows = session.rows.map(row => row.itemId === first.id ? updateRow(row, {rpe: 7}, true) : row);
     const complete = saveSession(configured, {...session, ended:true});
+    await check('105 kg 深蹲五組達標、最高 RPE 7.5，可選 110 kg、同重 15 下或同重 16 下', async () => {
+      let state = createState('2026-11-01');
+      state.profile.plates = [{weight: 20, pairs: 3}, {weight: 2.5, pairs: 2}, {weight: 1, pairs: 1}, {weight: 0.1, pairs: 1}];
+      const days = structuredClone(currentProgram(state).days);
+      const squat = days[0].items[0];
+      for (const set of squat.sets) set.weight = 105;
+      state = reviseProgram(state, days, '2026-11-02');
+      const session = startSession(state, 1, '2026-11-03');
+      session.rows = session.rows.map(row => row.itemId === squat.id ? updateRow(row, { rpe: 7.5 }, true) : row);
+      const finished = saveSession(state, { ...session, ended: true });
+      for (const [label, weight, reps] of [
+        ['110 kg（+4.76%）', 110, [3, 3, 3, 3, 3]],
+        ['同重 105 kg，各組 4／4／4／3 下（共 15 下，與本次實做等量）', 105, [4, 4, 4, 3]],
+        ['同重 105 kg，4 組 × 4 下（共 16 下，多 1 下）', 105, [4, 4, 4, 4]],
+      ]) {
+        await load(finished); await click('[data-tab=plan]'); await openReason(squat.id);
+        assert.match(await evaluate("document.querySelector('#exercise-dialog p').textContent"), /最高 RPE 7\.5.*加 5 kg 至 110 kg/);
+        const select = '[name=progressionChoice]';
+        assert.equal(await evaluate(`document.querySelector('${select} option:checked').textContent`), '110 kg（+4.76%）');
+        const labels = await evaluate(`Array.from(document.querySelector('${select}').options, option => option.textContent)`);
+        assert.ok(labels.includes(label));
+        await fill(select, labels.indexOf(label));
+        const preview = await evaluate("Array.from(document.querySelectorAll('[data-progression-diff] tbody td:last-child'), cell => cell.textContent)");
+        assert.deepEqual(preview, Array.from({ length: 5 }, (_, i) => i < reps.length ? `${weight} kg × ${reps[i]} 下` : '—'));
+        await click('#progression-apply-form [type=submit]'); await saved();
+        const after = await readState();
+        assert.deepEqual(currentProgram(after).days[0].items[0].sets.map(set => [set.weight, set.value]), reps.map(value => [weight, value]));
+        assert.deepEqual(after.sessions, finished.sessions);
+      }
+    });
     await check('全域可設四階、單卡可覆寫三階，預覽列出實際增幅，確認才能寫入所選重量', async () => {
       const three = structuredClone(days);
       for (const set of three[0].items[0].sets) set.weight = 100;

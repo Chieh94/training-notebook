@@ -23,6 +23,12 @@ export function planSuggestion(item, result, choices, catalog) {
   const { equipment, rule } = item.progression;
   const assistance = equipment.kind === 'assisted' || (equipment.kind === 'added' && baseWeight < 0);
   const weightText = load => `${assistance ? Math.abs(load) : load} ${unit}`;
+  if (choices.some(choice => choice.repScheme)) {
+    const first = choices[0];
+    const title = first.repScheme || first.manual ? t('可維持 {weight} 調整組次', { weight: weightText(baseWeight) })
+      : t('建議加至 {weight}，或同重調整組次', { weight: weightText(first.load) });
+    return { title, detail: result.reason, reduction: false };
+  }
   let title, detail;
   if (action === 'deload') {
     const transition = choices.find(choice => choice.kind);
@@ -57,9 +63,15 @@ export function planSuggestion(item, result, choices, catalog) {
     const assistedLoad = equipment.kind === 'assisted' || (equipment.kind === 'added' && choices[0].load < 0);
     title = t(assistedLoad ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: weightText(choices[0].load) });
     detail = t('所有正式組均已用此負荷完成');
+  } else if (choices[0].smallIncrement) {
+    title = t('可維持 {weight} 或選較小增量', { weight: weightText(baseWeight) });
+    detail = result.reason;
   } else if (choices[0].manual) {
     title = t('下一個重量 {weight}（+{percent}%）', { weight: weightText(choices[0].load), percent: choices[0].percent });
     detail = t('增幅較大，可維持原重或自行選擇試重');
+  } else if (choices[0].lowerBodyIncrease) {
+    title = t('建議加重至 {weight}', { weight: weightText(choices[0].load) });
+    detail = result.reason;
   } else if (choices.length > 1) {
     const first = choices[0];
     title = first.steps > 1 ? t('建議升 {steps} 階至 {weight}', { steps: first.steps, weight: weightText(first.load) })
@@ -106,6 +118,7 @@ function ruleFields(role, base, overrides, hidden) {
     <legend>${t(roles[role])}</legend><div class="form-grid">${inputs.join('')}</div>
     <details class="progression-steps"><summary>${t('加重階數與增幅')}</summary>
       <p class="hint">${t('填 1 時沿用一般加重幅度。多階按器材逐階計算，預選優先範圍內最高一階。若下一級已超過可選上限，可自行選擇試重。')}</p>
+      ${role === 'main' ? `<p class="hint">${t('槓鈴深蹲與硬舉主項沿用 2.5 kg 時，若槓架可配且在優先增幅內，會優先列入加 5 kg 的選項。可在單卡指定加重幅度。')}</p>` : ''}
       ${role === 'accessory' ? `<p class="hint">${t('輔助動作須先全組達次數上限。輔助機每次減少一格輔助量。')}</p>` : ''}
       <div class="form-grid">${stepFields.map(inputFor).join('')}</div></details></fieldset>`;
 }

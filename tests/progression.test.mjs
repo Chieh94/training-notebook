@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   progressionDefaults, effectiveProgression, makeProgressionSnapshot, validateProgressionDefaults,
-  validateItemProgression, validateProgressionSnapshot, evaluateProgression, sameProgressionPlan,
+  validateItemProgression, validateProgressionSnapshot, evaluateProgression, sameProgressionPlan, stepFields,
 } from '../src/progression.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
 import { planSuggestion } from '../src/progression-ui.mjs';
@@ -289,6 +289,82 @@ test('已選槓片庫存缺少預設幅度時找下一個真的可配總重', ()
   assert.equal(sameProgressionPlan(pre,e.plannedItems[0]),true);
   pre.sets[0].weight = 80;
   assert.equal(sameProgressionPlan(pre,e.plannedItems[0]),false);
+});
+
+test('深蹲 105 kg、最高 RPE 7.5，普通加重以設定的目標選槓片', () => {
+  const plates = [{ weight: 20, pairs: 3 }, { weight: 2.5, pairs: 2 }, { weight: 1, pairs: 1 }, { weight: 0.1, pairs: 1 }];
+  function squat(overrides = {}, stock = plates) {
+    return attempt('squat', {
+      loads: Array(5).fill(105), reps: Array(5).fill(3), rpes: [7, 7, 7, 7.5, 7.5],
+      equipment: { barWeight: 20, plates: stock }, overrides,
+    });
+  }
+  const result = evaluation([squat()]);
+  assert.equal(result.choices[0].load, 107.2);
+  assert.deepEqual(result.choices[0].sets.map(set => [set.weight, set.value]), Array(5).fill([107.2, 3]));
+  assert.equal(evaluation([squat({}, [...plates, { weight: 1.25, pairs: 1 }])]).choices[0].load, 107.5);
+  assert.equal(evaluation([squat({ increment: 0.2 })]).choices[0].load, 105.2);
+  assert.equal(evaluation([squat({ increment: 4.4 })]).choices[0].load, 110);
+  assert.equal(evaluation([squat({ increment: 3.6 })]).choices[0].load, 107.2); // 108.6 is equidistant from 107.2 and 110.
+  assert.equal(evaluation([squat({ increment: 4.4, preferredIncreasePct: 4, maxIncreasePct: 4.5 })]).choices[0].load, 107.2);
+
+  const archived = squat();
+  const snapshot = archived.plannedItems[0].progression;
+  snapshot.version = 1;
+  for (const field of stepFields) delete snapshot.rule[field];
+  validateProgressionSnapshot(snapshot);
+  assert.equal(evaluation([archived]).choices[0].load, 105.2);
+});
+
+test('深蹲優先可配的 5 kg，微量加重須自行選擇，單卡幅度、增幅上限與 RPE 仍生效', () => {
+  function namedSquat(options = {}) {
+    const session = attempt('squat', { loads: Array(5).fill(105), reps: Array(5).fill(3), rpes: Array(5).fill(7.5), ...options });
+    Object.assign(session.plannedItems[0].exercise, { id: 'exercise-1', name: '低背槓深蹲' });
+    return session;
+  }
+  const progression = evaluation([namedSquat()]);
+  assert.equal(progression.choices[0].load, 110);
+  assert.equal(progression.choices[0].percent, 4.76);
+  assert.deepEqual(progression.choices.filter(choice => choice.repScheme).map(choice => choice.sets.map(set => set.value)), [[4,4,4,3], [4,4,4,4]]);
+  assert.equal(evaluation([namedSquat({ overrides: { increment: 2.5 } })]).choices[0].load, 107.5);
+  assert.equal(evaluation([namedSquat({ overrides: { preferredIncreasePct: 2 } })]).choices[0].load, 107.5);
+  assert.deepEqual(evaluation([namedSquat({ rpes: Array(5).fill(9) })]).choices, []);
+  assert.deepEqual(evaluation([namedSquat({ done: [3,3,3,3,2] })]).choices, []);
+  const tinyStock = { barWeight: 20, plates: [{weight: 20, pairs: 2}, {weight: 2.5, pairs: 1}, {weight: 0.1, pairs: 1}] };
+  const tiny = evaluation([namedSquat({ equipment: tinyStock })]);
+  assert.ok(tiny.choices[0].repScheme);
+  assert.ok(tiny.choices.find(choice => choice.load === 105.2).manual);
+  const requestedFive = evaluation([namedSquat({ equipment: tinyStock, overrides: { increment: 5 } })]);
+  assert.ok(requestedFive.choices[0].repScheme);
+  assert.ok(requestedFive.choices.find(choice => choice.load === 105.2).manual);
+  const requestedMicro = evaluation([namedSquat({ equipment: tinyStock, overrides: { increment: 0.2 } })]);
+  assert.equal(requestedMicro.choices[0].load, 105.2);
+  assert.ok(!requestedMicro.choices[0].manual);
+  const oneSet = evaluation([namedSquat({ equipment: tinyStock, loads: [105], reps: [3], rpes: [7.5] })]);
+  assert.equal(oneSet.choices[0].smallIncrement, true);
+  assert.equal(oneSet.choices[0].manual, true);
+});
+
+test('同重重排保留熱身、可採同重實績；組合與遞減組、額外實作量及缺 RPE 不重排', () => {
+  const entry = attempt('squat', { loads: Array(5).fill(null), actual: Array(5).fill(105),
+    reps: Array(5).fill(2), done: Array(5).fill(3), rpes: [7,7,7,7.5,7.5] });
+  const item = entry.plannedItems[0];
+  const warmup = { id: 'warm', warmup: true, weight: 40, value: 8, rpe: null };
+  item.sets.unshift(warmup);
+  const reps = evaluation([entry]).choices.filter(choice => choice.repScheme);
+  assert.deepEqual(reps.map(choice => choice.sets[0]), [warmup, warmup]);
+  assert.deepEqual(reps[0].sets.slice(1).map(set => set.weight), Array(4).fill(105));
+  assert.deepEqual(reps[0].sets.slice(1).map(set => set.value), [4,4,4,3]);
+  for (const patch of [{group: 'one'}, {sets: item.sets.map(s => ({...s, dropCount: 1}))}]) {
+    const activeItem = { ...item, ...patch };
+    const result = evaluateProgression([entry], entry, item.id, undefined, undefined, undefined, undefined, activeItem);
+    assert.ok(!result.choices.some(choice => choice.repScheme));
+  }
+  entry.rows.push({ ...entry.rows[0], added: true });
+  assert.ok(!evaluation([entry]).choices.some(choice => choice.repScheme));
+  entry.rows.pop();
+  entry.rows[0].actual.rpe = null;
+  assert.deepEqual(evaluation([entry]).choices, []);
 });
 
 test('機械級距從實際可用基準計算，非整倍數與小數比例均保留原始負荷', () => {

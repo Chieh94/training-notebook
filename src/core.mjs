@@ -3,7 +3,7 @@ import { appendLibraryExercises, isEarlySeedOrigin, libraryFamilyId } from './li
 import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, weightBasisLabel } from './plan-equipment.mjs';
 export { WEIGHT_BASES, planEquipmentChoices };
 import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
-import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep } from './progression.mjs';
+import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { TRAINING_GROUP_VERSION, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
@@ -625,7 +625,7 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   const source = latest?.plannedItems.find(entry => entry.id === itemId);
   const ongoing = !!latest && !isProgressionSessionEnded(state.sessions, latest, asOf);
   const result = item.progression && !ongoing && sameProgressionPlan(source, item, state)
-    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state) : null;
+    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state, item) : null;
   return { item, session: latest, result, ongoing };
 }
 
@@ -1279,6 +1279,7 @@ function ruleDescription(item, catalog) {
     else bands += '。每次按設定幅度加重一次';
     bands += `。下一級超過 ${rule.maxIncreasePct}% 時由使用者選擇是否試重。所有正式組用同一較高負荷達標時，先採認實做重量`;
   }
+  if (lowerBodyLoadPolicy(item, catalog) === 'prefer5kg') bands += '。深蹲或硬舉主項能配出加 5 kg 且在優先增幅內時，優先列入建議';
   const sources = [];
   if (overridden.length) sources.push(`個別覆寫（${overridden.map(key => progressionFields[key]).join('、')}）`);
   if (supportsMachineUnit(item.exercise) && item.exercise.machineStep != null && !overridden.includes('step')) sources.push(item.exercise.loadEquipment ? '級距沿用本卡器材設定' : '級距沿用共用器材設定');
