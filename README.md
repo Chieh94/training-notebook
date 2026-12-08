@@ -59,10 +59,8 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 
 ## 驗證
 
-```powershell
-node --test
-node tools/browser-check.mjs
-```
+- Node 測試執行 `node --test`。
+- 瀏覽器測試從 `codex/equipment-119` 工作樹執行 `npm run check:browser`。[工作樹位置與靜音設定](docs/討論紀錄/交接_143_瀏覽器測試靜音設定.md)
 
 第一項涵蓋規格第 12 節的資料、統計、歷史、同步、計時與槓片配法樣例。第二項使用電腦已安裝的 Chrome／Edge，透過獨立測試設定檔與臨時本機服務驗證訓練、週報、圖表、計時、同步及更新流程。畫面與結果保留於 `.local/`，不加入 Git。
 
