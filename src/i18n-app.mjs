@@ -10,7 +10,7 @@ export const appStrings = {
   '5 組 × 3 下': ['5 sets × 3 reps', '5セット × 3回'],
   '健身房的槓片不同？到 {settings} › {equipment}': ['Different plates at your gym? Go to {settings} › {equipment}.', 'ジムのプレートが違う場合は、{settings} › {equipment}へ。'],
   '做完一組，勾右邊的方框': ['Finish a set, then check the box', 'セットが終わったら右の枠をチェック'],
-  '按「{start}」。做完一組就勾右邊方框，會自動儲存並開始組休。': ['Tap “{start}”. After each set, check the box on the right to save it and start your rest timer.', '「{start}」を押します。各セットの後に右の枠をチェックすると、自動で保存され、休憩タイマーが始まります。'],
+  '按「{start}」。做完一組就勾右邊方框，會自動儲存並開始組休倒數計時。': ['Tap “{start}”. After each set, check the box on the right to save it and start your rest timer.', '「{start}」を押します。各セットの後に右の枠をチェックすると、自動で保存され、休憩タイマーが始まります。'],
   '{done}／5 組': ['{done}/5 sets', '{done}／5セット'],
   '試著勾第 1 組': ['Try checking set 1', '1セット目をチェックしてみましょう'],
   '第 1 組已儲存': ['Set 1 saved', '1セット目を保存しました'],

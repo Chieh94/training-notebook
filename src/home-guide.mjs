@@ -57,7 +57,7 @@ const steps = [
   },
   {
     title: '做完一組，勾右邊的方框',
-    body: () => t('按「{start}」。做完一組就勾右邊方框，會自動儲存並開始組休。', { start: t('開始訓練') }),
+    body: () => t('按「{start}」。做完一組就勾右邊方框，會自動儲存並開始組休倒數計時。', { start: t('開始訓練') }),
     example: setExample,
   },
   {
