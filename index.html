@@ -203,6 +203,12 @@
       <div class="actions end"><button type="button" data-action="close-bodyweight" data-i18n="取消">取消</button><button class="primary" type="submit" data-i18n="儲存">儲存</button></div>
     </form>
   </dialog>
+  <dialog id="history-chart-dialog" aria-labelledby="history-chart-title">
+    <header class="row between"><h2 id="history-chart-title" data-i18n="歷史圖表">歷史圖表</h2>
+      <button type="button" class="small primary" data-chart-done data-i18n="history.done">完成</button></header>
+    <div class="history-chart-options"><div data-chart-checked></div><div data-chart-available></div></div>
+    <p class="error" role="alert" hidden></p>
+  </dialog>
   <dialog id="chart-point-dialog" aria-labelledby="chart-point-title"></dialog>
   <dialog id="session-summary" aria-labelledby="summary-title"></dialog>
   <dialog id="plate-calculator" aria-labelledby="plate-title">

@@ -13,7 +13,8 @@ import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, usesProgres
 import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
-import { featuredHistoryCharts, historyCharts } from './history.mjs';
+import { featuredHistoryCharts, historyChartCandidates } from './history.mjs';
+import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON } from './storage.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
@@ -39,6 +40,8 @@ export const progress = createProgress(view => {
   drawProgress(view);
 });
 const dialog = document.querySelector('#exercise-dialog');
+const historyChartDialog = document.querySelector('#history-chart-dialog');
+const historyEditor = createHistoryChartEditor(historyChartDialog, { escapeHtml: esc, save: saveHistoryChartIds });
 const summaryDialog = document.querySelector('#session-summary');
 const plateDialog = document.querySelector('#plate-calculator');
 const dumbbellDialog = document.querySelector('#dumbbell-picker');
@@ -344,6 +347,7 @@ const openMuscles = new Set();
 const weightColumns = new Map();
 let localEditVersion = 0;
 let displayedCharts = [];
+let chartCandidates;
 let savedPlan = null;
 let progressionDraft;
 const saveFeedback = new WeakMap();
@@ -985,10 +989,27 @@ function renderExerciseDetail(move) {
     </div>
     <button type="button" data-action="edit-exercise" data-id="${esc(move.id)}">${t('編輯動作')}</button></article>`;
 }
+function historyChartCards() {
+  displayedCharts = featuredHistoryCharts(state, chartCandidates);
+  return displayedCharts.map(renderHistoryChart).join('');
+}
+async function saveHistoryChartIds(historyChartIds) {
+  try {
+    await persist(state, { profilePatch: { historyChartIds }, expectedState: state });
+  } catch (error) {
+    if (error.code !== 'STALE_DOCUMENT') throw error;
+    resetViewAfterImport(await store.load());
+    render();
+    notify('資料已更新，請重新編輯歷史圖表。', true);
+    return;
+  }
+  main.querySelector('.history-charts').innerHTML = historyChartCards();
+}
 function renderHistory() {
   const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
-  displayedCharts = featuredHistoryCharts(state);
-  return renderWeek() + `<div class="history-charts">${displayedCharts.map(renderHistoryChart).join('')}</div><details id="history-list" class="card disclosure"><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.map(session => {
+  chartCandidates = historyChartCandidates(state);
+  return renderWeek() + `<div class="history-chart-tools"><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯歷史圖表')}">${t('編輯')}</button></div>
+    <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.map(session => {
     const sets = core.sessionSummary(session).actual;
     const names = [...sessionExercises(session)].map(([itemId, move]) => {
       if (core.supportsSetRack(move, state)) {
@@ -1265,9 +1286,14 @@ function weightBasisOptions(mode, selected, move) {
   const bases = Object.fromEntries(Object.entries(all).filter(([key]) => core.isWeightBasisAllowed(mode, key)));
   return options(bases, Object.hasOwn(bases, selected) ? selected : Object.hasOwn(bases, 'bodyweight') ? 'bodyweight' : Object.keys(bases)[0]);
 }
+function persistExerciseChanges(next) {
+  const ids = next.profile.historyChartIds;
+  if (ids === state.profile.historyChartIds) return persist(next);
+  return persist(next, { profilePatch: { historyChartIds: ids }, expectedState: state });
+}
 async function persistExerciseList(next) {
   const previous = state;
-  const saving = persist(next), version = localEditVersion;
+  const saving = persistExerciseChanges(next), version = localEditVersion;
   try { await saving; }
   catch (error) {
     if (version === localEditVersion) state = { ...state, schemaVersion: previous.schemaVersion, exercises: previous.exercises, meta: previous.meta };
@@ -1742,7 +1768,7 @@ async function saveSessionWithSettings(next, session) {
   const updated = core.saveSession(next, session);
   if (updated !== state) {
     const previous = state;
-    const saving = persist(updated), version = localEditVersion;
+    const saving = persistExerciseChanges(updated), version = localEditVersion;
     try { await saving; }
     catch (error) { if (version === localEditVersion) state = previous; throw error; }
   }
@@ -2329,6 +2355,7 @@ document.addEventListener('click', async event => {
       }
       activeSession = null; tab = 'training'; render(); window.scrollTo({ top: 0 });
     }
+    if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
     if (action === 'export-json') download(exportJSON(state), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
@@ -2878,7 +2905,7 @@ function pendingInputMessage() {
   if (dialog.open || dumbbellDialog.open || plateDialog.open) return t('請先完成動作編輯，再立即同步。');
   if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return t('請先修正訓練中的輸入，再立即同步。');
   if (planHasEdits()) return t('請先儲存課表，再立即同步。');
-  if (weightDialog.open || profileHasEdits()) return t('請先儲存這一頁');
+  if (historyChartDialog.open || weightDialog.open || profileHasEdits()) return t('請先儲存這一頁');
   if (activeSession && !activeSession.counted) return t('請先確認已做的組，或離開這次訓練，再立即同步。');
   return '';
 }
@@ -2957,7 +2984,7 @@ export async function prepareForUpdate() {
   if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.rpe != null || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row))) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {
     notify('這次訓練還沒計次，請先確認已做的組，或返回離開這次訓練，再套用更新。'); return false;
   }
-  if (weightDialog.open || profileHasEdits()) {
+  if (historyChartDialog.open || weightDialog.open || profileHasEdits()) {
     notify('請先儲存這一頁'); return false;
   }
   return true;

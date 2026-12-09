@@ -1,5 +1,5 @@
 // Keep the gesture's preview in the DOM. The draft changes only on pointerup.
-export function enablePlanDrag(main, onDrop) {
+export function enablePlanDrag(main, onDrop, { listSelector = '.plan-page', itemSelector = '.plan-item', scrollSelector } = {}) {
   let drag = null;
   let frame = 0;
 
@@ -19,17 +19,21 @@ export function enablePlanDrag(main, onDrop) {
   }
 
   function autoScroll() {
-    const { y, footer, card } = drag;
+    const { y, footer, card, scroller, list } = drag;
     if (!card.isConnected) { finish(false); return; }
     const viewport = window.visualViewport;
-    const top = viewport?.offsetTop ?? 0;
-    const bottom = Math.min(footer.getBoundingClientRect().top, top + (viewport?.height ?? window.innerHeight));
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const bounds = scroller?.getBoundingClientRect();
+    const top = Math.max(viewportTop, bounds?.top ?? viewportTop);
+    const bottom = Math.min(bounds?.bottom ?? footer.getBoundingClientRect().top, viewportTop + (viewport?.height ?? window.innerHeight));
     const edge = 55;
     const up = Math.max(0, top + edge - y);
     const down = Math.max(0, y - (bottom - edge));
     const step = Math.max(-12, Math.min(12, (down - up) / 4));
     if (step) {
-      window.scrollBy(0, Math.sign(step) * Math.ceil(Math.abs(step)));
+      let distance = Math.sign(step) * Math.ceil(Math.abs(step));
+      if (scroller && distance > 0) distance = Math.min(distance, Math.max(0, list.getBoundingClientRect().bottom - bottom));
+      (scroller ?? window).scrollBy(0, distance);
       placeSlot();
     }
     frame = requestAnimationFrame(autoScroll);
@@ -51,10 +55,10 @@ export function enablePlanDrag(main, onDrop) {
 
   function finish(commit) {
     if (!drag) return;
-    const { pointerId, card, slot, peers } = drag;
+    const { pointerId, handle, card, slot, peers } = drag;
     drag = null;
     cancelAnimationFrame(frame);
-    if (main.hasPointerCapture(pointerId)) main.releasePointerCapture(pointerId);
+    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
     if (!slot) return;
     // The slot precedes the card that will follow the dropped item.
     const to = peers.findIndex(peer => slot.compareDocumentPosition(peer) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -69,17 +73,19 @@ export function enablePlanDrag(main, onDrop) {
   main.addEventListener('pointerdown', event => {
     const handle = event.target.closest('.plan-drag-handle');
     if (!handle || drag || !event.isPrimary || event.button !== 0) return;
-    const card = handle.closest('.plan-item');
-    const page = card.closest('.plan-page');
-    const peers = [...page.querySelectorAll('.plan-item')].filter(peer => peer !== card);
+    const card = handle.closest(itemSelector);
+    const list = card?.closest(listSelector);
+    if (!list) return;
+    const peers = [...list.querySelectorAll(itemSelector)].filter(peer => peer !== card);
     if (!peers.length) return;
     event.preventDefault();
     const rect = card.getBoundingClientRect();
     drag = {
-      pointerId: event.pointerId, card, peers, rect, footer: page.querySelector('.plan-save'),
+      pointerId: event.pointerId, handle, card, peers, rect, list, footer: list.querySelector('.plan-save'),
+      scroller: scrollSelector ? list.closest(scrollSelector) : null,
       startY: event.clientY, y: event.clientY, gripY: event.clientY - rect.top, slot: null,
     };
-    main.setPointerCapture(event.pointerId);
+    handle.setPointerCapture(event.pointerId);
   });
   // A tall plan can scroll the pointer over the header or the fixed footer.
   // Keep following the active gesture there even without pointer capture.
@@ -96,13 +102,21 @@ export function enablePlanDrag(main, onDrop) {
   window.addEventListener('pointerup', event => {
     if (drag?.pointerId !== event.pointerId) return;
     if (drag.slot) { drag.y = event.clientY; placeSlot(); }
+    if (drag.scroller && drag.slot) {
+      const inside = element => {
+        const rect = element.getBoundingClientRect();
+        return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      };
+      if (!inside(drag.list) || !inside(drag.scroller)) { finish(false); return; }
+    }
     finish(true);
   });
   const cancelPointer = event => {
     if (event.pointerId === drag?.pointerId) finish(false);
   };
   window.addEventListener('pointercancel', cancelPointer);
-  main.addEventListener('lostpointercapture', event => { if (event.target === main) cancelPointer(event); });
+  main.addEventListener('lostpointercapture', event => { if (event.target === drag?.handle) cancelPointer(event); });
+  main.addEventListener('close', () => finish(false));
   window.addEventListener('blur', () => finish(false));
   document.addEventListener('keydown', event => { if (event.key === 'Escape') finish(false); });
 }

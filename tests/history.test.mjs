@@ -1,9 +1,9 @@
 // 規格總表 v5 §12 v1.1：H01–H07 對應七列歷史圖表樣例。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featuredHistoryCharts, historyCharts } from '../src/history.mjs';
-import { saveSession, startSession, statistics, updateRow } from '../src/core.mjs';
-import { parseBackup } from '../src/storage.mjs';
+import { featuredHistoryCharts, historyChartCandidates, historyCharts } from '../src/history.mjs';
+import { addExercise, deleteExercise, historyChartIds, saveSession, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
+import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { fixtureState, makeRow, rowSession } from './fixtures.mjs';
 
 function session(rows, index = 0, date = `2026-11-${23 + index}`) {
@@ -235,13 +235,85 @@ test('沿用 E9 同重取主要值較大者，點選保留該組 RPE；只記秒
   assert.deepEqual([values(charts[1].series[0]), charts[1].series[0].unit], [[50], '秒']);
 });
 
-test('指定主項依現名和清單順序分卡，同名不同 id 分開、空圖與改名不顯示', () => {
-  const names = [['a','槓鈴臥推'], ['b','硬舉'], ['c','槓鈴臥推'], ['d','上斜啞鈴臥推'], ['z','低背槓深蹲']];
-  const exercises = names.map(([id,name]) => ({id,name}));
-  const sessions = [session(exercises.slice(0,4).reverse().map(move => record(80,5,move)))];
-  const state = {exercises, sessions};
-  assert.deepEqual(featuredHistoryCharts(state).map(chart=>chart.exerciseId), ['a','c','b']);
-  exercises[0].name = '臥推';
-  assert.deepEqual(featuredHistoryCharts(state).map(chart=>chart.exerciseId), ['c','b']);
-  assert.equal(sessions[0].rows.length, 4);
+function chartFixture() {
+  const state = fixtureState();
+  const names = [['a', '槓鈴臥推'], ['b', '硬舉'], ['c', '槓鈴臥推'], ['d', '上斜啞鈴臥推'], ['z', '低背槓深蹲']];
+  state.exercises = names.map(([id, name]) => ({ ...state.exercises[0], id, name }));
+  state.sessions = [session(state.exercises.slice(0, 4).reverse().map(move => record(80, 5, move)))];
+  return state;
+}
+const shownIds = state => featuredHistoryCharts(state).map(chart => chart.exerciseId);
+
+test('P264 A 改掉預設名稱前固定全部相符 ID，同名分卡、無圖點暫藏，歷史快照保留舊名', () => {
+  const state = chartFixture();
+  assert.deepEqual(shownIds(state), ['a', 'c', 'b']);
+  const renamed = updateExercise(state, 'a', { name: '臥推' });
+  assert.deepEqual(renamed.profile.historyChartIds, ['a', 'c', 'z', 'b']);
+  assert.deepEqual(shownIds(renamed), ['a', 'c', 'b']);
+  assert.equal(featuredHistoryCharts(renamed)[0].name, '臥推');
+  assert.equal(renamed.sessions[0].rows.at(-1).exercise.name, '槓鈴臥推');
+  assert.equal(Object.hasOwn(state.profile, 'historyChartIds'), false);
+});
+
+test('P264 A 改成預設名稱時也先固定；一般更名、未改名與已自訂清單維持原設定', () => {
+  const state = chartFixture();
+  assert.equal(updateExercise(state, 'a', { name: '槓鈴臥推' }).profile, state.profile);
+  assert.equal(updateExercise(state, 'd', { name: '上斜推舉' }).profile, state.profile);
+  const renamed = updateExercise(state, 'd', { name: '槓鈴站姿肩推' });
+  assert.deepEqual(renamed.profile.historyChartIds, ['a', 'c', 'z', 'b']);
+  assert.deepEqual(shownIds(renamed), ['a', 'c', 'b']);
+  for (const ids of [[], ['d', 'b']]) {
+    state.profile.historyChartIds = ids;
+    const custom = updateExercise(state, 'd', { name: '槓鈴站姿肩推' });
+    assert.deepEqual(shownIds(custom), ids);
+    assert.equal(custom.profile, state.profile);
+  }
+  const noDefaults = fixtureState();
+  assert.deepEqual(updateExercise(noDefaults, 'squat', { name: '硬舉' }).profile.historyChartIds, []);
+});
+
+test('P261 依各系列最後有效圖點排序，同日照動作庫；排除體重、熱身與缺少的動作', () => {
+  const state = chartFixture();
+  const [a, b, , d, z] = state.exercises;
+  state.sessions.push(
+    session([record(22, 5, { ...d, weightBasis: 'dumbbell' }), record(80, 5, b)], 1),
+    session([record(75, 5, d)], 2),
+    { ...session([record(85, 5, a, { warmup: true }), record(85, 5, z, { warmup: true }),
+      record(85, 5, { ...z, id: 'deleted' })], 3), bodyweight: 75 },
+  );
+  const candidates = historyChartCandidates(state);
+  assert.deepEqual([...candidates.keys()], ['d', 'b', 'a', 'c']);
+  assert.equal(candidates.get('d').latestDate, '2026-11-25');
+  state.profile.historyChartIds = ['z', 'deleted', 'b', 'd'];
+  assert.deepEqual(shownIds(state), ['b', 'd']);
+  state.sessions.push(session([record(80, 5, z)], 4));
+  assert.deepEqual(shownIds(state), ['z', 'b', 'd']);
+  assert.deepEqual(state.profile.historyChartIds, ['z', 'deleted', 'b', 'd']);
+});
+
+test('歷史圖表設定在備份往返可區分缺欄位、空陣列與自訂順序，拒絕無效或重複 ID', () => {
+  const state = fixtureState();
+  assert.equal(Object.hasOwn(parseBackup(exportJSON(state)).profile, 'historyChartIds'), false);
+  for (const ids of [[], ['missing', 'squat']]) {
+    state.profile.historyChartIds = ids;
+    assert.deepEqual(historyChartIds(parseBackup(exportJSON(state))), ids);
+  }
+  for (const invalid of [null, 'squat', [''], [1], ['squat', 'squat']]) {
+    state.profile.historyChartIds = invalid;
+    assert.throws(() => parseBackup(JSON.stringify(state)), /歷史圖表/);
+  }
+});
+
+test('刪除已選且已無紀錄的動作之後，即使新動作重用 ID 也不會沿用圖表', () => {
+  const state = addExercise(fixtureState(), { name: '臨時動作' });
+  const removedId = state.exercises.at(-1).id;
+  state.profile.historyChartIds = [removedId, 'squat'];
+  const next = addExercise(deleteExercise(state, removedId), { name: '新動作' });
+  assert.equal(next.exercises.at(-1).id, removedId);
+  assert.deepEqual(next.profile.historyChartIds, ['squat']);
+  const older = fixtureState();
+  older.profile.historyChartIds = [removedId, 'squat'];
+  const reused = addExercise(parseBackup(exportJSON(older)), { name: '另一個新動作' });
+  assert.equal(reused.exercises.at(-1).id, removedId);
+  assert.deepEqual(reused.profile.historyChartIds, ['squat']);
 });

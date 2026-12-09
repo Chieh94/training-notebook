@@ -16,6 +16,7 @@ for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, fig
 // Context-specific labels whose Chinese text also appears in another role.
 for (const [key, [zh, en, ja]] of Object.entries({
   'guide.finish': ['完成', 'Finish', '完了'],
+  'history.done': ['完成', 'Done', '完了'],
   'session.weight.blank': ['重量未填', 'Unset', '未入力'],
   'session.weight.bodyweight': ['徒手', 'BW', '自重'],
   'session.weight.reference': ['體重 kg', 'BW kg', '体重 kg'],

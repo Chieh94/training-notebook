@@ -1,4 +1,8 @@
 export const appStrings = {
+  '編輯': ['Edit', '編集'],
+  '歷史圖表': ['History charts', '履歴グラフ'],
+  '編輯歷史圖表': ['Edit history charts', '履歴グラフを編集'],
+  '資料已更新，請重新編輯歷史圖表。': ['Your data has changed. Reopen the chart editor to review it.', 'データが更新されました。履歴グラフの編集画面を開き直してください。'],
   '匯出本機登入診斷': ['Export local sign-in diagnostics', '端末のログイン診断を書き出す'],
   '正在建立本機資料，第一次需要一點時間，請勿關閉 App。': ['Setting up data on this device for the first time. Please keep the app open.', 'この端末にデータを作成しています。初回は少し時間がかかります。アプリを閉じずにお待ちください。'],
   '正在更新 App，需要一點時間，完成後會自動重新開啟。': ['Updating the app. This may take a moment. The app will reopen automatically.', 'アプリを更新しています。少し時間がかかります。完了すると自動的に開き直します。'],

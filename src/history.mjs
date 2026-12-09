@@ -1,4 +1,4 @@
-import { bestResults, performanceGroup, personalRecords, UNITS } from './core.mjs';
+import { bestResults, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
 
 function pointRange(points) {
   let min = Infinity, max = -Infinity;
@@ -72,11 +72,20 @@ export function historyCharts(sessions) {
   return result;
 }
 
-const featuredNames = ['槓鈴臥推', '低背槓深蹲', '硬舉', '槓鈴站姿肩推', '引體向上'];
-
-export function featuredHistoryCharts(state) {
+export function historyChartCandidates(state) {
   const byId = new Map(historyCharts(state.sessions).map(chart => [chart.exerciseId, chart]));
-  return featuredNames.flatMap(name => state.exercises
-    .filter(move => move.name === name && byId.has(move.id))
-    .map(move => ({ ...byId.get(move.id), name: move.name })));
+  const candidates = [];
+  for (const { id, name } of state.exercises) {
+    const chart = byId.get(id);
+    if (!chart) continue;
+    const latestDate = chart.series.map(line => line.points.at(-1).date).sort().at(-1);
+    candidates.push({ ...chart, name, latestDate });
+  }
+  // Stable sort keeps the exercise library order when two latest dates match.
+  candidates.sort((a, b) => b.latestDate.localeCompare(a.latestDate));
+  return new Map(candidates.map(chart => [chart.exerciseId, chart]));
+}
+
+export function featuredHistoryCharts(state, candidates = historyChartCandidates(state)) {
+  return historyChartIds(state).filter(id => candidates.has(id)).map(id => candidates.get(id));
 }

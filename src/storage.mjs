@@ -166,6 +166,12 @@ function validateDocument(state, version) {
   object(state, '整份資料');
   if (state.schemaVersion !== version) fail('不支援的資料格式版本');
   object(state.profile, '個人資料');
+  if (Object.hasOwn(state.profile, 'historyChartIds')) {
+    const ids = state.profile.historyChartIds;
+    array(ids, '歷史圖表');
+    for (const id of ids) string(id, '歷史圖表');
+    if (new Set(ids).size !== ids.length) fail('歷史圖表');
+  }
   if (Object.hasOwn(state.profile, 'progressionRolesInitialized')) {
     if (version < PROGRESSION_ROLES_VERSION) fail('不支援的資料格式版本');
     if (state.profile.progressionRolesInitialized !== true) fail('個人資料');

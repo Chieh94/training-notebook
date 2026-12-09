@@ -273,13 +273,27 @@ export function addExercise(state, data) {
   if (possibleLibraryId(exercise)) exercise.customLibraryId = true;
   const schemaVersion = Math.max(state.schemaVersion, exercise.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     exercise.customLibraryId ? BODYWEIGHT_PROGRESSION_VERSION : 0);
-  return { ...state, schemaVersion, exercises: [...state.exercises, exercise] };
+  return { ...state, schemaVersion, profile: withoutHistoryChartId(state.profile, exercise.id), exercises: [...state.exercises, exercise] };
 }
 
 function validateCardMode(move, item) {
   if (move.mode !== 'time') return;
   if (item.loadEquipment) throw new Error(t('請先調整使用單卡器材的課表，再改為只記秒數。'));
   if (['weighted','assisted'].includes(item.weightBasis)) throw new Error(t('只記秒數不能使用輔助或負重'));
+}
+
+const defaultHistoryChartNames = ['槓鈴臥推', '低背槓深蹲', '硬舉', '槓鈴站姿肩推', '引體向上'];
+
+export function historyChartIds(state) {
+  return state.profile?.historyChartIds ?? defaultHistoryChartNames.flatMap(name =>
+    state.exercises.filter(move => move.name === name).map(move => move.id));
+}
+
+// Exercise IDs can be reused, including an ID left in a backup by an older client.
+function withoutHistoryChartId(profile, exerciseId) {
+  const selected = profile?.historyChartIds;
+  return selected?.includes(exerciseId)
+    ? { ...profile, historyChartIds: selected.filter(id => id !== exerciseId) } : profile;
 }
 
 export function updateExercise(state, exerciseId, patch, planDraft = []) {
@@ -315,7 +329,10 @@ export function updateExercise(state, exerciseId, patch, planDraft = []) {
   const schemaVersion = Math.max(state.schemaVersion, updated.setRack ? 7 : 0, updated.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     updated.customLibraryId ? BODYWEIGHT_PROGRESSION_VERSION : 0,
     isEarlySeedOrigin(updated.id, origin) ? BAR_AND_ORIGIN_VERSION : 0);
-  return { ...state, schemaVersion,
+  const freezeCharts = !Object.hasOwn(state.profile, 'historyChartIds') && existing.name !== updated.name &&
+    (defaultHistoryChartNames.includes(existing.name) || defaultHistoryChartNames.includes(updated.name));
+  const profile = freezeCharts ? { ...state.profile, historyChartIds: historyChartIds(state) } : state.profile;
+  return { ...state, schemaVersion, profile,
     exercises: state.exercises.map(entry => entry.id === exerciseId ? updated : entry) };
 }
 
@@ -331,8 +348,9 @@ export function deleteExercise(state, exerciseId, drafts) {
   if (exerciseInUse(state, exerciseId, drafts)) throw new Error(t('已用於課表或紀錄'));
   const remaining = state.exercises.filter(move => move.id !== exerciseId);
   const removed = state.exercises.find(move => move.id === exerciseId);
+  const profile = withoutHistoryChartId(state.profile, exerciseId);
   const origin = removed && libraryEquipmentId(removed, state);
-  if (!origin) return { ...state, exercises: remaining };
+  if (!origin) return { ...state, profile, exercises: remaining };
   let schemaVersion = state.schemaVersion;
   const exercises = remaining.map(move => {
     if (move.customLibraryId || !matchesLibraryId(move, origin) || libraryEquipmentId(move, state)) return move;
@@ -340,7 +358,7 @@ export function deleteExercise(state, exerciseId, drafts) {
     const { equipmentOrigin, ...custom } = move;
     return { ...custom, customLibraryId: true };
   });
-  return { ...state, schemaVersion, exercises };
+  return { ...state, schemaVersion, profile, exercises };
 }
 
 function withDumbbellZone(exercise) {

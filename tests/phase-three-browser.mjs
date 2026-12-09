@@ -184,7 +184,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
 
   await check('補改同日較早場次或本組，PR 標章即時重算', async () => {
     let state = fixtureState();
-    state.exercises[0].name = '低背槓深蹲';
+    state.profile.historyChartIds = [state.exercises[0].id];
     for (const weight of [100, 105]) {
       const session = startSession(state, 1, WEEK);
       session.rows[0] = updateRow(session.rows[0], {weight, value:weight === 100 ? 5 : 3}, true);

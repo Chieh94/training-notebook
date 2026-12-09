@@ -19,6 +19,7 @@ import { abortNextDocumentWrite, checkShortcutSettings } from '../tests/shortcut
 import { checkRestPush } from '../tests/rest-push-browser.mjs';
 import { checkPlanLayout } from '../tests/plan-layout-browser.mjs';
 import { checkPlanDrag } from '../tests/plan-drag-browser.mjs';
+import { checkHistoryCharts } from '../tests/history-charts-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { legacyState } from '../tests/fixtures.mjs';
@@ -259,6 +260,8 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
+  cloudFixture = createCloudFixture(origin + '/');
+  await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
   cloudFixture = createCloudFixture(origin + '/');
   await checkGoogleReturns({ check, fresh, secondWindow, evaluate, click, send, waitFor, screenshot,
     hold: holdNextCloudRequest, holdAsset, fixture: cloudFixture, origin });
@@ -778,7 +781,7 @@ try {
       let state = core.createState('2026-11-23');
       for (const day of core.currentProgram(state).days) for (const item of day.items) item.sets = [];
       const farmer = state.exercises.find(exercise => exercise.name === '單側農夫走路');
-      farmer.name = '引體向上';
+      state.profile.historyChartIds = [farmer.id];
       for (let index = 0; index < 3; index++) {
         let session = core.addExtraRows(core.startSession(state, 1, '2026-11-23'), farmer);
         session.rows = session.rows.map(row => core.updateRow(row, {value:30,weight:24 + index * 2,rpe:null}, index === 2 || row.side === (index === 0 ? 'left' : 'right')));
@@ -802,7 +805,7 @@ try {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="history"]');
     const positions = await evaluate(String.raw`(() => {
-      const chart = Array.from(document.querySelectorAll('article.history-chart')).find(item => item.querySelector('h2').textContent.trim() === '引體向上');
+      const chart = Array.from(document.querySelectorAll('article.history-chart')).find(item => item.querySelector('h2').textContent.trim() === '單側農夫走路');
       return Array.from(chart.querySelectorAll('.chart-series'), series => ({
         side: series.querySelector('.chart-unit').textContent.includes('左側') ? 'left' : 'right',
         x: series.querySelector('polyline').getAttribute('points').trim().split(/\s+/).map(pair => Number(pair.split(',')[0])),

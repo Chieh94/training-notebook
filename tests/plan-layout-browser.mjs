@@ -200,8 +200,11 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       session.ended = true;
       source = saveSession(source,session);
     }
-    // The home history chart displays only the five featured names. Historical labels come from the saved rows.
-    await load(updateExercise(source,row.id,{name:'硬舉'})); await click('[data-tab=history]');
+    await load(source); await click('[data-tab=history]');
+    await click('[data-action=edit-history-charts]');
+    await click(`#history-chart-dialog [data-item="${row.id}"] input`);
+    await click('[data-chart-done]');
+    await waitFor("!document.querySelector('#history-chart-dialog').open");
     const panels = await evaluate(`Array.from(document.querySelectorAll('.history-chart .chart-panel'), panel => ({
       label:panel.querySelector('.hint').textContent, points:panel.querySelectorAll('.chart-point').length,
       pr:Array.from(panel.querySelectorAll('.chart-point')).filter(point=>point.querySelector('.pr-star')).map(point=>point.getAttribute('aria-label'))
