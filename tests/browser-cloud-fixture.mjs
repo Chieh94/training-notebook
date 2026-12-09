@@ -107,6 +107,7 @@ export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
         callback.searchParams.set('error', 'access_denied');
         callback.searchParams.set('error_description', 'Fixture sign-in cancelled');
       }
+      fixture.lastGoogleReturn = callback.href;
       return { status: 302, body: '', headers: { Location: callback.href, 'Cache-Control': 'no-store' } };
     }
     if (url.pathname === '/auth/v1/token' && method === 'POST' && url.searchParams.get('grant_type') === 'pkce') {

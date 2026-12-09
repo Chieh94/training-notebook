@@ -626,17 +626,6 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .settings-list { display: grid; gap: 14px; }
-#task-progress {
-  width: min(360px, calc(100% - 48px));
-  padding: 24px 22px;
-  border: 0;
-  box-shadow: 0 10px 36px #152b2033;
-}
-#task-progress:focus-visible { outline: none; }
-#task-progress::backdrop { background: #19382c70; backdrop-filter: none; }
-#task-progress p { margin: 0 0 18px; }
-.progress-track { overflow: hidden; height: 10px; border-radius: 999px; background: var(--pale); }
-.progress-track > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--green); }
 .settings-group { border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
 .author-info { padding: 1.25em var(--card-padding); }
 .author-info strong { font-size: var(--card-title-size); }

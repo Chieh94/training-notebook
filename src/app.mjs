@@ -14,10 +14,10 @@ import { activeProgressionProgram, effectiveProgression } from './progression.mj
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyCharts } from './history.mjs';
 import { openStore, exportJSON } from './storage.mjs';
-import { createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
+import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
-import { createProgress, progressDialog } from './progress.mjs';
+import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
 import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addDumbbellInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
 
@@ -29,7 +29,14 @@ const BASES = core.WEIGHT_BASES;
 const SHORTCUT_SHARE_URL = 'https://www.icloud.com/shortcuts/08bafa786bb14c8c85b5349d7381dba2';
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
-export const progress = createProgress(progressDialog(document.querySelector('#task-progress'), document.querySelector('.app-shell')));
+const loginReturn = window.googleReturn;
+let starting = true, duplicateReturn = false;
+const drawProgress = progressDialog(document.querySelector('#task-progress'), document.querySelector('.app-shell'));
+const loginStages = { 60: 'cloudRead', 90: 'localWrite', 100: 'complete' };
+export const progress = createProgress(view => {
+  if (starting && view?.kind === 'login' && loginStages[view.value]) loginReturn?.mark(loginStages[view.value]);
+  drawProgress(view);
+});
 const dialog = document.querySelector('#exercise-dialog');
 const summaryDialog = document.querySelector('#session-summary');
 const plateDialog = document.querySelector('#plate-calculator');
@@ -43,8 +50,20 @@ let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview, pendingImm
 let timerStorage, timerSourceStorage;
 try { timerStorage = window.sessionStorage; timerSourceStorage = window.localStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
 const cloudApi = createSupabaseClient();
-const googleExchange = hasGoogleCallback(location.href) ? cloudApi.completeGoogleSignIn().then(
-  () => null, () => 'Google 登入沒有完成，請再試一次。') : null;
+loginReturn?.mark('modules');
+const googleCallback = hasGoogleCallback(location.href);
+async function exchangeGoogle() {
+  loginReturn?.mark('exchangeStart');
+  try {
+    await cloudApi.completeGoogleSignIn({ deadline: loginReturn?.deadline, onDuplicate: () => { duplicateReturn = true; } });
+    loginReturn?.mark(duplicateReturn ? 'duplicate' : 'authenticated');
+    return null;
+  } catch {
+    loginReturn?.mark('authError');
+    return 'Google 登入沒有完成，請再試一次。';
+  }
+}
+const googleExchange = googleCallback && !loginReturn?.failed ? exchangeGoogle() : null;
 let bindingReady;
 const googleBinding = googleExchange && new Promise(resolve => { bindingReady = resolve; });
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
@@ -2313,6 +2332,7 @@ document.addEventListener('click', async event => {
     if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
     if (action === 'export-json') download(exportJSON(state), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
+    if (action === 'export-login-log') download(JSON.stringify(loginDiagnostics(localStorage), null, 2), 'login-diagnostics.json', 'application/json');
     if (action === 'refresh-backups') { backups = await store.listBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
     if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
   } catch (error) { notify(error.message, true); }
@@ -2758,11 +2778,24 @@ document.addEventListener('input', event => {
   }
 });
 
+async function readReturnedData(userId) {
+  if (!userId) return false;
+  const version = localEditVersion;
+  const bundle = await store.loadBundle();
+  if (bundle.sync.accountId !== userId || !cloudApi.matchesStoredAccount(userId)) return false;
+  if (version === localEditVersion && !pendingInputMessage() && JSON.stringify(state) !== JSON.stringify(bundle.state)) {
+    resetViewAfterImport(bundle.state); backups = []; render();
+  }
+  return true;
+}
+
 async function initialize() {
   let firstLogin;
+  let syncResult = 'interrupted', choice = false;
   try {
     store = await openStore();
     const initial = await store.initialize(core.createState(localDate()));
+    loginReturn?.mark('database');
     state = initial.state;
     restTimer.restoreSessionId(state.sessions);
     stopRestIfSessionRemoved();
@@ -2770,12 +2803,17 @@ async function initialize() {
     if (googleExchange) {
       tab = 'profile'; settingsPage = 'cloud';
       cloudUI.setLoginState(true);
-      if (!initial.sync.accountId && navigator.onLine) firstLogin = progress.open('login');
+      if (!initial.sync.accountId && navigator.onLine && loginReturn?.confirmFirst()) firstLogin = progress.open('login');
+      else loginReturn?.finish();
     }
     bindingReady?.();
     setSaveStatus('本機已存'); render();
-    const loginError = await googleExchange;
-    if (loginError) firstLogin?.close();
+    let loginError = await googleExchange;
+    if (loginError) {
+      firstLogin?.close();
+      cloudUI.setLoginState(false, loginError);
+      loginReturn?.finish();
+    }
     let lastPushAccount;
     syncController = createSyncController({
       store, api: cloudApi, createDefaultState: () => core.createState(localDate()),
@@ -2797,15 +2835,43 @@ async function initialize() {
           void restPush.refresh();
         }
       },
-      onConflict: value => cloudUI.onConflict(value),
-      onAccountSwitch: value => cloudUI.onAccountSwitch(value),
+      onConflict: value => { if (starting && value) { choice = true; loginReturn?.mark('conflict'); } cloudUI.onConflict(value); },
+      onAccountSwitch: value => { if (starting && value) { choice = true; loginReturn?.mark('accountChoice'); } cloudUI.onAccountSwitch(value); },
       onData: next => { resetViewAfterImport(next); backups = []; render(); },
     });
-    try { await syncController.start({ syncCloud: !loginError, firstLogin: loginError ? null : firstLogin }); }
-    catch (error) { notify(error.message, true); }
+    try {
+      let syncCloud = !loginError && !loginReturn?.failed;
+      if (syncCloud && duplicateReturn) {
+        firstLogin?.advance(25, 60);
+        const userId = cloudApi.getSession().user.id;
+        const ownerResult = await cloudApi.waitForGoogleSync(() => loginReturn?.failed, loginReturn?.deadline);
+        cloudApi.reloadSession();
+        syncCloud = ownerResult === 'choice' && cloudApi.getSession()?.user.id === userId;
+        if (ownerResult === 'complete' && await readReturnedData(userId)) {
+          loginReturn?.mark('peerComplete');
+          await firstLogin?.finish();
+        } else if (!syncCloud) {
+          loginError = '同步失敗，本機資料仍保留，請稍後再試。';
+        }
+        firstLogin?.close();
+      }
+      const completed = await syncController.start({ syncCloud: syncCloud && !loginReturn?.failed,
+        firstLogin: syncCloud && !duplicateReturn ? firstLogin : null });
+      syncResult = choice ? 'choice' : completed ? 'complete' : 'interrupted';
+      if (googleExchange && syncResult === 'interrupted' && !duplicateReturn && !loginError) loginReturn?.mark('syncError');
+    }
+    catch (error) { loginReturn?.mark('syncError'); notify(error.message, true); }
     finally { if (googleExchange) cloudUI.setLoginState(false, loginError); }
-  } catch (error) { main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
-  finally { bindingReady?.(); firstLogin?.close(); }
+  } catch (error) { loginReturn?.fail('databaseError'); main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
+  finally {
+    bindingReady?.(); firstLogin?.close();
+    if (googleExchange) {
+      loginReturn?.mark('syncEnd'); loginReturn?.finish();
+      void googleExchange.then(() => cloudApi.finishGoogleSync(syncResult));
+    }
+    starting = false;
+    if (readSharedData) scheduleResume(false, true);
+  }
 }
 function pendingInputMessage() {
   if (summaryDialog.open) return t('請先完成訓練摘要，再立即同步。');
@@ -2822,8 +2888,36 @@ document.querySelector('#sync-alert').addEventListener('click', async () => {
   if (!mayLeaveSettings()) return;
   tab = 'profile'; settingsPage = 'cloud'; render();
 });
-window.addEventListener('online', () => { void restPush.refresh(); syncController?.sync(); });
-window.addEventListener('offline', () => { progress.closeLogin(); refreshPushSettings(); });
+window.addEventListener('online', () => { void restPush.refresh(); scheduleResume(true, true); });
+window.addEventListener('google-return-failed', () => {
+  syncController?.interruptFirstLogin(); progress.closeLogin(); cloudUI.setLoginState(false);
+});
+window.addEventListener('offline', () => { if (starting) { loginReturn?.mark('offline'); loginReturn?.finish(); } progress.closeLogin(); refreshPushSettings(); });
+let resumeTimer, resuming = false, checkRemote = false, readSharedData = false;
+function scheduleResume(remote = false, shared = false) {
+  if (document.hidden || starting || loginReturn?.failed || !syncController) return;
+  checkRemote ||= remote; readSharedData ||= shared;
+  clearTimeout(resumeTimer);
+  if (resuming) return;
+  resumeTimer = setTimeout(async () => {
+    if (document.hidden) return;
+    const check = checkRemote, read = readSharedData;
+    checkRemote = readSharedData = false; resuming = true;
+    try {
+      cloudUI.resumeLogin();
+      await syncController.resume(check);
+      if (read && !cloudApi.pendingGoogleSync()) await readReturnedData(cloudApi.getSession()?.user.id);
+    } catch (error) { notify(error.message, true); }
+    finally { resuming = false; if (checkRemote || readSharedData) scheduleResume(); }
+  }, 75);
+}
+window.addEventListener('focus', () => scheduleResume(false, true));
+window.addEventListener('pageshow', event => { if (event.persisted) scheduleResume(true, true); });
+window.addEventListener('storage', event => {
+  if (event.key !== ATTEMPT_KEY && event.key !== SESSION_KEY && event.key !== null) return;
+  if (starting) readSharedData = true;
+  else scheduleResume(false, true);
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { clearTimeout(restRefresh); pauseRestAudio(); }
   else {
@@ -2835,9 +2929,9 @@ document.addEventListener('visibilitychange', () => {
     void restPush.refresh();
   }
   // 背景只盡力嘗試一次，沒有背景服務或重試迴圈。
-  if (!document.hidden) syncController?.sync();
+  if (!document.hidden) scheduleResume(true, true);
   else saveQueue.then(async () => {
-    if (!store) return;
+    if (!store || starting || loginReturn?.failed || cloudApi.pendingGoogleSync()) return;
     const bundle = await store.loadBundle();
     if (bundle.sync.editSeq > bundle.sync.syncedSeq) return syncController?.sync();
   }).catch(() => {});

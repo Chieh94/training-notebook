@@ -5,6 +5,22 @@ const messages = {
   update: '正在更新 App，需要一點時間，完成後會自動重新開啟。',
 };
 
+export function loginDiagnostics(storage) {
+  const stages = ['html', 'first', 'modules', 'exchangeStart', 'authenticated', 'duplicate', 'authError', 'database',
+    'cloudRead', 'localWrite', 'complete', 'conflict', 'accountChoice', 'syncError', 'syncEnd',
+    'focus', 'pageshow', 'visible', 'timeout', 'moduleError', 'databaseError', 'offline', 'peerComplete'];
+  const records = [];
+  for (const key of Object.keys(storage).filter(key => key.startsWith('training-notebook-login-log-')).sort().slice(-20)) {
+    try {
+      const record = JSON.parse(storage.getItem(key));
+      if (!Number.isFinite(record.started)) continue;
+      const steps = Object.fromEntries(stages.filter(step => Number.isFinite(record.steps?.[step])).map(step => [step, record.steps[step]]));
+      records.push({ started: record.started, standalone: record.standalone === true, controlled: record.controlled === true, steps });
+    } catch { /* Skip an incomplete record. */ }
+  }
+  return records;
+}
+
 export function createProgress(render, timers = globalThis) {
   const active = new Map();
   function paint() {
@@ -85,7 +101,9 @@ export function progressDialog(dialog, background) {
     if (current?.kind !== state.kind) text.textContent = t(messages[state.kind]);
     current = state;
     track.setAttribute('aria-valuenow', String(state.value));
-    if (!dialog.open) { background.setAttribute('aria-busy', 'true'); dialog.showModal(); }
+    dialog.removeAttribute('data-early');
+    background.setAttribute('aria-busy', 'true');
+    if (!dialog.open) dialog.showModal();
     draw();
   };
 }

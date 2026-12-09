@@ -26,6 +26,7 @@ import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
 import { checkProgressFlows, createUpdateFixture } from '../tests/progress-browser.mjs';
+import { checkGoogleReturns } from '../tests/google-return-browser.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 隔離測試副本路徑較長時可指定短路徑，避免 Windows CacheStorage 路徑上限。
@@ -65,6 +66,14 @@ let sessionId;
 let cloudFixture = null;
 let workerRegistrationId;
 const heldCloudRequests = [];
+const heldAssets = new Map();
+function holdAsset(pathname) {
+  let release;
+  const gate = { received: false, deliveries: [], result: new Promise(resolve => { release = resolve; }),
+    release(fail = false) { heldAssets.delete(pathname); release(fail); return Promise.all(gate.deliveries); } };
+  heldAssets.set(pathname, gate);
+  return gate;
+}
 // 指定回覆由測試手動放行，穩定檢查登入與同步的中間畫面。
 const holdNextCloudRequest = (pathname, method = 'POST') => {
   let release;
@@ -88,6 +97,7 @@ try {
   socket = new WebSocket(endpoint);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let sequence = 0;
+  let checkName = '';
   const pending = new Map();
   const send = (method, params = {}, target = sessionId) => new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -110,6 +120,16 @@ try {
       }
     } else if (message.method === 'Fetch.requestPaused') {
       const { requestId, request } = message.params;
+      const url = new URL(request.url);
+      const operation = checkName;
+      const interceptionError = error => errors.push(`${operation} · ${request.method} ${url.pathname} · ${error.message}`);
+      const gate = url.origin === origin && heldAssets.get(url.pathname);
+      if (gate) {
+        gate.received = true;
+        gate.deliveries.push(gate.result.then(fail => send(fail ? 'Fetch.failRequest' : 'Fetch.continueRequest',
+          { requestId, ...(fail ? { errorReason: 'Failed' } : {}) }, message.sessionId)).catch(interceptionError));
+        return;
+      }
       if (cloudFixture && new URL(request.url).origin === 'https://qdpiguoxuchtuzbdcohz.supabase.co') {
         const index = heldCloudRequests.findIndex(hold => hold.pathname === new URL(request.url).pathname && hold.method === request.method);
         const hold = index < 0 ? null : heldCloudRequests.splice(index, 1)[0];
@@ -122,12 +142,12 @@ try {
             responseHeaders: Object.entries(response.headers).map(([name, value]) => ({ name, value })),
             body: Buffer.from([204, 302].includes(response.status) ? '' : JSON.stringify(response.body)).toString('base64'),
           }, message.sessionId);
-        })().catch(error => errors.push(error.message));
+        })().catch(interceptionError);
         return;
       }
       const local = request.url.startsWith(`${origin}/`) || /^(about:|data:|blob:)/.test(request.url);
       if (!local) errors.push(`拒絕非本機請求：${request.url}`);
-      send(local ? 'Fetch.continueRequest' : 'Fetch.failRequest', { requestId, ...(!local ? { errorReason: 'BlockedByClient' } : {}) }, message.sessionId).catch(error => errors.push(error.message));
+      send(local ? 'Fetch.continueRequest' : 'Fetch.failRequest', { requestId, ...(!local ? { errorReason: 'BlockedByClient' } : {}) }, message.sessionId).catch(interceptionError);
     } else if (message.method === 'Page.javascriptDialogOpening') {
       send('Page.handleJavaScriptDialog', { accept: true }, message.sessionId).catch(error => errors.push(error.message));
     }
@@ -151,6 +171,7 @@ try {
     throw new Error(`等待畫面逾時：${expression}`);
   };
   const check = async (name, operation) => {
+    checkName = name;
     try { await operation(); results.push(name); console.log(`PASS ${name}`); }
     catch (error) {
       await screenshot('failure.png');
@@ -193,7 +214,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `${origin}/` });
   await waitFor("document.querySelector('#start-form') !== null");
-  const fresh = async operation => {
+  const fresh = async (operation, { cold = false } = {}) => {
     const previous = sessionId;
     const { browserContextId } = await send('Target.createBrowserContext', {}, null);
     try {
@@ -201,6 +222,12 @@ try {
       ({ sessionId } = await send('Target.attachToTarget', {targetId, flatten:true}, null));
       await send('Page.enable'); await send('Runtime.enable');
       await send('Fetch.enable', { patterns:[{urlPattern:'*'}] });
+      if (cold) {
+        await send('Network.enable');
+        await send('Network.setCacheDisabled', { cacheDisabled: true });
+        await send('Network.setBypassServiceWorker', { bypass: true });
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: "navigator.serviceWorker.register = () => new Promise(() => {});" });
+      }
       await send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
       await send('Page.addScriptToEvaluateOnNewDocument', {source:"sessionStorage.setItem('progress-test-loads', String(Number(sessionStorage.getItem('progress-test-loads')) + 1));"});
       await send('Page.navigate', {url:origin + '/'}); await waitFor("document.querySelector('#start-form')");
@@ -214,6 +241,26 @@ try {
       await send('Target.disposeBrowserContext',{browserContextId},null);
     }
   };
+  async function secondWindow(url, operation) {
+    const previous = sessionId;
+    const { targetInfo } = await send('Target.getTargetInfo');
+    const { targetId } = await send('Target.createTarget', { browserContextId: targetInfo.browserContextId, url: 'about:blank' }, null);
+    try {
+      ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, null));
+      await send('Page.enable'); await send('Runtime.enable');
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: "navigator.serviceWorker.register = () => new Promise(() => {});" });
+      await send('Page.navigate', { url });
+      await operation();
+      await waitFor("document.readyState === 'complete'");
+    } finally {
+      sessionId = previous;
+      await send('Target.closeTarget', { targetId }, null);
+    }
+  }
+  cloudFixture = createCloudFixture(origin + '/');
+  await checkGoogleReturns({ check, fresh, secondWindow, evaluate, click, send, waitFor, screenshot,
+    hold: holdNextCloudRequest, holdAsset, fixture: cloudFixture, origin });
   cloudFixture = createCloudFixture(origin + '/');
   await checkProgressFlows({check, fresh, evaluate, click, fill, send, waitFor, screenshot, hold:holdNextCloudRequest,
     fixture:cloudFixture, worker:progressWorker});
@@ -945,7 +992,7 @@ try {
     const errorMessage = "document.querySelector('#cloud-panel .cloud-error')?.textContent === 'Google 登入沒有完成，請再試一次。'";
     const verifierKey = 'training-notebook-google-pkce-v1';
     const original = await readBundle();
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#cloud-panel button'), button => button.textContent)"), ['用 Google 登入', '寄送驗證碼']);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#cloud-panel button'), button => button.textContent)"), ['用 Google 登入', '寄送驗證碼', '匯出本機登入診斷']);
     assert.equal(await evaluate("document.querySelector('#cloud-email-form input').type"), 'email');
     for (const account of [null, 'a']) {
       if (account) cloudFixture.failNext('/auth/v1/token', 400);

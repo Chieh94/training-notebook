@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createSupabaseClient, hasGoogleCallback, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
+import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
 
 const storage = () => {
   const values = new Map();
@@ -69,7 +69,9 @@ test('Google 回程只換一次 token，保存 App session、清理網址，重�
   assert.deepEqual(JSON.parse(calls[0].options.body), { auth_code: 'ticket+1', code_verifier: verifier });
   assert.deepEqual(createSupabaseClient({ storage: saved }).getSession(), auth());
   location.href = appUrl + '?code=ticket%2B1';
-  await assert.rejects(client.completeGoogleSignIn(), googleFailed);
+  let repeated = false;
+  assert.deepEqual(await client.completeGoogleSignIn({ onDuplicate: () => { repeated = true; } }), auth());
+  assert.equal(repeated, true);
   assert.equal(calls.length, 1);
   assert.equal(client.getSession().user.id, 'a');
 });
@@ -98,6 +100,69 @@ test('一般開啟保留可能在途的 verifier，回程缺碼、缺 verifier �
     assert.equal(client.getSession(), null);
   }
   assert.equal(calls.length, 0);
+});
+
+test('兩個視窗收到同碼時共用在途結果，先完成換碼不等於同步完成', async () => {
+  const gate = deferred(), first = googleBrowser(() => gate.promise);
+  await first.client.signInWithGoogle({ first: true });
+  first.location.href = appUrl + '?code=two-windows';
+  const owner = first.client.completeGoogleSignIn();
+  const location = { href: appUrl + '#code=two-windows' };
+  const peer = createSupabaseClient({ storage: first.saved, location, history: { replaceState() {} }, now: () => 100000, timeoutMs: 10,
+    fetchImpl: () => assert.fail('duplicate exchange') });
+  let duplicate = false;
+  const joined = peer.completeGoogleSignIn({ onDuplicate: () => { duplicate = true; } });
+  // The observer makes no HTTP request. Its wait is bounded by the document deadline, even if the owner was suspended.
+  await new Promise(resolve => setTimeout(resolve, 160));
+  gate.resolve(response(auth()));
+  assert.deepEqual(await owner, auth());
+  assert.deepEqual(await joined, auth());
+  assert.equal(duplicate, true);
+  assert.equal(peer.pendingGoogleSync(), true);
+  first.client.finishGoogleSync('complete');
+  assert.equal(await peer.waitForGoogleSync(() => false), 'complete');
+  assert.equal(first.calls.length, 1);
+  assert.ok(!first.saved.getItem(ATTEMPT_KEY).includes('two-windows'));
+});
+
+test('首筆換碼失敗時，同碼等待者不能借用先前同帳號的有效登入', async () => {
+  const gate = deferred();
+  const first = googleBrowser(url => url.endsWith('/verify') ? response(auth()) : gate.promise);
+  await first.client.verifyOTP('a@example.test', '123456');
+  await first.client.signInWithGoogle();
+  first.location.href = appUrl + '?code=denied';
+  const owner = first.client.completeGoogleSignIn();
+  const peer = createSupabaseClient({ storage: first.saved, location: { href: appUrl + '?code=denied' },
+    history: { replaceState() {} }, fetchImpl: () => assert.fail('second exchange') });
+  const joined = peer.completeGoogleSignIn();
+  const rejected = Promise.all([assert.rejects(owner, googleFailed), assert.rejects(joined, googleFailed)]);
+  gate.resolve(response({}, 400));
+  await rejected;
+  assert.deepEqual(peer.getSession(), auth());
+  assert.equal(first.calls.filter(c => c.url.includes('grant_type=pkce')).length, 1);
+});
+
+test('另碼、舊登入、換帳號、登出、過期、重啟登入及隔離儲存都不能採認舊回程', async () => {
+  for (const mismatch of ['code', 'receipt', 'account', 'logout', 'session-expired', 'receipt-expired', 'new-attempt', 'isolated']) {
+    const { client, location, saved, calls } = googleBrowser(() => response(auth()));
+    await client.signInWithGoogle({ first: true });
+    location.href = appUrl + '?code=ticket'; await client.completeGoogleSignIn();
+    if (mismatch === 'receipt') saved.removeItem(ATTEMPT_KEY);
+    if (mismatch === 'account') saved.setItem(SESSION_KEY, JSON.stringify(auth('b')));
+    if (mismatch === 'logout') await client.signOut();
+    if (mismatch === 'session-expired') saved.setItem(SESSION_KEY, JSON.stringify(auth('a', 1)));
+    if (mismatch === 'receipt-expired') saved.setItem(ATTEMPT_KEY, JSON.stringify({ ...JSON.parse(saved.getItem(ATTEMPT_KEY)), until: 1 }));
+    if (mismatch === 'new-attempt') { await client.signOut(); await client.signInWithGoogle(); }
+    const pendingVerifier = saved.getItem(pkceKey);
+    const before = calls.length;
+    location.href = appUrl + '?code=' + (mismatch === 'code' ? 'other' : 'ticket');
+    const peer = createSupabaseClient({ storage: mismatch === 'isolated' ? storage() : saved, location,
+      now: () => 100000, history: { replaceState() {} }, fetchImpl: () => assert.fail('duplicate exchange') });
+    await assert.rejects(peer.completeGoogleSignIn(), googleFailed, mismatch);
+    assert.equal(calls.length, before);
+    if (mismatch === 'new-attempt') assert.equal(saved.getItem(pkceKey), pendingVerifier);
+    if (mismatch === 'account') assert.equal(peer.getSession().user.id, 'b');
+  }
 });
 
 test('Google 換碼遭拒或回傳不完整時，清理回程並保留既有登入與本機資料', async () => {

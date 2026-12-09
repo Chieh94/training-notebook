@@ -38,9 +38,10 @@ export function createSyncController({ store, api, createDefaultState, supported
   let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
   const accountId = () => api.getSession()?.user.id ?? null;
   const capture = () => ({ epoch, accountId: accountId() });
-  const current = token => !disposed && token.epoch === epoch && token.accountId === accountId();
-  const guard = token => () => current(token);
   let loginTask = null, confirmedLogin = null, bindingCheck, loginFinished, finishWaiting;
+  const current = token => !disposed && token.epoch === epoch && token.accountId === accountId()
+    && (!confirmedLogin || api.matchesStoredAccount?.(token.accountId) !== false);
+  const guard = token => () => current(token);
   function trackLogin(task) {
     loginTask = task;
     if (task) loginFinished = new Promise(resolve => { finishWaiting = resolve; });
@@ -63,6 +64,7 @@ export function createSyncController({ store, api, createDefaultState, supported
       if (!current(login)) return;
       const completed = await sync();
       if (completed && confirmedLogin === login && login.written && current(login)) await task.finish();
+      return completed;
     } finally {
       if (task && task === loginTask) closeLogin();
     }
@@ -240,7 +242,27 @@ export function createSyncController({ store, api, createDefaultState, supported
       trackLogin(firstLogin);
       return syncAfterLogin(firstLogin, showLocalStatus);
     },
-    signInWithGoogle() { return api.signInWithGoogle(); },
+    async signInWithGoogle() {
+      const { sync: binding } = await store.loadBundle();
+      return api.signInWithGoogle({ first: !binding.accountId });
+    },
+    interruptFirstLogin() {
+      if (!loginTask) return;
+      epoch++; rerun = false; cancelTimer(); closeLogin();
+      emit({ busy: false });
+    },
+    async resume(checkCloud = true) {
+      const changed = api.reloadSession();
+      if (changed) {
+        epoch++; cancelTimer(); rerun = false; closeLogin(); clearConflict(); clearSwitch();
+        emit({ busy: false, error: null });
+        await operationQueue.catch(() => {});
+      }
+      if (syncPromise || loginTask || view.busy) return;
+      if (conflict || accountSwitch) { emit(); return; }
+      await showLocalStatus(true);
+      if ((changed || checkCloud) && accountId() && online() && !api.pendingGoogleSync() && !syncPromise) return sync();
+    },
     async requestOTP(email) { return api.requestOTP(email); },
     async verifyOTP(email, code) {
       const attempt = ++epoch; cancelTimer(); clearConflict(); clearSwitch();
@@ -259,7 +281,7 @@ export function createSyncController({ store, api, createDefaultState, supported
         }
         await api.verifyOTP(email, code);
         if (attempt !== epoch || disposed) return;
-        return await syncAfterLogin(task, async () => {
+        await syncAfterLogin(task, async () => {
           emit({ error: null });
           // Wait for the old account's request to be discarded before starting the new account.
           await operationQueue.catch(() => {});

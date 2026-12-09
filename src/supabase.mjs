@@ -3,8 +3,10 @@ import { t } from './i18n.mjs';
 // 公開設定；登入權杖只保存於這個瀏覽器，不放進訓練資料或 JSON 備份。
 export const PROJECT_URL = 'https://qdpiguoxuchtuzbdcohz.supabase.co';
 export const PUBLISHABLE_KEY = 'sb_publishable_5UqCDK-nu-to9oKW6qkPNA_FX8Jpusq';
-const SESSION_KEY = 'training-notebook-auth-v1';
+export const SESSION_KEY = 'training-notebook-auth-v1';
 const PKCE_KEY = 'training-notebook-google-pkce-v1';
+export const ATTEMPT_KEY = 'training-notebook-google-attempt-v1';
+const receiptLifetime = 120000;
 const googleSignInError = () => new SyncRequestError('Google 登入沒有完成，請再試一次。', 'GOOGLE_SIGN_IN_FAILED');
 
 export class SyncRequestError extends Error {
@@ -26,6 +28,29 @@ function validSession(value) {
 
 function base64Url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+async function digestText(text) {
+  return base64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
+}
+
+function browserClaim(claim) {
+  if (navigator.locks) return navigator.locks.request(PKCE_KEY, claim);
+  // Older standalone browsers can still serialize two windows through an IndexedDB read-write transaction.
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('training-notebook-google-lock', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('claims');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result, tx = db.transaction('claims', 'readwrite');
+      let result;
+      tx.objectStore('claims').get('google').onsuccess = () => {
+        try { result = claim(); } catch { tx.abort(); }
+      };
+      tx.onabort = () => { db.close(); reject(googleSignInError()); };
+      tx.oncomplete = () => { db.close(); resolve(result); };
+    };
+  });
 }
 
 function googleCallback(href) {
@@ -50,8 +75,43 @@ export function hasGoogleCallback(href) { return googleCallback(href) !== null; 
 export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(globalThis), storage = browserStorage(),
   location = globalThis.location, history = globalThis.history, now = () => Date.now(), timeoutMs = 15000,
   online = () => globalThis.navigator?.onLine !== false } = {}) {
-  let session = null, generation = 0, refreshPromise = null;
-  try { const saved = JSON.parse(storage?.getItem(SESSION_KEY) || 'null'); if (validSession(saved)) session = saved; } catch {}
+  let session = null, generation = 0, refreshPromise = null, googleOwner = null, joinedAttempt = null;
+  function savedSession() {
+    const saved = JSON.parse(storage?.getItem(SESSION_KEY) || 'null');
+    return validSession(saved) ? saved : null;
+  }
+  function adoptSession(saved) {
+    const changed = saved?.user.id !== session?.user.id;
+    if (changed || saved?.refresh_token !== session?.refresh_token) {
+      generation++;
+      refreshPromise = null;
+    }
+    session = saved;
+    return changed;
+  }
+  function reloadSession() {
+    try { return adoptSession(savedSession()); } catch { return false; }
+  }
+  reloadSession();
+  function googleAttempt() {
+    try {
+      const value = JSON.parse(storage?.getItem(ATTEMPT_KEY) || 'null');
+      return typeof value?.id === 'string' ? value : null;
+    } catch { return null; }
+  }
+  function previousGoogleCode() {
+    const attempt = googleAttempt();
+    if (attempt?.digest && attempt.until > now()) return { digest: attempt.digest, until: attempt.until };
+    return attempt?.previous?.until > now() ? attempt.previous : null;
+  }
+  function forgetGoogle() {
+    const previous = previousGoogleCode();
+    storage?.removeItem(PKCE_KEY);
+    if (previous) {
+      // Keep only a short-lived rejection fingerprint so an old return cannot consume a new verifier.
+      storage.setItem(ATTEMPT_KEY, JSON.stringify({ id: crypto.randomUUID(), previous }));
+    } else storage?.removeItem(ATTEMPT_KEY);
+  }
   const isCurrent = (epoch, userId) => generation === epoch && (session?.user.id ?? null) === userId;
   function storeSession(value) {
     if (value && !validSession(value)) throw new SyncRequestError('登入回應不完整，請重新登入。', 'AUTH_EXPIRED');
@@ -65,7 +125,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
   function clearSession() {
     generation++;
     session = null;
-    try { storage?.removeItem(SESSION_KEY); storage?.removeItem(PKCE_KEY); } catch {}
+    try { storage?.removeItem(SESSION_KEY); forgetGoogle(); } catch {}
   }
   async function request(path, { method = 'GET', body, token, auth = false, keepalive = false } = {}) {
     if (!online()) throw new SyncRequestError('目前離線，資料仍保留在這台裝置。');
@@ -138,54 +198,119 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
     if (!Array.isArray(rows) || rows.length > 1) throw new SyncRequestError('雲端資料回應不正確，請稍後再試。');
     return rows[0] || null;
   }
+  async function repeatedGoogle(code, attemptId, deadline) {
+    const digest = await digestText(code);
+    // A second window can arrive after the verifier was claimed but before the session was saved.
+    while (attemptId && googleAttempt()?.id === attemptId && storage.getItem(PKCE_KEY) === 'exchange:' + attemptId) {
+      if (Date.now() >= deadline) throw googleSignInError();
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const receipt = googleAttempt(), saved = savedSession();
+    if (!attemptId || receipt?.id !== attemptId || receipt.digest !== digest || !(receipt.until > now())
+      || !saved || saved.user.id !== receipt.userId || !saved.access_token || !saved.refresh_token
+      || !(Number(saved.expires_at) * 1000 > now())) throw googleSignInError();
+    adoptSession(saved);
+    return structuredClone(session);
+  }
   return {
     getSession: () => session ? structuredClone(session) : null,
+    reloadSession,
+    matchesStoredAccount(userId) {
+      try { return savedSession()?.user.id === userId; } catch { return false; }
+    },
+    pendingGoogleSync() {
+      const attempt = googleAttempt();
+      return Boolean(attempt?.digest && attempt.userId === session?.user.id && attempt.id !== googleOwner &&
+        !attempt.syncResult && attempt.until > now());
+    },
+    async waitForGoogleSync(stopped, until = Date.now() + 60000) {
+      while (joinedAttempt && !stopped() && Date.now() < until) {
+        const attempt = googleAttempt();
+        if (attempt?.id !== joinedAttempt || !(attempt.until > now()) || savedSession()?.user.id !== attempt.userId) break;
+        if (attempt.syncResult) return attempt.syncResult;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      return 'interrupted';
+    },
+    finishGoogleSync(result) {
+      const attempt = googleAttempt();
+      if (googleOwner && attempt?.id === googleOwner && attempt.userId === session?.user.id) {
+        try { storage.setItem(ATTEMPT_KEY, JSON.stringify({ ...attempt, syncResult: result })); } catch { /* A peer can still recover by reopening. */ }
+      }
+    },
     clearSession,
-    async signInWithGoogle() {
+    async signInWithGoogle({ first = false } = {}) {
       if (!online()) throw new SyncRequestError('目前離線，資料仍保留在這台裝置。');
       try {
         const epoch = generation;
         const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+        const challenge = await digestText(verifier);
         if (epoch !== generation) throw new StaleRequestError();
         // index.html 與主畫面圖示都返回同一個已登記的 App 目錄。
         const redirect = new URL('./', location.href);
         const authorize = new URL('/auth/v1/authorize', PROJECT_URL);
         authorize.search = new URLSearchParams({
           provider: 'google', redirect_to: redirect.href,
-          code_challenge: base64Url(new Uint8Array(digest)), code_challenge_method: 's256',
+          code_challenge: challenge, code_challenge_method: 's256',
         }).toString();
-        storage.setItem(PKCE_KEY, verifier);
-        try { location.assign(authorize.href); }
-        catch (error) { storage.removeItem(PKCE_KEY); throw error; }
+        const previous = previousGoogleCode();
+        storage.setItem(ATTEMPT_KEY, JSON.stringify({ id: crypto.randomUUID(), first, until: now() + 15 * 60000, previous }));
+        try { storage.setItem(PKCE_KEY, verifier); location.assign(authorize.href); }
+        catch (error) { forgetGoogle(); throw error; }
       } catch { throw googleSignInError(); }
     },
-    async completeGoogleSignIn() {
+    async completeGoogleSignIn({ onDuplicate, deadline = Date.now() + 60000 } = {}) {
       const callback = googleCallback(location?.href);
       if (!callback) return null;
       let exchangeId;
       try {
         history.replaceState(history.state, '', callback.cleanUrl);
-        const verifier = storage?.getItem(PKCE_KEY);
-        if (!verifier || verifier.startsWith('exchange:')) throw googleSignInError();
+        let attempt = googleAttempt();
         if (!callback.code || callback.failed) {
-          storage?.removeItem(PKCE_KEY);
+          if (!storage?.getItem(PKCE_KEY)?.startsWith('exchange:') && !attempt?.digest) forgetGoogle();
           throw googleSignInError();
         }
-        // 換碼前消耗 verifier。其他頁面登出或改用 Email 後，此回應也要作廢。
+        if (attempt?.previous?.until > now() && attempt.previous.digest === await digestText(callback.code)) throw googleSignInError();
+        function claimVerifier() {
+          if (googleAttempt()?.id !== attempt?.id) throw googleSignInError();
+          const verifier = storage?.getItem(PKCE_KEY);
+          if (!verifier || verifier.startsWith('exchange:')) return null;
+          if (!attempt) {
+            // A login started on an older version has only the PKCE verifier.
+            attempt = { id: crypto.randomUUID(), first: false };
+            storage.setItem(ATTEMPT_KEY, JSON.stringify(attempt));
+          }
+          exchangeId = 'exchange:' + attempt.id;
+          storage.setItem(PKCE_KEY, exchangeId);
+          return verifier;
+        }
+        const verifier = globalThis.window ? await browserClaim(claimVerifier) : claimVerifier();
+        if (!verifier) {
+          const existing = await repeatedGoogle(callback.code, attempt?.id, deadline);
+          joinedAttempt = attempt.id;
+          onDuplicate?.();
+          return existing;
+        }
+        if (storage.getItem(PKCE_KEY) !== exchangeId) throw googleSignInError();
         const epoch = ++generation;
-        exchangeId = 'exchange:' + crypto.randomUUID();
-        storage.setItem(PKCE_KEY, exchangeId);
-        const fresh = await request('/auth/v1/token?grant_type=pkce', {
+        const token = request('/auth/v1/token?grant_type=pkce', {
           method: 'POST', body: { auth_code: callback.code, code_verifier: verifier },
         });
+        const [fresh, digest] = await Promise.all([token, digestText(callback.code)]);
         if (epoch !== generation || storage.getItem(PKCE_KEY) !== exchangeId || !validSession(fresh)) throw googleSignInError();
         const { provider_token, provider_refresh_token, ...appSession } = fresh;
         storeSession(appSession);
+        googleOwner = attempt.id;
+        try {
+          storage.setItem(ATTEMPT_KEY, JSON.stringify({ id: attempt.id, first: attempt.first, digest, userId: session.user.id, until: now() + receiptLifetime }));
+        } catch { /* The authenticated session is durable. A duplicate without a receipt must fail. */ }
         return structuredClone(session);
       } catch { throw googleSignInError(); }
       finally {
-        if (exchangeId && storage.getItem(PKCE_KEY) === exchangeId) storage.removeItem(PKCE_KEY);
+        if (exchangeId && storage.getItem(PKCE_KEY) === exchangeId) {
+          storage.removeItem(PKCE_KEY);
+          if (!googleAttempt()?.digest) storage.removeItem(ATTEMPT_KEY);
+        }
       }
     },
     async requestOTP(email) {
@@ -206,7 +331,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
         const fresh = await request('/auth/v1/verify', { method: 'POST', body: { type: 'email', email: email.trim(), token } });
         if (epoch !== generation) throw new StaleRequestError();
         storeSession(fresh);
-        storage?.removeItem(PKCE_KEY);
+        forgetGoogle();
         return structuredClone(session);
       } catch (error) {
         if (epoch !== generation) throw new StaleRequestError();

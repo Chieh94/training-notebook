@@ -7,6 +7,7 @@ const dateText = value => value ? new Date(value).toLocaleString(document.docume
 export function createCloudUI({ getController, beforeAction, onError }) {
   let snapshot = { status: '待同步', account: null, lastSyncedAt: null, busy: false, error: null };
   let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authAction = null, formError = null;
+  let googleNavigation = false;
   const action = (name, label, disabled = false) => `<button type="button" data-action="cloud-${name}" ${disabled ? 'disabled' : ''}>${esc(t(label))}</button>`;
   // 驗證成功後，首次同步完成前可能仍帶著上次的狀態文字；以這次錯誤與選擇判斷。
   const loginSyncPending = () => ['google', 'login'].includes(authAction) && snapshot.account && !snapshot.error && !conflict && !accountSwitch;
@@ -53,7 +54,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     if (history && snapshot.account && !accountSwitch) {
       body += `<section id="cloud-history" class="cloud-choice"><h3>${t('雲端歷史')}</h3>${history.length ? history.map(row => `<div class="backup-item"><div><p>${esc(dateText(row.created_at ?? row.updated_at))}</p><small>${esc(t('{count} 筆訓練', { count: row.session_count }))} · ${t(row.kind === 'conflict' ? '衝突副本' : '一般')}</small></div><button type="button" data-action="cloud-restore" data-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${t('還原')}</button></div>`).join('') : `<p>${t('尚無雲端歷史。')}</p>`}</section>`;
     }
-    return body;
+    return body + `<div class="actions"><button type="button" data-action="export-login-log">${t('匯出本機登入診斷')}</button></div>`;
   }
   function cloudNote() {
     const needsAttention = Boolean(conflict || accountSwitch);
@@ -95,6 +96,9 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     cloudNote,
     scrollToConflict,
     setLoginState,
+    resumeLogin() {
+      if (googleNavigation) { googleNavigation = false; setLoginState(false); }
+    },
     onStatus(value) {
       if (snapshot.account?.id !== value.account?.id) history = null;
       snapshot = value;
@@ -112,10 +116,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
         try {
           await beforeAction();
           await getController().signInWithGoogle();
-          // 導向期間保持停用，避免重點覆寫 verifier。使用瀏覽器「上一頁」返回時恢復按鈕。
-          window.addEventListener('pageshow', event => {
-            if (event.persisted) setLoginState(false);
-          }, { once: true });
+          googleNavigation = true;
         } catch (error) {
           setLoginState(false, error.messageKey || 'Google 登入沒有完成，請再試一次。');
         }

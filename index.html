@@ -6,7 +6,140 @@
   <meta name="theme-color" content="#214b3b">
   <meta name="description" content="自己的課表、逐組記錄與每週整理。資料保存在這台裝置。">
   <title>健身紀錄</title>
-  <link rel="stylesheet" href="./styles.css">
+  <link id="app-style" rel="preload" as="style" href="./styles.css">
+  <noscript><link rel="stylesheet" href="./styles.css"></noscript>
+  <style data-login-bootstrap>
+    #task-progress, #login-recovery {
+      box-sizing: border-box; width: min(360px, calc(100% - 48px)); padding: 24px 22px;
+      border: 0; border-radius: 18px; box-shadow: 0 10px 36px #152b2033;
+      background: var(--card, #fffef9); color: var(--ink, #213b31); font: 1rem/1.55 -apple-system, sans-serif;
+    }
+    #task-progress:focus-visible { outline: none; }
+    #task-progress::backdrop { background: #19382c70; backdrop-filter: none; }
+    #task-progress p, #login-recovery p { margin: 0 0 18px; }
+    .progress-track { overflow: hidden; height: 10px; border-radius: 999px; background: var(--pale, #e8eee5); }
+    .progress-track > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--green, #214b3b); }
+    @media (prefers-reduced-motion: no-preference) {
+      #task-progress[data-early] .progress-track > span { animation: early-login 12s ease-out forwards; }
+    }
+    @keyframes early-login { to { width: 23%; } }
+    #login-recovery { position: fixed; z-index: 100; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+    #login-recovery button { min-height: 44px; padding: 8px 16px; font: inherit; }
+    #login-recovery button:focus-visible { outline: 3px solid #9f6a24; outline-offset: 3px; }
+    html[data-login-unstyled] { background: #f5f4ef; }
+    html[data-login-unstyled] :is(.app-shell, .skip-link) { visibility: hidden; }
+  </style>
+  <script data-login-bootstrap>
+    // This part must run without the stylesheet, module graph or IndexedDB.
+    window.googleReturn = (() => {
+      const started = Date.now(), url = new URL(location.href);
+      const hash = new URLSearchParams(url.hash.slice(1));
+      const hasError = ['error', 'error_code', 'error_description'].some(key => url.searchParams.has(key) || hash.has(key));
+      const hasCode = Boolean(url.searchParams.get('code') ?? hash.get('code'));
+      const style = document.getElementById('app-style');
+      const progressEligible = hasCode && !hasError;
+      if (!progressEligible) {
+        style.setAttribute('blocking', 'render'); style.rel = 'stylesheet';
+        if (!hasError && !url.searchParams.has('code') && !hash.has('code')) return null;
+      }
+
+      let first = false, knownBound = false, language = 'zh-Hant';
+      try {
+        const attempt = JSON.parse(localStorage.getItem('training-notebook-google-attempt-v1'));
+        first = attempt?.first === true && !attempt.digest && attempt.until > started && navigator.onLine;
+        knownBound = attempt?.until > started && (attempt.first === false || attempt.syncResult === 'complete');
+        language = localStorage.getItem('ui-language') || language;
+      } catch { /* Confirm binding after IndexedDB opens. */ }
+      const words = {
+        'zh-Hant': ['正在建立本機資料，第一次需要一點時間，請勿關閉 App。', '登入還沒完成，請重新整理再試一次。', '重新整理'],
+        en: ['Setting up data on this device for the first time. Please keep the app open.', 'Sign-in is not complete. Please refresh and try again.', 'Refresh'],
+        ja: ['この端末にデータを作成しています。初回は少し時間がかかります。アプリを閉じずにお待ちください。', 'ログインが完了していません。再読み込みして、もう一度お試しください。', '再読み込み'],
+      };
+      const labels = Object.hasOwn(words, language) ? words[language] : words['zh-Hant'];
+      const prefix = 'training-notebook-login-log-';
+      const key = prefix + started + '-' + (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2));
+      const record = { started, standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
+        controlled: Boolean(navigator.serviceWorker?.controller), steps: { html: 0 } };
+      let phase = 'waiting', keepLog = first, timer, dialog, recovery;
+      function mark(step) {
+        record.steps[step] ??= Date.now() - started;
+        if (!keepLog) return;
+        try {
+          localStorage.setItem(key, JSON.stringify(record));
+          for (const old of Object.keys(localStorage).filter(k => k.startsWith(prefix)).sort().slice(0, -20)) localStorage.removeItem(old);
+        } catch { /* Diagnostics are best effort. */ }
+      }
+      function fail(reason) {
+        if ((!first && knownBound) || !progressEligible || phase !== 'waiting') return;
+        phase = 'failed';
+        keepLog = true;
+        document.documentElement.removeAttribute('data-login-unstyled');
+        clearTimeout(timer);
+        mark(reason);
+        window.dispatchEvent(new Event('google-return-failed'));
+        if (dialog?.open) dialog.close();
+        document.querySelector('.app-shell')?.removeAttribute('aria-busy');
+        if (recovery) { recovery.hidden = false; recovery.querySelector('button').focus(); }
+      }
+      function checkDeadline() {
+        if (Date.now() >= started + 60000) fail('timeout');
+      }
+      function armDeadline() {
+        timer ??= setTimeout(() => fail('timeout'), Math.max(0, started + 60000 - Date.now()));
+      }
+      function confirmFirst() {
+        first = keepLog = true;
+        mark('first');
+        if (!progressEligible || phase !== 'waiting') return false;
+        checkDeadline();
+        if (phase === 'failed') return false;
+        armDeadline();
+        return true;
+      }
+      function finish() {
+        if (phase !== 'waiting') return;
+        clearTimeout(timer);
+        phase = 'done';
+        document.documentElement.removeAttribute('data-login-unstyled');
+        if (dialog?.hasAttribute('data-early')) { dialog.removeAttribute('data-early'); if (dialog.open) dialog.close(); }
+      }
+      function attach() {
+        dialog = document.getElementById('task-progress');
+        recovery = document.getElementById('login-recovery');
+        recovery.querySelector('p').textContent = labels[1];
+        const button = recovery.querySelector('button');
+        button.textContent = labels[2];
+        button.onclick = () => location.reload();
+        // The preload can fetch in parallel. It becomes a stylesheet only after this inline script can run.
+        if (progressEligible) {
+          if (first && phase === 'waiting') document.documentElement.setAttribute('data-login-unstyled', '');
+          style.media = 'print';
+          style.onload = () => { style.media = 'all'; document.documentElement.removeAttribute('data-login-unstyled'); };
+          style.onerror = () => document.documentElement.removeAttribute('data-login-unstyled');
+          style.rel = 'stylesheet';
+        }
+        if (phase === 'failed') { recovery.hidden = false; button.focus(); return; }
+        if (!first || !confirmFirst()) return;
+        document.documentElement.lang = Object.hasOwn(words, language) ? language : 'zh-Hant';
+        dialog.querySelector('[role=status]').textContent = labels[0];
+        dialog.dataset.early = '';
+        dialog.addEventListener('cancel', event => event.preventDefault());
+        document.addEventListener('keydown', event => {
+          if (dialog.open && dialog.hasAttribute('data-early')) { event.preventDefault(); event.stopImmediatePropagation(); }
+        }, true);
+        dialog.showModal();
+      }
+      for (const event of ['focus', 'pageshow']) window.addEventListener(event, () => {
+        if (!document.hidden && phase === 'waiting') { mark(event); checkDeadline(); }
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && phase === 'waiting') { mark('visible'); checkDeadline(); }
+      });
+      if (progressEligible && navigator.onLine && !knownBound) armDeadline();
+      if (first) mark('html');
+      return { attach, confirmFirst, finish, fail, mark, deadline: started + 60000, get failed() { return phase === 'failed'; } };
+    })();
+  </script>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -14,6 +147,12 @@
   <meta name="apple-mobile-web-app-title" content="健身紀錄">
 </head>
 <body>
+  <dialog id="task-progress" aria-labelledby="task-progress-text">
+    <p id="task-progress-text" role="status" aria-atomic="true"></p>
+    <div class="progress-track" role="progressbar" aria-labelledby="task-progress-text" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+  </dialog>
+  <section id="login-recovery" hidden><p role="alert"></p><button type="button"></button></section>
+  <script data-login-bootstrap>window.googleReturn?.attach();</script>
   <a class="skip-link" href="#main" data-i18n="跳到主要內容">跳到主要內容</a>
   <div class="app-shell">
     <header class="app-header">
@@ -79,12 +218,13 @@
     <div class="quick-buttons" data-weight-choices></div>
     <div class="actions end"><button type="button" data-action="manual-dumbbell" data-i18n="手動輸入">手動輸入</button><button type="button" data-action="close-dumbbell" data-i18n="關閉">關閉</button></div>
   </dialog>
-  <dialog id="task-progress" aria-labelledby="task-progress-text">
-    <p id="task-progress-text" role="status" aria-atomic="true"></p>
-    <div class="progress-track" role="progressbar" aria-labelledby="task-progress-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
-  </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
-  <script type="module" src="./src/app.mjs"></script>
+  <script type="module" data-login-bootstrap>
+    import('./src/app.mjs').catch(error => {
+      if (window.googleReturn) window.googleReturn.fail('moduleError');
+      else throw error;
+    });
+  </script>
   <script type="module" src="./src/pwa.mjs"></script>
 </body>
 </html>
