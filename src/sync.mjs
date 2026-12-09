@@ -32,7 +32,7 @@ function checkedCloud(row, supportedVersion) {
 }
 const localStatus = sync => sync.baseRevision > 0 && !pendingChanges(sync) ? '已同步' : '待同步';
 
-export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
+export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onFirstLogin, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
   let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false;
   let conflict = null, accountSwitch = null;
   let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
@@ -40,6 +40,39 @@ export function createSyncController({ store, api, createDefaultState, supported
   const capture = () => ({ epoch, accountId: accountId() });
   const current = token => !disposed && token.epoch === epoch && token.accountId === accountId();
   const guard = token => () => current(token);
+  let loginTask = null, confirmedLogin = null, bindingCheck, loginFinished, finishWaiting;
+  function trackLogin(task) {
+    loginTask = task;
+    if (task) loginFinished = new Promise(resolve => { finishWaiting = resolve; });
+  }
+  function closeLogin() {
+    loginTask?.close();
+    loginTask = null;
+    confirmedLogin = null;
+    finishWaiting?.();
+    finishWaiting = loginFinished = null;
+  }
+  async function syncAfterLogin(task, beforeSync) {
+    const login = { ...capture(), task, checkedBinding: false, written: false };
+    if (task) {
+      confirmedLogin = login;
+      task.advance(25, 60);
+    }
+    try {
+      await beforeSync();
+      if (!current(login)) return;
+      const completed = await sync();
+      if (completed && confirmedLogin === login && login.written && current(login)) await task.finish();
+    } finally {
+      if (task && task === loginTask) closeLogin();
+    }
+  }
+  function wroteLoginData(token) {
+    if (token.login) {
+      token.login.written = true;
+      token.login.task.advance(90);
+    }
+  }
   function emit(patch = {}) { view = { ...view, ...patch, account: api.getSession()?.user || null }; onStatus(structuredClone(view)); }
   function clearConflict() { conflict = null; onConflict(null); }
   function clearSwitch() { accountSwitch = null; onAccountSwitch(null); }
@@ -55,6 +88,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (error.code === 'STALE_REQUEST' || token.epoch !== epoch || disposed) return;
     // 更新權杖失敗可由 client 先清登入；仍需顯示重新登入，而非忽略此錯誤。
     if (error.code === 'AUTH_EXPIRED') {
+      closeLogin();
       epoch++; api.clearSession(); clearConflict(); clearSwitch();
       emit({ status: '需重新登入', error: '登入已過期，請重新登入。', busy: false });
     } else if (current(token)) emit({ status: error.code === 'APP_UPDATE' ? '請更新 App' : '失敗', error: error instanceof SyncRequestError ? error.messageKey : '同步失敗，本機資料仍保留，請稍後再試。' });
@@ -95,6 +129,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (!result) return true;
     clearConflict();
     emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
+    wroteLoginData(token);
     return pendingChanges(result.sync);
   }
   async function replacementGuard(token) {
@@ -111,6 +146,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (!result) return true;
     clearConflict(); clearSwitch(); onData(result.state);
     emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
+    wroteLoginData(token);
     return false;
   }
   async function upload(bundle, baseRevision, token) {
@@ -133,18 +169,28 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (!result) return true;
     clearConflict();
     emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
+    wroteLoginData(token);
     return pendingChanges(result.sync);
   }
   async function step(token) {
-    if (!token.accountId || !online()) { await showLocalStatus(true); return false; }
+    if (!token.accountId || !online()) { await showLocalStatus(true); return null; }
     // 讀雲端之前記下編輯序號；讀取期間的本機新增不能被下載覆蓋。
     const bundle = await store.loadBundle();
     if (!current(token)) return false;
+    // A second tab may already have linked this device during authentication.
+    if (token.login && !token.login.checkedBinding) {
+      token.login.checkedBinding = true;
+      if (bundle.sync.accountId) {
+        token.login.task.close();
+        confirmedLogin = token.login = null;
+      }
+    }
     if (bundle.sync.accountId && bundle.sync.accountId !== token.accountId && pendingChanges(bundle.sync)) {
       presentSwitch(bundle, null, token); return false;
     }
     const cloud = await readCloud(token);
     if (!current(token)) return false;
+    token.login?.task.advance(60, 90);
     const action = decideSync(bundle.sync, cloud, token.accountId);
     switch (action) {
       case 'blocked-account': case 'switch-account': presentSwitch(bundle, cloud, token); return false;
@@ -157,6 +203,7 @@ export function createSyncController({ store, api, createDefaultState, supported
         const result = await store.atomicSync({ editSeq: 0, accountId: null }, { sync: { accountId: token.accountId } }, guard(token));
         if (!current(token)) return false;
         if (!result) return true;
+        wroteLoginData(token);
         emit({ status: '待同步', error: null, lastSyncedAt: result.sync.lastSyncedAt }); return false;
       }
       default: {
@@ -172,12 +219,14 @@ export function createSyncController({ store, api, createDefaultState, supported
     cancelTimer();
     if (syncPromise) { rerun = true; return syncPromise; }
     const result = exclusive(async token => {
+      if (confirmedLogin && current(confirmedLogin)) token.login = confirmedLogin;
       let again = true, iterations = 0;
       while (current(token) && (again || rerun) && iterations++ < 20) {
         rerun = false; again = await step(token);
         if (conflict || accountSwitch) break;
       }
       if (again && current(token) && !conflict && !accountSwitch) debounce = timers.setTimeout(() => { debounce = null; void sync(); }, 3000);
+      return again === false && !rerun && current(token) && !conflict && !accountSwitch;
     });
     syncPromise = result;
     result.finally(() => { if (syncPromise === result) syncPromise = null; }).catch(() => {});
@@ -185,22 +234,38 @@ export function createSyncController({ store, api, createDefaultState, supported
   }
   return {
     getSnapshot: () => structuredClone(view),
-    async start({ syncCloud = true } = {}) {
-      await showLocalStatus();
-      if (syncCloud) return sync();
+    async waitForFirstLogin() { await bindingCheck; await loginFinished; },
+    async start({ syncCloud = true, firstLogin = null } = {}) {
+      if (!syncCloud) return showLocalStatus();
+      trackLogin(firstLogin);
+      return syncAfterLogin(firstLogin, showLocalStatus);
     },
     signInWithGoogle() { return api.signInWithGoogle(); },
     async requestOTP(email) { return api.requestOTP(email); },
     async verifyOTP(email, code) {
       const attempt = ++epoch; cancelTimer(); clearConflict(); clearSwitch();
+      closeLogin();
+      let task;
       try {
+        if (onFirstLogin) {
+          bindingCheck = store.loadBundle().then(({ sync: metadata }) => {
+            if (attempt === epoch && !disposed && !metadata.accountId && online()) {
+              task = onFirstLogin();
+              trackLogin(task);
+            }
+          }, () => {}); // If the binding cannot be read, keep the existing login and sync error handling.
+          await bindingCheck;
+          if (attempt !== epoch || disposed) return;
+        }
         await api.verifyOTP(email, code);
         if (attempt !== epoch || disposed) return;
-        emit({ error: null });
-        // 舊帳號請求即使還在途，也先等待其結果被丟棄，再開始新帳號。
-        await operationQueue.catch(() => {});
-        return sync();
+        return await syncAfterLogin(task, async () => {
+          emit({ error: null });
+          // Wait for the old account's request to be discarded before starting the new account.
+          await operationQueue.catch(() => {});
+        });
       } catch (error) { if (attempt !== epoch || error.code === 'STALE_REQUEST') return; throw error; }
+      finally { if (task && loginTask === task) closeLogin(); }
     },
     async logout(force = false) {
       const token = capture();
@@ -209,6 +274,7 @@ export function createSyncController({ store, api, createDefaultState, supported
       if (!force && pendingChanges(bundle.sync)) return { needsConfirmation: true };
       if (beforeLogout) await beforeLogout();
       if (!current(token)) return;
+      closeLogin();
       epoch++; cancelTimer(); rerun = false; clearConflict(); clearSwitch();
       const request = api.signOut(); // client 在任何 await 前清除登入，使舊回應失效。
       emit({ status: localStatus(bundle.sync), error: null, busy: false });
@@ -291,6 +357,6 @@ export function createSyncController({ store, api, createDefaultState, supported
         clearConflict(); onData(result.state); emit({ status: '待同步', error: null }); rerun = true;
       }).then(() => { if (rerun) { rerun = false; return sync(); } });
     },
-    dispose() { disposed = true; epoch++; cancelTimer(); },
+    dispose() { disposed = true; epoch++; cancelTimer(); closeLogin(); },
   };
 }

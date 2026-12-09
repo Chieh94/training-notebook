@@ -25,6 +25,7 @@ import { legacyState } from '../tests/fixtures.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
+import { checkProgressFlows, createUpdateFixture } from '../tests/progress-browser.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 隔離測試副本路徑較長時可指定短路徑，避免 Windows CacheStorage 路徑上限。
@@ -37,7 +38,10 @@ if (!executable) throw new Error('請設定 BROWSER_PATH 指向已安裝的 Chro
 let updateVersion = false;
 let shortcutShareFixture = null;
 let blockFigureRequests = false;
+const progressWorker = createUpdateFixture();
 const server = createServer({ transform(name, data) {
+  const testVersion = progressWorker.transform(name, data);
+  if (testVersion) return testVersion;
   if (blockFigureRequests && name.startsWith('figures/')) throw new Error('動作圖離線驗收已斷開圖檔來源');
   if (name === 'src/app.mjs' && shortcutShareFixture !== null) {
     return data.toString().replace(/^const SHORTCUT_SHARE_URL = .*;$/m, `const SHORTCUT_SHARE_URL = ${JSON.stringify(shortcutShareFixture)};`);
@@ -138,8 +142,8 @@ try {
     if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
     return response.result.value;
   };
-  const waitFor = async expression => {
-    const until = Date.now() + 15000;
+  const waitFor = async (expression, timeout = 15000) => {
+    const until = Date.now() + timeout;
     while (Date.now() < until) {
       if (await (typeof expression === 'function' ? expression() : evaluate(expression))) return;
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -189,6 +193,31 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `${origin}/` });
   await waitFor("document.querySelector('#start-form') !== null");
+  const fresh = async operation => {
+    const previous = sessionId;
+    const { browserContextId } = await send('Target.createBrowserContext', {}, null);
+    try {
+      const { targetId } = await send('Target.createTarget', { browserContextId, url:'about:blank' }, null);
+      ({ sessionId } = await send('Target.attachToTarget', {targetId, flatten:true}, null));
+      await send('Page.enable'); await send('Runtime.enable');
+      await send('Fetch.enable', { patterns:[{urlPattern:'*'}] });
+      await send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
+      await send('Page.addScriptToEvaluateOnNewDocument', {source:"sessionStorage.setItem('progress-test-loads', String(Number(sessionStorage.getItem('progress-test-loads')) + 1));"});
+      await send('Page.navigate', {url:origin + '/'}); await waitFor("document.querySelector('#start-form')");
+      await operation();
+    } catch (error) {
+      await screenshot('progress-failure.png');
+      await writeFile(path.join(output,'progress-failure.txt'), await evaluate('document.body.innerText'));
+      throw error;
+    } finally {
+      sessionId = previous;
+      await send('Target.disposeBrowserContext',{browserContextId},null);
+    }
+  };
+  cloudFixture = createCloudFixture(origin + '/');
+  await checkProgressFlows({check, fresh, evaluate, click, fill, send, waitFor, screenshot, hold:holdNextCloudRequest,
+    fixture:cloudFixture, worker:progressWorker});
+  cloudFixture = null;
   await check('全 App 限制雙指縮放並保留雙向捲動', async () => {
     const directives = await evaluate("document.querySelector('meta[name=viewport]').content.split(',').map(value => value.trim())");
     for (const directive of ['width=device-width', 'initial-scale=1', 'maximum-scale=1', 'user-scalable=no', 'viewport-fit=cover']) {

@@ -17,6 +17,7 @@ import { openStore, exportJSON } from './storage.mjs';
 import { createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
+import { createProgress, progressDialog } from './progress.mjs';
 
 import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addDumbbellInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
 
@@ -28,6 +29,7 @@ const BASES = core.WEIGHT_BASES;
 const SHORTCUT_SHARE_URL = 'https://www.icloud.com/shortcuts/08bafa786bb14c8c85b5349d7381dba2';
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
+export const progress = createProgress(progressDialog(document.querySelector('#task-progress'), document.querySelector('.app-shell')));
 const dialog = document.querySelector('#exercise-dialog');
 const summaryDialog = document.querySelector('#session-summary');
 const plateDialog = document.querySelector('#plate-calculator');
@@ -43,6 +45,8 @@ try { timerStorage = window.sessionStorage; timerSourceStorage = window.localSto
 const cloudApi = createSupabaseClient();
 const googleExchange = hasGoogleCallback(location.href) ? cloudApi.completeGoogleSignIn().then(
   () => null, () => 'Google 登入沒有完成，請再試一次。') : null;
+let bindingReady;
+const googleBinding = googleExchange && new Promise(resolve => { bindingReady = resolve; });
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
 const restAlarm = createRestAlarm();
 const restTimer = createRestTimer({ storage: timerStorage, sourceStorage: timerSourceStorage, onElapsed: ringIfUnscheduled });
@@ -1184,8 +1188,17 @@ function reportWeekRange(date) {
   const start = core.weekStart(date);
   return `${shortDate(start)}–${shortDate(core.addDays(start, 6))}`;
 }
+let updateChecking = false;
+export function setUpdateChecking(value) {
+  updateChecking = value;
+  const button = main.querySelector('[data-action=check-update]');
+  if (button) {
+    button.disabled = value;
+    button.querySelector('.setting-detail').textContent = t(value ? '檢查中…' : '檢查更新');
+  }
+}
 function renderProfile() {
-  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled);
+  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled, updateChecking);
   if (settingsPage === 'language') return languageSettings();
   if (settingsPage === 'cloud') return cloudUI.render();
   if (settingsPage === 'backups') return renderBackupPage();
@@ -2727,21 +2740,27 @@ document.addEventListener('input', event => {
 });
 
 async function initialize() {
+  let firstLogin;
   try {
     store = await openStore();
-    ({ state } = await store.initialize(core.createState(localDate())));
+    const initial = await store.initialize(core.createState(localDate()));
+    state = initial.state;
     restTimer.restoreSessionId(state.sessions);
     stopRestIfSessionRemoved();
     savedProfile = state.profile;
     if (googleExchange) {
       tab = 'profile'; settingsPage = 'cloud';
       cloudUI.setLoginState(true);
+      if (!initial.sync.accountId && navigator.onLine) firstLogin = progress.open('login');
     }
+    bindingReady?.();
     setSaveStatus('本機已存'); render();
     const loginError = await googleExchange;
+    if (loginError) firstLogin?.close();
     let lastPushAccount;
     syncController = createSyncController({
       store, api: cloudApi, createDefaultState: () => core.createState(localDate()),
+      onFirstLogin: () => progress.open('login'),
       beforeLogout: () => restPush.status().enabled ? restPush.disable() : undefined,
       beforeReplace: async () => {
         await saveQueue;
@@ -2763,10 +2782,11 @@ async function initialize() {
       onAccountSwitch: value => cloudUI.onAccountSwitch(value),
       onData: next => { resetViewAfterImport(next); backups = []; render(); },
     });
-    try { await syncController.start({ syncCloud: !loginError }); }
+    try { await syncController.start({ syncCloud: !loginError, firstLogin: loginError ? null : firstLogin }); }
     catch (error) { notify(error.message, true); }
     finally { if (googleExchange) cloudUI.setLoginState(false, loginError); }
   } catch (error) { main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
+  finally { bindingReady?.(); firstLogin?.close(); }
 }
 function pendingInputMessage() {
   if (summaryDialog.open) return t('請先完成訓練摘要，再立即同步。');
@@ -2784,7 +2804,7 @@ document.querySelector('#sync-alert').addEventListener('click', async () => {
   tab = 'profile'; settingsPage = 'cloud'; render();
 });
 window.addEventListener('online', () => { void restPush.refresh(); syncController?.sync(); });
-window.addEventListener('offline', refreshPushSettings);
+window.addEventListener('offline', () => { progress.closeLogin(); refreshPushSettings(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { clearTimeout(restRefresh); pauseRestAudio(); }
   else {
@@ -2803,9 +2823,17 @@ document.addEventListener('visibilitychange', () => {
     if (bundle.sync.editSeq > bundle.sync.syncedSeq) return syncController?.sync();
   }).catch(() => {});
 });
+export async function waitForFirstLogin() {
+  if (googleExchange) { await googleBinding; await googleExchange; }
+  await syncController?.waitForFirstLogin();
+  await progress.waitForLogin();
+}
 export async function prepareForUpdate() {
-  // The callback has already consumed its verifier. Let it save the session before reloading.
-  if (googleExchange) await googleExchange;
+  await waitForFirstLogin();
+  try { await saveQueue; }
+  catch { notify('本機資料尚未成功保存，請先匯出 JSON 備份，再重試更新。', true); return false; }
+  const invalidRow = main.querySelector(invalidSessionFields);
+  if (invalidRow) { invalidRow.reportValidity(); notify(invalidRow.validationMessage, true); return false; }
   if (summaryDialog.open && !valid(summaryDialog)) return false;
   if (dialog.open || dumbbellDialog.open || plateDialog.open) {
     notify('請先完成動作設定，再套用更新。'); return false;
@@ -2819,8 +2847,7 @@ export async function prepareForUpdate() {
   if (weightDialog.open || profileHasEdits()) {
     notify('請先儲存這一頁'); return false;
   }
-  try { await saveQueue; return true; }
-  catch { notify('本機資料尚未成功保存，請先匯出 JSON 備份，再重試更新。', true); return false; }
+  return true;
 }
 function translateShell() {
   document.title = t('健身紀錄');

@@ -79,6 +79,10 @@
     <div class="quick-buttons" data-weight-choices></div>
     <div class="actions end"><button type="button" data-action="manual-dumbbell" data-i18n="手動輸入">手動輸入</button><button type="button" data-action="close-dumbbell" data-i18n="關閉">關閉</button></div>
   </dialog>
+  <dialog id="task-progress" aria-labelledby="task-progress-text">
+    <p id="task-progress-text" role="status" aria-atomic="true"></p>
+    <div class="progress-track" role="progressbar" aria-labelledby="task-progress-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+  </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" src="./src/app.mjs"></script>
   <script type="module" src="./src/pwa.mjs"></script>

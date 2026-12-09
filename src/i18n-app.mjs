@@ -1,4 +1,7 @@
 export const appStrings = {
+  '正在建立本機資料，第一次需要一點時間，請勿關閉 App。': ['Setting up data on this device for the first time. Please keep the app open.', 'この端末にデータを作成しています。初回は少し時間がかかります。アプリを閉じずにお待ちください。'],
+  '正在更新 App，需要一點時間，完成後會自動重新開啟。': ['Updating the app. This may take a moment. The app will reopen automatically.', 'アプリを更新しています。少し時間がかかります。完了すると自動的に開き直します。'],
+  '檢查中…': ['Checking…', '確認中…'],
   '？ 看圖解': ['? Quick guide', '？ 使い方を見る'],
   '？ 使用指引': ['? User guide', '？ 使い方ガイド'],
   '稍後再看': ['Read later', 'あとで見る'],

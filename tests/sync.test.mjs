@@ -6,6 +6,7 @@ import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storag
 import { dumbbellWeightFields, nativeWeightFields } from '../src/plates.mjs';
 import { createSyncController, decideSync } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
+import { createProgress } from '../src/progress.mjs';
 
 const clone = value => structuredClone(value);
 const time = '2026-12-01T00:00:00.000Z';
@@ -103,6 +104,88 @@ function setup({ store = memoryStore('local', { editSeq: 1 }), server = fakeServ
   const controller = createSyncController({ store, api, timers, now: () => time, newUploadId: () => `id-${++uploads}`, createDefaultState: () => state('default'), onConflict: value => events.conflicts.push(value), onAccountSwitch: value => events.switches.push(value), onData: value => events.data.push(value), onStatus: value => events.statuses.push(value), ...options });
   return { controller, store, server, api, events, timers };
 }
+
+function loginFixture(options = {}) {
+  const frames = [];
+  const progress = createProgress(frame => frames.push(frame?.value ?? null));
+  const setupLogin = () => progress.open('login');
+  return { ...setup({ user: null, store: memoryStore(), onFirstLogin: setupLogin, ...options }), frames, progress, setupLogin };
+}
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
+for (const action of ['empty', 'download', 'upload']) {
+  test(`首次登入 ${action} 的驗碼、讀取、交易與完成均對應真實完成點`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const a = loginFixture();
+    if (action === 'download') a.server.publish('a', '雲端原文', 2);
+    if (action === 'upload') await a.store.save(state('本機原文'));
+    const auth = deferred(), read = deferred(), write = deferred();
+    const verify = a.api.verifyOTP; a.api.verifyOTP = async (...args) => { await auth.promise; return verify(...args); };
+    a.server.beforeRead = () => read.promise;
+    a.store.beforeAtomic = (_, change) => {
+      if (action !== 'upload' || change.sync.baseRevision) return write.promise;
+    };
+    await a.controller.requestOTP('a@example.test'); assert.deepEqual(a.frames, []);
+    const done = a.controller.verifyOTP('a@example.test','123456'); await nextTurn();
+    assert.deepEqual(a.frames,[0]); auth.resolve(); await nextTurn(); assert.deepEqual(a.frames,[0,25]);
+    read.resolve(); await nextTurn(); assert.deepEqual(a.frames,[0,25,60]);
+    write.resolve(); await nextTurn(); assert.deepEqual(a.frames,[0,25,60,90,100]);
+    t.mock.timers.tick(399); assert.equal(a.frames.at(-1),100);
+    t.mock.timers.tick(1); await done; assert.equal(a.frames.at(-1),null);
+    const bundle = await a.store.loadBundle();
+    assert.equal(bundle.sync.accountId,'a'); assert.equal(a.server.calls.upload.length, Number(action === 'upload'));
+    if (action === 'download') { assert.equal(bundle.state.profile.background,'雲端原文'); assert.equal(a.store.backups.length,1); }
+    if (action === 'empty') assert.equal(a.controller.getSnapshot().status,'待同步');
+    const first = a.frames.slice(); await a.controller.sync(); assert.deepEqual(a.frames,first);
+  });
+}
+
+for (const fault of ['code', 'offline', 'format', 'newer', '401', 'conflict', 'upload-conflict', 'backup', 'dirty-input', 'lost-response']) {
+  test(`首次登入 ${fault} 立即讓出遮罩，無成功段且保留本機內容`, async () => {
+    const a = loginFixture({ online: () => fault !== 'offline',
+      beforeReplace: () => { if (fault === 'dirty-input') throw new Error('未存輸入'); } });
+    if (['format','newer','conflict','backup','dirty-input'].includes(fault)) a.server.publish('a','雲端',1);
+    if (['conflict','upload-conflict','lost-response'].includes(fault)) await a.store.save(state('原本訓練'));
+    if (fault === 'format') a.server.documents.get('a').data = {};
+    if (fault === 'newer') a.server.documents.get('a').schema_version = SCHEMA_VERSION + 1;
+    if (fault === 'backup') a.store.failBackup = true;
+    if (fault === '401') a.server.beforeRead = () => { throw new SyncRequestError('expired','AUTH_EXPIRED'); };
+    if (fault === 'upload-conflict') a.server.beforeUpload = () => a.server.publish('a','競爭寫入',1);
+    if (fault === 'lost-response') a.server.afterUpload = () => { throw new SyncRequestError('逾時'); };
+    const original = await a.store.loadBundle();
+    const done = a.controller.verifyOTP('a@example.test',fault === 'code' ? '000000' : '123456');
+    if (fault === 'code') await assert.rejects(done); else await done;
+    if (fault === 'offline') assert.deepEqual(a.frames, []); else assert.equal(a.frames.at(-1),null);
+    assert.ok(!a.frames.includes(90) && !a.frames.includes(100));
+    assert.deepEqual((await a.store.loadBundle()).state,original.state);
+    if (fault === 'lost-response') {
+      assert.ok((await a.store.loadBundle()).sync.inFlight);
+      await a.controller.sync(); assert.equal(a.server.calls.upload.length,1);
+      assert.equal((await a.store.loadBundle()).sync.inFlight,null); assert.ok(!a.frames.includes(100));
+    }
+  });
+}
+test('驗碼期間由另一分頁先綁定，依同步前的綁定停止首次進度', async () => {
+  const a = loginFixture(), auth = deferred();
+  const verify = a.api.verifyOTP; a.api.verifyOTP = async (...args) => { await auth.promise; return verify(...args); };
+  const done = a.controller.verifyOTP('a@example.test','123456'); await nextTurn();
+  a.store.setSync({accountId:'b'}); auth.resolve(); await done;
+  assert.ok(a.events.switches.at(-1)); assert.deepEqual(a.frames,[0,25,null]); assert.equal(a.server.calls.upload.length,0);
+});
+test('已綁定重登、帳號切換、自動同步與手動重試皆沿用既有畫面', async () => {
+  const a = loginFixture({store:memoryStore('甲', {accountId:'a', editSeq:1})});
+  await a.controller.start(); await a.controller.sync(); await a.controller.verifyOTP('b@example.test','123456');
+  assert.ok(a.events.switches.at(-1).blocked); assert.equal(a.server.calls.read,0);
+  await a.controller.verifyOTP('a@example.test','123456'); assert.deepEqual(a.frames,[]);
+  await a.controller.verifyOTP('b@example.test','123456'); assert.equal(a.events.switches.at(-1).blocked,false);
+  assert.deepEqual(a.frames,[]);
+});
+test('首次登入讀取在途時登出，遲到回應不取代資料也不推進遮罩', async () => {
+  const a = loginFixture(), read = deferred(); a.server.publish('a','舊請求',1); a.server.beforeRead = () => read.promise;
+  const done = a.controller.verifyOTP('a@example.test','123456'); await nextTurn();
+  assert.deepEqual(a.frames,[0,25]); await a.controller.logout(true); assert.equal(a.frames.at(-1),null);
+  read.resolve(); await done; assert.deepEqual(a.frames,[0,25,null]); assert.equal((await a.store.loadBundle()).sync.accountId,null);
+});
 
 test('純判斷表：首次、正常同步、修訂倒退、帳號與在途辨認', () => {
   const base = { ...initialSync(state('x')), accountId: 'a', baseRevision: 7, editSeq: 4, syncedSeq: 4 };
