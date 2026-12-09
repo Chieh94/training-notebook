@@ -1,6 +1,38 @@
 import assert from 'node:assert/strict';
 
-export async function checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle }) {
+export async function checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle, screenshot }) {
+  await check('375 px 作者資訊列與子頁可往返，三語標題、中文原文與聯絡信箱正確', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    const texts = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), node => node.textContent.trim())`);
+    for (const [lang, title] of [['en', 'About the author'], ['ja', '作者について'], ['zh-Hant', '作者資訊']]) {
+      await openSetting('language');
+      await click(`[data-action=set-language][data-lang="${lang}"]`);
+      await click('#settings-back');
+      assert.deepEqual(await texts('[data-section=author] > span'), [title, '', '›']);
+      await click('[data-section=author]');
+      assert.deepEqual(await texts('#page-title'), [title]);
+      assert.deepEqual(await texts('.author-info[lang=zh-Hant] strong'), ['哈囉，你好！']);
+      assert.deepEqual(await texts('.author-info p'), [
+        '哈囉，你好！',
+        '這是我利用空閒時間做的健身筆記 App。',
+        '它除了幫你記下每次訓練的數據，還可以：',
+        '我自己覺得蠻好用的，拿出來跟親朋好友們分享，希望你們會喜歡。',
+      ]);
+      assert.deepEqual(await texts('.author-info ul > li'), [
+        '組間休息自動計時，不用另外開計時器',
+        '訓練中直接告訴你，單邊要放哪幾片槓片',
+        '編輯下週課表時，自動建議該加重還是減重',
+        '一鍵複製紀錄或課表，方便討論訓練安排',
+      ]);
+      assert.deepEqual(await texts('.author-info dl > *'), ['作者', '姚捷', '聯絡信箱', 'jay199094@gmail.com']);
+      assert.deepEqual(await texts('.author-info dd a[href="mailto:jay199094@gmail.com"]'), ['jay199094@gmail.com']);
+      assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+      if (lang === 'zh-Hant') await screenshot('author-info-375.png');
+      await click('#settings-back');
+      await waitFor("document.querySelector('.settings-list')");
+    }
+  });
+
   const pages = [
     ['cloud', 'Cloud sync', 'クラウド同期'],
     ['ai', 'Weekly training report', '週間トレーニングレポート'],

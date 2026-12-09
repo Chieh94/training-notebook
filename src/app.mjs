@@ -18,7 +18,7 @@ import { createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
 
-import { settingTitles, settingsList, languageSettings, plateFields, profileZones, addDumbbellInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
+import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addDumbbellInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
 
 const MUSCLES = core.MUSCLES;
 const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
@@ -1189,6 +1189,7 @@ function renderProfile() {
   if (settingsPage === 'language') return languageSettings();
   if (settingsPage === 'cloud') return cloudUI.render();
   if (settingsPage === 'backups') return renderBackupPage();
+  if (settingsPage === 'author') return authorInfo();
   if (settingsPage === 'exercises') return renderExercises();
   if (settingsPage === 'ai') {
     const today = localDate();

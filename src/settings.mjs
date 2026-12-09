@@ -9,6 +9,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
 export const settingTitles = {
   cloud: '雲端同步', ai: '本週訓練報告',
   exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
+  author: '作者資訊',
 };
 
 const languages = { 'zh-Hant': '繁體中文', en: 'English', ja: '日本語' };
@@ -19,6 +20,25 @@ export function languageSettings() {
     `<button type="button" class="setting-row" data-action="set-language" data-lang="${lang}" aria-pressed="${lang === getLanguage()}">
       <span lang="${lang}">${lang === 'zh-Hant' ? t('繁體中文（預設）') : label}</span>
       <span aria-hidden="true">${lang === getLanguage() ? '✓' : ''}</span></button>`).join('')}</div>`;
+}
+
+export function authorInfo() {
+  return `<article class="settings-group author-info" lang="zh-Hant">
+    <p><strong>哈囉，你好！</strong></p>
+    <p>這是我利用空閒時間做的健身筆記 App。</p>
+    <p>它除了幫你記下每次訓練的數據，還可以：</p>
+    <ul>
+      <li>組間休息自動計時，不用另外開計時器</li>
+      <li>訓練中直接告訴你，單邊要放哪幾片槓片</li>
+      <li>編輯下週課表時，自動建議該加重還是減重</li>
+      <li>一鍵複製紀錄或課表，方便討論訓練安排</li>
+    </ul>
+    <p>我自己覺得蠻好用的，拿出來跟親朋好友們分享，希望你們會喜歡。</p>
+    <dl>
+      <dt>作者</dt><dd>姚捷</dd>
+      <dt>聯絡信箱</dt><dd><a href="mailto:jay199094@gmail.com">jay199094@gmail.com</a></dd>
+    </dl>
+  </article>`;
 }
 
 function settingRow(page, detail = '', note = '') {
@@ -34,7 +54,8 @@ export function settingsList(profile, cloudNote, pushEnabled = false) {
     settingRow('cloud', '', cloudNote),
     settingRow('ai'),
     settingRow('exercises') + progression + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
-    settingRow('language', languages[getLanguage()]) + settingRow('backups') + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
+    settingRow('language', languages[getLanguage()]) + settingRow('backups') + settingRow('author')
+      + `<button type="button" class="setting-row update-check" data-action="check-update"><span>${t('App 版本')}</span><span class="setting-detail">${t('檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
   return `<div class="settings-list">${groups.map(html => `<div class="settings-group">${html}</div>`).join('')}</div>`;
 }

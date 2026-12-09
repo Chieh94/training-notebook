@@ -856,7 +856,7 @@ try {
     assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), draftName);
     assert.deepEqual(await readBundle(), before);
   });
-  await checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle });
+  await checkSettingsLanguages({ check, evaluate, waitFor, click, send, openSetting, readBundle, screenshot });
   await checkShortcutSettings({ check, evaluate, waitFor, click, fill, saved, readBundle, screenshot, openShortcutSettings, shortcutShareUrl });
   shortcutShareFixture = null;
   await send('Network.setBypassServiceWorker', { bypass: false });

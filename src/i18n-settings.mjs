@@ -26,6 +26,7 @@ export const settingsStrings = {
   '設定': ['Settings', '設定'],
   '‹ 設定': ['‹ Settings', '‹ 設定'],
   '‹ 歷史': ['‹ History', '‹ 履歴'],
+  '作者資訊': ['About the author', '作者について'],
   '語言': ['Language', '言語'],
   '繁體中文（預設）': ['繁體中文 (Default)', '繁體中文（デフォルト）'],
   '雲端同步': ['Cloud sync', 'クラウド同期'],
