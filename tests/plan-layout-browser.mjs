@@ -43,7 +43,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     for (const [i,id] of ids.entries()) await fill(bar(id), (i+1)*10);
     await click('#profile-form [type=submit]'); await saved();
     const withBars = await readState();
-    assert.equal(withBars.schemaVersion,17);
+    assert.equal(withBars.schemaVersion,19);
     assert.deepEqual(withBars.profile.specialBarWeights,Object.fromEntries(ids.map((id,i)=>[id,(i+1)*10])));
     await click('[data-tab=training]');
     await fill('#start-form [name=day]',1);
@@ -376,6 +376,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(currentProgram(await readState()).days.length, 4);
     await load(fixture); await click('[data-tab=plan]');
     await fill('#day-count', 5);
+    const opened = await readState();
     await click('[data-action=select-plan-day][data-day="5"]');
     assert.equal(await evaluate("document.querySelector('.day-tabs .selected').textContent"), '訓練五');
     assert.equal(await evaluate("document.querySelectorAll('.plan-grid').length"), 0);
@@ -397,14 +398,14 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-action=save-plan]'); await saved();
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
     const after = await readState(), actual = currentProgram(after);
-    const expected = structuredClone(days);
+    const expected = structuredClone(currentProgram(opened).days);
     expected.push({ day:5, items:[] });
     const items = expected[0].items;
     [items[0],items[1]] = [items[1],items[0]];
     const newSets = actual.days[0].items[1].sets.slice(4);
     assert.equal(newSets.length, 1);
     items[1].sets.push(...newSets.map(set => ({ id:set.id, value:4, weight:null, rpe:null, warmup:false })));
-    assert.deepEqual(actual.days, currentProgram(reviseProgram(fixture, expected, actual.effectiveDate)).days);
+    assert.deepEqual(actual.days, currentProgram(reviseProgram(opened, expected, actual.effectiveDate)).days);
   });
   await check('§17.9 既有動作沿用 id、無重量的秒數表頭、主要數值與刪組欄跨卡對齊', async () => {
     await load(fixture); await click('[data-tab=plan]');
@@ -519,8 +520,8 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await evaluate('window.confirm = () => true');
     await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
     const configured = await readState();
-    assert.equal(configured.schemaVersion, 10);
-    assert.equal(currentProgram(configured).progressionDefaults, undefined);
+    assert.equal(configured.schemaVersion, 19);
+    assert.equal(currentProgram(configured).progressionDefaults.main.increment, 2.5);
     assert.equal(configured.exercises.find(move => move.id === item.exerciseId).machineStep, 5);
     assert.equal(await evaluate(`document.querySelector('${card} .plan-grid-head').children[2].textContent`), '機台重量 lb');
     await fill(card + ' [data-plan-field=weight]', 16.35);
@@ -554,8 +555,8 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
     const restored = await readState();
     assert.deepEqual(restored.sessions.at(-1), session);
-    assert.equal(restored.schemaVersion, 10);
-    assert.equal(currentProgram(restored).progressionDefaults, undefined);
+    assert.equal(restored.schemaVersion, 19);
+    assert.deepEqual(currentProgram(restored).progressionDefaults, currentProgram(configured).progressionDefaults);
   });
   await check('自訂與手輸磅數可區分同一公斤值，移除器材後歷史補改與帶入上次沿用原數字', async () => {
     const state = structuredClone(fixture);
@@ -672,6 +673,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     third.exerciseId = moveNamed('低背槓深蹲').id;
     source.schemaVersion = 6;
     await load(source); await click('[data-tab=plan]');
+    const opened = await readState();
     const card = selectItem(first.id);
     const basis = value => `[data-action=plan-weight-basis][data-basis="${value}"]`;
     const restStep = delta => `${card} [data-action=plan-rest-step][data-delta="${delta}"]`;
@@ -690,7 +692,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click(restStep(-30));
     assert.equal(await pressed('dumbbell'), 'true');
     assert.equal(await firstRest(), '2:30');
-    assert.deepEqual(currentProgram(await readState()).days, days);
+    assert.deepEqual(currentProgram(await readState()).days, currentProgram(opened).days);
     await click('[data-tab=history]'); await click('[data-tab=plan]');
     assert.equal(await pressed('dumbbell'), 'true');
     assert.equal(await firstRest(), '2:30');
@@ -711,11 +713,11 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await abortNextDocumentWrite(evaluate);
     await click('[data-action=save-plan]');
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
-    assert.deepEqual(currentProgram(await readState()).days, days);
+    assert.deepEqual(currentProgram(await readState()).days, currentProgram(opened).days);
     assert.equal(await firstRest(), '2:17');
     await click('[data-action=save-plan]'); await saved();
     const after = await readState();
-    assert.equal(after.programs.length, fixture.programs.length + 1);
+    assert.equal(after.programs.length, opened.programs.length + 1);
     const item = currentProgram(after).days[0].items[0];
     assert.equal(item.weightBasis ?? after.exercises.find(move => move.id === item.exerciseId).weightBasis, 'dumbbell');
     assert.equal(item.restSeconds, 137);

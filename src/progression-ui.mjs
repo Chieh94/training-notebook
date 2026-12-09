@@ -147,7 +147,7 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
       <strong id="progression-switch-label">${t('啟用升降重建議')}</strong>
       <span aria-hidden="true"><span class="when-on">${t('已開啟')}</span><span class="when-off">${t('已關閉')}</span></span>
       <input type="checkbox" role="switch" name="progressionEnabled" aria-labelledby="progression-switch-label" aria-describedby="progression-switch-hint" ${base.enabled === false ? '' : 'checked'}>
-      <small id="progression-switch-hint"><span class="when-on">${t('動作清單中的所有卡預設啟用。只評估已排入練習課表的動作。')}</span><span class="when-off">${t('暫停課表動作的升降評估，保留各卡設定。')}</span></small>
+      <small id="progression-switch-hint"><span class="when-on">${t('新加入課表的卡預設啟用。只評估已排入練習課表且啟用的卡。')}</span><span class="when-off">${t('暫停課表動作的升降評估，保留各卡設定。')}</span></small>
     </label>`}
     ${move?.loadEquipment ? `<p class="hint">${t(machineStep == null ? '本卡目前使用 {unit}。' : '本卡目前使用 {unit}，每格 {step} {unit}。', {unit: move.loadEquipment.unit, step: machineStep})}</p>`
       : pendingEquipment ? `<p class="hint">${t('請在課表卡確認器材單位與級距後再升降重。')}</p>`

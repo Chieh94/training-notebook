@@ -75,7 +75,7 @@ test('exercise-4 改名懸吊後沿用已記來源，另一支懸吊仍能辨識
   const state = roundTrip(updateExercise(renamedHang, 'exercise-4', {name:'懸吊'}));
   const kneeRaise = names(state, '懸吊');
   const hang = names(state, '我的握力懸吊');
-  assert.equal(state.schemaVersion, 16);
+  assert.equal(state.schemaVersion, base.schemaVersion);
   assert.equal(kneeRaise.equipmentOrigin, 'library-core-01');
   assert.equal(libraryEquipmentId(kneeRaise, state), 'library-core-01');
   assert.deepEqual(bases(state, kneeRaise), ['bodyweight', 'weighted']);
@@ -175,7 +175,7 @@ test('三支特殊槓各取設定的實重，開訓與加重依快照，改設�
   state = reviseProgram(state,[{items:cards}],date);
   const old = startSession(state,1,date);
   assert.ok(old.plannedItems.every(item => unknownBarWeight(item.exercise,state)));
-  state = {...state,schemaVersion:17,profile:{...state.profile,specialBarWeights:weights,plates:[{weight:5,pairs:10}]}};
+  state = {...state,profile:{...state.profile,specialBarWeights:weights,plates:[{weight:5,pairs:10}]}};
   const session = startSession(state,1,date);
   for (const item of session.plannedItems) {
     assert.equal(item.exercise.specialBarWeight,weights[item.exercise.id]);

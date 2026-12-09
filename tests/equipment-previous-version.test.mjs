@@ -10,6 +10,7 @@ import { dumbbellWeightFields, equipmentZone, nativeWeightFields } from '../src/
 import { libraryEquipmentId, unknownBarWeight } from '../src/plan-equipment.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { asFormat2Backup, legacyState, legacyEquipmentRevision, legacyProgressionDefaults } from './fixtures.mjs';
+import { initializeProgressionRoles } from '../src/core.mjs';
 
 async function loadRelease(t, release, extraFiles = []) {
   const dir = await mkdtemp(join(tmpdir(), 'training-notebook-release-'));
@@ -47,6 +48,20 @@ async function assertImportRejectedBeforeWrite(t, oldStorage, backup) {
     else delete globalThis.indexedDB;
   }
 }
+
+test('fd21788 可往返原檔，首次補角色後的格式 19 在舊讀取器開交易前即拒絕', async t => {
+  const { oldCore, oldStorage } = await loadRelease(t, 'fd21788', ['rest-bell','progression','bodyweight','plan-equipment','training-groups']);
+  const old = oldCore.createState('2026-12-01');
+  const oldCard = old.programs[0].days[1].items[0];
+  delete oldCard.progression;
+  delete oldCard.progressionSince;
+  const backup = oldStorage.exportJSON(old);
+  assert.deepEqual(oldStorage.parseBackup(backup), parseBackup(backup));
+  const upgraded = initializeProgressionRoles(parseBackup(backup), '2026-12-09');
+  assert.equal(upgraded.schemaVersion, 19);
+  assert.equal(currentProgram(upgraded).days[1].items[0].progression.role, 'main');
+  await assertImportRejectedBeforeWrite(t, oldStorage, exportJSON(upgraded));
+});
 
 test('格式 17 備份一般開訓往返仍為 17，首次臨時接遞減升 18，舊版拒絕該備份', async t => {
   const { oldCore, oldStorage } = await loadRelease(t, 'f02ada4', ['rest-bell','progression','bodyweight','plan-equipment']);

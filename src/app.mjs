@@ -1,5 +1,6 @@
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
+import { localDate } from './core.mjs';
 import { clearGroup, dropsByParent, dropsOf, groupFields, groupMembership, insertBeforeGroup, isMainRow, latestDropParent, linkNext, moveGroupMember, nextRowLabel, removeGroupMember, restAfterRow, setNumber } from './training-groups.mjs';
 import { BAR_AND_ORIGIN_VERSION, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
 import { createRestTimer, firstEffectiveConfirmation, restClock, shortcutURL } from './rest.mjs';
@@ -355,9 +356,6 @@ const cloudUI = createCloudUI({
   onError: message => notify(message, true),
 });
 
-function localDate(date = new Date()) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
 function esc(value) { return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
 function number(value) { return value === '' || value == null ? null : Number(value); }
 function clone(value) { return structuredClone(value); }
@@ -2208,12 +2206,14 @@ document.addEventListener('click', async event => {
     if (action === 'save-plan') {
       if (button.disabled || !validPlan()) return;
       const previous = state;
-      const next = core.reviseProgram(state, planDraft, localDate(), progressionDraft);
+      const next = core.saveProgramDraft(state, planDraft, localDate(), progressionDraft);
       const shell = main.closest('.app-shell');
       button.disabled = true;
       shell.inert = true;
       try {
-        const saving = persist(next, { expectedState: previous }), version = localEditVersion;
+        const profilePatch = !previous.profile.progressionRolesInitialized && next.profile.progressionRolesInitialized
+          ? { progressionRolesInitialized: true } : undefined;
+        const saving = persist(next, { expectedState: previous, profilePatch }), version = localEditVersion;
         try { await saving; }
         catch (error) {
           if (version === localEditVersion) state = previous;

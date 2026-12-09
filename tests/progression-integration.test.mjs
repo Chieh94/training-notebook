@@ -129,7 +129,7 @@ test('P181 A：目前處方與逐場週報依查詢日、週末認定下一場�
   assert.equal(state.sessions[0].ended, false);
 });
 
-test('變更無關處方持續累計，停用再啟用或變更實質門檻後需要新場次', () => {
+test('變更無關處方持續累計，停用再啟用可回看，實質門檻變更後需要新場次', () => {
   let state = workout(enable(fixtureState()), WEEK);
   const before = currentProgram(state).days[0].items[0].progressionSince;
   const days = structuredClone(currentProgram(state).days);
@@ -140,9 +140,9 @@ test('變更無關處方持續累計，停用再啟用或變更實質門檻後�
   delete days[0].items[0].progression;
   state = enable(reviseProgram(state, days, WEEK));
   assert.notEqual(currentProgram(state).days[0].items[0].progressionSince, before);
-  assert.equal(currentProgression(state, 1, 'item-1', WEEK).result, null);
+  assert.equal(currentProgression(state, 1, 'item-1', WEEK).result.successes, 1);
   state = workout(state, '2026-11-24');
-  assert.equal(currentProgression(state, 1, 'item-1', '2026-11-24').result.successes, 1);
+  assert.equal(currentProgression(state, 1, 'item-1', '2026-11-24').result.successes, 2);
   const defaults = progressionDefaults();
   defaults.main.successCount = 3;
   state = reviseProgram(state, currentProgram(state).days, '2026-11-25', defaults);

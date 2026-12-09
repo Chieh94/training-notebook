@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createState, currentProgram, currentProgression, exportWeekly, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { createState, currentProgram, currentProgression, exportWeekly, initializeProgressionRoles, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
 
@@ -13,7 +13,10 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
   };
   const trigger = name => `[data-action="${name}"]`;
   const itemButton = (id, action) => `[data-item="${id}"] [data-action="${action}"]`;
-  const fixture = legacyState('2026-11-01');
+  const initialized = initializeProgressionRoles(legacyState('2026-11-01'), '2026-11-01');
+  const disabledDays = structuredClone(currentProgram(initialized).days);
+  for (const day of disabledDays) for (const card of day.items) delete card.progression;
+  const fixture = reviseProgram(initialized, disabledDays, '2026-11-01');
   const [first, second] = currentProgram(fixture).days[0].items;
   const firstCard = `[data-item="${first.id}"]`;
   const hint = firstCard + ' .plan-suggestion';
@@ -147,11 +150,12 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('[name=hasAssistanceEquipment]');
       await fill('[name=equipmentAssistUnit]', 'kg'); await fill('[name=equipmentAssistStep]', 2.5);
       await click('#progression-form [type=submit]'); await waitFor(closed);
-      assert.equal((await readState()).schemaVersion, ready.schemaVersion);
+      assert.equal((await readState()).schemaVersion, 19);
+      assert.equal(currentProgram(await readState()).days[0].items[0].availableAssistance, undefined);
       await click(trigger('save-plan')); await saved();
       const configured = await readState();
       const days = currentProgram(configured).days;
-      assert.equal(configured.schemaVersion, 15);
+      assert.equal(configured.schemaVersion, 19);
       assert.deepEqual(days[0].items[0].availableAssistance, { unit: 'kg', step: 2.5 });
       assert.equal(days[0].items[0].loadPrompt, false);
       assert.deepEqual(days[1], currentProgram(initial).days[1]);
@@ -254,7 +258,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(submit); await saved(); await waitFor("!document.querySelector('#exercise-dialog').open");
       const result = await readState();
       const [warm, work] = currentProgram(result).days[0].items;
-      assert.equal(result.schemaVersion, 14);
+      assert.equal(result.schemaVersion, 19);
       assert.deepEqual([warm.weightBasis, warm.sets[0].weightLb], ['weighted', 2.5]);
       assert.deepEqual(work.assistanceMachine, { unit: 'lb', step: 5 });
       assert.ok(work.sets.every(s => s.inputWeightBasis === 'assisted' && s.weightLb === 10.125));
@@ -463,7 +467,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(trigger('inherit-progression'));
       await fill('[name="main.increment"]', 5);
       await click('#progression-form [type=submit]');
-      assert.ok(!(await readState()).programs.at(-1).progressionDefaults);
+      assert.deepEqual(currentProgram(await readState()).progressionDefaults, currentProgram(fixture).progressionDefaults);
       await click(trigger('save-plan')); await saved();
       const result = currentProgram(await readState());
       assert.equal(result.progressionDefaults.main.successCount, 3);

@@ -13,7 +13,10 @@ export function decideSync(sync, cloud, accountId) {
   }
   const revision = cloud?.revision ?? 0;
   if (revision < sync.baseRevision) return 'invalid-revision';
-  if (revision > sync.baseRevision) return pendingChanges(sync) ? 'conflict' : 'download';
+  if (revision > sync.baseRevision) {
+    if (sync.progressionBackfillOnly === true && sync.editSeq === sync.syncedSeq + 1 && cloud.data?.profile?.progressionRolesInitialized === true) return 'download';
+    return pendingChanges(sync) ? 'conflict' : 'download';
+  }
   return pendingChanges(sync) ? 'upload' : 'idle';
 }
 function readCloudData(row, formatError, supportedVersion) {
@@ -149,6 +152,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     clearConflict(); clearSwitch(); onData(result.state);
     emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
     wroteLoginData(token);
+    if (pendingChanges(result.sync)) rerun = true;
     return false;
   }
   async function upload(bundle, baseRevision, token) {
@@ -163,6 +167,7 @@ export function createSyncController({ store, api, createDefaultState, supported
       const cloud = await readCloud(token);
       const latest = await store.loadBundle();
       if (!cloud) throw new SyncRequestError('雲端修訂號不一致，本機資料仍保留。');
+      if (latest.sync.progressionBackfillOnly && decideSync(latest.sync, cloud, token.accountId) === 'download') return true;
       presentConflict(latest, cloud, token); return false;
     }
     if (response?.status !== 'ok' || !Number.isSafeInteger(response.revision) || response.revision !== baseRevision + 1 || response.upload_id !== uploadId) throw new SyncRequestError('上傳回應不完整，稍後會重新核對雲端。');
@@ -351,7 +356,7 @@ export function createSyncController({ store, api, createDefaultState, supported
           if (!result) { presentSwitch(await store.loadBundle(), null, token); return; }
           clearSwitch(); clearConflict(); onData(result.state); emit({ status: '待同步', lastSyncedAt: null, error: null });
         }
-      });
+      }).then(() => { if (rerun) { rerun = false; return sync(); } });
     },
     listHistory() {
       return exclusive(async token => {

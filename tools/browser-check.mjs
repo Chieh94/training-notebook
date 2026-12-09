@@ -25,6 +25,7 @@ import { legacyState } from '../tests/fixtures.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
+import { checkBackfill } from '../tests/progression-backfill-browser.mjs';
 import { checkProgressFlows, createUpdateFixture } from '../tests/progress-browser.mjs';
 import { checkGoogleReturns } from '../tests/google-return-browser.mjs';
 
@@ -301,6 +302,7 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
+  await checkBackfill({ check, evaluate, send, waitFor, click, fill, saved, readState });
   await checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });

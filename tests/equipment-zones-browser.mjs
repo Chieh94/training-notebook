@@ -172,7 +172,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
       }
       return JSON.parse(await backupFile.text());
     })()`);
-    assert.equal(exported.schemaVersion, 5);
+    assert.equal(exported.schemaVersion, 19);
     assert.equal(exported.exercises.find(move => move.name === '胸靠划船').equipmentZone, 'kg');
     assert.deepEqual(exported.profile.equipmentZones.squat, [20,10,5,2.5]);
   });
@@ -201,7 +201,6 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     const rowMove = backup.exercises.find(move => move.name === '胸靠划船');
     Object.assign(rowMove, {weightBasis:'barbell', equipmentZone:'squat'});
     currentProgram(backup).days[0].items.find(item => item.id === 'db48').weightBasis = 'dumbbell';
-    backup.schemaVersion = 6;
     await importFile(evaluate, waitFor, openSetting, backup);
     await click('[data-tab=training]'); await click('.home-hero [data-action=open-session]');
     assert.equal(await content(incline + ' .set-columns .col-weight'), '單顆 lb');

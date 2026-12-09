@@ -228,7 +228,7 @@ export const planStrings = {
   '啟用升降重建議': ['Enable progression suggestions', '負荷調整の提案を有効にする'],
   '已開啟': ['On', 'オン'],
   '已關閉': ['Off', 'オフ'],
-  '動作清單中的所有卡預設啟用。只評估已排入練習課表的動作。': ['All exercises are enabled by default. Only exercises in your plan are evaluated.', '種目一覧の全種目が初期設定で有効です。プランに入れた種目だけを評価します。'],
+  '新加入課表的卡預設啟用。只評估已排入練習課表且啟用的卡。': ['New cards are enabled by default. Only enabled cards in your training plan are evaluated.', 'プランに追加したカードは初期設定で有効です。トレーニングプラン内の有効なカードだけを評価します。'],
   '暫停課表動作的升降評估，保留各卡設定。': ['Pause progression for planned exercises and keep each card’s settings.', 'プランの負荷調整を一時停止し、各カードの設定を保持します。'],
   '此課表項目的角色': ['Role in this workout day', 'この日の種目区分'],
   '留白沿用欄位顯示的預設值。輸入數值即可覆寫。': ['Leave a field blank to use the displayed default, or enter a value to override it.', '空欄では表示中の既定値を使用します。上書きする項目だけ入力してください。'],

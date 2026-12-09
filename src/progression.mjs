@@ -207,6 +207,32 @@ export function sameProgressionPlan(previous, current, catalog) {
   return !!(previous?.progression && current?.progression && same(planIdentity(previous, true, catalog), planIdentity(current, true, catalog)));
 }
 
+function recordedEquipment(move, catalog) {
+  return [move.id, move.mode, move.unilateral, move.weightBasis, snapshotWeightUnit(move),
+    move.weightBasis === 'barbell' ? equipmentZone(move) : null, libraryEquipmentId(move, catalog),
+    move.specialBarWeight ?? null, move.loadEquipment ?? null, move.machineStep ?? null];
+}
+
+function activatedSnapshot(session, source, current, catalog) {
+  if (!source || source.exercise.id !== current.exercise.id) return null;
+  const move = source.exercise, target = current.progression.equipment;
+  if ([move, current.exercise].some(ex => unresolvedSpecialEquipment(ex, catalog) || unknownBarWeight(ex, catalog) || needsCardEquipment(ex, catalog))) return null;
+  const equipment = recordedEquipment(current.exercise, catalog);
+  if (!same(recordedEquipment(move, catalog), equipment)) return null;
+  const recorded = source.progression?.equipment;
+  if (recorded && (recorded.unit !== target.unit || recorded.zone !== target.zone ||
+      (recorded.step != null && target.step != null && recorded.step !== target.step))) return null;
+  const sets = official(source), currentSets = official(current);
+  if (sets.length !== currentSets.length || !sets.every((set, index) => {
+    const other = currentSets[index];
+    return set.value === other.value && set.weight === other.weight && (set.rackPosition ?? null) === (other.rackPosition ?? null)
+      && matchesEquipment(set, target) && matchesEquipment(other, target) && nativeLoad(set, target) === nativeLoad(other, target);
+  })) return null;
+  const rows = session.rows.filter(row => row.itemId === source.id && isMainRow(row) && !row.added && !(row.plannedWarmup ?? row.warmup));
+  if (!rows.every(row => same(recordedEquipment(row.exercise, catalog), equipment) && matchesEquipment(row.target, target) && matchesEquipment(row.actual, target))) return null;
+  return { ...source, progression: current.progression, progressionSince: current.progressionSince, bodyweightPolicy: current.bodyweightPolicy };
+}
+
 function evidence(session, item, policy, options) {
   const { rule, equipment } = item.progression;
   const sets = official(item);
@@ -827,8 +853,13 @@ function addWorkComparisons(item, data, translate) {
 }
 
 // 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
-export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf, previewPolicy, catalog, currentItem) {
-  const current = session.plannedItems?.find(item => item.id === itemId);
+export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf, previewPolicy, catalog, currentItem, beforeActivation) {
+  function snapshot(entry) {
+    const item = entry.plannedItems?.find(item => item.id === itemId);
+    return beforeActivation?.has(entry.programId) ? activatedSnapshot(entry, item, currentItem, catalog) : item;
+  }
+  const current = snapshot(session);
+  if (!current && beforeActivation?.has(session.programId)) return null;
   if (!current?.progression || session.lightDay) return {
     action: session.lightDay ? 'light' : 'disabled', reason: translate(session.lightDay ? '本場為輕量日，不計入升降重。' : '當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
     rpeCount: 0, expectedRows: 0, baseWeight: null, baseSource: null, unit: null, choices: [],
@@ -847,9 +878,10 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
   let externalUnit = null;
   for (const entry of [...chronological, session]) {
     if (entry.day !== session.day) continue;
-    const item = entry.plannedItems?.find(p => p.id === itemId);
+    const item = entry === session ? current : snapshot(entry);
     if (!item?.progression || item.exercise.id !== current.exercise.id) {
       priorIdentity = null; priorActual = null; successes = 0; failures = 0;
+      regressionCount = 0; priorRegressionLoad = null;
       continue;
     }
     const data = evidence(entry, item, previewPolicy === undefined ? item.bodyweightPolicy : previewPolicy, options);
@@ -879,8 +911,13 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     else if (final && data.missingRpeOnly) r.successes = successes;
     r.failures = final && data.incomplete && item.exercise.mode === 'reps' ? failures + 1 : 0;
     if (entry === session) {
-      const result = decide(entry, ended, item, data, translate, catalog, currentItem);
-      addWorkComparisons(item, data, translate);
+      // Evidence joins the historical rows by their own set IDs. Choices use the
+      // current formal sets in the verified order, including today's warm-ups and drops.
+      const projected = beforeActivation?.has(entry.programId);
+      const choiceItem = projected ? currentItem : item;
+      if (projected) data.sets = official(choiceItem);
+      const result = decide(entry, ended, choiceItem, data, translate, catalog, projected ? item : currentItem);
+      addWorkComparisons(choiceItem, data, translate);
       return result;
     }
     successes = r.successes;

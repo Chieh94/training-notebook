@@ -6,7 +6,7 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, isSpecialBarOrigin, matchesL
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION } from './core.mjs';
+import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, initializeProgressionRoles, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
@@ -166,6 +166,10 @@ function validateDocument(state, version) {
   object(state, '整份資料');
   if (state.schemaVersion !== version) fail('不支援的資料格式版本');
   object(state.profile, '個人資料');
+  if (Object.hasOwn(state.profile, 'progressionRolesInitialized')) {
+    if (version < PROGRESSION_ROLES_VERSION) fail('不支援的資料格式版本');
+    if (state.profile.progressionRolesInitialized !== true) fail('個人資料');
+  }
   if (version >= 4) validateBodyData(state);
   if (version >= 5) validateSetPresets(state.profile.setPresets);
   if (Object.hasOwn(state.profile, 'trainingGoal')) string(state.profile.trainingGoal, '訓練目標', true);
@@ -525,7 +529,19 @@ function validSync(sync) {
   return sync;
 }
 
-export async function openStore(name = DB_NAME) {
+// 本機第一次採用或下載舊檔。只有已綁定、原本完全同步的裝置可自動讓位給雲端的補值。
+function adoptBundle(bundle, date) {
+  const state = initializeProgressionRoles(bundle.state, date);
+  if (state === bundle.state) return bundle;
+  const sync = { ...bundle.sync };
+  if (sync.baseRevision > 0 || sync.editSeq > 0) {
+    if (sync.baseRevision > 0 && sync.accountId && sync.editSeq === sync.syncedSeq) sync.progressionBackfillOnly = true;
+    sync.editSeq++;
+  }
+  return { state, sync };
+}
+
+export async function openStore(name = DB_NAME, today = localDate) {
   if (!globalThis.indexedDB) throw new Error(t('這個瀏覽器無法使用 IndexedDB，資料尚未保存。'));
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1);
@@ -587,8 +603,10 @@ export async function openStore(name = DB_NAME) {
         error.code = 'STALE_DOCUMENT';
         throw error;
       }
-      const sync = previous?.sync ?? initialSync(snapshot);
-      return { state: snapshot, sync: { ...sync, editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() } };
+      const sync = { ...(previous?.sync ?? initialSync(snapshot)) };
+      delete sync.progressionBackfillOnly;
+      const state = backup ? initializeProgressionRoles(snapshot, today()) : snapshot;
+      return { state, sync: { ...sync, editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() } };
     }, backup).then(bundle => bundle.state);
   }
   function loadBundle() {
@@ -599,14 +617,19 @@ export async function openStore(name = DB_NAME) {
     loadBundle,
     initialize(defaultState) {
       const snapshot = cleanState(defaultState);
-      return transact(previous => previous ?? { state: snapshot, sync: initialSync(snapshot) });
+      return transact(previous => adoptBundle(previous ?? { state: snapshot, sync: initialSync(snapshot) }, today()));
     },
     atomicSync(expected, change, guard = () => true) {
       const snapshot = Object.hasOwn(change, 'state') ? cleanState(change.state) : undefined;
       const syncChange = structuredClone(change.sync ?? {});
       return transact(previous => {
         if (!previous || !matchesSync(previous.sync, expected)) return null;
-        return { state: snapshot ?? previous.state, sync: { ...previous.sync, ...syncChange } };
+        const sync = { ...previous.sync, ...syncChange };
+        if (snapshot || sync.editSeq === sync.syncedSeq) delete sync.progressionBackfillOnly;
+        if (!snapshot) return { state: previous.state, sync };
+        // 下載採用雲端修訂作基底。手動歷史還原的同步序號已由呼叫端增加一次。
+        if (Object.hasOwn(syncChange, 'syncedSeq')) return adoptBundle({ state: snapshot, sync }, today());
+        return { state: initializeProgressionRoles(snapshot, today()), sync };
       }, Boolean(change.backup), guard);
     },
     save(state, { expectedState } = {}) { return write(state, false, expectedState); },

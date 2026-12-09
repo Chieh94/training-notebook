@@ -5,6 +5,21 @@ import { appendLibraryExercises } from '../src/library.mjs';
 export const WEEK = '2026-11-23';
 export const AFTER_WEEK = '2026-11-30';
 
+// A four-day format-16 plan saved before the one-time initialization existed.
+export function uninitializedPlan(date = WEEK) {
+  const state = createState(date);
+  state.schemaVersion = 16;
+  delete state.profile.progressionRolesInitialized;
+  const days = state.programs[0].days;
+  for (const day of days.slice(1)) for (const card of day.items) {
+    delete card.progression;
+    delete card.progressionSince;
+  }
+  for (const set of days[1].items[0].sets) set.weight = 80;
+  for (const set of days[1].items[2].sets) Object.assign(set, { value: 12, weight: 11.34, weightLb: 25 });
+  return state;
+}
+
 // These progression scenarios start with an installed format-12 plan and exercise its later upgrades.
 export function bodyweightPlan(name, options = {}) {
   const state = createState('2026-11-30');
@@ -12,6 +27,7 @@ export function bodyweightPlan(name, options = {}) {
   delete carry.loadEquipment;
   delete carry.weightBasis;
   state.schemaVersion = 12;
+  delete state.profile.progressionRolesInitialized;
   const move = state.exercises.find(exercise => exercise.name === name);
   Object.assign(move, options.exercise);
   const card = createPlanItem(move, 'bw-slot');
@@ -65,6 +81,7 @@ export function legacyProgressionDefaults() {
 // 9f78e74 建立的四日空白課表，供舊格式備份、同步與升版案例使用。
 export function legacyState(date) {
   const state = createState(date);
+  delete state.profile.progressionRolesInitialized;
   for (const move of state.exercises) delete move.equipmentOrigin;
   state.schemaVersion = 5;
   state.exercises.find(move => move.id === 'exercise-6').weightBasis = 'bodyweight';
@@ -89,6 +106,7 @@ export function legacyState(date) {
 // 將以新版預設建立的測試資料還原為舊版實際保存的口徑與欄位。
 export function asFormat4Backup(state) {
   const old = structuredClone(state);
+  delete old.profile.progressionRolesInitialized;
   old.schemaVersion = 4;
   delete old.profile.setPresets;
   const oldAdded = new Set(appendLibraryExercises([], { legacy: true }).filter(move => move.weightBasis === 'added').map(move => move.name));
@@ -160,6 +178,7 @@ export function asV6Backup(state) {
 
 export function fixtureState() {
   const state = createState(WEEK);
+  delete state.profile.progressionRolesInitialized;
   state.schemaVersion = 5;
   state.exercises = [{
     id: 'squat', name: '深蹲', muscle: '股四頭', mode: 'reps',

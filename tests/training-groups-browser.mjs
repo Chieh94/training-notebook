@@ -86,7 +86,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     assert.match(text, /A2 胸靠划船/); assert.match(text, /左右 30 秒/); assert.match(text, /第 3 組接遞減 2 段/);
     await click('[data-action=save-plan]'); await saved();
     const data = await readState();
-    assert.equal(data.schemaVersion, 18);
+    assert.equal(data.schemaVersion, 19);
     assert.deepEqual(currentProgram(data).days[0].items.map(item => item.group || null), ['group-1','group-1',null,null]);
     await screenshot('combo-plan.png');
   });

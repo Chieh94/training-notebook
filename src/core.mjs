@@ -23,7 +23,8 @@ export const MULTI_STEP_VERSION = 12;
 export const BODYWEIGHT_PROGRESSION_VERSION = 13;
 export const ASSISTED_CARD_VERSION = 14;
 export const CONFIRMED_ASSISTANCE_VERSION = 15;
-export const SCHEMA_VERSION = TRAINING_GROUP_VERSION;
+export const PROGRESSION_ROLES_VERSION = 19;
+export const SCHEMA_VERSION = PROGRESSION_ROLES_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -78,6 +79,10 @@ export function id(prefix, existingIds = []) {
   let sequence = 1;
   while (used.has(`${prefix}-${sequence}`)) sequence++;
   return `${prefix}-${sequence}`;
+}
+
+export function localDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 export function assertDate(date) {
@@ -153,10 +158,13 @@ function validateExercise(exercise, requireMachineStep = true) {
 
 const mainLifts = new Set(['低背槓深蹲', '羅馬尼亞硬舉', '槓鈴臥推', '硬舉', '安德森前蹲', '槓鈴站姿肩推']);
 
-// 在動作加入課表時套用預設。臨時加做與過去已存的卡各自保留原本的紀錄方式。
-export function createPlanItem(exercise, itemId, catalog) {
+function defaultCardProgression(exercise) {
   const main = exercise.mode === 'reps' && exercise.weightBasis === 'barbell' && mainLifts.has(exercise.name);
-  return { id: itemId, exerciseId: exercise.id, ...newCardEquipment(exercise, catalog), sets: [], progression: { role: main ? 'main' : 'accessory', overrides: {} } };
+  return { role: main ? 'main' : 'accessory', overrides: {} };
+}
+
+export function createPlanItem(exercise, itemId, catalog) {
+  return { id: itemId, exerciseId: exercise.id, ...newCardEquipment(exercise, catalog), sets: [], progression: defaultCardProgression(exercise) };
 }
 
 export function createState(date) {
@@ -200,8 +208,8 @@ export function createState(date) {
     })),
   })) };
   return {
-    schemaVersion: EQUIPMENT_VERSION,
-    profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, trainingGoal: '', background: '', question: '', unit: 'kg' },
+    schemaVersion: PROGRESSION_ROLES_VERSION,
+    profile: { ...defaultProfileSettings(), ...EMPTY_BODY_PROFILE, progressionRolesInitialized: true, trainingGoal: '', background: '', question: '', unit: 'kg' },
     bodyweights: [],
     exercises, programs: [program], currentProgramId: program.id, sessions: [],
     progress: { lastDay: null, lastSessionId: null },
@@ -213,6 +221,49 @@ export function currentProgram(state) {
   const program = state.programs.find(entry => entry.id === state.currentProgramId);
   if (!program) throw new Error(t('找不到目前課表版本'));
   return program;
+}
+
+function needsProgressionRoles(state, defaults) {
+  return !state.profile.progressionRolesInitialized && defaults?.enabled !== false;
+}
+
+function markProgressionRoles(state) {
+  return { ...state, schemaVersion: Math.max(state.schemaVersion, PROGRESSION_ROLES_VERSION),
+    profile: { ...state.profile, progressionRolesInitialized: true } };
+}
+
+function fillProgressionRoles(state, days, programId) {
+  const moves = new Map(state.exercises.map(move => [move.id, move]));
+  for (const day of days) for (const card of day.items) {
+    if (card.progression) continue;
+    const move = moves.get(card.exerciseId);
+    if (!move) throw new Error(t('課表動作不存在'));
+    card.progression = defaultCardProgression(planExercise(move, card, state));
+    if (programId) card.progressionSince = programId;
+  }
+}
+
+// 採用舊文件時保留舊組的全部欄位，包含早期版本保存的目標 RPE。
+export function initializeProgressionRoles(state, date) {
+  const source = currentProgram(state);
+  if (!needsProgressionRoles(state, source.progressionDefaults)) return state;
+  const marked = markProgressionRoles(state);
+  if (source.days.every(day => day.items.every(card => card.progression))) return marked;
+  const program = clone(source);
+  delete program.autoClearedRpe;
+  program.id = id('program', state.programs.map(entry => entry.id));
+  program.effectiveDate = assertDate(date);
+  program.progressionDefaults ??= progressionDefaults();
+  fillProgressionRoles(state, program.days, program.id);
+  return { ...marked, programs: [...state.programs, program], currentProgramId: program.id };
+}
+
+// 全域關閉的舊檔在本人儲存啟用草稿時才補，和草稿共用一版。
+export function saveProgramDraft(state, days, date, defaults = currentProgram(state).progressionDefaults) {
+  if (!needsProgressionRoles(state, defaults)) return reviseProgram(state, days, date, defaults);
+  const draft = clone(days);
+  fillProgressionRoles(state, draft);
+  return markProgressionRoles(reviseProgram(state, draft, date, defaults ?? progressionDefaults()));
 }
 
 export function addExercise(state, data) {
@@ -610,6 +661,29 @@ function plannedItemSnapshot(state, program, item) {
   return snapshot;
 }
 
+function programsBeforeActivation(programs, day, plan) {
+  if (!plan.progression) return null;
+  const index = programs.findIndex(program => program.id === plan.progressionSince);
+  if (index < 1) return null;
+  const sameCard = program => program?.days.find(entry => entry.day === day)?.items
+    .find(card => card.id === plan.id && card.exerciseId === plan.exerciseId);
+  const activation = programs[index];
+  const prior = sameCard(programs.slice(0, index).findLast(program => !program.autoClearedRpe));
+  if (!prior || prior.progression || activation.autoClearedRpe || sameCard(activation)?.progressionSince !== activation.id) return null;
+  const older = new Set(programs.slice(0, index).map(program => program.id));
+  // A workout opened before activation can be saved later as an RPE-cleared copy.
+  // Only attribute such a copy to the old plan if every possible original predates activation.
+  const cleared = program => ({ defaults: program.progressionDefaults, days: program.days.map(d => ({ ...d,
+    items: d.items.map(card => ({ ...card, sets: card.sets.map(set => ({ ...set, rpe: null })) })) })) });
+  for (let i = index + 1; i < programs.length; i++) {
+    if (!programs[i].autoClearedRpe) continue;
+    const copy = cleared(programs[i]);
+    const originals = programs.slice(0, i).filter(p => !p.autoClearedRpe && sameProgressionConfig(cleared(p), copy));
+    if (originals.length && originals.every(p => older.has(p.id))) older.add(programs[i].id);
+  }
+  return older;
+}
+
 export function currentProgression(state, day, itemId, asOf, translate = sourceText) {
   assertDate(asOf);
   const program = activeProgressionProgram(currentProgram(state));
@@ -617,15 +691,18 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   if (!plan) return { item: null, session: null, result: null, ongoing: false };
   const item = plannedItemSnapshot(state, program, plan);
   if (program.progressionDefaults?.enabled === false) return { item, session: null, result: null, ongoing: false };
+  const beforeActivation = programsBeforeActivation(state.programs, day, plan);
   let latest = null;
   for (const session of state.sessions) {
     if (session.progressionPaused || session.lightDay || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
-    if (session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
+    if (beforeActivation || session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
   }
-  const source = latest?.plannedItems.find(entry => entry.id === itemId);
+  const source = latest?.plannedItems.find(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId);
+  if (!source) return { item, session: null, result: null, ongoing: false };
   const ongoing = !!latest && !isProgressionSessionEnded(state.sessions, latest, asOf);
-  const result = item.progression && !ongoing && sameProgressionPlan(source, item, state)
-    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state, item) : null;
+  const eligible = beforeActivation?.has(latest.programId) || sameProgressionPlan(source, item, state);
+  const result = item.progression && !ongoing && eligible
+    ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state, item, beforeActivation) : null;
   return { item, session: latest, result, ongoing };
 }
 

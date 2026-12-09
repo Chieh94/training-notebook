@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { uninitializedPlan } from './fixtures.mjs';
 
 export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate, click, send, waitFor, screenshot, hold, holdAsset, fixture, origin }) {
   const modal = "document.getElementById('task-progress')";
@@ -211,5 +212,23 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
       assert.equal(reads(), before + 1);
       assert.equal(await evaluate("document.querySelector('[data-plan-field=value]').value"), '13');
     } finally { gate.release(); }
+  }));
+
+  await check('P257 首次 Google 登入取回未補角色的雲端舊檔，首畫有進度、無衝突且只回傳一次', () => cold(async () => {
+    const old = uninitializedPlan();
+    const remote = fixture.seed('a', old);
+    const uploads = fixture.uploads.length;
+    const app = holdAsset('/src/app.mjs');
+    try {
+      await start(); await waitFor(() => app.received); await checkEarly();
+      app.release(); await waitFor(finished);
+      await waitFor(() => fixture.uploads.length === uploads + 1);
+      const latest = fixture.rows.get(fixture.accounts.a.id);
+      assert.equal(latest.revision, remote.revision + 1);
+      assert.equal(latest.data.profile.progressionRolesInitialized, true);
+      assert.equal(latest.data.programs.length, old.programs.length + 1);
+      assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已同步');
+      assert.equal(await evaluate(logs + ".some(r => 'conflict' in r.steps || 'timeout' in r.steps)"), false);
+    } finally { app.release(); }
   }));
 }
