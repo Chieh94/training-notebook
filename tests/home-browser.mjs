@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createState, nextDay, sessionSummary, startSession, saveSession, updateRow } from '../src/core.mjs';
-import { dayName } from '../src/i18n.mjs';
+import { dayName, dictionaries, sourceText } from '../src/i18n.mjs';
 
 export async function checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot }) {
   const other = '[data-action=start-day]';
@@ -138,6 +138,20 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await reload(original);
   });
   const stepIs = number => waitFor(`document.querySelector('#home-guide[open] .guide-header > span')?.textContent === '${number}／6'`);
+  const guidePages = [
+    ['編輯課表', '設定訓練重量、反覆與組數，按「{save}」。'],
+    ['自動記錄與組休倒數', '練完一組，填寫 RPE 並按方框', '系統會記錄數據並開始組休倒數。'],
+    ['根據紀錄給予課表調整建議', '訓練後，編輯課表時會提示升降重或反覆增減。'],
+    ['複製週報', '一鍵複製週訓練紀錄，方便數據分析與討論。'],
+    ['超級組、三連組與循環訓練設定'],
+    ['如何加到 iPhone 主畫面？'],
+  ];
+  async function expectGuidePage(number, language = 'zh-Hant') {
+    const [title, ...lines] = guidePages[number - 1], strings = dictionaries[language];
+    assert.equal(await textOf('#home-guide-title'), strings[title]);
+    const body = lines.map(line => sourceText(strings[line], { save: strings['儲存課表'] })).join('\n');
+    assert.equal(await evaluate("document.querySelector('.guide-body')?.innerText ?? null"), lines.length ? body : null);
+  }
   const bottom = () => evaluate('new Promise(resolve => { window.scrollTo(0, document.scrollingElement.scrollHeight); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
   async function tap(selector, pointer = 'touch') {
     const center = await evaluate(`(() => {
@@ -263,17 +277,34 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await reload(original);
   });
 
-  await check('iPhone 主畫面圖解可從第一張直達、看見正確網址與圖示，再返回繼續', async () => {
+  await check('首頁六頁圖解依序顯示定案文字，iPhone 安裝步驟保留網址、圖示與完成提示', async () => {
     await send('Emulation.setTouchEmulationEnabled', { enabled:true, maxTouchPoints:2 });
     for (const [width, height] of [[320,568],[390,844]]) {
       await viewport(width,height); await bottom(); await tap(entry); await stepIs(1);
       await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
-      await tap('[data-guide=install]'); await stepIs(6);
-      assert.equal(await textOf('#home-guide-title'), '把健身紀錄加到 iPhone 主畫面');
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-footer button'), b => b.textContent)"), ['下一步']);
+      await expectGuidePage(1);
+      assert.equal(await textOf('.guide-note'), '健身房的槓片不同？到 設定 › 槓鈴・槓片・啞鈴');
+      const bodyLine = await evaluate("parseFloat(getComputedStyle(document.querySelector('.guide-body')).lineHeight)");
+      for (const number of [2, 3, 4, 5, 6]) {
+        await tap('[data-guide=next]'); await stepIs(number);
+        await expectGuidePage(number);
+        if (number === 2) assert.equal(await textOf('.guide-note'), 'RPE 可留白；要加重建議就每組都填。');
+        if (number === 5) assert.equal(await textOf('.guide-combo li > strong'), '點動作卡右上角的「⋯」');
+        if (number >= 5) {
+          const gap = await evaluate(`(() => {
+            const title = document.querySelector('#home-guide-title'), first = document.querySelector('.guide-content ol > li');
+            return first.getBoundingClientRect().top - title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).marginBottom);
+          })()`);
+          assert.ok(Math.abs(gap - bodyLine) <= 1, `第 ${number} 頁標題下方留一行，實測 ${gap} px`);
+        }
+      }
       assert.equal(await evaluate("document.querySelector('.guide-ios-toolbar a').href"), 'https://chieh94.github.io/training-notebook/');
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-install-steps li > strong'), el=>el.textContent)"), [
         '用 Safari 開啟網址，點「分享」', '往下滑動分享選單，點「加入主畫面」', '有網頁 App 選項就開啟，再點「加入」',
       ]);
+      assert.equal(await evaluate("document.querySelector('.guide-install-steps small')"), null);
+      assert.equal(await textOf('.guide-install-result'), '回到主畫面，點「健身紀錄」圖示就能開啟。');
       assert.ok(await evaluate(`(async () => {
         const icon = document.querySelector('.guide-install-result img'), content = document.querySelector('.guide-content');
         await icon.decode();
@@ -286,9 +317,9 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         const r = result.getBoundingClientRect(), c = content.getBoundingClientRect();
         return r.top >= c.top - 1 && r.bottom <= c.bottom + 1;
       })()`));
-      assert.equal(await textOf('[data-guide=previous]'), '返回使用指引');
-      assert.equal(await evaluate("document.querySelector('[data-guide=finish]')"), null);
-      await tap('[data-guide=previous]'); await stepIs(1);
+      assert.equal(await textOf('[data-guide=previous]'), '上一步');
+      assert.equal(await textOf('[data-guide=finish]'), '完成');
+      await tap('[data-guide=previous]'); await stepIs(5);
       await tap('[data-guide=close]'); await waitFor("!document.querySelector('#home-guide').open");
       assert.equal(await textOf(entry), '？ 看圖解');
     }
@@ -340,7 +371,6 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-example .guide-sample-action'),s=>s.textContent)"), ['複製週報']);
     await tap('[data-guide=next]'); await stepIs(5);
     assert.equal(await textOf('[data-guide=previous]'), '上一步');
-    assert.equal(await textOf('#home-guide-title'), '把動作連成一組');
     assert.equal(await evaluate("document.querySelectorAll('.guide-combo li').length"), 3);
     assert.equal(await evaluate("document.querySelector('.guide-combo button, .guide-combo a, .guide-combo input')"), null);
     assert.match(await textOf('.guide-combo li:last-child'), /在第二張卡再連一次.*三連組.*A1.*A2.*A3/s);
@@ -348,7 +378,6 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await tap('[data-guide=previous]'); await stepIs(4);
     await tap('[data-guide=next]'); await stepIs(5);
     await tap('[data-guide=next]'); await stepIs(6);
-    assert.equal(await textOf('#home-guide-title'), '把健身紀錄加到 iPhone 主畫面');
     await tap('[data-guide=finish]'); await waitFor("!document.querySelector('#home-guide').open");
     assert.equal(await textOf(entry), '？ 使用指引');
     await send('Page.reload'); await waitFor("document.querySelector('[data-action=open-home-guide]')");
@@ -502,17 +531,22 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await setLanguage(language); await bottom();
       assert.ok(await evaluate("document.querySelector('#rest-bar').getBoundingClientRect().bottom <= document.querySelector('[data-action=open-home-guide]').getBoundingClientRect().top"));
       await click(entry); await stepIs(1);
+      await expectGuidePage(1, language);
       assert.equal(await evaluate("document.querySelector('.guide-field[role=img]').getAttribute('aria-label')"), blank);
       await click('[data-guide=next]'); await stepIs(2);
+      await expectGuidePage(2, language);
       await click('[data-guide=check]');
       assert.equal(await textOf('.guide-feedback'), saved);
       await click('[data-guide=next]'); await stepIs(3);
-      assert.ok(await evaluate("document.querySelector('.guide-body').textContent.includes(document.querySelector('.guide-example .guide-primary').textContent)"));
+      await expectGuidePage(3, language);
       await click('[data-guide=next]'); await stepIs(4);
+      await expectGuidePage(4, language);
       assert.equal(await textOf('.guide-copy'), copy);
       await click('[data-guide=next]'); await stepIs(5);
-      assert.equal(await textOf('#home-guide-title'), language === 'en' ? 'Link exercises into a group' : '種目をグループにまとめる');
+      await expectGuidePage(5, language);
+      assert.equal(await textOf('.guide-combo li > strong'), dictionaries[language]['點動作卡右上角的「⋯」']);
       await click('[data-guide=next]'); await stepIs(6);
+      await expectGuidePage(6, language);
       assert.equal(await textOf('.guide-ios-row + .guide-ios-row span'), webApp);
       assert.equal(await textOf('[data-guide=finish]'), finish);
       assert.ok(await evaluate("document.querySelector('.guide-content').scrollWidth === document.querySelector('.guide-content').clientWidth"));

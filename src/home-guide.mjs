@@ -56,13 +56,11 @@ function iphoneExample() {
       <div class="guide-ios-panel guide-ios-row guide-ios-toolbar">
         <a href="${site.href}" target="_blank" rel="noopener">${site.host}<wbr><span>${site.pathname}</span></a>
         <span class="guide-ios-share" aria-hidden="true"></span>
-      </div>
-      <small>${t('點方框上的向上箭頭，或從網址列旁的選單（如 ⋯）選「分享」。')}</small></li>
+      </div></li>
     <li><strong>${t('往下滑動分享選單，點「加入主畫面」')}</strong>
       <div class="guide-ios-panel guide-ios-row">
         <span>${t('加入主畫面')}</span><span class="guide-ios-plus" aria-hidden="true">+</span>
-      </div>
-      <small>${t('找不到時，滑到底部用「編輯動作」加入此項。')}</small></li>
+      </div></li>
     <li><strong>${t('有網頁 App 選項就開啟，再點「加入」')}</strong>
       <div class="guide-ios-panel">
         <div class="guide-ios-row"><span>${t('加入主畫面')}</span><b class="guide-ios-add">${t('加入')}</b></div>
@@ -76,7 +74,7 @@ function iphoneExample() {
 function groupExample() {
   const exercises = ['上斜啞鈴臥推', '胸靠划船', '繩索三頭下壓'];
   return `<ol class="guide-combo">
-    <li><strong>${t('點「⋯」')}</strong>
+    <li><strong>${t('點動作卡右上角的「⋯」')}</strong>
       <div class="guide-mini-card guide-highlight"><span>${t(exercises[0])}</span><b>⋯</b></div>
       <div class="guide-mini-card"><span>${t(exercises[1])}</span><span>⋯</span></div></li>
     <li><strong>${t('選「與下一張連成一組」')}</strong>
@@ -87,39 +85,35 @@ function groupExample() {
   </ol>`;
 }
 
-const iphoneGuide = {
-  title: '把健身紀錄加到 iPhone 主畫面',
-  body: () => t('從其他 App 開啟時，可長按網址複製，再貼到 Safari。'),
-  example: iphoneExample,
-};
-
 const steps = [
   {
-    title: '先填重量',
-    body: () => t('點「{edit}」，填上你的重量，按「{save}」。', { edit: t('編輯課表'), save: t('儲存課表') }),
+    title: '編輯課表',
+    body: () => t('設定訓練重量、反覆與組數，按「{save}」。', { save: t('儲存課表') }),
     example: planExample,
   },
   {
-    title: '做完一組，勾右邊的方框',
-    body: () => t('按「{start}」。做完一組就勾右邊方框，會自動儲存並開始組休倒數計時。', { start: t('開始訓練') }),
+    title: '自動記錄與組休倒數',
+    body: () => `${t('練完一組，填寫 RPE 並按方框')}<br>${t('系統會記錄數據並開始組休倒數。')}`,
     example: setExample,
   },
   {
-    title: '練完看建議',
-    body: () => t('練完回到課表，有建議時按「{preview}」，要採用再按「{apply}」。', { preview: t('預覽調整'), apply: t('確認套用至課表') }),
+    title: '根據紀錄給予課表調整建議',
+    body: () => t('訓練後，編輯課表時會提示升降重或反覆增減。'),
     example: progressionExample,
   },
   {
-    title: '複製週報給 AI',
-    body: () => t('到「{settings} › {report}」，按「{copy}」，貼到你的 AI。', { settings: t('設定'), report: t('本週訓練報告'), copy: t('複製週報') }),
+    title: '複製週報',
+    body: () => t('一鍵複製週訓練紀錄，方便數據分析與討論。'),
     example: weekExample,
   },
   {
-    title: '把動作連成一組',
-    body: () => t('在課表點卡片右上「⋯」，選「與下一張連成一組」。連 2 張是超級組；在第二張再連一次，3 張就是三連組。'),
+    title: '超級組、三連組與循環訓練設定',
     example: groupExample,
   },
-  iphoneGuide,
+  {
+    title: '如何加到 iPhone 主畫面？',
+    example: iphoneExample,
+  },
 ];
 
 export function createHomeGuide(dialog) {
@@ -128,7 +122,6 @@ export function createHomeGuide(dialog) {
   // A practice tap owns only this in-memory timer, even if a workout rest is already running.
   const demoRest = createRestTimer();
   let step = 0, checked = false, nextTick;
-  let fromInstallShortcut = false;
 
   const entryLabel = () => t(completed ? '？ 使用指引' : '？ 看圖解');
   function entry() {
@@ -158,15 +151,13 @@ export function createHomeGuide(dialog) {
   function draw() {
     clearTimeout(nextTick);
     const current = steps[step], last = step === steps.length - 1;
-    const backOrShortcut = step === 0
-      ? `<button type="button" class="guide-install-link" data-guide="install">${t('iPhone 主畫面圖解')}</button>`
-      : `<button type="button" data-guide="previous"${fromInstallShortcut ? ' class="primary"' : ''}>${t(fromInstallShortcut ? '返回使用指引' : '上一步')}</button>`;
+    const previous = step > 0 ? `<button type="button" data-guide="previous">${t('上一步')}</button>` : '';
     dialog.innerHTML = `<header class="guide-header"><span>${step + 1}／${steps.length}</span>
       <button type="button" class="quiet" data-guide="close">${t('稍後再看')}</button></header>
       <div class="guide-content"><h2 id="home-guide-title" tabindex="-1">${t(current.title)}</h2>
-      <p class="guide-body">${current.body()}</p>${current.example(checked)}</div>
-      <footer class="guide-footer">${backOrShortcut}
-      ${fromInstallShortcut ? '' : `<button type="button" class="primary" data-guide="${last ? 'finish' : 'next'}">${t(last ? 'guide.finish' : '下一步')}</button>`}</footer>`;
+      ${current.body ? `<p class="guide-body">${current.body()}</p>` : ''}${current.example(checked)}</div>
+      <footer class="guide-footer">${previous}
+      <button type="button" class="primary" data-guide="${last ? 'finish' : 'next'}">${t(last ? 'guide.finish' : '下一步')}</button></footer>`;
     if (dialog.open) {
       dialog.querySelector('h2').focus({ preventScroll: true });
       updateClock();
@@ -175,7 +166,6 @@ export function createHomeGuide(dialog) {
   function open() {
     if (dialog.open) return;
     step = 0;
-    fromInstallShortcut = false;
     checked = false;
     demoRest.skip();
     draw();
@@ -183,9 +173,8 @@ export function createHomeGuide(dialog) {
     dialog.querySelector('h2').focus({ preventScroll: true });
   }
   function changeStep(offset) {
-    const next = fromInstallShortcut && offset < 0 ? 0 : step + offset;
+    const next = step + offset;
     if (next < 0 || next >= steps.length) return;
-    fromInstallShortcut = false;
     step = next;
     draw();
   }
@@ -203,11 +192,6 @@ export function createHomeGuide(dialog) {
     const button = event.target.closest('[data-guide]');
     if (!button) return;
     switch (button.dataset.guide) {
-      case 'install':
-        fromInstallShortcut = true;
-        step = steps.indexOf(iphoneGuide);
-        draw();
-        break;
       case 'check': checkSet(button); break;
       case 'previous': changeStep(-1); break;
       case 'next': changeStep(1); break;
