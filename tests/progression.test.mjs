@@ -52,7 +52,7 @@ test('低 RPE 按器材逐階選重，5% 與 10% 包含邊界，三階以上沿�
   assert.deepEqual(single.map(c => [c.load,c.manual,c.percent,c.sets[0].weightLb]), [[30,true,20,30]]);
   const irregular = optionsAt(50,{maxSteps:4},6,{kind:'dumbbell',unit:'lb',equipment:{...profile,equipmentZones:{lb:[50,51,54,57]}}});
   assert.deepEqual(irregular.map(c => [c.load,c.percent]), [[54,8]]);
-  assert.deepEqual(optionsAt(60,{},6,{kind:'machine',machineStep:1.25}).map(c => c.load), [62.5,61.25]);
+  assert.deepEqual(optionsAt(60,{},6,{kind:'machine',machineStep:1.25}).map(c => c.load), [63,61.5]);
   assert.deepEqual(optionsAt(60,{},6,{kind:'assisted'}).map(c => c.load), [57.5]);
   assert.deepEqual(optionsAt(60,{},6,{rpes:[null]}), []);
 });
@@ -96,18 +96,18 @@ test('課表卡依實際可套用的處方顯示磅數、輔助方向、逐組�
   assert.equal(suggestion({ ended:false }), null);
   assert.equal(suggestion({ rpes:[9,9,9] }), null);
   assert.equal(suggestion({ rpes:[7,null,7] }), null);
-  assert.equal(suggestion({ role:'accessory', unilateral:true, reps:[8], done:[[8,10]], loads:[60], rpes:[7] }).title, '建議維持 60 kg，各組 9 下');
-  assert.match(suggestion({ kind:'dumbbell', unit:'lb', loads:[100], reps:[6], rpes:[7] }).detail, /沒有高於 100 lb.*每組已達 6 下/);
+  assert.equal(suggestion({ role:'accessory', unilateral:true, reps:[8], done:[[8,10]], loads:[60], rpes:[7] }).title, '增加反覆');
+  assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[100], reps:[6], rpes:[7] }).title, '維持目前處方');
   assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[5], reps:[5], done:[4], rpes:[9] }, 2).title, '5 lb，每組 4 下');
-  assert.equal(suggestion({ kind:'machine', unit:'lb', machineStep:5, loads:[12.25], reps:[6], rpes:[7] }).title, '下一個重量 17.25 lb（+40.82%）');
-  assert.equal(suggestion({ role:'accessory', reps:[8,9,10], done:[8,9,10] }).title, '建議維持 60 kg，各組 9／10／11 下');
-  assert.equal(suggestion({ kind:'assisted', loads:[20], reps:[5], rpes:[7] }).title, '建議減少輔助量至 17.5 kg');
-  assert.equal(suggestion({ kind:'added', loads:[-20], reps:[5], done:[4], rpes:[9] }, 2).title, '建議增加輔助量至 22.5 kg');
-  assert.equal(suggestion({ kind:'assisted', done:[3,4,4] }, 2).title, '建議增加輔助量或減一組');
-  assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[5,5,5], done:[3,4,4] }, 2).title, '建議從 3 組減為 2 組');
-  assert.equal(suggestion({ loads:[60], reps:[4], done:[3], rpes:[9] }, 2).title, '建議降重至 55 kg');
-  assert.equal(suggestion({ loads:[100], reps:[4], done:[3], rpes:[9] }, 2).title, '建議降重（3 個可用重量）');
-  assert.deepEqual(suggestion({ done:[3,4,4] }, 2), { title:'建議降重或減一組', detail:'連續 2 次未完成', reduction:true });
+  assert.equal(suggestion({ kind:'machine', unit:'lb', machineStep:5, loads:[12.25], reps:[6], rpes:[7] }).title, '下一個重量 17.5 lb');
+  assert.equal(suggestion({ role:'accessory', reps:[8,9,10], done:[8,9,10] }).title, '增加反覆');
+  assert.equal(suggestion({ kind:'assisted', loads:[20], reps:[5], rpes:[7] }).title, '減少輔助量至 17.5 kg');
+  assert.equal(suggestion({ kind:'added', loads:[-20], reps:[5], done:[4], rpes:[9] }, 2).title, '增加輔助量至 22.5 kg');
+  assert.equal(suggestion({ kind:'assisted', done:[3,4,4] }, 2).title, '增加輔助量或減一組');
+  assert.equal(suggestion({ kind:'dumbbell', unit:'lb', loads:[5,5,5], done:[3,4,4] }, 2).title, '從 3 組減為 2 組');
+  assert.equal(suggestion({ loads:[60], reps:[4], done:[3], rpes:[9] }, 2).title, '降重至 55 kg');
+  assert.equal(suggestion({ loads:[100], reps:[4], done:[3], rpes:[9] }, 2).title, '降重（3 個可用重量）');
+  assert.deepEqual(suggestion({ done:[3,4,4] }, 2), { title:'降重或減一組', reduction:true });
 });
 
 test('規則欄位可覆寫，還原繼承及儲存快照的值不互相污染', () => {
@@ -253,8 +253,8 @@ test('P179 P180：各組各加一下，上下限、RPE、短少與停止進階�
 test('磅制機械和啞鈴使用原值，正值與負值輔助循正確方向，徒手不動體重', () => {
   const machine = attempt('m', { kind:'machine',unit:'lb',machineStep:5,loads:[12.25,12.25,12.25],reps:[6,6,6],rpes:[7,7,7] });
   let r = evaluation([machine]);
-  assert.equal(r.choices[0].sets[0].weightLb,17.25);
-  assert.equal(r.choices[0].sets[0].weight,7.82);
+  assert.equal(r.choices[0].sets[0].weightLb,17.5);
+  assert.equal(r.choices[0].sets[0].weight,7.94);
   assert.equal(r.choices[0].sets[0].weightUnit,'lb');
   assert.equal(r.choices[0].sets[0].inputWeightBasis,'machine');
   delete machine.rows[0].actual.weightUnit;
@@ -290,6 +290,66 @@ test('已選槓片庫存缺少預設幅度時找下一個真的可配總重', ()
   assert.equal(sameProgressionPlan(pre,e.plannedItems[0]),false);
 });
 
+test('P233、P235 器械與外加重量用原單位進半格，加反覆及採認實績保留原值', () => {
+  for (const [kind, unit, base, target] of [['machine','kg',52.3,55], ['machine','lb',58.8,61.5], ['weighted','kg',52.3,55]]) {
+    const options = { kind, unit, machineStep:2.5, loads:[null], actual:[base], reps:[6], rpes:[7] };
+    const entry = attempt('up', options);
+    const result = evaluation([entry]);
+    const chosen = result.choices[0];
+    assert.equal(chosen.load, target);
+    assert.equal(unit === 'lb' ? chosen.sets[0].weightLb : chosen.sets[0].weight, target);
+    assert.equal(planSuggestion(entry.plannedItems[0], result, result.choices).title, `加重至 ${target} ${unit}`);
+    const again = attempt('again', { ...options, loads:[target], actual:[target] });
+    assert.equal(evaluation([again]).choices[0].load, target + 2.5);
+  }
+  const reps = attempt('reps', {kind:'machine', role:'accessory', loads:[52.3], reps:[10], rpes:[7]});
+  assert.equal(evaluation([reps]).choices[0].sets[0].weight,52.3);
+  const performed = attempt('performed', {kind:'machine', loads:[50], actual:[52.3], reps:[6], rpes:[7]});
+  assert.equal(evaluation([performed]).action,'matchActual');
+  assert.equal(evaluation([performed]).choices[0].load,52.3);
+});
+
+test('P234 槓片 106.3 往上補到 107.5，微型片沒有半格時只列同重反覆', () => {
+  const build = plates => attempt('bar', {equipment:{barWeight:105,plates}, overrides:{increment:1.3},
+    loads:Array(5).fill(105), reps:Array(5).fill(3), rpes:Array(5).fill(7)});
+  const full = evaluation([build([{weight:0.65,pairs:1},{weight:1.25,pairs:1}])]);
+  assert.deepEqual(full.choices.filter(c => c.load != null).map(c => c.load),[107.5]);
+  const below = { weight:0.5, pairs:1 }; // 106 is available below the 106.3 target.
+  const gap = evaluation([build([below,{weight:1.25,pairs:1}])]);
+  assert.deepEqual(gap.choices.filter(c => c.load != null).map(c => c.load),[107.5]);
+  assert.ok(evaluation([build([below])]).choices.every(c => c.repScheme));
+  const micro = build([{weight:0.1,pairs:1}]);
+  micro.plannedItems[0].progression.rule.increment = 0.2;
+  const result = evaluation([micro]);
+  assert.ok(result.choices.length && result.choices.every(c => c.repScheme));
+  assert.ok(result.choices.every(c => c.sets.every(s => s.weight === 105)));
+});
+
+test('P234 補到可配半格後才判超幅，主項與單卡上限須手選，輔助全域上限可預選', () => {
+  for (const [role, overrides, manual] of [['main',{},true],['accessory',{},false],['accessory',{maxIncreasePct:10},true]]) {
+    const entry = attempt('over',{role,kind:'dumbbell',unit:'lb',loads:[100],reps:[12],rpes:[7],
+      equipment:{...profile,equipmentZones:{lb:[100,109.9,110.5]}},overrides:{increment:9.9,...overrides}});
+    const choice = evaluation([entry]).choices.find(c => c.load != null);
+    assert.deepEqual([choice.load,choice.percent,choice.oversized,!!choice.manual],[110.5,10.5,true,manual]);
+  }
+});
+
+test('P235 降重 93.3 取 93、庫存向下補、輔助 17.3 依方向取 17 或 17.5', () => {
+  const reduced = options => evaluation(['a','b'].map(id => attempt(id,{reps:[5],done:[4],rpes:[9],...options})));
+  const machine = reduced({kind:'machine',loads:[98.3],machineStep:5});
+  assert.deepEqual(machine.choices.map(c => c.load),[93]);
+  for (const [kind,equipment] of [['barbell',{barWeight:90,plates:[{weight:1.65,pairs:1},{weight:1.25,pairs:1}]}],
+    ['dumbbell',{...profile,equipmentZones:{lb:[92.5,93.3,100]}}]]) {
+    const result = reduced({kind,unit:kind==='barbell'?'kg':'lb',loads:[100],equipment});
+    assert.deepEqual(result.choices.map(c => c.load),kind === 'barbell' ? [90,92.5] : [92.5]);
+  }
+  for (const [kind,sign] of [['assisted',1],['added',-1]]) {
+    const success = attempt('assist',{kind,loads:[sign*19.8],reps:[5],rpes:[7]});
+    assert.equal(evaluation([success]).choices[0].load,sign*17);
+    assert.equal(reduced({kind,loads:[sign*14.8]}).choices[0].load,sign*17.5);
+  }
+});
+
 test('深蹲 105 kg、最高 RPE 7.5，普通加重以設定的目標選槓片', () => {
   const plates = [{ weight: 20, pairs: 3 }, { weight: 2.5, pairs: 2 }, { weight: 1, pairs: 1 }, { weight: 0.1, pairs: 1 }];
   function squat(overrides = {}, stock = plates) {
@@ -299,13 +359,14 @@ test('深蹲 105 kg、最高 RPE 7.5，普通加重以設定的目標選槓片',
     });
   }
   const result = evaluation([squat()]);
-  assert.equal(result.choices[0].load, 107.2);
-  assert.deepEqual(result.choices[0].sets.map(set => [set.weight, set.value]), Array(5).fill([107.2, 3]));
+  assert.equal(result.choices[0].load, 110);
+  assert.deepEqual(result.choices[0].sets.map(set => [set.weight, set.value]), Array(5).fill([110, 3]));
   assert.equal(evaluation([squat({}, [...plates, { weight: 1.25, pairs: 1 }])]).choices[0].load, 107.5);
-  assert.equal(evaluation([squat({ increment: 0.2 })]).choices[0].load, 105.2);
+  assert.equal(evaluation([squat({ increment: 0.2 })]).choices[0].load, 107);
   assert.equal(evaluation([squat({ increment: 4.4 })]).choices[0].load, 110);
-  assert.equal(evaluation([squat({ increment: 3.6 })]).choices[0].load, 107.2); // 108.6 is equidistant from 107.2 and 110.
-  assert.equal(evaluation([squat({ increment: 4.4, preferredIncreasePct: 4, maxIncreasePct: 4.5 })]).choices[0].load, 107.2);
+  assert.equal(evaluation([squat({ increment: 3.6 })]).choices[0].load, 110);
+  const over = evaluation([squat({ increment: 4.4, preferredIncreasePct: 4, maxIncreasePct: 4.5 })]).choices.find(c => c.manual);
+  assert.equal(over.load, 110);
 
   const archived = squat();
   const snapshot = archived.plannedItems[0].progression;
@@ -338,8 +399,7 @@ test('深蹲優先可配的 5 kg，低於半幅只顯示原因，單卡幅度、
   assert.ok(requestedFive.choices[0].repScheme);
   assert.ok(requestedFive.choices.every(choice => choice.load !== 105.2));
   const requestedMicro = evaluation([namedSquat({ equipment: tinyStock, overrides: { increment: 0.2 } })]);
-  assert.equal(requestedMicro.choices[0].load, 105.2);
-  assert.ok(!requestedMicro.choices[0].manual);
+  assert.ok(requestedMicro.choices.length && requestedMicro.choices.every(choice => choice.repScheme));
   const oneSet = evaluation([namedSquat({ equipment: tinyStock, loads: [105], reps: [3], rpes: [7.5] })]);
   assert.equal(oneSet.choices[0].repScheme, true);
   assert.deepEqual(oneSet.choices[0].sets.map(set => [set.weight, set.value]), [[105,4]]);
@@ -371,17 +431,17 @@ test('機械級距從實際可用基準計算，非整倍數與小數比例均�
   const options = { kind: 'machine', unit: 'lb', machineStep: 2.5, loads: [32.25, 32.25, 32.25], rpes: [7,7,7] };
   const a = attempt('a', options);
   const next = evaluation([a]).choices[0].sets[0];
-  assert.equal(next.weightLb, 34.75);
-  assert.equal(next.weight, 15.76);
+  assert.equal(next.weightLb, 35);
+  assert.equal(next.weight, 15.88);
   a.rows[0].confirmed = false;
   const b = structuredClone(a); b.id = 'b';
   const reductions = evaluation([a,b]).choices;
-  assert.deepEqual(reductions.slice(0,-1).map(c => c.sets[0].weightLb), [29.75]);
+  assert.deepEqual(reductions.slice(0,-1).map(c => c.sets[0].weightLb), [29.5]);
   const small = attempt('v', { kind:'weighted', loads:[1.25,1.25,1.25], rpes:[7,7,7], overrides:{ increment:0.1,step:0.1 } });
-  assert.equal(evaluation([small]).choices[0].sets[0].weight, 1.35);
+  assert.equal(evaluation([small]).choices.find(choice => choice.manual).load, 1.5);
   small.rows[0].confirmed = false;
   const two = structuredClone(small); two.id = 'two';
-  assert.deepEqual(evaluation([small,two]).choices.slice(0,-1).map(c => c.sets[0].weight), [1.15]);
+  assert.deepEqual(evaluation([small,two]).choices.map(c => [c.load, !!c.manual]), [[undefined, false], [1, true]]);
 });
 
 test('舊磅制器材缺級距不能用全域值調整重量，手填同值及個別覆寫仍有效', () => {
@@ -411,7 +471,7 @@ test('小重量槓片支援小數上下界，庫存能配出半公斤亦能找�
   const a = attempt('1', { equipment, loads:[0.75,0.75,0.75], reps:[6,6,6],rpes:[7,7,7], overrides:{increment:0.01} });
   assert.equal(evaluation([a]).choices[0].sets[0].weight, 1);
   const b = attempt('2', { equipment:{barWeight:0.1,plates:[{weight:0.05,pairs:8}]}, loads:[0.3,0.3,0.3], reps:[6,6,6],rpes:[7,7,7],overrides:{increment:0.1} });
-  assert.equal(evaluation([b]).choices[0].sets[0].weight,0.4);
+  assert.equal(evaluation([b]).choices[0].sets[0].weight,0.5);
 });
 
 test('左右側缺 RPE 時列實績筆數；一側已知超標或未完成會先阻止加重', () => {

@@ -120,11 +120,11 @@ test('#5–#8 直接、連續、高 RPE 與漏填保留，補登重算', () => {
 });
 
 test('#9–#10 單顆 lb 按生效加幅篩選，普通單階只列一顆', () => {
-  for (const [overrides, weight] of [[{},27], [{increment:0.1},25.1]]) {
+  for (const overrides of [{}, {increment:0.1}]) {
     const result = latest(train(dumbbell({count:5,weights:[25,25.1,27,30],overrides})));
-    assert.deepEqual(loads(result), [weight]);
+    assert.deepEqual(loads(result), [27]);
     assert.deepEqual(counts(result.choices[0]), repeat(5,8));
-    assert.equal(result.choices[0].sets[0].weightLb, weight);
+    assert.equal(result.choices[0].sets[0].weightLb, 27);
   }
 });
 
@@ -285,16 +285,18 @@ test('#33–#35 重排接固定組、主項大格只手選、輔助高 RPE 擋�
 test('P219 半幅、5% 與 10% 成對邊界，低 RPE 多個細格仍按原基準限階', () => {
   const only = weights => latest(train(dumbbell({load:100,weights})));
   assert.deepEqual(loads(only([100,101.2499])),[]);
-  assert.deepEqual(loads(only([100,101.2499,101.25])),[101.25]);
+  assert.deepEqual(loads(only([100,101.2499,101.25])),[]);
+  assert.deepEqual(loads(only([100,101.25,101.5])),[101.5]);
   const many = weights => latest(train(dumbbell({load:100,weights,overrides:{maxSteps:6}}), {rpe:6}));
   const within = many([100,100.2,100.8,101.25,103,105,110,110.001]);
-  assert.deepEqual(within.choices.map(c => [c.load,c.steps]), [[105,3],[101.25,1],[103,2],[110,4]]);
-  const abovePreferred = many([100,102,105.001]);
-  assert.deepEqual(loads(abovePreferred),[102,105.001]);
-  assert.equal(abovePreferred.choices[1].percent,5.001);
+  assert.deepEqual(within.choices.map(c => [c.load,c.steps]), [[105,2],[103,1],[110,3]]);
+  const abovePreferred = many([100,102,105.001,105.5]);
+  assert.deepEqual(loads(abovePreferred),[102,105.5]);
+  assert.equal(abovePreferred.choices[1].percent,5.5);
   assert.equal(only([100,110]).choices[0].oversized,undefined);
-  const over = only([100,110.001]).choices[0];
-  assert.deepEqual([over.oversized,over.percent,!!over.manual],[true,10.001,false]);
+  assert.deepEqual(loads(only([100,110.001])),[]);
+  const over = only([100,110.001,110.5]).choices[0];
+  assert.deepEqual([over.oversized,over.percent,!!over.manual],[true,10.5,false]);
   const mixed = latest(train(dumbbell({weights:[25,25.1,30]})));
   assert.deepEqual(loads(mixed),[30]);
   assert.deepEqual(loads(latest(train(dumbbell({weights:[25,25.1]})))),[]);

@@ -336,7 +336,7 @@ test('P194 十張預設卡、單側、輕量日、未達上限與缺 RPE', () =>
   const [choice] = result.choices;
   assert.equal(choice.kind, undefined);
   assert.deepEqual(choice.sets, item.sets.map(set => ({ ...set, value: 12 })));
-  assert.equal(planSuggestion(item, result, result.choices).title, '建議各組目標 12／12／12 下');
+  assert.equal(planSuggestion(item, result, result.choices).title, '增加反覆');
   const push = bodyweightPlan('伏地挺身');
   assert.equal(resultOf(push, { light: true }), null);
   assert.equal(resultOf(push, { rpes: [8, 9.5, 8] }).action, 'hold');

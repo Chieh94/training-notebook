@@ -8,7 +8,7 @@ import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.m
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, matchesDumbbellKg, plateInventory, dumbbellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
-import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
+import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, usesProgressionPaths, choicePath, progressionChoiceLabel, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
 import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
@@ -519,6 +519,7 @@ function render() {
   const reportOpen = settingsPage === 'ai' && main.querySelector('#report-profile')
     ? [...main.querySelectorAll('details[open][id]')].map(element => element.id) : [];
   main.innerHTML = cloudUI.renderConflict() + (detail ? renderExerciseDetail(detail) : views[tab]());
+  if (tab === 'plan') fitPlanSuggestionTitles(main);
   for (const id of reportOpen) {
     const disclosure = document.getElementById(id);
     if (disclosure) disclosure.open = true;
@@ -1380,25 +1381,34 @@ function renderPlanSuggestion(draft) {
   const suggestion = planSuggestion(item, result, choices, state);
   if (!suggestion) return '';
   return `<div class="plan-suggestion${suggestion.reduction ? ' reduce' : ''}">
-    <div><strong>${esc(suggestion.title)}</strong><small>${esc(suggestion.detail)}</small>${choices[0]?.repScheme ? `<small>${esc(choices[0].label)}</small>` : ''}${choices[0]?.workSummary && !choices[0].manual ? `<small>${esc(choices[0].workSummary)}</small>` : ''}${result.bodyweightNotice && choices.length ? `<small>${esc(result.bodyweightNotice)}</small>` : ''}</div>
+    <strong title="${esc(suggestion.title)}">${esc(suggestion.title)}</strong>
     <button type="button" data-action="progression-preview" data-id="${esc(draft.id)}" aria-haspopup="dialog"
       aria-label="${esc(t('預覽調整：{name}', { name: item.exercise.name }))}">${t('預覽調整')}</button></div>`;
 }
 
+function fitPlanSuggestionTitles(container) {
+  for (const title of container.querySelectorAll('.plan-suggestion strong')) {
+    title.classList.remove('compact');
+    if (title.scrollWidth > title.clientWidth) title.classList.add('compact');
+  }
+}
+window.addEventListener('resize', () => { if (tab === 'plan') fitPlanSuggestionTitles(main); });
+
 function updatePlanSuggestion(card, draft) {
   const slot = card.querySelector('[data-plan-suggestion]');
   slot.innerHTML = card.querySelector('[data-plan-field]:invalid') ? '' : renderPlanSuggestion(draft);
+  fitPlanSuggestionTitles(slot);
 }
 
 function previewStamp({ session, item, result }) {
   return JSON.stringify([program().id, session, item, result]);
 }
 
-function previewSets(move, previous, next, nextMove = move, beforeLabel = '目前處方', workSummary = '') {
+function previewSets(move, previous, next, nextMove = move, beforeLabel = '目前處方', removedLabel = '—') {
   const formal = sets => sets.filter(set => !set.warmup);
   const oldSets = formal(previous), newSets = formal(next);
   function label(set, exercise) {
-    if (!set) return '—';
+    if (!set) return removedLabel;
     const reps = core.formatRow({ exercise, target: set }, true, t, false);
     const load = exercise.weightBasis === 'bodyweight' && set.weight == null ? t('徒手') + ' × ' : '';
     const rack = set.rackPosition == null ? '' : ' · ' + t('槓位 {value}', { value: set.rackPosition });
@@ -1407,7 +1417,40 @@ function previewSets(move, previous, next, nextMove = move, beforeLabel = '目�
   return `<table class="data-table"><thead><tr><th>${t('組')}</th><th>${t(beforeLabel)}</th><th>${t('套用後')}</th></tr></thead><tbody>${oldSets.map((old, index) => {
     const proposed = newSets.find(set => set.id === old.id);
     return `<tr><th scope="row">${index + 1}</th><td>${esc(label(old, move))}</td><td>${esc(label(proposed, nextMove))}</td></tr>`;
-  }).join('')}</tbody></table>${workSummary ? `<p data-progression-work>${esc(workSummary)}</p>` : ''}`;
+  }).join('')}</tbody></table>`;
+}
+
+function progressionControls({ item, choices }) {
+  const paths = new Set(choices.map(choicePath));
+  const { role, maxReps } = item.progression.rule;
+  let reason = '';
+  if (!paths.has('weight')) reason = role === 'accessory' ? t('各組做到 {limit} 下後才能加重', { limit: maxReps }) : t('目前沒有可用的加重重量');
+  if (!paths.has('reps')) reason = role === 'accessory' ? t('已達次數上限 {limit} 下', { limit: maxReps }) : t('目前沒有可套用的反覆調整');
+  return `<div class="progression-paths" role="group" aria-label="${t('調整方式')}">${[['weight','加重'],['reps','加反覆']].map(([path, key]) =>
+    `<button type="button" data-progression-path="${path}" aria-pressed="false" ${paths.has(path) ? '' : 'disabled aria-describedby="progression-path-reason"'}>${t(key)}</button>`).join('')}</div>
+    ${reason ? `<p class="hint" id="progression-path-reason">${esc(reason)}</p>` : ''}
+    <div class="progression-options" role="radiogroup" aria-label="${t('下次處方')}"></div>`;
+}
+
+function updateChoicePreview(form) {
+  const { item, choices } = modalContext.preview;
+  const selected = new FormData(form).get('progressionChoice');
+  const choice = selected ? choices[Number(selected)] : null;
+  form.querySelector('[type=submit]').disabled = !choice;
+  form.querySelector('[data-progression-diff]').innerHTML = choice ? previewSets(item.exercise, item.sets, choice.sets,
+    item.exercise, '目前處方', choice.repScheme ? t('（刪除此組）') : '—') : '';
+}
+
+function selectProgressionPath(form, path) {
+  const { choices, result } = modalContext.preview;
+  for (const button of form.querySelectorAll('[data-progression-path]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.progressionPath === path));
+  }
+  const first = choices.findIndex(choice => choicePath(choice) === path);
+  form.querySelector('.progression-options').innerHTML = choices.map((choice, index) => choicePath(choice) !== path ? '' :
+    `<label class="progression-option"><input type="radio" name="progressionChoice" value="${index}" required
+      ${index === first && !choice.manual ? 'checked' : ''}><span>${esc(progressionChoiceLabel(choice, result))}</span></label>`).join('');
+  updateChoicePreview(form);
 }
 
 function showProgressionPreview(day, id) {
@@ -1416,25 +1459,29 @@ function showProgressionPreview(day, id) {
   const { choices, reason, result, item } = preview;
   const manual = choices[0]?.manual;
   const transition = choices.some(choice => choice.kind);
+  const paths = usesProgressionPaths(item, result, choices);
   const chooseMachineUnit = item?.bodyweightPolicy?.availableAssistance && choices.some(choice => choice.kind === 'machineAssistance' && !choice.unit);
   const draft = planItem(planDraft, day, id);
-  dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t('升降重結果')}</h2>
-    <p>${esc(reason)}</p>${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : ''}${result ? `<p class="hint">${t('連續達標 {success} 次，未完成 {failure} 次。', { success: result.successes ?? '—', failure: result.failures ?? '—' })}</p>` : ''}
+  dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t(choices.length ? '套用升降重' : '升降重結果')}</h2>
+    ${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : !choices.length ? `<p>${esc(result ? t('維持目前處方') : reason)}</p>` : ''}
     <form id="progression-apply-form" class="stack">
-    ${choices.length ? `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice" required>${manual ? `<option value="">${t('維持原重')}</option>` : ''}${choices.map((choice, index) =>
-      `<option value="${index}">${esc(choice.label)}</option>`).join('')}</select></label>
+    ${choices.length ? `${paths ? progressionControls(preview) : `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice" required>${manual ? `<option value="">${t('維持原重')}</option>` : ''}${choices.map((choice, index) =>
+      `<option value="${index}">${esc(progressionChoiceLabel(choice, result))}</option>`).join('')}</select></label>`}
       ${transition ? `<label class="field" data-load-input hidden><span>${t('實際外加重量')}</span><input type="number" name="externalLoad" inputmode="decimal" min="0" step="any"></label>
         <label class="field" data-unit-input hidden><span>${t('外加重量單位')}</span><select name="externalUnit">${chooseMachineUnit ? `<option value="">${t('請選擇機台單位')}</option>` : ''}<option>kg</option><option>lb</option></select></label>
         <label class="field" data-step-input hidden><span>${t('輔助機每格重量（選填）')}</span><input type="number" name="assistanceStep" inputmode="decimal" min="0" step="any"></label>
         <label class="field" data-hole-input hidden><span>${t('下一個較低的可用孔位')}</span><input type="number" name="nextHole" inputmode="numeric" min="0" step="1"></label>` : ''}
-      <div data-progression-diff>${manual || transition ? '' : previewSets(item.exercise, item.sets, choices[0].sets, item.exercise, '目前處方', choices[0].workSummary)}</div>
+      <div data-progression-diff></div>
       ${choices[0]?.oversized && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     ${(transition && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
     <div class="actions end"><button type="button" data-action="close-dialog">${t(transition ? (result.action === 'deload' || item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : '關閉')}</button>
     ${choices.length ? `<button type="submit" class="primary" ${manual ? 'disabled' : ''}>${t('確認套用至課表')}</button>` : ''}</div></form>`;
-  if (transition) updateTransitionPreview(dialog.querySelector('form'), true);
+  const form = dialog.querySelector('form');
+  if (paths) selectProgressionPath(form, choicePath(choices[0]));
+  else if (transition) updateTransitionPreview(form, true);
+  else if (choices.length) updateChoicePreview(form);
   dialog.showModal();
 }
 
@@ -1488,7 +1535,7 @@ function updateTransitionPreview(form, selectionChanged) {
         ...(actualLoad ? nativeWeightFields(choice.base, unit, item.exercise.weightBasis) : {}) } : set;
     });
     diff.innerHTML = previewSets(item.exercise, before, patch.sets, nextMove,
-      before.some((set, i) => set !== item.sets[i]) ? '目前處方（含本場實績）' : '目前處方', choice.workSummary);
+      before.some((set, i) => set !== item.sets[i]) ? '目前處方（含本場實績）' : '目前處方');
     if (patch.weightBasis && patch.weightBasis !== item.exercise.weightBasis) {
       const warmups = item.sets.filter(s => s.warmup);
       if (warmups.length) diff.innerHTML += `<p>${t('以下熱身組將另存為原記法的熱身項目。')}</p><ul>${warmups.map(s => `<li>${esc(core.formatRow({exercise:item.exercise,target:s},true,t,false))}</li>`).join('')}</ul>`;
@@ -1503,8 +1550,9 @@ function updateTransitionPreview(form, selectionChanged) {
 async function applyProgressionPreview(form, mute = false) {
   const { day, id, stamp } = modalContext;
   const submit = form.querySelector(mute ? '[data-action=mute-load-prompt]' : '[type=submit]');
-  if (dialog.inert || !submit || submit.disabled || (!mute && form.elements.progressionChoice.value === '')) return;
-  const choiceIndex = Number(form.elements.progressionChoice?.value);
+  const selected = new FormData(form).get('progressionChoice');
+  if (dialog.inert || !submit || submit.disabled || (!mute && !selected)) return;
+  const choiceIndex = Number(selected);
   dialog.inert = true;
   try {
     await saveQueue;
@@ -1862,6 +1910,10 @@ document.addEventListener('click', async event => {
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
+    if (button.dataset.progressionPath) {
+      if (button.getAttribute('aria-pressed') !== 'true') selectProgressionPath(button.form, button.dataset.progressionPath);
+      return;
+    }
     if (action === 'open-home-guide') { homeGuide.open(); return; }
     if (action === 'start-day') {
       const form = document.querySelector('#start-form');
@@ -2553,10 +2605,7 @@ document.addEventListener('change', async event => {
     }
     if (input.name === 'progressionChoice') {
       if (modalContext.preview.choices.some(choice => choice.kind)) { updateTransitionPreview(input.form, true); return; }
-      const { item, choices } = modalContext.preview;
-      const choice = input.value === '' ? null : choices[Number(input.value)];
-      input.form.querySelector('[type=submit]').disabled = !choice;
-      input.form.querySelector('[data-progression-diff]').innerHTML = choice ? previewSets(item.exercise, item.sets, choice.sets, item.exercise, '目前處方', choice.workSummary) : '';
+      updateChoicePreview(input.form);
       return;
     }
     if (input.dataset.sessionField === 'lightDay' && activeSession) {

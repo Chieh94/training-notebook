@@ -323,6 +323,29 @@ function barCeiling(target, equipment, strict = false) {
   return complement == null ? null : roundLoad(maximum + equipment.bar - complement);
 }
 
+// Snap an engine candidate in its native unit. Inventory loads must also be attainable.
+function directionalLoad(target, equipment, up) {
+  if (!Number.isFinite(target)) return null;
+  const half = value => (up ? Math.ceil(value * 2) : Math.floor(value * 2)) / 2;
+  let bound = half(target);
+  if (equipment.kind === 'dumbbell') {
+    return up ? equipment.weights.find(w => w >= bound && Number.isInteger(w * 2)) ?? null
+      : equipment.weights.findLast(w => w <= bound && Number.isInteger(w * 2)) ?? null;
+  }
+  if (equipment.kind === 'barbell') {
+    if (!Number.isInteger(equipment.bar * 2) &&
+        equipment.plates.every(p => !p.pairs || Number.isInteger(p.weight * 4))) return null;
+    while (Number.isFinite(bound)) {
+      const load = up ? barCeiling(bound, equipment) : barFloor(bound, equipment);
+      if (load == null || (up ? load < bound : load > bound)) return null;
+      if (Number.isInteger(load * 2)) return load;
+      bound = half(load);
+    }
+    return null;
+  }
+  return bound;
+}
+
 function nextLoad(base, rule, e) {
   if (e.kind === 'bodyweight' || (['added', 'assisted'].includes(e.kind) && base === 0)) return null;
   if (e.kind === 'assisted') return Math.max(0, roundLoad(base - e.step));
@@ -375,6 +398,9 @@ function closestIncrease(base, first, rule, equipment) {
   const limit = firstPct <= rule.preferredIncreasePct ? rule.preferredIncreasePct : rule.maxIncreasePct;
   const target = roundLoad(base + rule.increment);
   const probe = Math.min(target, roundLoad(base * (1 + limit / 100)));
+  // A fractional stock target must be rounded before looking up the load, even when
+  // a slightly lighter plate combination would have been closer to the raw target.
+  if (probe === target && !Number.isInteger(target * 2) && ['barbell', 'dumbbell'].includes(equipment.kind)) return target;
   const down = equipmentBound(base, probe, rule, equipment, false);
   const up = equipmentBound(base, probe, rule, equipment, true);
   const lower = down >= first ? down : first;
@@ -384,23 +410,25 @@ function closestIncrease(base, first, rule, equipment) {
 
 function deloadWeights(base, rule, e) {
   if (e.kind === 'bodyweight' || base == null) return [];
-  if (e.kind === 'assisted') return [roundLoad(base + e.step)];
-  if (e.kind === 'added' && base < 0) return [roundLoad(base - rule.step)];
+  const modern = rule.maxSteps != null;
+  const adjust = (load, up) => modern ? directionalLoad(load, e, up) : load;
+  if (e.kind === 'assisted') return [adjust(roundLoad(base + e.step), true)];
+  if (e.kind === 'added' && base < 0) return [adjust(roundLoad(base - rule.step), false)];
   if (base <= 0) return [];
   const low = roundLoad(base * (1 - rule.deloadMax / 100));
   const high = roundLoad(base * (1 - rule.deloadMin / 100));
-  if (e.kind === 'dumbbell') return e.weights.filter(weight => weight >= low && weight <= high && weight < base);
+  if (e.kind === 'dumbbell') return e.weights.filter(weight => weight >= low && weight <= high && weight < base && (!modern || Number.isInteger(weight * 2)));
   if (e.kind === 'barbell') {
     const weights = [];
-    let next = barFloor(high, e);
+    let next = modern ? directionalLoad(high, e, false) : barFloor(high, e);
     while (next !== null && next >= low && next < base && weights.length < 40) {
       weights.push(next);
-      const below = barFloor(next - Number.EPSILON * Math.max(next, 1) * 16, e);
+      const below = modern ? directionalLoad(next - 0.5, e, false) : barFloor(next - Number.EPSILON * Math.max(next, 1) * 16, e);
       if (below == null || below >= next) break;
       next = below;
     }
     if (weights.length === 40) {
-      const lowest = barCeiling(low, e);
+      const lowest = modern ? directionalLoad(low, e, true) : barCeiling(low, e);
       if (lowest != null && lowest < weights.at(-1)) weights.push(lowest);
     }
     return weights.reverse();
@@ -410,8 +438,14 @@ function deloadWeights(base, rule, e) {
   const last = Math.floor(roundLoad((base - low) / step));
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first > last) return [];
   const weights = [];
-  for (let i = first; i <= last && weights.length < 40; i++) weights.push(roundLoad(base - i * step));
-  if (last - first >= 40) weights.push(roundLoad(base - last * step));
+  let i = first;
+  while (i <= last && weights.length < 40) {
+    const weight = adjust(roundLoad(base - i * step), false);
+    weights.push(weight);
+    // Smaller ticks can produce the same half-unit target. Jump to the next distinct one.
+    i = modern ? Math.max(i + 1, Math.floor(roundLoad((base - weight) / step)) + 1) : i + 1;
+  }
+  if (i <= last) weights.push(adjust(roundLoad(base - last * step), false));
   return weights.reverse().filter(weight => weight >= low && weight <= high && weight < base);
 }
 
@@ -481,9 +515,12 @@ function sameWeightRepChoices(item, data, allowFixedSets, translate) {
 
 function preferFiveKg(choices, item, data, translate) {
   const { equipment, rule, result } = data;
-  const target = roundLoad(result.baseWeight + 5);
+  const requested = roundLoad(result.baseWeight + 5);
+  if (!calculatePlates(requested, equipment.bar, equipment.plates).exact) return;
+  const target = directionalLoad(requested, equipment, true);
+  if (target == null) return;
   const percent = increasePercent(result.baseWeight, target);
-  if (percent > rule.preferredIncreasePct || !calculatePlates(target, equipment.bar, equipment.plates).exact) return;
+  if (percent > rule.preferredIncreasePct) return;
   const index = choices.findIndex(choice => choice.load === target);
   let choice;
   if (index >= 0) [choice] = choices.splice(index, 1);
@@ -492,7 +529,7 @@ function preferFiveKg(choices, item, data, translate) {
     choice.percent = displayIncrease(percent, rule);
     choice.label = translate('{target}（+{percent}%）', { target: choice.label, percent: choice.percent });
   }
-  choice.lowerBodyIncrease = true;
+  if (target === requested) choice.lowerBodyIncrease = true;
   choices.splice(result.maxRpe <= rule.easyRpe ? 0 : Math.min(1, choices.length), 0, choice);
 }
 
@@ -502,7 +539,8 @@ function increaseChoices(item, data, translate, currentItem) {
   const base = result.baseWeight;
   const reset = rule.role === 'accessory' ? rule.minReps : null;
   if (!ordinaryLoad(item, base)) {
-    const load = nextLoad(base, rule, equipment);
+    const raw = nextLoad(base, rule, equipment);
+    const load = item.progression.version === 2 ? directionalLoad(raw, equipment, raw > base) : raw;
     return Number.isFinite(load) && load !== base ? [loadChoice(item, load, reset, equipment, translate)] : [];
   }
   const minimum = roundLoad(base + rule.increment / 2);
@@ -513,9 +551,11 @@ function increaseChoices(item, data, translate, currentItem) {
   const source = currentItem?.progression ?? item.progression;
   const manualLimit = rule.role === 'main' || source.overridden.includes('maxIncreasePct');
   const choices = [];
-  let load = multi ? first : closestIncrease(base, first, rule, equipment);
+  let candidate = multi ? first : closestIncrease(base, first, rule, equipment);
   let preferred = 0;
   for (let step = 1; step <= count; step++) {
+    const load = directionalLoad(candidate, equipment, true);
+    if (!Number.isFinite(load) || load <= base) break;
     const percent = increasePercent(base, load);
     const large = percent > rule.maxIncreasePct;
     if (step > 1 && large) break;
@@ -534,7 +574,7 @@ function increaseChoices(item, data, translate, currentItem) {
     if (large || step === count) break;
     const next = nextEquipmentStep(load, rule, equipment);
     if (!Number.isFinite(next) || next <= load) break;
-    load = next;
+    candidate = next;
   }
   if (preferred > 0) choices.unshift(...choices.splice(preferred, 1));
   return choices;
@@ -601,6 +641,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
       if (equipment.kind === 'barbell') lighter = barFloor(r.baseWeight - Number.EPSILON * Math.max(1, r.baseWeight) * 16, equipment);
       else if (equipment.kind === 'dumbbell') lighter = equipment.weights.findLast(weight => weight < r.baseWeight);
       else lighter = roundLoad(r.baseWeight - (equipment.step ?? rule.step));
+      lighter = directionalLoad(lighter, equipment, false);
       if (Number.isFinite(lighter) && lighter >= 0 && lighter < r.baseWeight) {
         const choice = loadChoice(item, lighter, null, equipment, translate);
         const percent = Number((-increasePercent(r.baseWeight, lighter)).toFixed(2));
@@ -710,9 +751,10 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     const next = nextEquipmentStep(r.baseWeight, rule, equipment);
     r.showReason = true;
     const unit = equipment.unit;
-    r.reason = next > r.baseWeight
+    r.reason = next > r.baseWeight && next < roundLoad(r.baseWeight + rule.increment / 2)
       ? translate('下一格 {next} {unit}（+{delta} {unit}），低於本卡門檻 {minimum} {unit}。', {
         next, unit, delta: roundLoad(next - r.baseWeight), minimum: roundLoad(rule.increment / 2) })
+      : next > r.baseWeight ? translate('已達加重條件，但此器材沒有可用的下一級')
       : translate('此器材庫存沒有高於 {base} {unit} 的可用重量。', { base: r.baseWeight, unit });
     if (allowReps && !repChoices.length && sets.every(set => set.value >= 6)) r.reason += ' ' + translate('每組已達 6 下。');
     r.action = repChoices.length ? 'reps' : 'hold';

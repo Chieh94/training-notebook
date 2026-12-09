@@ -681,6 +681,7 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 }
 .plan-equipment button[aria-pressed=true] { color: white; background: var(--green); border-color: var(--green); }
 [data-plan-suggestion]:empty { display: none; }
+[data-plan-suggestion] { container-type: inline-size; }
 .plan-suggestion {
   --accent: #48725a; --surface: #eff3eb; --text: #243e30;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -688,15 +689,40 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
   border-radius: 3px 8px 8px 3px; color: var(--text); background: var(--surface);
 }
 .plan-suggestion.reduce { --accent: #856329; --surface: #f6f1e7; --text: #4d3a1c; }
-.plan-suggestion > div { display: grid; min-width: 0; overflow-wrap: anywhere; }
-.plan-suggestion strong { font-size: .97rem; line-height: 1.35; }
-.plan-suggestion small { color: inherit; font-size: .78rem; }
+.plan-suggestion strong {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: clamp(.85rem, 4.6cqi, .97rem); line-height: 1.35;
+}
+.plan-suggestion strong.compact { font-size: .85rem; }
 .plan-suggestion button {
-  flex: none; min-height: 44px; padding: 4px; border: 0;
+  flex: none; min-height: 44px; padding: 4px; border: 0; white-space: nowrap;
   color: inherit; background: transparent; font-size: .8rem;
 }
 .plan-suggestion button::after { content: '›'; margin-inline-start: 4px; }
+@container (max-width: 300px) {
+  .plan-suggestion { gap: 3px; padding-inline: 5px 2px; }
+  .plan-suggestion button { padding-inline: 2px; }
+}
+.progression-paths {
+  display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 11px;
+}
+.progression-paths button { border: 0; border-radius: 0; }
+.progression-paths button:first-child { border-radius: 10px 0 0 10px; }
+.progression-paths button:last-child { border-radius: 0 10px 10px 0; }
+.progression-paths button[aria-pressed=true] { color: white; background: #214b3b; }
+.progression-paths button:disabled { cursor: default; color: var(--muted); background: var(--paper); }
+#progression-path-reason { margin: -6px 0 0; }
+.progression-options { display: grid; gap: 8px; }
+.progression-option {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+}
+.progression-option input { flex: none; margin: 0; accent-color: var(--green); }
+.progression-option:has(:checked) { background: var(--pale); border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+#progression-apply-form .data-table :is(th, td):last-child { text-align: end; }
 @media (prefers-color-scheme: dark) {
+  .progression-paths button[aria-pressed=true] { color: #183729; background: #afd7bb; }
+  .progression-option:has(:checked) { color: #ecf4ec; background: #243a2d; border-color: #9fd6aa; box-shadow: inset 0 0 0 1px #9fd6aa; }
   .plan-suggestion { --accent: #9fd6aa; --surface: #243a2d; --text: #ecf4ec; }
   .plan-suggestion.reduce { --accent: #dfba77; --surface: #3c301e; --text: #f9eedb; }
 }

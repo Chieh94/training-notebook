@@ -6,89 +6,79 @@ import { progressionDefaults, validateItemProgression, validateProgressionDefaul
 
 const roles = { main: '主項', accessory: '輔助動作' };
 
-// 只摘要引擎實際提供的處方。load 使用器材原單位，帶負號的舊額外負重表示輔助量。
+// Only show the paths actually offered by the engine, in prescription order.
+export function usesProgressionPaths(item, result, choices) {
+  return choices.length > 0 && ['increase', 'reps'].includes(result.action) &&
+    result.baseWeight > 0 && !['assisted', 'bodyweight'].includes(item.progression.equipment.kind) &&
+    !item.bodyweightPolicy?.rack && !choices.some(choice => choice.kind);
+}
+
+export const choicePath = choice => choice.repScheme || choice.load == null ? 'reps' : 'weight';
+
+export function progressionChoiceLabel(choice, result) {
+  if (!choice.sets || (choice.kind && choice.kind !== 'rackLoadStep') ||
+      (choice.load == null && !choice.repScheme && result.action !== 'reps')) return choice.label;
+  const load = choice.load ?? result.baseWeight;
+  if (load == null) return choice.label;
+  const weight = `${load} ${result.unit}`;
+  const reps = choice.sets.filter(set => !set.warmup).map(set => set.value);
+  let label;
+  if (reps.some(value => value !== reps[0])) label = t('{weight}，{reps} 下', { weight, reps: reps.join('／') });
+  else if (result.action === 'reps' && !choice.repScheme && choice.load == null) label = t('{weight}，各組 {reps} 下', { weight, reps: reps[0] });
+  else label = t('{weight}，{sets} × {reps}', { weight, sets: reps.length, reps: reps[0] });
+  return choice.kind === 'rackLoadStep' ? t('同孔加重至 {target}', { target: label }) : label;
+}
+
 export function planSuggestion(item, result, choices, catalog) {
-  if (result?.action === 'bodyweight' && choices.length) {
-    const lower = choices.some(c => c.kind === 'lowerRack' && c.nextHole != null);
-    const load = choices.some(c => ['externalLoad','rackLoadStep'].includes(c.kind));
-    const rack = choices.some(c => c.hole != null);
-    if (rack && !lower && !load) return null;
-    const title = lower ? t(load ? '建議降一孔或加負重' : '建議降一孔') :
-      rack ? t('建議同孔加負重') : t(bodyweightOptions(item.exercise, {}, catalog).pull ? '建議轉負重引體' : '建議轉為外加負重');
-    return { title, detail: result.reason, reduction: false };
+  if (!result) return null;
+  const hint = title => ({ title, reduction: result.action === 'deload' });
+  if (!choices.length) {
+    if (result.bodyweightNotice) return hint(result.bodyweightNotice);
+    return result.showReason ? hint(t('維持目前處方')) : null;
   }
-  if (!choices.length && result?.bodyweightNotice) return { title: result.bodyweightNotice, detail: '', reduction: false };
-  if (!choices.length) return result?.showReason
-    ? { title: t('維持目前處方'), detail: result.reason, reduction: false } : null;
-  const { action, baseWeight, unit, maxRpe } = result;
-  const { equipment, rule } = item.progression;
+  const first = choices[0];
+  const { action, baseWeight, unit } = result;
+  const { equipment } = item.progression;
   const assistance = equipment.kind === 'assisted' || (equipment.kind === 'added' && baseWeight < 0);
   const weightText = load => `${assistance ? Math.abs(load) : load} ${unit}`;
-  if (choices.some(choice => choice.repScheme)) {
-    const first = choices[0];
-    const title = first.repScheme || first.manual ? t('可維持 {weight} 調整組次', { weight: weightText(baseWeight) })
-      : t('建議加至 {weight}，或同重調整組次', { weight: weightText(first.load) });
-    return { title, detail: result.reason, reduction: false };
+
+  if (action === 'bodyweight') {
+    const lower = choices.some(c => c.kind === 'lowerRack' && c.nextHole != null);
+    const load = choices.some(c => ['externalLoad', 'rackLoadStep'].includes(c.kind));
+    const rack = choices.some(c => c.hole != null);
+    if (rack && !lower && !load) return null;
+    if (lower) return hint(t(load ? '降一孔或加負重' : '降一孔'));
+    if (rack) return hint(t('同孔加負重'));
+    return hint(t(bodyweightOptions(item.exercise, {}, catalog).pull ? '轉負重引體' : '轉為外加負重'));
   }
-  let title, detail;
   if (action === 'deload') {
     const transition = choices.find(choice => choice.kind);
-    if (transition) {
-      if (transition.kind === 'raiseRack') title = t('建議升高一孔');
-      else if (transition.kind === 'unload') title = t('建議卸重回徒手');
-      else title = t('建議轉為機台輔助');
-      return { title, detail: result.reason, reduction: true };
-    }
-    const first = choices[0];
-    if (first.fewerReps || first.manual) {
-      const title = first.manual ? t('維持目前處方') : first.label;
-      const detail = first.manual ? first.label : result.reason;
-      return { title, detail, reduction: true };
-    }
+    if (transition?.kind === 'raiseRack') return hint(t('升高一孔'));
+    if (transition?.kind === 'unload') return hint(t('卸重回徒手'));
+    if (transition) return hint(t('轉為機台輔助'));
+    if (first.manual) return hint(t('維持目前處方'));
+    if (first.fewerReps) return hint(first.label);
     const loads = choices.filter(choice => choice.load != null && !choice.manual);
     const fewerSets = choices.find(choice => choice.sets.length < item.sets.length);
-    if (fewerSets && loads.length) {
-      title = t(assistance ? '建議增加輔助量或減一組' : '建議降重或減一組');
-    } else if (fewerSets) {
+    if (fewerSets && loads.length) return hint(t(assistance ? '增加輔助量或減一組' : '降重或減一組'));
+    if (fewerSets) {
       const count = fewerSets.sets.filter(set => !set.warmup).length;
-      title = t('建議從 {from} 組減為 {to} 組', { from: count + 1, to: count });
-    } else if (loads.length === 1) {
-      title = t(assistance ? '建議增加輔助量至 {weight}' : '建議降重至 {weight}', { weight: weightText(loads[0].load) });
-    } else {
-      title = t('建議降重（{count} 個可用重量）', { count: loads.length });
+      return hint(t('從 {from} 組減為 {to} 組', { from: count + 1, to: count }));
     }
-    detail = t('連續 {count} 次未完成', { count: result.failures });
-  } else if (result.unassistedNext) {
-    title = t('建議下次試徒手，輔助 0 {unit}', { unit });
-    detail = result.reason;
-  } else if (action === 'reps') {
-    const reps = choices[0].sets.filter(set => !set.warmup).map(set => set.value).join('／');
-    title = baseWeight == null ? t('建議各組目標 {reps} 下', { reps })
-      : t(assistance ? '建議維持輔助量 {weight}，各組 {reps} 下' : '建議維持 {weight}，各組 {reps} 下', { weight: weightText(baseWeight), reps });
-    detail = item.exercise.unilateral && item.progression.version === 2 ? result.reason
-      : t('次數上限 {limit} 下 · 最高 RPE {rpe}', { limit: rule.maxReps, rpe: maxRpe });
-  } else if (action === 'matchActual') {
-    const assistedLoad = equipment.kind === 'assisted' || (equipment.kind === 'added' && choices[0].load < 0);
-    title = t(assistedLoad ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: weightText(choices[0].load) });
-    detail = t('所有正式組均已用此負荷完成');
-  } else if (choices[0].oversized) {
-    const first = choices[0];
-    title = first.manual ? t('下一個重量 {weight}（+{percent}%）', { weight: weightText(first.load), percent: first.percent })
-      : t('建議加重至 {weight}', { weight: weightText(first.load) });
-    detail = result.reason;
-  } else if (choices[0].lowerBodyIncrease && !choices[0].steps) {
-    title = t('建議加重至 {weight}', { weight: weightText(choices[0].load) });
-    detail = result.reason;
-  } else if (choices.length > 1) {
-    const first = choices[0];
-    title = first.steps > 1 ? t('建議升 {steps} 階至 {weight}', { steps: first.steps, weight: weightText(first.load) })
-      : t('加重可選 {from}～{to}', { from: weightText(first.load), to: weightText(choices.at(-1).load) });
-    detail = t('優先 {weight}（+{percent}%） · 最高 RPE {rpe}', { weight: weightText(first.load), percent: first.percent, rpe: maxRpe });
-  } else {
-    title = t(assistance ? '建議減少輔助量至 {weight}' : '建議加重至 {weight}', { weight: weightText(choices[0].load) });
-    detail = t('連續 {count} 次達標 · 最高 RPE {rpe}', { count: result.successes, rpe: maxRpe });
+    if (loads.length === 1) return hint(t(assistance ? '增加輔助量至 {weight}' : '降重至 {weight}', { weight: weightText(first.load) }));
+    return hint(t('降重（{count} 個可用重量）', { count: loads.length }));
   }
-  return { title, detail, reduction: action === 'deload' };
+  if (result.unassistedNext) return hint(t('下次試徒手，輔助 0 {unit}', { unit }));
+  if (action === 'matchActual') {
+    return hint(t(assistance ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: weightText(first.load) }));
+  }
+  const weightChoice = choices.find(choice => choice.load != null);
+  if (!weightChoice) return hint(t('增加反覆'));
+  const weight = weightText(weightChoice.load);
+  if (first.repScheme) return hint(t('增加反覆，或手選 {weight}', { weight }));
+  if (first.manual) return hint(t('下一個重量 {weight}', { weight }));
+  if (choices.some(choice => choice.repScheme)) return hint(t('加重至 {weight}，或增加反覆', { weight }));
+  return hint(t(assistance ? '減少輔助量至 {weight}' : '加重至 {weight}', { weight }));
 }
 
 const fields = {
