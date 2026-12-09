@@ -34,6 +34,11 @@ export function plateInventory(profile, zone) {
   return selected ? profile.plates.filter(plate => selected.includes(plate.weight)) : profile.plates;
 }
 
+export function validStockList(list) {
+  return Array.isArray(list) && list.every((weight, i) =>
+    Number.isFinite(weight) && weight > 0 && (i === 0 || weight > list[i - 1]));
+}
+
 export function dumbbellWeights(profile, zone) {
   const list = profile.equipmentZones?.[zone];
   if (list) return [...list].sort((a, b) => a - b);

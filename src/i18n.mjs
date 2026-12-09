@@ -1,3 +1,4 @@
+import { exerciseNames } from './i18n-exercises.mjs';
 import { appStrings } from './i18n-app.mjs';
 import { planStrings } from './i18n-plan.mjs';
 import { settingsStrings } from './i18n-settings.mjs';
@@ -5,7 +6,7 @@ import { cloudStrings } from './i18n-cloud.mjs';
 import { figureStrings } from './exercise-figures.mjs';
 
 export const dictionaries = { 'zh-Hant': {}, en: {}, ja: {} };
-for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, figureStrings]) {
+for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, figureStrings, exerciseNames]) {
   for (const [key, [english, japanese]] of Object.entries(group)) {
     dictionaries['zh-Hant'][key] = key;
     if (english) dictionaries.en[key] = english;

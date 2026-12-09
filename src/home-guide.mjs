@@ -10,7 +10,7 @@ function planExample() {
     <div class="guide-weight"><span>${t('槓鈴總重')}</span><span class="guide-field" role="img" aria-label="${t('session.weight.blank')}"></span>
       <span aria-hidden="true">→</span><span class="guide-field">40 kg</span></div>
     <span class="guide-sample-action guide-primary guide-highlight">${t('儲存課表')}</span>
-  </div><p class="guide-note">${t('健身房的槓片不同？到 {settings} › {equipment}', { settings: t('設定'), equipment: t('槓鈴・槓片・啞鈴') })}</p>`;
+  </div><p class="guide-note">${t('健身房的槓片不同？到 {settings} › {equipment}', { settings: t('設定'), equipment: t('槓鈴・槓片・啞鈴・壺鈴') })}</p>`;
 }
 
 function setExample(checked) {

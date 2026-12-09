@@ -56,7 +56,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       ['cloud'], ['ai'], ['exercises', 'progression-defaults', 'equipment', 'shortcut'], ['language', 'backups', 'author', 'check-update'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
-    assert.match(await text('[data-section=equipment]'), /槓鈴・槓片・啞鈴.*槓 20 kg/s);
+    assert.match(await text('[data-section=equipment]'), /槓鈴・槓片・啞鈴・壺鈴.*槓 20 kg/s);
     await screenshot('ai-export-settings.png');
     const entry = '[data-section=exercises]';
     assert.match(await text(entry), /動作清單/);
@@ -84,7 +84,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
-      ['空槓', '槓片', '特殊槓空槓重', '啞鈴（單顆）']);
+      ['空槓', '槓片', '特殊槓空槓重', '啞鈴（單顆）', '壺鈴庫存（單顆）']);
     await click('#settings-back');
     assert.equal(await text('[data-section=ai] > span'), '本週訓練報告');
     await click('[data-section=ai]');

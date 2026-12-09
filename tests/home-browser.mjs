@@ -284,7 +284,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-footer button'), b => b.textContent)"), ['下一步']);
       await expectGuidePage(1);
-      assert.equal(await textOf('.guide-note'), '健身房的槓片不同？到 設定 › 槓鈴・槓片・啞鈴');
+      assert.equal(await textOf('.guide-note'), '健身房的槓片不同？到 設定 › 槓鈴・槓片・啞鈴・壺鈴');
       const bodyLine = await evaluate("parseFloat(getComputedStyle(document.querySelector('.guide-body')).lineHeight)");
       for (const number of [2, 3, 4, 5, 6]) {
         await tap('[data-guide=next]'); await stepIs(number);

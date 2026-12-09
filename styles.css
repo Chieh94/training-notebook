@@ -878,3 +878,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .guide-mini-menu > * { padding: 3px 8px; }
 .guide-mini-menu b { background: #faf0da; }
 .guide-mini-group { padding-inline-start: 7px; }
+
+.kettlebell-weight { display: grid; gap: 3px; min-width: 0; }
+.kettlebell-weight select { width: 100%; min-width: 0; padding-inline: 2px; }

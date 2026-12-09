@@ -8,7 +8,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
 
 export const settingTitles = {
   cloud: '雲端同步', ai: '本週訓練報告',
-  exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
+  exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴・壺鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
   author: '作者資訊',
 };
 
@@ -23,20 +23,20 @@ export function languageSettings() {
 }
 
 export function authorInfo() {
-  return `<article class="settings-group author-info" lang="zh-Hant">
-    <p><strong>哈囉，你好！</strong></p>
-    <p>這是我利用空閒時間做的健身筆記 App。</p>
-    <p>它除了幫你記下每次訓練的數據，還可以：</p>
+  return `<article class="settings-group author-info" lang="${getLanguage()}">
+    <p><strong>${t('哈囉，你好！')}</strong></p>
+    <p>${t('這是我利用空閒時間做的健身筆記 App。')}</p>
+    <p>${t('它除了幫你記下每次訓練的數據，還可以：')}</p>
     <ul>
-      <li>組間休息自動計時，不用另外開計時器</li>
-      <li>訓練中直接告訴你，單邊要放哪幾片槓片</li>
-      <li>編輯下週課表時，自動建議該加重還是減重</li>
-      <li>一鍵複製紀錄或課表，方便討論訓練安排</li>
+      <li>${t('組間休息自動計時，不用另外開計時器')}</li>
+      <li>${t('訓練中直接告訴你，單邊要放哪幾片槓片')}</li>
+      <li>${t('編輯下週課表時，自動建議該加重還是減重')}</li>
+      <li>${t('一鍵複製紀錄或課表，方便討論訓練安排')}</li>
     </ul>
-    <p>我自己覺得蠻好用的，拿出來跟親朋好友們分享，希望你們會喜歡。</p>
+    <p>${t('我自己覺得蠻好用的，拿出來跟親朋好友們分享，希望你們會喜歡。')}</p>
     <dl>
-      <dt>作者</dt><dd>姚捷</dd>
-      <dt>聯絡信箱</dt><dd><a href="mailto:jay199094@gmail.com">jay199094@gmail.com</a></dd>
+      <dt>${t('作者')}</dt><dd>${t('姚捷')}</dd>
+      <dt>${t('聯絡信箱')}</dt><dd><a href="mailto:jay199094@gmail.com">jay199094@gmail.com</a></dd>
     </dl>
   </article>`;
 }
@@ -81,21 +81,22 @@ export function profileZones(profile) {
   };
 }
 
-function dumbbellChip(weight, zone) {
-  return `<button type="button" data-action="remove-dumbbell" data-weight="${weight}"
-    aria-label="${t('移除 {weight} {unit}', { weight, unit: zone })}">${weight} <span aria-hidden="true">×</span></button>`;
+function stockChip(weight, unit, kind) {
+  return `<button type="button" data-action="remove-${kind}" data-weight="${weight}"
+    aria-label="${t('移除 {weight} {unit}', { weight, unit })}">${weight} <span aria-hidden="true">×</span></button>`;
 }
 
-function dumbbellZoneFields(weights, zone) {
-  return `<section data-dumbbell-zone="${zone}"><h3>${zone}</h3>
-    <div class="dumbbell-stock">${weights.map(weight => dumbbellChip(weight, zone)).join('')}</div>
+function stockFields(weights, unit, kind) {
+  const name = kind === 'kettlebell' ? 'newKettlebell' : 'newDumbbell';
+  return `<section data-${kind}-zone="${unit}" data-stock-kind="${kind}" data-unit="${unit}"><h3>${unit}</h3>
+    <div class="dumbbell-stock">${weights.map(weight => stockChip(weight, unit, kind)).join('')}</div>
     <div class="row"><label class="setting-field"><span>${t('新增重量')}</span>
-      <span class="setting-value"><input type="number" name="newDumbbell" inputmode="decimal" min="0" step="any"> ${zone}</span></label>
-      <button type="button" class="quiet" data-action="add-dumbbell">${t('加入')}</button></div></section>`;
+      <span class="setting-value"><input type="number" name="${name}" inputmode="decimal" min="0" step="any"> ${unit}</span></label>
+      <button type="button" class="quiet" data-action="add-${kind}">${t('加入')}</button></div></section>`;
 }
 
-export function addDumbbellInput(section) {
-  const input = section.querySelector('[name=newDumbbell]');
+export function addStockInput(section) {
+  const input = section.querySelector('input');
   const weight = input.valueAsNumber;
   if (!Number.isFinite(weight) || weight <= 0 || section.querySelector(`[data-weight="${weight}"]`)) {
     input.focus();
@@ -103,8 +104,9 @@ export function addDumbbellInput(section) {
   }
   const chips = section.querySelector('.dumbbell-stock');
   const next = [...chips.children].find(chip => Number(chip.dataset.weight) > weight);
-  if (next) next.insertAdjacentHTML('beforebegin', dumbbellChip(weight, section.dataset.dumbbellZone));
-  else chips.insertAdjacentHTML('beforeend', dumbbellChip(weight, section.dataset.dumbbellZone));
+  const chip = stockChip(weight, section.dataset.unit, section.dataset.stockKind);
+  if (next) next.insertAdjacentHTML('beforebegin', chip);
+  else chips.insertAdjacentHTML('beforeend', chip);
   input.value = '';
 }
 
@@ -119,7 +121,10 @@ function equipmentFields(profile) {
     <section class="card"><h2>${t('特殊槓空槓重')}</h2>${specialBars}
     <p class="hint">${t('特殊槓可留白。填入實際空槓重量後，對應動作會在新訓練自動配片。')}</p></section>
     <section class="card"><h2>${t('啞鈴（單顆）')}</h2>
-      ${dumbbellZoneFields(zones.lb, 'lb')}${dumbbellZoneFields(zones.kg, 'kg')}</section>`;
+      ${stockFields(zones.lb, 'lb', 'dumbbell')}${stockFields(zones.kg, 'kg', 'dumbbell')}</section>
+    <section class="card"><h2>${t('壺鈴庫存（單顆）')}</h2>
+      <p class="hint">${t('每種重量填一次。課表、訓練和升降重建議會使用同單位的壺鈴庫存。')}</p>
+      ${['kg', 'lb'].map(unit => stockFields(profile.kettlebellWeights?.[unit] ?? [], unit, 'kettlebell')).join('')}</section>`;
 }
 
 function bodyFields(profile) {
@@ -201,11 +206,13 @@ export function readProfilePatch(form, savedProfile) {
       for (const zone of ['squat', 'bench']) {
         equipmentZones[zone] = plates.filter((_, i) => rows[i].querySelector(`[name=${zone}]`).checked).map(plate => plate.weight);
       }
-      for (const section of form.querySelectorAll('[data-dumbbell-zone]')) {
+      const kettlebellWeights = {};
+      for (const section of form.querySelectorAll('[data-stock-kind]')) {
         const list = [...section.querySelectorAll('[data-weight]')].map(chip => Number(chip.dataset.weight));
-        const pending = num(section.querySelector('[name=newDumbbell]'));
+        const pending = num(section.querySelector('input'));
         if (pending !== null) list.push(pending);
-        equipmentZones[section.dataset.dumbbellZone] = list.sort((a, b) => a - b);
+        const stock = section.dataset.stockKind === 'kettlebell' ? kettlebellWeights : equipmentZones;
+        stock[section.dataset.unit] = list.sort((a, b) => a - b);
       }
       const specialBarWeights = {};
       for (const key of Object.keys(SPECIAL_BAR_LABELS)) {
@@ -213,6 +220,9 @@ export function readProfilePatch(form, savedProfile) {
         if (kg != null) specialBarWeights[key] = kg;
       }
       const patch = { barWeight: num(inputs.barWeight), plates, equipmentZones };
+      if (['kg', 'lb'].some(unit => JSON.stringify(kettlebellWeights[unit]) !== JSON.stringify(savedProfile.kettlebellWeights?.[unit] ?? []))) {
+        patch.kettlebellWeights = kettlebellWeights;
+      }
       if (Object.keys(SPECIAL_BAR_LABELS).some(key => specialBarWeights[key] !== savedProfile.specialBarWeights?.[key])) {
         patch.specialBarWeights = specialBarWeights;
       }

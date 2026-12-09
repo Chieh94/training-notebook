@@ -2,9 +2,9 @@ import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
 import { BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, legacyPlanEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, storedSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises, isEarlySeedOrigin, libraryFamilyId, rememberLibraryHistory } from './library.mjs';
-import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, isSpecialBarOrigin, matchesLibraryId, supportsStoredBasis, validateLoadEquipment, validCardLoad, validSpecialBarWeights } from './plan-equipment.mjs';
+import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKettlebell, isSpecialBarOrigin, matchesLibraryId, supportsStoredBasis, validateLoadEquipment, validCardLoad, validSpecialBarWeights } from './plan-equipment.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
-import { matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
+import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
 import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, initializeProgressionRoles, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
@@ -189,6 +189,12 @@ function validateDocument(state, version) {
   bool(state.profile.shortcutEnabled, '捷徑開關');
   string(state.profile.shortcutName, '捷徑名稱');
   if (Object.hasOwn(state.profile, 'restSound') && !REST_SOUND_IDS.includes(state.profile.restSound)) fail('App 內休息提示音');
+  if (Object.hasOwn(state.profile, 'kettlebellWeights')) {
+    const stock = state.profile.kettlebellWeights;
+    if (version < KETTLEBELL_VERSION) fail('不支援的資料格式版本');
+    object(stock, '壺鈴庫存');
+    if (Object.keys(stock).length !== 2 || !validStockList(stock.kg) || !validStockList(stock.lb)) fail('壺鈴庫存');
+  }
   array(state.profile.plates, '槓片庫存');
   const weights = new Set();
   for (const plate of state.profile.plates) {
@@ -320,6 +326,8 @@ function validateDocument(state, version) {
         const rule = effectiveProgression(ruleProgram.progressionDefaults, config);
         const overrides = Object.keys(config.overrides ?? {}).sort();
         const equipment = item.progression.equipment;
+        if (equipment.kind === 'machine' && equipment.weights &&
+            (version < KETTLEBELL_VERSION || !usesKettlebell(item.exercise))) fail('計畫項目快照與版本不符');
         if (equipment.kind !== item.exercise.weightBasis) fail('計畫項目快照與版本不符');
         if (item.exercise.specialBarWeight != null && equipment.bar !== item.exercise.specialBarWeight) fail('計畫項目快照與版本不符');
         if (equipment.kind === 'weighted' && equipment.unit !== (item.exercise.externalUnit ?? 'kg')) fail('計畫項目快照與版本不符');

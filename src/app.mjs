@@ -1,8 +1,9 @@
+import { displayExerciseName, matchesExerciseName } from './library.mjs';
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { localDate } from './core.mjs';
 import { clearGroup, dropsByParent, dropsOf, groupFields, groupMembership, insertBeforeGroup, isMainRow, latestDropParent, linkNext, moveGroupMember, nextRowLabel, removeGroupMember, restAfterRow, setNumber } from './training-groups.mjs';
-import { BAR_AND_ORIGIN_VERSION, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
+import { BAR_AND_ORIGIN_VERSION, KETTLEBELL_VERSION, usesKettlebell, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
 import { createRestTimer, firstEffectiveConfirmation, restClock, shortcutURL } from './rest.mjs';
 import { createHomeGuide } from './home-guide.mjs';
 import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
@@ -21,7 +22,7 @@ import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
-import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addDumbbellInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
+import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
 
 const MUSCLES = core.MUSCLES;
 const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
@@ -368,8 +369,14 @@ function program() { return activeProgressionProgram(core.currentProgram(state))
 function exercise(id) { return state.exercises.find(item => item.id === id); }
 function field(label, name, value, options = '') { return `<label class="field"><span>${esc(t(label))}</span><input name="${esc(name)}" value="${esc(value)}" ${options}></label>`; }
 function numeric(label, name, value, options = '') { return field(label, name, value, `type="number" inputmode="decimal" min="0" step="any" ${options}`); }
-function weightField(label, value, move, attributes) {
-  return field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
+function weightField(label, value, move, attributes, editable = true) {
+  const manual = field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
+  if (!editable || !usesKettlebell(move)) return manual;
+  const unit = move.loadEquipment.unit;
+  const stock = state.profile.kettlebellWeights?.[unit];
+  if (!stock?.length) return manual;
+  return `<div class="kettlebell-weight">${manual}<select data-kettlebell-pick aria-label="${esc(label)} · ${esc(t('選用壺鈴（{unit}）', { unit }))}">
+    <option value="">${t('庫存')}</option>${stock.map(weight => `<option value="${weight}">${weight} ${unit}</option>`).join('')}</select></div>`;
 }
 function options(entries, selected) { return Object.entries(entries).map(([value, label]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(t(label))}</option>`).join(''); }
 function setSaveStatus(message, failed = false) {
@@ -444,6 +451,7 @@ function persist(next, { profilePatch, updateBodyweights, expectedState } = {}) 
     // 分頁只合併最後成功寫入的欄位，連續儲存也不會帶回被丟棄的草稿。
     snapshot.profile = profilePatch ? { ...savedProfile, ...profilePatch } : savedProfile;
     if (Object.hasOwn(snapshot.profile, 'specialBarWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, BAR_AND_ORIGIN_VERSION);
+    if (Object.hasOwn(snapshot.profile, 'kettlebellWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, KETTLEBELL_VERSION);
     snapshot.bodyweights = updateBodyweights ? updateBodyweights(state.bodyweights) : state.bodyweights;
     const saved = await store.save(snapshot, { expectedState });
     if (expectedState) state = nextState;
@@ -510,7 +518,7 @@ function renderPageHeader(detail) {
   const inList = tab === 'plan' && exerciseList;
   const pageNames = { training: t('訓練'), plan: t('課表'), history: t('歷史'), profile: t('設定') };
   const listTitle = exerciseList?.selecting ? t('選擇動作') : t('動作清單');
-  document.querySelector('#page-title').textContent = detail?.name ?? (inList ? listTitle : pageNames[tab]);
+  document.querySelector('#page-title').textContent = detail ? displayExerciseName(detail) : (inList ? listTitle : pageNames[tab]);
   header.classList.toggle('exercise-detail-header', Boolean(detail));
   const inSettings = tab === 'profile' && Boolean(settingsPage) && !detail;
   header.classList.toggle('settings-header', inSettings);
@@ -585,7 +593,7 @@ function trainingDateCaption(date) {
   return date === localDate() ? t('今天 {date}', { date: shortDate(date) }) : shortDate(date);
 }
 function dayExercises(day) {
-  return day.items.map(item => exercise(item.exerciseId).name).join(' · ') || t('先在課表加入動作');
+  return day.items.map(item => displayExerciseName(exercise(item.exerciseId))).join(' · ') || t('先在課表加入動作');
 }
 function otherTrainingDays(days, selectedDay) {
   const lastDates = new Map();
@@ -612,7 +620,7 @@ function resumeHeading(session) {
   return `${shortDate(session.date)} · ${dayName(session.day)}`;
 }
 function resumeHero(session) {
-  const names = Array.from(sessionExercises(session).values(), move => move.name);
+  const names = Array.from(sessionExercises(session).values(), move => displayExerciseName(move));
   return `<p class="eyebrow">${t('尚未結束')}</p><h2>${esc(resumeHeading(session))}</h2>
     <p class="muted resume-description">${esc([loggedSets(session), ...names].join(' · '))}</p>
     <button type="button" class="primary start-training" data-action="open-session" data-id="${esc(session.id)}">${t('繼續訓練')}</button>`;
@@ -741,12 +749,12 @@ function renderSession() {
     </div>`;
     return `<section class="card session-heading ${group ? 'group-member' : ''} ${weightLabel ? 'with-weight' : 'no-weight'}" data-item-id="${esc(itemId)}">
       ${renderGroupHeading(group, itemId, false)}
-      <div class="session-title"><div class="session-name-rest"><h2>${group ? group.prefix + ' ' : ''}${esc(move.name)}</h2>
+      <div class="session-title"><div class="session-name-rest"><h2>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h2>
         <button type="button" class="rest-setting" data-action="edit-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('休 {time}', { time: restClock(move.restSeconds) })}</button>
         ${move.unilateral ? `<button type="button" class="rest-setting" data-action="edit-side-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('左右 {time}', { time: restClock(card?.sideRestSeconds ?? move.sideRestSeconds ?? 0) })}</button>` : ''}</div><div class="session-tools">
         ${move.trackRack ? `<button type="button" data-action="edit-rack" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('架位 {value}', {value: core.rackPosition(activeSession, itemId) ?? '—'})}</button>` : ''}
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('增減重量（舊）')}</button>` : ''}
-        <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:move.name}))}">⋯</button></div></div>
+        <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:displayExerciseName(move)}))}">⋯</button></div></div>
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
       ${primary.flatMap(parent => [parent, ...(drops.get(parent.id) ?? [])]).map(row => row.warmup && formal.length
         ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t))}</p>` : '')
@@ -763,7 +771,7 @@ function renderSession() {
     <button type="button" class="primary" data-action="end-session">${t('結束')}</button>
   </header><div class="session-card">${content || `<p class="empty">${t('這天還沒有計畫組。')}</p>`}
     <section class="card session-details"><h3>${t('臨時加做')}</h3><form id="extra-form" class="row"><label class="field grow"><span>${t('動作名稱')}</span><input name="exerciseName" list="exercise-names" placeholder="${t('輸入或選擇動作')}" required autocomplete="off"></label><button type="submit">${t('加一組')}</button></form>
-    <datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(item.name)}"></option>`).join('')}</datalist>
+    <datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(displayExerciseName(item))}"></option>`).join('')}</datalist>
     <div class="soft-divider"></div>
     <div class="form-grid">${numeric(t('本次體重（kg）'), 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
       ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `data-session-field="manualDuration" placeholder="${t('自動計算')}"`)}
@@ -806,7 +814,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
     const value = nativeUnit ? displayDumbbell(row.actual, nativeUnit) : row.actual.weight;
     const unitAttribute = nativeUnit ? `data-unit="${nativeUnit}"` : '';
     weight = `<div class="col-weight">${weightField(weightLabel, value, row.exercise,
-      `data-actual="weight" ${unitAttribute} aria-label="${esc(weightLabel)} · ${row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')}" placeholder="${t(row.exercise.weightBasis === 'added' ? 'session.weight.bodyweight' : 'session.weight.blank')}"`)}</div>`;
+      `data-actual="weight" ${unitAttribute} aria-label="${esc(weightLabel)} · ${row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')}" placeholder="${t(row.exercise.weightBasis === 'added' ? 'session.weight.bodyweight' : 'session.weight.blank')}"`, !activeSession.ended)}</div>`;
   }
   const numberCell = drop ? `<span class="col-set set-number"><span class="set-index">↘${row.dropIndex}</span></span>` :
     `<button type="button" class="col-set set-number" aria-pressed="${row.failed}" aria-label="${esc(t('第 {set} 組失敗', {set:setLabel}))}" aria-describedby="set-marks-${id}" data-action="toggle-failed" data-id="${id}"><span class="set-index">${setLabel}</span><span class="set-marks" id="set-marks-${id}">${isRecord ? prBadge() : ''}${row.failed ? `<small class="failed-badge">${t('✗失敗')}</small>` : ''}${row.added ? `<small class="extra-badge">${t('加做')}</small>` : ''}</span></button>`;
@@ -847,7 +855,7 @@ function renderPlan() {
 }
 function renderPlanMenu(item, index, items) {
   const move = exercise(item.exerciseId), id = esc(item.id);
-  return `<details class="plan-menu"><summary aria-label="${esc(t('{name} 動作選單', { name: move.name }))}">⋯</summary><div>
+  return `<details class="plan-menu"><summary aria-label="${esc(t('{name} 動作選單', { name: displayExerciseName(move) }))}">⋯</summary><div>
     ${index > 0 ? `<button type="button" data-action="move-item" data-direction="-1" data-id="${id}">${t('上移')}</button>` : ''}
     ${index < items.length - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">${t('下移')}</button>` : ''}
     <button type="button" data-action="plan-exercise-settings" data-id="${esc(item.exerciseId)}">${t('動作設定…')}</button>
@@ -885,7 +893,7 @@ function renderPlanItem(item, index, items, group) {
   const activeLabel = t(choices[selectedBasis] ?? weightBasisLabel(move, state));
   const label = legacy && selectedBasis !== 'added' ? t('舊記法 · {label}', { label: activeLabel }) : activeLabel;
   const equipment = Object.keys(choices).length > 1 || legacy ? `<details class="plan-equipment">
-    <summary aria-label="${esc(t('{name} 使用器材', { name: move.name }))} · ${esc(label)}">${esc(label)}</summary><div>
+    <summary aria-label="${esc(t('{name} 使用器材', { name: displayExerciseName(move) }))} · ${esc(label)}">${esc(label)}</summary><div>
     ${Object.entries(choices).map(([basis, title]) => `<button type="button" data-action="plan-weight-basis" data-basis="${basis}" aria-pressed="${basis === selectedBasis}">${esc(t(title))}</button>`).join('')}</div></details>` : '';
   const needsWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight';
   const sets = item.sets.filter(set => !set.warmup);
@@ -900,8 +908,8 @@ function renderPlanItem(item, index, items, group) {
   return `<section class="card plan-item${group ? ' group-member' : ''}" data-item="${id}" tabindex="-1">
     ${renderGroupHeading(group, item.id, true)}
     <div class="plan-item-heading">
-      <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: move.name }))}">≡</span>
-      <div class="plan-item-title"><h3>${group ? group.prefix + ' ' : ''}${esc(move.name)}</h3></div>${renderPlanMenu(item, index, items)}</div>
+      <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: displayExerciseName(move) }))}">≡</span>
+      <div class="plan-item-title"><h3>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h3></div>${renderPlanMenu(item, index, items)}</div>
     ${equipment}
     ${move.mode !== 'time' && needsCardEquipment(move, state) ? `<button type="button" data-action="convert-card-equipment">${t('改用單卡器材')}</button>` : ''}
     ${item.loadEquipment ? `<details class="load-equipment"><summary>${loadEquipmentSummary(item.loadEquipment)}</summary><div class="form-grid">
@@ -911,7 +919,7 @@ function renderPlanItem(item, index, items, group) {
     ${hasOldWeight ? `<p class="hint old-weight-hint">${t('這個動作目前記為徒手或只記秒數；仍保留原重量目標，可在下方自行清空。')}</p>` : ''}
     <div data-plan-suggestion>${renderPlanSuggestion(item)}</div>
     ${table}${warmups}<div class="plan-set-actions"><button type="button" data-action="add-set" data-id="${id}">${t('＋ 加一組')}</button>
-      <div class="plan-rest" role="group" aria-label="${esc(t('{name} 組間休息', { name: move.name }))}">
+      <div class="plan-rest" role="group" aria-label="${esc(t('{name} 組間休息', { name: displayExerciseName(move) }))}">
         <button type="button" data-action="plan-rest-step" data-delta="-30" ${move.restSeconds === 0 ? 'disabled' : ''}>${t('−30 秒')}</button>
         <button type="button" data-action="plan-rest-edit" data-plan-rest aria-haspopup="dialog">${t('休 {time}', { time: restClock(move.restSeconds) })}</button>
         <button type="button" data-action="plan-rest-step" data-delta="30" ${move.restSeconds === Number.MAX_SAFE_INTEGER ? 'disabled' : ''}>${t('+30 秒')}</button>
@@ -923,7 +931,7 @@ function renderPlanItem(item, index, items, group) {
     </section>`;
 }
 function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
-  const label = t('{name} 第 {number} 組', { name: move.name, number: position });
+  const label = t('{name} 第 {number} 組', { name: displayExerciseName(move), number: position });
   const weight = displayDumbbell(set, weightUnit);
   return `<div class="plan-grid set-editor" data-set="${esc(set.id)}"><span>${position}${move.unilateral ? ` <small class="shared-sides">${t('左右共用')}</small>` : ''}${set.dropCount ? ` <small class="drop-count">${t('接 {count} 段', { count: set.dropCount })}</small>` : ''}</span>
     ${numeric(t('{set} 目標{unit}', { set: label, unit: t(measureLabel(move, state) ?? UNITS[move.mode]) }), 'value', set.value, 'data-plan-field="value"')}
@@ -938,23 +946,23 @@ function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
 function exerciseListButton(move) {
   const figure = exerciseFigure(move.name);
   const thumb = figure
-    ? `<img class="exercise-thumb" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: move.name, frame: figure.thumbFrame }))}" width="44" height="54">`
+    ? `<img class="exercise-thumb" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: displayExerciseName(move), frame: figure.thumbFrame }))}" width="44" height="54">`
     : `<span class="exercise-thumb" aria-hidden="true">${esc(t(move.muscle)[0])}</span>`;
   return `<button type="button" class="exercise-button" data-action="${exerciseList.selecting ? 'pick-exercise' : 'exercise-detail'}" data-id="${esc(move.id)}">
-    ${thumb}<span><strong>${esc(move.name)}</strong><small>${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small></span>
+    ${thumb}<span><strong>${esc(displayExerciseName(move))}</strong><small>${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small></span>
     <span aria-hidden="true">›</span></button>`;
 }
 function exerciseGroups() {
   const query = exerciseSearch.trim().toLowerCase();
   const groups = MUSCLES.map(muscle => {
-    const moves = state.exercises.filter(move => move.muscle === muscle && move.name.toLowerCase().includes(query));
+    const moves = state.exercises.filter(move => move.muscle === muscle && matchesExerciseName(move, query));
     if (!moves.length) return '';
     const buttons = moves.map(exerciseListButton).join('');
     return `<details class="exercise-group" data-muscle="${esc(muscle)}" ${query || openMuscles.has(muscle) ? 'open' : ''}>
       <summary>${esc(t(muscle))} <small>${moves.length === 1 ? t('1 個動作') : t('{count} 個動作', { count: moves.length })}</small></summary>${buttons}</details>`;
   }).join('');
   const name = exerciseSearch.trim();
-  const create = exerciseList.selecting && name && !state.exercises.some(move => move.name.trim() === name)
+  const create = exerciseList.selecting && name && !state.exercises.some(move => matchesExerciseName(move, name, true))
     ? `<button type="button" class="exercise-button" data-action="create-plan-exercise">${esc(t('＋ 新增「{name}」', { name }))}</button>` : '';
   return (create + groups) || `<p class="empty">${t(query ? '找不到符合的動作。' : '動作清單目前是空的。')}</p>`;
 }
@@ -970,7 +978,7 @@ function renderExerciseDetail(move) {
   const figure = exerciseFigure(move.name);
   const frames = figure?.captions.map((caption, index) => {
     const frame = index + 1;
-    return `<figure><img src="./figures/${figure.slug}-${frame}.svg" alt="${esc(t('{name} 第 {frame} 格', { name: move.name, frame }))}">
+    return `<figure><img src="./figures/${figure.slug}-${frame}.svg" alt="${esc(t('{name} 第 {frame} 格', { name: displayExerciseName(move), frame }))}">
       <figcaption>${esc(t(caption))}</figcaption></figure>`;
   }).join('');
   const sessions = state.sessions.filter(session => session.counted)
@@ -1007,7 +1015,7 @@ async function saveHistoryChartIds(historyChartIds) {
 }
 function renderHistory() {
   const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
-  chartCandidates = historyChartCandidates(state);
+  chartCandidates = historyChartCandidates(state, displayExerciseName);
   return renderWeek() + `<div class="history-chart-tools"><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯歷史圖表')}">${t('編輯')}</button></div>
     <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.map(session => {
     const sets = core.sessionSummary(session).actual;
@@ -1016,11 +1024,11 @@ function renderHistory() {
         const rows = session.rows.filter(row => isMainRow(row) && row.itemId === itemId && !row.warmup);
         if (rows.some(row => Object.hasOwn(row.target, 'rackPosition') || Object.hasOwn(row.actual, 'rackPosition'))) {
           const positions = rows.map(row => core.rowRackPosition(session, row) ?? '—').join(' / ');
-          return `${move.name}（${t('各組槓位 {positions}', { positions })}）`;
+          return `${displayExerciseName(move)}（${t('各組槓位 {positions}', { positions })}）`;
         }
       }
       const value = core.rackPosition(session, itemId);
-      return value == null ? move.name : `${move.name}（${t('架位 {value}', {value})}）`;
+      return value == null ? displayExerciseName(move) : `${displayExerciseName(move)}（${t('架位 {value}', {value})}）`;
     });
     return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(formatDate(session.date))} · ${dayName(session.day)}</strong><small>${t('{count} 組',{count:sets})} · ${session.ended ? t('已結束') : t('進行中')}${session.bodyweight == null ? '' : ` · ${t('體重 {value} kg',{value:session.bodyweight})}`}</small><small>${esc(names.join('、'))}</small></span><span aria-hidden="true">›</span></button>`;
   }).join('') || `<p class="empty">${t('還沒有記錄')}</p>`}</div></details>`;
@@ -1116,7 +1124,7 @@ function showChartPoint(element) {
   const point = series.points[Number(element.dataset.point)];
   const popup = document.querySelector('#chart-point-dialog');
   const detail = `<p>${esc(t(MODES[series.mode]))} · ${esc(t(weightBasisLabel(point.row.exercise)))}${point.isPR ? ' · PR' : ''}</p>`;
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(point.row.exercise.name)}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p><div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p><div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
   popup.showModal();
 }
 function renderWeek() {
@@ -1307,9 +1315,9 @@ function showExerciseDialog(move, context) {
     <div class="dialog-help-heading"><h2 id="exercise-dialog-title">${move.id ? t('編輯動作') : t('第一次使用這個動作')}</h2>
       <details class="inline-help"><summary aria-label="${t('動作設定說明')}">?</summary><p class="hint">${t('機台輔助填機器提供的輔助量。額外負重填身體以外的重量，可用 kg 或 lb，留白代表未填。增減重量（舊）以負數記輔助，留白代表徒手。')}</p></details></div>
     <form id="exercise-form"><div class="form-grid">
-      <div class="wide">${field('動作名稱', 'name', move.name, 'required')}</div>
+      <div class="wide">${field('動作名稱', 'name', displayExerciseName(move), 'required')}</div>
       ${origins.length ? `<label class="field wide"><span>${t('這個動作原本是（選填）')}</span><select name="equipmentOrigin">
-        <option value="">${t('保持未確認')}</option>${origins.map(({key, name}) => `<option value="${esc(key)}">${esc(name)}</option>`).join('')}</select>
+        <option value="">${t('保持未確認')}</option>${origins.map(({key, name}) => `<option value="${esc(key)}">${esc(t(name))}</option>`).join('')}</select>
         <small>${t('選擇原本的內建動作，之後的訓練會使用它的徒手進階規則。')}</small></label>` : ''}
       <label class="field"><span>${t('主要肌群')}</span><select name="muscle">${options(Object.fromEntries(MUSCLES.map(value => [value, value])), move.muscle)}</select></label>
       <label class="field"><span>${t('記錄方式')}</span><select name="mode">${options(MODES, move.mode)}</select></label>
@@ -1399,7 +1407,7 @@ function sideRestEditor(seconds) {
 function showPlanRestDialog(item, seconds, key = 'restSeconds') {
   modalContext = { type: 'plan-rest', item, key };
   const labels = { sideRestSeconds: '左右之間', transitionSeconds: '組內', roundRestSeconds: '輪間' };
-  const heading = key === 'restSeconds' ? t('{name} 組間休息', { name: exercise(item.exerciseId).name }) : t(labels[key]);
+  const heading = key === 'restSeconds' ? t('{name} 組間休息', { name: displayExerciseName(exercise(item.exerciseId)) }) : t(labels[key]);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(heading)}</h2>
     <form id="plan-rest-form">
       ${key === 'sideRestSeconds' ? sideRestEditor(seconds) : field('休息秒數', key, seconds, secondsAttributes)}
@@ -1414,7 +1422,7 @@ function showPlanDrops(item) {
   const sets = item.sets.filter(set => !set.warmup);
   const controls = sets.map((set, i) => `<label class="field"><span>${t('第 {number} 組', { number: i + 1 })}</span>
     <select name="${esc(set.id)}">${[0,1,2,3].map(n => `<option value="${n}" ${(set.dropCount ?? 0) === n ? 'selected' : ''}>${t('接 {count} 段', { count: n })}</option>`).join('')}</select></label>`).join('');
-  dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('設定遞減組')} · ${esc(exercise(item.exerciseId).name)}</h2>
+  dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('設定遞減組')} · ${esc(displayExerciseName(exercise(item.exerciseId)))}</h2>
     <form id="plan-drops-form" class="stack">${controls || `<p>${t('尚未設定正式組數')}</p>`}
     <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
       ${sets.length ? `<button type="submit" class="primary">${t('套用')}</button>` : ''}</div></form>`;
@@ -1455,7 +1463,7 @@ function renderPlanSuggestion(draft) {
   return `<div class="plan-suggestion${suggestion.reduction ? ' reduce' : ''}">
     <strong title="${esc(suggestion.title)}">${esc(suggestion.title)}</strong>
     <button type="button" data-action="progression-preview" data-id="${esc(draft.id)}" aria-haspopup="dialog"
-      aria-label="${esc(t('預覽調整：{name}', { name: item.exercise.name }))}">${t('預覽調整')}</button></div>`;
+      aria-label="${esc(t('預覽調整：{name}', { name: displayExerciseName(item.exercise) }))}">${t('預覽調整')}</button></div>`;
 }
 
 function fitPlanSuggestionTitles(container) {
@@ -1534,7 +1542,7 @@ function showProgressionPreview(day, id) {
   const paths = usesProgressionPaths(item, result, choices);
   const chooseMachineUnit = item?.bodyweightPolicy?.availableAssistance && choices.some(choice => choice.kind === 'machineAssistance' && !choice.unit);
   const draft = planItem(planDraft, day, id);
-  dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(exercise(draft.exerciseId).name)} · ${t(choices.length ? '套用升降重' : '升降重結果')}</h2>
+  dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(displayExerciseName(exercise(draft.exerciseId)))} · ${t(choices.length ? '套用升降重' : '升降重結果')}</h2>
     ${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : !choices.length ? `<p>${esc(result ? t('維持目前處方') : reason)}</p>` : ''}
     <form id="progression-apply-form" class="stack">
     ${choices.length ? `${paths ? progressionControls(preview) : `<label class="field"><span>${t('下次處方')}</span><select name="progressionChoice" required>${manual ? `<option value="">${t('維持原重')}</option>` : ''}${choices.map((choice, index) =>
@@ -1711,7 +1719,7 @@ function showSessionOptions(itemId) {
     details = `<p>${esc(formatDate(previous.date))}</p><ul>${lines.join('')}</ul>`;
   }
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉動作設定')}">✕</button>
-    <h2 id="exercise-dialog-title">${esc(move.name)}</h2>
+    <h2 id="exercise-dialog-title">${esc(displayExerciseName(move))}</h2>
     <p>${esc(t(move.muscle))} · ${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}</p>
     ${move.weightBasis === 'added' && move.mode !== 'time' ? `<p>${t('增減重量（舊）留白代表徒手，負數代表輔助。收起重量欄會保留已填的值。')}</p>` : ''}
     <p>${t('加做另計，不抵銷計畫中的未完成組。')}</p>
@@ -1792,7 +1800,7 @@ function addPlanItem(move) {
 async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state)); render(); }
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
-  const found = state.exercises.find(move => move.name.trim() === clean);
+  const found = state.exercises.find(move => matchesExerciseName(move, clean, true));
   if (found) { if (context.type === 'plan') addPlanItem(found); else await addExtra(found); return; }
   showExerciseDialog({ name: clean, muscle: '胸', mode: 'reps', weightBasis: 'barbell', unilateral: false }, context);
 }
@@ -2109,8 +2117,8 @@ document.addEventListener('click', async event => {
       inventory.lastElementChild.querySelector('input').focus();
     }
     if (action === 'remove-plate') button.closest('[data-plate]').remove();
-    if (action === 'add-dumbbell') addDumbbellInput(button.closest('[data-dumbbell-zone]'));
-    if (action === 'remove-dumbbell') button.remove();
+    if (action === 'add-dumbbell' || action === 'add-kettlebell') addStockInput(button.closest('[data-stock-kind]'));
+    if (action === 'remove-dumbbell' || action === 'remove-kettlebell') button.remove();
     if (action === 'chart-point') { showChartPoint(button); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
     if (action === 'go-plan') { tab = 'plan'; render(); }
@@ -2144,7 +2152,7 @@ document.addEventListener('click', async event => {
       else {
         modalContext = { type: 'progression-rule', item };
         const move = item ? core.planExercise(exercise(item.exerciseId), item, state) : null;
-        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(move?.name), move, tab === 'profile', state);
+        dialog.innerHTML = ruleEditor(progressionDraft, item, esc(displayExerciseName(move)), move, tab === 'profile', state);
         dialog.showModal();
       }
       return;
@@ -2504,7 +2512,8 @@ document.addEventListener('submit', async event => {
       if (!data.name) return;
       const { type, id } = modalContext;
       const existing = type === 'edit' ? exercise(id) : null;
-      if (data.name !== existing?.name.trim() && state.exercises.some(move => move.name.trim() === data.name && move.id !== id)) {
+      if (existing && data.name === displayExerciseName(existing)) data.name = existing.name;
+      if (data.name !== existing?.name.trim() && state.exercises.some(move => matchesExerciseName(move, data.name, true) && move.id !== id)) {
         throw new Error(t('這個名稱已存在，請使用原有動作或選擇其他名稱。'));
       }
       const submit = form.querySelector('[type=submit]');
@@ -2537,8 +2546,8 @@ document.addEventListener('submit', async event => {
       return;
     }
     if (form.id === 'profile-form') {
-      for (const input of form.querySelectorAll('[name=newDumbbell]')) {
-        if (input.value !== '') addDumbbellInput(input.closest('[data-dumbbell-zone]'));
+      for (const input of form.querySelectorAll('[data-stock-kind] input')) {
+        if (input.value !== '') addStockInput(input.closest('[data-stock-kind]'));
       }
       const patch = readProfilePatch(form, savedProfile);
       if (patch.specialBarWeights && !validSpecialBarWeights(patch.specialBarWeights)) throw new Error(t('特殊槓的空槓重量須大於零，未知可留白。'));
@@ -2647,6 +2656,13 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const input = event.target;
   try {
+    if (input.matches('[data-kettlebell-pick]') && input.value !== '') {
+      const weight = input.closest('.kettlebell-weight').querySelector('input');
+      weight.value = input.value;
+      input.value = '';
+      weight.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
     if (['hasAssistanceEquipment', 'equipmentAssistUnit', 'applyAssistanceToCard'].includes(input.name)) {
       updateAssistanceEditor(input.form, input);
@@ -2714,7 +2730,9 @@ document.addEventListener('change', async event => {
       const live = exercise(modalContext.id);
       const currentZone = form.elements.equipmentZone;
       const selected = currentZone?.dataset.chosen ? currentZone.value : live?.equipmentZone;
-      const draft = { weightBasis: form.elements.weightBasis.value, name: form.elements.name.value, equipmentZone: selected };
+      const original = exercise(modalContext.id);
+      const name = original && form.elements.name.value === displayExerciseName(original) ? original.name : form.elements.name.value;
+      const draft = { weightBasis: form.elements.weightBasis.value, name, equipmentZone: selected };
       const slot = form.querySelector('[data-zone-field]');
       slot.innerHTML = equipmentZoneField(draft);
       slot.hidden = !slot.firstElementChild;

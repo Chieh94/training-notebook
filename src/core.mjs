@@ -1,6 +1,6 @@
 import { sourceText, t } from './i18n.mjs';
-import { appendLibraryExercises, isEarlySeedOrigin, libraryFamilyId } from './library.mjs';
-import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, weightBasisLabel } from './plan-equipment.mjs';
+import { appendLibraryExercises, displayExerciseName, isEarlySeedOrigin, libraryFamilyId } from './library.mjs';
+import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, weightBasisLabel } from './plan-equipment.mjs';
 export { WEIGHT_BASES, planEquipmentChoices };
 import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
@@ -24,7 +24,7 @@ export const BODYWEIGHT_PROGRESSION_VERSION = 13;
 export const ASSISTED_CARD_VERSION = 14;
 export const CONFIRMED_ASSISTANCE_VERSION = 15;
 export const PROGRESSION_ROLES_VERSION = 19;
-export const SCHEMA_VERSION = PROGRESSION_ROLES_VERSION;
+export const SCHEMA_VERSION = KETTLEBELL_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -864,9 +864,10 @@ export function saveSession(state, session) {
     saved.rows.some(row => row.actual.inputWeightBasis === 'weighted' || row.target.inputWeightBasis === 'weighted');
   const needsNewEquipment = move => move.specialBarWeight != null || isEarlySeedOrigin(move.id, move.equipmentOrigin);
   const hasNewEquipment = saved.plannedItems.some(item => needsNewEquipment(item.exercise)) || saved.rows.some(row => needsNewEquipment(row.exercise));
+  const hasKettlebellStock = saved.plannedItems.some(item => item.progression?.equipment.kind === 'machine' && item.progression.equipment.weights?.length);
   const hasTrainingGroups = saved.plannedItems.some(item => item.group || Object.hasOwn(item, 'sideRestSeconds') || item.sets.some(set => Object.hasOwn(set, 'dropCount'))) ||
     saved.rows.some(row => !isMainRow(row) || Object.hasOwn(row.exercise, 'sideRestSeconds'));
-  const schemaVersion = Math.max(state.schemaVersion, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
+  const schemaVersion = Math.max(state.schemaVersion, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
@@ -1060,7 +1061,7 @@ export function recordSetLabel(session, row, translate = sourceText) {
   const item = items.length > 1 ? ` · ${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })}` : '';
   const setKey = row.side === 'left' ? '第 {number} 組左' : row.side === 'right' ? '第 {number} 組右' : '第 {number} 組';
   const set = translate(setKey, { number: sets.indexOf(row.setId) + 1 });
-  return `${row.exercise.name}${item} · ${set}${row.added ? translate('（加做）') : ''}`;
+  return `${displayExerciseName(row.exercise, translate)}${item} · ${set}${row.added ? translate('（加做）') : ''}`;
 }
 
 export function statistics(sessions) {
@@ -1379,7 +1380,7 @@ function ruleDescription(item, catalog) {
   if (lowerBodyLoadPolicy(item, catalog) === 'prefer5kg') bands += '。深蹲或硬舉主項可配加 5 kg 且在優先增幅內時，一次達標優先加 5 kg，連續達標優先一般幅度';
   const sources = [];
   if (overridden.length) sources.push(`個別覆寫（${overridden.map(key => progressionFields[key]).join('、')}）`);
-  if (supportsMachineUnit(item.exercise) && item.exercise.machineStep != null && !overridden.includes('step')) sources.push(item.exercise.loadEquipment ? '級距沿用本卡器材設定' : '級距沿用共用器材設定');
+  if (!equipment.weights && supportsMachineUnit(item.exercise) && item.exercise.machineStep != null && !overridden.includes('step')) sources.push(item.exercise.loadEquipment ? '級距沿用本卡器材設定' : '級距沿用共用器材設定');
   const source = sources.length ? [...sources, '其餘沿用全域'].join('，') : '全域';
   const step = equipment.step ?? rule.step;
   const fail = `連續 ${rule.failCount} 次未完成`;
@@ -1403,6 +1404,7 @@ function ruleDescription(item, catalog) {
     return `${bands}。每格 ${step} ${equipment.unit}。進階減一格輔助，到 0 停止。${fail}增加一格輔助或減組。規則來源：${source}。`;
   }
   const stock = equipment.kind === 'dumbbell' ? '依單顆啞鈴清單選擇可用重量'
+    : equipment.weights ? '依單顆壺鈴庫存選擇可用重量'
     : equipment.kind === 'barbell' ? '依槓架庫存選擇可配總重' : `器材級距 ${step} ${equipment.unit}`;
   if (equipment.kind === 'added') {
     return `${bands}。正值負重每次加 ${rule.increment} ${equipment.unit}，${stock}，${fail}則降 ${rule.deloadMin}–${rule.deloadMax}% 或減組。負值輔助每格 ${step} ${equipment.unit}，進階少一格輔助，至 0 維持，${fail}則多一格輔助或減組。規則來源：${source}。`;

@@ -384,3 +384,38 @@ test('單卡改器材單位保留熱身、其他日及原始磅數，計秒無�
   assert.equal(edited.sessions[0].plannedItems[1].exercise.mode,'seconds');
   assert.throws(() => reviseProgram(edited,[{items:[{...timed,id:'new-hold'}]}],date));
 });
+
+test('壺鈴三種動作依單位取獨立庫存，磅數、歷史快照與備份往返正確', () => {
+  const base = createState(date);
+  base.schemaVersion = 20;
+  base.profile.kettlebellWeights = { kg: [12, 16, 20], lb: [30, 35, 40] };
+  const exercises = ['壺鈴擺盪', '單手屈肘壺鈴行走', '壺鈴倒提走', 'T 槓划船'];
+  const cards = exercises.map((name, i) => {
+    const card = createPlanItem(names(base, name), 'card' + i, base);
+    const unit = i === 0 ? 'lb' : 'kg';
+    card.loadEquipment.unit = unit;
+    card.progression = { role: 'main', overrides: { failCount: 1 } };
+    card.sets = [working('set' + i, unit === 'lb' ? 35 : 16, 5, unit, 'machine')];
+    return card;
+  });
+  let state = reviseProgram(base, [{items: cards}], date);
+  const session = startSession(state, 1, date);
+  const stock = item => item.progression.equipment.weights;
+  assert.deepEqual(session.plannedItems.map(stock), [[30,35,40], [12,16,20], [12,16,20], undefined]);
+  session.rows = session.rows.map(row => updateRow(row, {value: 5, rpe: 6}, true));
+  session.ended = true;
+  state = roundTrip(saveSession(state, session));
+  const result = currentProgression(state, 1, 'card0', date).result;
+  assert.deepEqual(result.choices.filter(c => c.load > 35).map(c => [c.load, c.sets[0].weightLb, c.sets[0].inputWeightBasis]), [[40, 40, 'machine']]);
+  state.profile.kettlebellWeights.lb = [];
+  const next = startSession(state, 1, date);
+  assert.equal(stock(next.plannedItems[0]), undefined);
+  assert.deepEqual(stock(roundTrip(state).sessions.at(-1).plannedItems[0]), [30,35,40]);
+  for (const invalid of [{kg:[16,16],lb:[]}, {kg:[-1],lb:[]}, {kg:[]}, {kg:[],lb:[12,8]}, {kg:[],lb:[],oz:[]}]) {
+    assert.throws(() => roundTrip({...state, profile:{...state.profile, kettlebellWeights:invalid}}));
+  }
+  assert.throws(() => roundTrip({...state, schemaVersion:19}));
+  const badSnapshot = structuredClone(state);
+  badSnapshot.sessions.at(-1).plannedItems[3].progression.equipment.weights = [10, 20];
+  assert.throws(() => roundTrip(badSnapshot));
+});

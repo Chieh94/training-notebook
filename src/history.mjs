@@ -72,14 +72,14 @@ export function historyCharts(sessions) {
   return result;
 }
 
-export function historyChartCandidates(state) {
+export function historyChartCandidates(state, nameOf = move => move.name) {
   const byId = new Map(historyCharts(state.sessions).map(chart => [chart.exerciseId, chart]));
   const candidates = [];
-  for (const { id, name } of state.exercises) {
-    const chart = byId.get(id);
+  for (const move of state.exercises) {
+    const chart = byId.get(move.id);
     if (!chart) continue;
     const latestDate = chart.series.map(line => line.points.at(-1).date).sort().at(-1);
-    candidates.push({ ...chart, name, latestDate });
+    candidates.push({ ...chart, name: nameOf(move), latestDate });
   }
   // Stable sort keeps the exercise library order when two latest dates match.
   candidates.sort((a, b) => b.latestDate.localeCompare(a.latestDate));

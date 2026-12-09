@@ -1,7 +1,7 @@
-import { calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
+import { validStockList, calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
 import { isMainRow } from './training-groups.mjs';
-import { libraryEquipmentId, needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
+import { usesKettlebell, libraryEquipmentId, needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
 import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
 // The preview lists each selectable equipment step, as it does for deload weights.
@@ -109,6 +109,7 @@ export function effectiveProgression(defaults, config) {
 // 格式 10 的舊快照可能把全域 step 存在 equipment.step。以同一份快照的來源判斷有無明訂級距。
 export function missingMachineStep(item, catalog) {
   if (needsCardEquipment(item.exercise, catalog)) return true;
+  if (usesKettlebell(item.exercise) && item.progression?.equipment.weights?.length) return false;
   if (item.exercise.loadEquipment) return item.exercise.loadEquipment.step == null;
   return item.exercise.machineUnit === 'lb' && item.exercise.machineStep == null && !item.progression.overridden.includes('step');
 }
@@ -125,6 +126,8 @@ export function makeProgressionSnapshot(defaults, config, exercise, profile) {
   } else if (kind === 'dumbbell') {
     equipment.weights = dumbbellWeights(profile, equipment.unit);
   } else if (kind === 'machine' || kind === 'assisted') {
+    const stock = usesKettlebell(exercise) && profile.kettlebellWeights?.[equipment.unit];
+    if (stock?.length) equipment.weights = [...stock];
     equipment.step = exercise.loadEquipment?.step ?? config.overrides?.step ?? exercise.machineStep ?? rule.step;
   }
   return { version: rule.maxSteps == null ? 1 : 2, rule, overridden: Object.keys(config.overrides ?? {}).sort(), equipment };
@@ -150,10 +153,14 @@ export function validateProgressionSnapshot(snapshot) {
         new Set(e.plates.map(p => p.weight)).size !== e.plates.length) invalid();
   } else if (e.kind === 'dumbbell') {
     fields.push('weights');
-    if (!Array.isArray(e.weights) || !e.weights.every(positive) || e.weights.some((v, i) => i && v <= e.weights[i - 1])) invalid();
+    if (!validStockList(e.weights)) invalid();
   } else if (e.kind === 'machine' || e.kind === 'assisted') {
     fields.push('step');
     if (!positive(e.step)) invalid();
+    if (e.kind === 'machine' && Object.hasOwn(e, 'weights')) {
+      fields.push('weights');
+      if (!validStockList(e.weights) || !e.weights.length) invalid();
+    }
   }
   if (!validKeys(e, fields)) invalid();
 }
@@ -354,7 +361,7 @@ function directionalLoad(target, equipment, up) {
   if (!Number.isFinite(target)) return null;
   const half = value => (up ? Math.ceil(value * 2) : Math.floor(value * 2)) / 2;
   let bound = half(target);
-  if (equipment.kind === 'dumbbell') {
+  if (equipment.weights) {
     return up ? equipment.weights.find(w => w >= bound && Number.isInteger(w * 2)) ?? null
       : equipment.weights.findLast(w => w <= bound && Number.isInteger(w * 2)) ?? null;
   }
@@ -378,7 +385,7 @@ function nextLoad(base, rule, e) {
   if (e.kind === 'added' && base < 0) return Math.min(0, roundLoad(base + rule.step));
   const target = roundLoad(base + rule.increment);
   if (!Number.isFinite(target)) return null;
-  if (e.kind === 'dumbbell') return e.weights.find(v => near(v, target)) ?? e.weights.find(v => v > base) ?? null;
+  if (e.weights) return e.weights.find(v => near(v, target)) ?? e.weights.find(v => v > base) ?? null;
   if (e.kind === 'barbell') {
     const { total: lower, exact } = calculatePlates(target, e.bar, e.plates);
     if (exact) return target;
@@ -399,7 +406,7 @@ function nextLoad(base, rule, e) {
 
 function nextEquipmentStep(base, rule, equipment) {
   if (equipment.kind === 'barbell') return barCeiling(base, equipment, true);
-  if (equipment.kind === 'dumbbell') return equipment.weights.find(weight => weight > base);
+  if (equipment.weights) return equipment.weights.find(weight => weight > base);
   return roundLoad(base + (equipment.step ?? rule.step));
 }
 
@@ -410,7 +417,7 @@ function ordinaryLoad(item, base) {
 // Inventory weights are absolute. Machine ticks start at the observed load.
 function equipmentBound(base, target, rule, equipment, upper) {
   if (equipment.kind === 'barbell') return upper ? barCeiling(target, equipment) : barFloor(target, equipment);
-  if (equipment.kind === 'dumbbell') {
+  if (equipment.weights) {
     return upper ? equipment.weights.find(w => w >= target) : equipment.weights.findLast(w => w <= target);
   }
   const step = equipment.step ?? rule.step;
@@ -443,7 +450,7 @@ function deloadWeights(base, rule, e) {
   if (base <= 0) return [];
   const low = roundLoad(base * (1 - rule.deloadMax / 100));
   const high = roundLoad(base * (1 - rule.deloadMin / 100));
-  if (e.kind === 'dumbbell') return e.weights.filter(weight => weight >= low && weight <= high && weight < base && (!modern || Number.isInteger(weight * 2)));
+  if (e.weights) return e.weights.filter(weight => weight >= low && weight <= high && weight < base && (!modern || Number.isInteger(weight * 2)));
   if (e.kind === 'barbell') {
     const weights = [];
     let next = modern ? directionalLoad(high, e, false) : barFloor(high, e);
@@ -665,7 +672,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     if (outsideRange) {
       let lighter;
       if (equipment.kind === 'barbell') lighter = barFloor(r.baseWeight - Number.EPSILON * Math.max(1, r.baseWeight) * 16, equipment);
-      else if (equipment.kind === 'dumbbell') lighter = equipment.weights.findLast(weight => weight < r.baseWeight);
+      else if (equipment.weights) lighter = equipment.weights.findLast(weight => weight < r.baseWeight);
       else lighter = roundLoad(r.baseWeight - (equipment.step ?? rule.step));
       lighter = directionalLoad(lighter, equipment, false);
       if (Number.isFinite(lighter) && lighter >= 0 && lighter < r.baseWeight) {
@@ -832,7 +839,7 @@ function addWorkComparisons(item, data, translate) {
   if (!(actualVolume > 0)) return;
   const signed = value => value > 0 ? '+' + value : String(value);
   let unit = equipment.unit;
-  if (equipment.kind === 'dumbbell') unit = translate('單顆 {unit}', { unit });
+  if (equipment.weights) unit = translate('單顆 {unit}', { unit });
   if (['added','weighted'].includes(equipment.kind)) unit = translate('外加 {unit}', { unit });
   for (const choice of result.choices) {
     if (!choice.sets) continue;

@@ -1,6 +1,7 @@
 import { bodyweightOptions } from './bodyweight.mjs';
 import { appendLibraryExercises, equipmentIdentity, libraryFamilyId } from './library.mjs';
 
+export const KETTLEBELL_VERSION = 20;
 export const EQUIPMENT_VERSION = 16;
 export const BAR_AND_ORIGIN_VERSION = 17;
 export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '增減重量（舊）', bodyweight: '徒手', assisted: '輔助', weighted: '額外負重' };
@@ -15,6 +16,10 @@ export const SPECIAL_BAR_LABELS = Object.freeze({
   'library-biceps-02': 'EZ 槓', 'library-quads-07': '安全槓', 'library-glutes-05': '六角槓',
 });
 const specialBars = new Set(Object.keys(SPECIAL_BAR_LABELS));
+
+export function usesKettlebell(move) {
+  return move.weightBasis === 'machine' && specialLoads.get(move.loadEquipment?.id) === '單顆壺鈴';
+}
 
 export function validSpecialBarWeights(weights) {
   return weights !== null && typeof weights === 'object' && !Array.isArray(weights) &&

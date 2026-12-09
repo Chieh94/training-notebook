@@ -1,3 +1,4 @@
+import { displayExerciseName } from './library.mjs';
 import { t } from './i18n.mjs';
 
 export const TRAINING_GROUP_VERSION = 18;
@@ -148,7 +149,7 @@ export function setNumber(rows, row) {
 }
 
 export function nextRowLabel(session, row) {
-  const prefix = groupMembership(session.plannedItems).get(row.itemId)?.prefix ?? row.exercise.name;
+  const prefix = groupMembership(session.plannedItems).get(row.itemId)?.prefix ?? displayExerciseName(row.exercise);
   const set = t('第 {number} 組', { number: setNumber(session.rows, row) });
   const side = row.side ? t(row.side === 'left' ? '左' : '右') : '';
   return prefix + ' ' + set + side + (row.dropIndex ? ' ↘' + row.dropIndex : '');

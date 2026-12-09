@@ -59,16 +59,23 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
       }
       await screenshot('v73-home-'+language+'.png');
       await click('[data-tab=plan]'); await click('[data-action=exercise-list]');
-      await fill('#exercise-search', '低背槓深蹲');
+      const squat = language === 'en' ? 'Low-bar squat' : 'ローバースクワット';
+      await fill('#exercise-search', squat);
+      assert.equal(await evaluate("document.querySelector('[data-action=exercise-detail][data-id=exercise-1] strong').textContent"), squat);
       await click('[data-action=exercise-detail][data-id=exercise-1]');
-      assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '低背槓深蹲');
+      assert.equal(await evaluate("document.querySelector('#page-title').textContent"), squat);
       const source = ['站直，槓架在後肩', '髖、膝一起彎曲', '髖略低於膝，槓仍在後肩'];
       const translated = await evaluate(`import('./src/i18n.mjs').then(({t}) => ${JSON.stringify(source)}.map(key => t(key)))`);
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.exercise-frames figcaption'), el => el.textContent)"), translated);
       for (const [index, text] of translated.entries()) assert.notEqual(text, source[index]);
       assert.doesNotMatch(await evaluate("document.querySelector('.exercise-detail').innerText"), /分口徑最佳|最近：|編輯動作/);
       const alt = await evaluate("document.querySelector('.exercise-frames img').alt");
-      assert.match(alt, /低背槓深蹲/); assert.match(alt, /1/); assert.doesNotMatch(alt, /第 1 格/);
+      assert.ok(alt.includes(squat)); assert.match(alt, /1/); assert.doesNotMatch(alt, /第 1 格/);
+      await click('[data-action=edit-exercise]');
+      assert.equal(await evaluate("document.querySelector('#exercise-form [name=name]').value"), squat);
+      await click('#exercise-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      assert.equal((await readState()).exercises.find(move => move.id === 'exercise-1').name, '低背槓深蹲');
       await click('[data-action=back-to-exercises]');
       assert.equal(await weekly(),chinese);
       await visible(language === 'en' ? /Copy/i : /コピー/, /複製本週匯出|過去的訓練/);

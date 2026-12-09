@@ -1,3 +1,6 @@
+import { t } from './i18n.mjs';
+import { exerciseNames } from './i18n-exercises.mjs';
+
 // id 隨動作固定，名單順序只決定補進清單時的顯示順序。
 const library = [
   ['胸', [
@@ -259,6 +262,23 @@ function recordOrigin(move) {
   if (current && originalNames.get(current) === name) return current;
   const early = earlySeeds.get(move.id);
   return early && originalNames.get(early) === name ? early : null;
+}
+
+function hasCatalogueName(move) {
+  const key = recordOrigin(move);
+  return Boolean(key && originalNames.get(key) === move.name);
+}
+
+export function displayExerciseName(move, translate = t) {
+  return hasCatalogueName(move) ? translate(move.name) : move?.name ?? '';
+}
+
+const normalizeSearch = name => name.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").trim();
+
+export function matchesExerciseName(move, query, exact = false) {
+  const names = hasCatalogueName(move) ? [move.name, ...exerciseNames[move.name]] : [move.name];
+  const target = normalizeSearch(query);
+  return names.some(name => exact ? normalizeSearch(name) === target : normalizeSearch(name).includes(target));
 }
 
 function historicalIds(sessions) {

@@ -13,7 +13,6 @@ export const appStrings = {
   '上一步': ['Back', '前へ'],
   '下一步': ['Next', '次へ'],
   '設定訓練重量、反覆與組數，按「{save}」。': ['Set the weight, reps and sets, then tap “{save}”.', '重量・回数・セット数を設定し、「{save}」をタップします。'],
-  '低背槓深蹲': ['Low-bar squat', 'ローバースクワット'],
   '5 組 × 3 下': ['5 sets × 3 reps', '5セット × 3回'],
   '健身房的槓片不同？到 {settings} › {equipment}': ['Different plates at your gym? Go to {settings} › {equipment}.', 'ジムのプレートが違う場合は、{settings} › {equipment}へ。'],
   '自動記錄與組休倒數': ['Log sets and time rests automatically', 'セットの自動記録と休憩タイマー'],

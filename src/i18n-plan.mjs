@@ -74,8 +74,6 @@ export const planStrings = {
   '選「與下一張連成一組」': ['Choose “Link with next card”', '「次のカードとつなぐ」を選択'],
   '在第二張卡再連一次，就變成三連組': ['Link again from the second card for a tri-set', '2枚目のカードでもう一度つなぐとトライセットになります'],
   '在課表點卡片右上「⋯」，選「與下一張連成一組」。連 2 張是超級組；在第二張再連一次，3 張就是三連組。': ['In your plan, tap “⋯” on a card and choose “Link with next card”. Two cards form a superset. Link again from the second card to make a tri-set.', 'メニューのカード右上にある「⋯」から「次のカードとつなぐ」を選びます。2枚でスーパーセット、2枚目でもう一度つなぐと3枚のトライセットになります。'],
-  '上斜啞鈴臥推': ['Incline dumbbell press', 'インクラインダンベルプレス'],
-  '胸靠划船': ['Chest-supported row', 'チェストサポートロー'],
   '繩索三頭下壓': ['Rope triceps pushdown', 'ローププレスダウン'],
   "這個動作原本是（選填）": ["Original exercise (optional)", "元の種目（任意）"],
   "保持未確認": ["Leave unconfirmed", "未確認のまま"],
