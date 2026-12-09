@@ -80,9 +80,10 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
   });
   await check('從首頁續練後刪除，停止該場倒數，恢復訓練三並扣除歷史與本週次數', async () => {
     await click('[data-action=leave-session]');
-    assert.equal(await hero(), '訓練四');
+    assert.match(await hero(), /12\/2 · 訓練三$/);
+    assert.equal(await evaluate("document.querySelector('.new-training summary').textContent"), '改開新的訓練（訓練四）');
     const resume = `[data-action=open-session][data-id="${mistaken.id}"]`;
-    await click('.unfinished-sessions ' + resume);
+    await click('.home-hero ' + resume);
     const before = await readState();
     const endsAt = await timerEnd();
     await abortNextDocumentWrite(evaluate);
@@ -119,10 +120,10 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     assert.match(await evaluate(`document.querySelector('${old}').textContent`), /已結束/);
     await click(old);
     await confirmDeletion();
-    assert.equal(await hero(), '訓練四');
+    assert.match(await hero(), /12\/2 · 訓練三$/);
     assert.equal(await timerEnd(), endsAt);
     assert.deepEqual((await readState()).sessions, [newest]);
-    await click(`.unfinished-sessions [data-id="${newest.id}"]`);
+    await click(`.home-hero [data-action=open-session][data-id="${newest.id}"]`);
     await confirmDeletion();
     assert.equal(await hero(), '訓練一');
     assert.equal(await timerEnd(), null);

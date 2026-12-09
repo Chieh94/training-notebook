@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { createState, startSession, saveSession, updateRow } from '../src/core.mjs';
+import { createState, nextDay, sessionSummary, startSession, saveSession, updateRow } from '../src/core.mjs';
+import { dayName } from '../src/i18n.mjs';
 
 export async function checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot }) {
   const other = '[data-action=start-day]';
-  const resume = '.unfinished-sessions [data-action=open-session]';
+  const resume = '.home-hero [data-action=open-session]';
   const reload = async state => {
     await evaluate(`(async()=>{const store=await (await import('./src/storage.mjs')).openStore(); await store.save(${JSON.stringify(state)}); store.close()})()`);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
@@ -68,9 +69,9 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     state = record(state, 1, '2026-11-29', 2, false);
     state = record(state, 2, '2026-12-01', 8, false);
     await reload(state);
-    const unfinished = await evaluate(`Array.from(document.querySelectorAll('${resume}'), el=>({id:el.dataset.id,text:el.innerText}))`);
-    assert.deepEqual(unfinished.map(row=>row.id), state.sessions.slice(-2).reverse().map(row=>row.id));
-    assert.match(unfinished[0].text, /已記\s*8\s*／\s*15\s*組/);
+    const unfinished = await evaluate("Array.from(document.querySelectorAll('#main [data-action=open-session]'), el=>el.dataset.id)");
+    assert.deepEqual(unfinished, state.sessions.slice(-2).reverse().map(row=>row.id));
+    assert.match(await evaluate("document.querySelector('.resume-description').textContent"), /已記\s*8\s*／\s*15\s*組/);
     await screenshot('v73-home-unfinished.png');
     await click(resume);
     assert.match(await evaluate("document.querySelector('#session-totals').innerText"), /完成\s*8\s*／\s*15/);
@@ -81,18 +82,125 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
 
   const entry = '[data-action=open-home-guide]';
   const textOf = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent.trim()`);
+  await check('P252 同日以最後開的場次續練，其他場次能續練，也可另選天數及日期開新場', async () => {
+    const original = await readState();
+    let data = createState('2026-12-01');
+    data = record(data, 2, '2026-12-04', 2, false);
+    data = record(data, 3, '2026-12-04', 1, false);
+    data = record(data, 1, '2026-12-02', 3, false);
+    data = record(data, 4, '2026-12-06', 1, true);
+    const [sameDay, latest, backdated] = data.sessions;
+    await viewport(375,667);
+    await reload(data);
+    assert.equal(await textOf(resume), '繼續訓練');
+    assert.equal(await evaluate(`document.querySelector('${resume}').dataset.id`), latest.id);
+    assert.equal(await textOf('.home-hero .eyebrow'), '尚未結束');
+    assert.match(await textOf('.home-hero h2'), /12\/4 · 訓練三$/);
+    const { actual, planned } = sessionSummary(latest);
+    const description = [`已記 ${actual}／${planned} 組`, ...latest.plannedItems.map(item => item.exercise.name)];
+    assert.equal(await textOf('.resume-description'), description.join(' · '));
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.home-hero + .unfinished-sessions .resume-card'), b=>b.dataset.id)"), [sameDay.id, backdated.id]);
+    assert.ok(await evaluate("!!document.querySelector('.unfinished-sessions + .other-days')"));
+    assert.equal(await evaluate("document.querySelector('.new-training').open"), false);
+    await screenshot('p252-resume-375.png');
+    await click(`.resume-card[data-id="${sameDay.id}"]`);
+    assert.equal(await textOf('.session-progress h1'), '訓練二');
+    const pull = sameDay.plannedItems.find(item => item.exercise.name === '引體向上');
+    const row = sameDay.plannedItems.find(item => item.exercise.name === '反向划船');
+    const pullCard = `[data-item-id="${pull.id}"]`;
+    const rowCard = `[data-item-id="${row.id}"]`;
+    assert.equal(await evaluate(`document.querySelectorAll('${pullCard} .session-row .set-rack-button').length`), 0);
+    assert.equal(await evaluate(`document.querySelectorAll('${rowCard} .session-row [data-action=edit-set-rack]').length`), row.sets.length);
+    await evaluate(`document.querySelector('${pullCard}').scrollIntoView({block:'center'})`);
+    await screenshot('assisted-375.png');
+    await click('[data-action=leave-session]');
+    const toggle = '.new-training > summary';
+    assert.equal(await textOf(toggle), `改開新的訓練（${dayName(nextDay(data))}）`);
+    await click(toggle);
+    assert.equal(await evaluate("document.querySelector('.new-training').open"), true);
+    assert.equal(await evaluate("Number(document.querySelector('#start-form [name=day]').value)"), nextDay(data));
+    assert.equal(await evaluate("document.querySelector('#start-form [name=date]').value"), await evaluate("new Date().toLocaleDateString('sv-SE')"));
+    await fill('#start-form [name=day]', '2');
+    await fill('#start-form [name=date]', '2026-12-07');
+    assert.equal(await textOf(toggle), '改開新的訓練（訓練二）');
+    assert.match(await textOf('.home-hero h2'), /12\/4 · 訓練三$/);
+    assert.equal(await textOf('.resume-description'), description.join(' · '));
+    await screenshot('p252-new-375.png');
+    await click('#start-form [type=submit]');
+    await click('[data-action=confirm-row]');
+    await waitFor("document.querySelector('.session-row.done') && document.querySelector('#save-status').dataset.saved === 'true'");
+    const sessions = (await readState()).sessions;
+    assert.deepEqual(sessions.slice(0,-1), data.sessions);
+    assert.deepEqual([sessions.at(-1).day, sessions.at(-1).date, sessions.at(-1).ended], [2, '2026-12-07', false]);
+    await click('[data-action=leave-session]');
+    assert.equal(await evaluate(`document.querySelector('${resume}').dataset.id`), sessions.at(-1).id);
+    if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
+    await reload(original);
+  });
   const stepIs = number => waitFor(`document.querySelector('#home-guide[open] .guide-header > span')?.textContent === '${number}／6'`);
   const bottom = () => evaluate('new Promise(resolve => { window.scrollTo(0, document.scrollingElement.scrollHeight); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
-  async function tap(selector) {
+  async function tap(selector, pointer = 'touch') {
     const center = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)}), r = el.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       return { x, y, reachable: el.contains(document.elementFromPoint(x, y)) };
     })()`);
     assert.ok(center.reachable, selector + ' must receive the tap');
-    await send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{x:center.x, y:center.y}] });
-    await send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+    if (pointer === 'mouse') {
+      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', {
+        type, x:center.x, y:center.y, button:'left', clickCount:1,
+      });
+    } else {
+      await send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{x:center.x, y:center.y}] });
+      await send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+    }
   }
+  await check('P250 在 375 px 用手指與滑鼠取消或前往課表儲存，Tab 可恢復焦點框', async () => {
+    const original = await readState();
+    await reload(createState('2026-12-01'));
+    await viewport(375,667);
+    const opener = '.settings-list [data-action=progression-defaults]';
+    const savePlan = '[data-action=save-plan]';
+    const tabKey = async () => {
+      for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key:'Tab', code:'Tab', windowsVirtualKeyCode:9 });
+    };
+    const activate = async (selector, pointer) => {
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+      await tap(selector, pointer);
+    };
+    try {
+      for (const pointer of ['touch', 'mouse']) {
+        await send('Emulation.setTouchEmulationEnabled', { enabled:pointer==='touch', maxTouchPoints:1 });
+        await click('[data-tab=profile]');
+        await waitFor(`document.querySelector('${opener}')`);
+        await evaluate(`document.querySelector('${opener}').focus()`);
+        await tabKey();
+        assert.ok(await evaluate("document.activeElement.matches(':focus-visible') && getComputedStyle(document.activeElement).outlineWidth === '3px'"));
+        await activate(opener, pointer);
+        await waitFor("document.querySelector('#exercise-dialog').open");
+        await activate('#progression-form .actions [data-action=close-dialog]', pointer);
+        await waitFor(`!document.querySelector('#exercise-dialog').open && document.activeElement !== document.querySelector('${opener}')`);
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('${opener}')).outlineStyle`), 'none');
+        await activate(opener, pointer);
+        await waitFor("document.querySelector('#exercise-dialog').open");
+        await activate('#progression-form [type=submit]', pointer);
+        await waitFor(`document.querySelector('${savePlan}')`);
+        assert.notEqual(await evaluate('document.activeElement.dataset.action'), 'save-plan');
+        await evaluate(`document.querySelector('${savePlan}').focus({preventScroll:true})`);
+        assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'none');
+        if (pointer === 'touch') await screenshot('p250-save-375.png');
+      }
+      await click('[data-tab=training]');
+      await evaluate("document.querySelector('#start-form [name=day]').focus()");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.picker-pill .pill-face')).outlineStyle"), 'none');
+      await tabKey();
+      assert.ok(await evaluate("getComputedStyle(document.activeElement.closest('.picker-pill').querySelector('.pill-face')).outlineWidth === '3px'"));
+    } finally {
+      await send('Emulation.setTouchEmulationEnabled', { enabled:false });
+      await viewport(390);
+      await reload(original);
+    }
+  });
   async function checkEntryLayout() {
     await bottom();
     const geometry = await evaluate(`(() => {
@@ -100,11 +208,17 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       const last = [...document.querySelectorAll('#main .home-hero, #main .day-card')].at(-1);
       const card = last.getBoundingClientRect(), b = entry.getBoundingClientRect();
       const hit = el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)); };
+      const css = getComputedStyle(entry);
       return { height:b.height, above:b.top-card.bottom, below:nav.getBoundingClientRect().top-b.bottom,
+        inset:b.left-document.querySelector('.home-hero').getBoundingClientRect().left,
+        font:css.fontSize, background:css.backgroundColor, singleLine:entry.scrollWidth===entry.clientWidth && css.whiteSpace==='nowrap',
         reachable:[last,entry,...nav.querySelectorAll('button')].every(hit), fits:document.documentElement.scrollWidth===innerWidth };
     })()`);
-    assert.equal(geometry.height, 26);
-    assert.ok(geometry.above >= 15.5 && geometry.below >= 15.5 && geometry.reachable && geometry.fits, JSON.stringify(geometry));
+    assert.equal(geometry.height, 40);
+    assert.equal(geometry.font, '16px');
+    assert.equal(geometry.background, 'rgb(255, 255, 255)');
+    assert.ok(geometry.above >= 0 && Math.abs(geometry.below-10)<1 && Math.abs(geometry.inset)<1 &&
+      geometry.reachable && geometry.fits && geometry.singleLine, JSON.stringify(geometry));
     return geometry;
   }
   function unfinishedHome() {
@@ -112,24 +226,40 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     for (const day of [1,2,3,4]) data = record(data, day, '2026-12-0'+day, 1, false);
     return data;
   }
-  await check('圖解入口在清單末端隨捲動，320 與 390 寬的末張卡、入口和四頁籤可各自點到', async () => {
+  async function checkHomeLanguages(completed) {
+    await viewport(320,568);
+    for (const [lang, label, resumeLabel, newLabel] of [
+      ['en', completed ? '? User guide' : '? Quick guide', 'Resume workout', 'Start a new workout (Day 1)'],
+      ['ja', completed ? '？ 使い方ガイド' : '？ 使い方を見る', 'トレーニングを再開', '新しいトレーニングを開始（トレーニング1）'],
+    ]) {
+      await evaluate(`import('./src/i18n.mjs').then(m=>m.setLanguage('${lang}'))`);
+      assert.equal(await textOf(entry), label);
+      assert.equal(await textOf(resume), resumeLabel);
+      assert.equal(await textOf('.new-training summary'), newLabel);
+      await checkEntryLayout();
+    }
+    await evaluate("import('./src/i18n.mjs').then(m=>m.setLanguage('zh-Hant'))");
+  }
+  await check('P251 圖解膠囊固定在導覽列上方 10 px，捲到底仍能看見末張卡並點到各按鈕', async () => {
     const original = await readState();
     for (const [hasSessions, data] of [[false,createState('2026-12-01')],[true,unfinishedHome()]]) {
       await reload(data);
-      for (const [w,h] of [[320,568],[390,844]]) {
+      for (const [w,h] of [[320,568],[375,667],[390,844]]) {
         await viewport(w,h);
         assert.equal(await textOf(entry), '？ 看圖解');
         const layout = await checkEntryLayout();
         if (hasSessions) {
           const fromBottom = await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top");
-          await evaluate('window.scrollBy(0,-48)');
-          assert.ok(await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top") > fromBottom+40);
+          const distance = await evaluate("new Promise(resolve=>{const y=scrollY; window.scrollBy(0,-48); requestAnimationFrame(()=>resolve(y-scrollY));})");
+          assert.ok(distance >= 47);
+          assert.equal(await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top"), fromBottom);
           await bottom();
           console.log(`首頁圖解 ${w}×${h}：高 ${layout.height}，上 ${layout.above}，下 ${layout.below} CSS px`);
           await screenshot('guide-entry-'+w+'.png');
         }
       }
     }
+    await checkHomeLanguages(false);
     await reload(original);
   });
 
@@ -223,6 +353,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     assert.equal(await textOf(entry), '？ 使用指引');
     await send('Page.reload'); await waitFor("document.querySelector('[data-action=open-home-guide]')");
     assert.equal(await textOf(entry), '？ 使用指引');
+    await checkHomeLanguages(true);
     for (const [w,h] of [[320,568],[390,844]]) { await viewport(w,h); await checkEntryLayout(); }
     await screenshot('guide-completed.png');
     assert.deepEqual(await readState(), workout);
@@ -245,7 +376,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const original = await readState();
     await reload(createState('2026-12-01'));
     const pages = [
-      ['training', ['.home-hero', '.day-card', '.home-guide-entry']],
+      ['training', ['.home-hero', '.day-card']],
       ['plan', ['.plan-page', '.plan-item']],
       ['history', ['.week-card', '.history-charts', '#history-list']],
       ['profile', ['.settings-list', '.settings-group']],
@@ -264,6 +395,9 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         for (const selector of ['.app-header', ...selectors]) {
           await expectEdges(selector, [contentInset, available - contentInset], label);
         }
+        const guide = await edges(entry);
+        if (tab === 'training') assert.equal(guide[0][0], contentInset, label);
+        else assert.equal(guide.length, 0, label);
         await expectEdges('.bottom-nav', [navInset, available - navInset], label);
         assert.deepEqual(await edges('.bottom-nav button'), tabs, label);
         if (tab === 'history' || tab === 'profile') await screenshot(`${tab}-aligned-${width}.png`);
@@ -366,7 +500,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       ['ja','未入力','1セット目を保存しました','週報をコピー','ウェブアプリとして開く','完了'],
     ]) {
       await setLanguage(language); await bottom();
-      assert.ok(await evaluate("document.querySelector('[data-action=open-home-guide]').getBoundingClientRect().bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top"));
+      assert.ok(await evaluate("document.querySelector('#rest-bar').getBoundingClientRect().bottom <= document.querySelector('[data-action=open-home-guide]').getBoundingClientRect().top"));
       await click(entry); await stepIs(1);
       assert.equal(await evaluate("document.querySelector('.guide-field[role=img]').getAttribute('aria-label')"), blank);
       await click('[data-guide=next]'); await stepIs(2);

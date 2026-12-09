@@ -186,7 +186,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
       delete entry.exercise.recordedDumbbellUnit;
     }
     await importFile(evaluate, waitFor, openSetting, backup);
-    await click('[data-tab=training]'); await click('.resume-card');
+    await click('[data-tab=training]'); await click('.home-hero [data-action=open-session]');
     assert.equal(await content(db + ' .set-columns .col-weight'), '單顆 kg');
     assert.equal(await content(incline + ' .set-columns .col-weight'), '單顆 lb');
     await click(incline + ' [data-action=confirm-row]'); await saved();
@@ -203,7 +203,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     currentProgram(backup).days[0].items.find(item => item.id === 'db48').weightBasis = 'dumbbell';
     backup.schemaVersion = 6;
     await importFile(evaluate, waitFor, openSetting, backup);
-    await click('[data-tab=training]'); await click('.resume-card');
+    await click('[data-tab=training]'); await click('.home-hero [data-action=open-session]');
     assert.equal(await content(incline + ' .set-columns .col-weight'), '單顆 lb');
     await click('[data-action=leave-session]');
     await click('[data-tab=plan]');
@@ -211,7 +211,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await click('[data-item="incline48"] [data-action=plan-exercise-settings]');
     await fill('#exercise-form [name=equipmentZone]', 'kg');
     await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
-    await click('[data-tab=training]'); await click('.resume-card');
+    await click('[data-tab=training]'); await click('.home-hero [data-action=open-session]');
     assert.equal(await content(incline + ' [data-action=open-dumbbell]'), '9.07 kg');
     await click(incline + ' [data-action=open-dumbbell]');
     assert.equal(await evaluate("document.querySelector('#dumbbell-picker [name=equipmentZone]').value"), 'kg');

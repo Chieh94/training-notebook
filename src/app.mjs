@@ -579,26 +579,44 @@ function otherTrainingDays(days, selectedDay) {
       <small>${esc(dayExercises(day))}</small></button>`;
   }).join('');
 }
+function sessionExercises(session) {
+  const items = new Map((session.plannedItems || []).map(item => [item.id, item.exercise]));
+  for (const row of session.rows) if (!items.has(row.itemId)) items.set(row.itemId, row.exercise);
+  return items;
+}
+function loggedSets(session) {
+  return t('已記 {actual}／{planned} 組', core.sessionSummary(session));
+}
+function resumeHeading(session) {
+  return `${shortDate(session.date)} · ${dayName(session.day)}`;
+}
+function resumeHero(session) {
+  const names = Array.from(sessionExercises(session).values(), move => move.name);
+  return `<p class="eyebrow">${t('尚未結束')}</p><h2>${esc(resumeHeading(session))}</h2>
+    <p class="muted resume-description">${esc([loggedSets(session), ...names].join(' · '))}</p>
+    <button type="button" class="primary start-training" data-action="open-session" data-id="${esc(session.id)}">${t('繼續訓練')}</button>`;
+}
 function renderTraining() {
   if (activeSession) return renderSession();
   const days = program().days;
   const next = core.nextDay(state);
   const today = localDate();
-  const unfinished = state.sessions.filter(session => !session.ended).reverse().sort((a, b) => b.date.localeCompare(a.date));
-  return `<section class="card hero home-hero"><h2>${dayName(next)}</h2>
-    <p class="muted home-exercises">${esc(dayExercises(days[next - 1]))}</p>
+  const [latest, ...older] = state.sessions.filter(session => !session.ended).reverse().sort((a, b) => b.date.localeCompare(a.date));
+  const start = `<p class="muted home-exercises">${esc(dayExercises(days[next - 1]))}</p>
     <form id="start-form"><div class="home-choices">
       <label class="picker-pill"><span class="pill-face" aria-hidden="true"><span class="pill-caption">${dayName(next)}</span></span>
         <select name="day" aria-label="${t('這次做哪一天')}">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${dayName(day.day)}</option>`).join('')}</select></label>
       ${datePill(t('訓練日期'), trainingDateCaption(today), today, 'name="date"')}
       <button type="button" class="edit-day-pill" data-action="go-plan"><span>${t('編輯課表')}</span></button></div>
-      <button class="primary start-training" type="submit">${t('開始訓練')}</button></form></section>
+      <button class="primary start-training" type="submit">${t('開始訓練')}</button></form>`;
+  return `<section class="card hero home-hero">${latest ? `${resumeHero(latest)}
+    <details class="new-training"><summary>${t('改開新的訓練（{day}）', { day: dayName(next) })}</summary>${start}</details>`
+    : `<h2>${dayName(next)}</h2>${start}`}</section>
+    ${older.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${older.map(session =>
+      `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
+        <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`
+    ).join('')}</section>` : ''}
     ${days.length > 1 ? `<section class="other-days"><h2>${t('其他訓練日')}</h2><div id="other-training-days">${otherTrainingDays(days, next)}</div></section>` : ''}
-    ${unfinished.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${unfinished.map(session => {
-      const { actual, planned } = core.sessionSummary(session);
-      return `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
-        <strong>${shortDate(session.date)} · ${dayName(session.day)}</strong><small>${t('已記 {actual}／{planned} 組', { actual, planned })}</small><span aria-hidden="true">›</span></button>`;
-    }).join('')}</section>` : ''}
     ${homeGuide.entry()}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
@@ -778,7 +796,6 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
     <div class="col-rpe">${drop ? '' : field('RPE', 'rpe', row.actual.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-actual="rpe"')}</div>
     <div class="col-confirm"><button type="button" class="confirm" aria-label="${esc(t('第 {set} 組{action}', {set:setLabel,action:t(result.done ? '更新' : '確認')}))}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : ''}</button></div>
     ${rack ? `<button type="button" class="set-rack-button" data-action="edit-set-rack" data-id="${id}" data-set-label="${esc(setLabel)}" aria-haspopup="dialog" aria-label="${esc(t('第 {set} 組，{rack}', { set: setLabel, rack }))}">${esc(rack)}</button>` : ''}
-    ${!drop && !activeSession.ended && !row.added && (row.exercise.weightBasis === 'assisted' || (row.exercise.weightBasis === 'added' && row.target.weight < 0)) ? `<button type="button" class="set-rack-button" data-action="record-unassisted" data-id="${id}">${t('本次徒手')}</button>` : ''}
     <small class="row-status">${!drop && result.done ? t(STATUSES[result.status]) : ''}</small>
   </div>`;
 }
@@ -956,9 +973,7 @@ function renderHistory() {
   displayedCharts = featuredHistoryCharts(state);
   return renderWeek() + `<div class="history-charts">${displayedCharts.map(renderHistoryChart).join('')}</div><details id="history-list" class="card disclosure"><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.map(session => {
     const sets = core.sessionSummary(session).actual;
-    const items = new Map((session.plannedItems || []).map(item => [item.id, item.exercise]));
-    for (const row of session.rows) if (!items.has(row.itemId)) items.set(row.itemId, row.exercise);
-    const names = [...items].map(([itemId, move]) => {
+    const names = [...sessionExercises(session)].map(([itemId, move]) => {
       if (core.supportsSetRack(move, state)) {
         const rows = session.rows.filter(row => isMainRow(row) && row.itemId === itemId && !row.warmup);
         if (rows.some(row => Object.hasOwn(row.target, 'rackPosition') || Object.hasOwn(row.actual, 'rackPosition'))) {
@@ -1881,8 +1896,12 @@ function resetViewAfterImport(next) {
   setSaveStatus('本機已存');
 }
 
-// Touch can wake the audio output before the later click handler runs.
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') document.documentElement.classList.add('keyboard-focus');
+}, true);
 document.addEventListener('pointerdown', event => {
+  document.documentElement.classList.remove('keyboard-focus');
+  // Touch can wake the audio output before the later click handler runs.
   if (restTimer.endsAt <= Date.now() && event.target.closest('[data-action="confirm-row"]') && !restAlarm.hasStarted(restTimer.endsAt)) {
     pendingImmediateSound = undefined;
     discardExpiredSound();
@@ -1931,6 +1950,8 @@ document.addEventListener('click', async event => {
     if (action === 'open-home-guide') { homeGuide.open(); return; }
     if (action === 'start-day') {
       const form = document.querySelector('#start-form');
+      const disclosure = form.closest('details');
+      if (disclosure) disclosure.open = true;
       if (form.reportValidity()) {
         form.elements.day.value = button.dataset.day;
         form.requestSubmit();
@@ -2032,14 +2053,6 @@ document.addEventListener('click', async event => {
       render();
       main.querySelector(`[data-action="toggle-weight"][data-id="${CSS.escape(id)}"]`).focus({ preventScroll: true });
       return;
-    }
-    if (action === 'record-unassisted') {
-      if (!valid(main, invalidSessionFields)) return;
-      const row = activeSession.rows.find(r => r.id === id);
-      const fields = nativeWeightFields(0, snapshotWeightUnit(row.exercise), row.exercise.weightBasis);
-      const next = core.updateRow(row, fields, false);
-      await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(r => r.id === id ? next : r) });
-      render(); return;
     }
     if (action === 'add-session-set') {
       if (!valid(main, invalidSessionFields)) return;
@@ -2310,6 +2323,12 @@ function dialogBusy() {
   return dialog.inert || Boolean(dialog.querySelector('form button[type=submit]:disabled'));
 }
 dialog.addEventListener('cancel', event => { if (dialogBusy()) event.preventDefault(); });
+dialog.addEventListener('close', () => {
+  const opener = document.activeElement;
+  if (tab === 'profile' && opener?.matches('[data-action="progression-defaults"]') && !document.documentElement.classList.contains('keyboard-focus')) {
+    opener.blur();
+  }
+});
 for (const picker of [plateDialog, dumbbellDialog]) {
   picker.addEventListener('cancel', event => { if (picker.inert) event.preventDefault(); });
 }
@@ -2351,10 +2370,8 @@ document.addEventListener('submit', async event => {
       if (!item) progressionDraft = config;
       else if (config) item.progression = config;
       else delete item.progression;
-      const fromSettings = tab === 'profile';
-      if (fromSettings) tab = 'plan';
+      if (tab === 'profile') tab = 'plan';
       dialog.close(); render();
-      if (fromSettings) main.querySelector('[data-action="save-plan"]').focus();
       return;
     }
     if (form.id === 'progression-apply-form') { await applyProgressionPreview(form); return; }
@@ -2708,7 +2725,9 @@ document.addEventListener('change', async event => {
       if (input.name === 'day') {
         const day = Number(input.value), days = program().days;
         caption.textContent = dayName(day);
-        main.querySelector('.home-hero h2').textContent = caption.textContent;
+        const newTraining = main.querySelector('.new-training > summary');
+        if (newTraining) newTraining.textContent = t('改開新的訓練（{day}）', { day: caption.textContent });
+        else main.querySelector('.home-hero h2').textContent = caption.textContent;
         main.querySelector('.home-exercises').textContent = dayExercises(days[day - 1]);
         const others = main.querySelector('#other-training-days');
         if (others) others.innerHTML = otherTrainingDays(days, day);

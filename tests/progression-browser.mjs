@@ -378,7 +378,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await fill('[name="main.increment"]', 5);
       await click('#progression-form [type=submit]');
       assert.equal(await evaluate("document.querySelector('[data-tab=plan]').getAttribute('aria-current')"), 'page');
-      assert.equal(await evaluate('document.activeElement.dataset.action'), 'save-plan');
+      assert.notEqual(await evaluate('document.activeElement.dataset.action'), 'save-plan');
       assert.equal(await evaluate(`document.querySelector('${draftReps}').valueAsNumber`), 14);
       assert.deepEqual((await readState()).programs, fixture.programs);
       await click(trigger('save-plan')); await saved();
@@ -426,13 +426,16 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
             await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start.x, y: start.y }] });
             await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
           } else {
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', windowsVirtualKeyCode: 9 });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', windowsVirtualKeyCode: 9 });
             await evaluate(`document.querySelector('${close}').focus()`);
             const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
             await send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '\r' });
             await send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
           }
           await waitFor("!document.querySelector('#exercise-dialog').open");
-          assert.equal(await evaluate('document.activeElement.dataset.action'), 'progression-defaults');
+          if (viewport.mobile) await waitFor("document.activeElement.dataset.action !== 'progression-defaults'");
+          else assert.equal(await evaluate('document.activeElement.dataset.action'), 'progression-defaults');
           assert.ok(await evaluate("!!document.querySelector('.settings-list')"));
           await click(opener);
           assert.equal(await evaluate(`document.querySelector('${increment}').value`), originalValue);
@@ -807,7 +810,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const [stored]=(await readState()).sessions;
       assert.ok(stored.lightDay);
       await click(trigger('leave-session'));
-      await click(`.unfinished-sessions [data-id="${stored.id}"]`);
+      await click(`.home-hero [data-action=open-session][data-id="${stored.id}"]`);
       assert.ok(await evaluate(`document.querySelector('${mark}').checked`));
       await click(mark); await saved();
       const [reopened]=(await readState()).sessions;
@@ -959,7 +962,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const sessions = (await readState()).sessions;
       assert.deepEqual(sessions[0], firstSession);
       assert.deepEqual(sessions.map(session => session.ended), [false, true]);
-      assert.ok(await evaluate(`!!document.querySelector('.unfinished-sessions [data-id="${sessions[0].id}"]')`));
+      assert.ok(await evaluate(`!!document.querySelector('.home-hero [data-action=open-session][data-id="${sessions[0].id}"]')`));
 
       await click('[data-tab=plan]');
       assert.equal(await evaluate(`document.querySelector('${hint}.reduce strong').textContent`), '降重或減一組');

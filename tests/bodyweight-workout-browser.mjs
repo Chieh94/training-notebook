@@ -84,9 +84,10 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     const body = (await latest()).rows[0];
     assert.deepEqual(body.actual, { weight:null, value:7, rpe:7.5 });
     assert.equal(body.confirmed, true);
-    await fill(assistedCard + ' [data-actual=weight]', 10);
+    assert.equal(await evaluate(`document.querySelectorAll('${assistedCard} .session-row .set-rack-button').length`), 0);
+    await fill(assistedCard + ' [data-actual=weight]', 0);
     await confirm(assistedCard);
-    assert.equal((await latest()).rows.find(row => row.exercise.id === assisted.id).actual.weight, 10);
+    assert.equal((await latest()).rows.find(row => row.exercise.id === assisted.id).actual.weight, 0);
     assert.equal(await evaluate(`document.querySelector('${assistedCard} [data-bodyweight-reference]')`), null);
     assert.equal(await evaluate(`document.querySelector('${timerCard} :is([data-bodyweight-reference], [data-actual=weight])')`), null);
     await confirm(timerCard);
