@@ -168,7 +168,7 @@ function refreshRestPushState() {
   const label = restBar.querySelector('#rest-push-state');
   const endsAt = restTimer.endsAt;
   const status = endsAt > Date.now() ? restPush.deliveryStatus(endsAt) : 'off';
-  const messages = { pending: '鎖屏提醒排程中', ready: '鎖屏提醒已排程', fallback: '鎖屏提醒未就緒' };
+  const messages = { pending: '螢幕鎖定提醒排程中', ready: '螢幕鎖定提醒已排程', fallback: '螢幕鎖定提醒未就緒' };
   label.hidden = status === 'off';
   label.textContent = label.hidden ? '' : t(messages[status]);
 }

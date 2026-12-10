@@ -177,11 +177,11 @@ export function renderSettingForm(page, profile, extra = '') {
       <button type="button" data-action="preview-rest-sound">${t('試聽')}</button></section>
       <section class="card rest-reminder-info"><h2>${t('組間休息結束時')}</h2>
       <p><span aria-hidden="true">🔊</span> ${t('App 開著時響鈴')}</p>
-      <p><span aria-hidden="true">🔔</span> ${t('切到背景或鎖定螢幕時發通知')}</p>
+      <p><span aria-hidden="true">🔔</span> ${t('切到背景或螢幕鎖定時發通知')}</p>
       <p id="rest-push-hint" class="hint" role="status"></p></section>
       <section class="card"><div id="shortcut-actions" class="row">${extra}</div>
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
-      <p class="hint">${t('想在鎖屏時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。')}</p>
+      <p class="hint">${t('想在螢幕鎖定時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。')}</p>
       <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></section>`;
   } else throw new Error(t('找不到這一頁的設定。'));
   return `<form id="profile-form" data-section="${page}">${fields}

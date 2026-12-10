@@ -4,11 +4,11 @@ import { VAPID_PUBLIC_KEY } from './rest-push-key.mjs';
 const storageKey = 'fitness.rest-push.v1';
 const signedOut = '請先登入同步帳號。';
 const homeScreen = '請從 iPhone 主畫面開啟 App。';
-const unsupported = '此裝置無法使用鎖屏推播。';
+const unsupported = '此裝置無法使用螢幕鎖定推播。';
 const denied = '請在系統設定允許通知。';
 const offline = '目前離線，休息結束時使用 App 內短音。';
 const expired = '下次計時會重新連接通知。';
-const failed = '無法啟用鎖屏推播，請稍後再試。';
+const failed = '無法啟用螢幕鎖定推播，請稍後再試。';
 
 function browserStorage() { try { return globalThis.localStorage; } catch { return null; } }
 

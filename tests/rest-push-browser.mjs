@@ -171,7 +171,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     await openSetting('shortcut');
     assert.equal(await evaluate("document.querySelector('.rest-reminder-info input, .rest-reminder-info button')"), null);
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.rest-reminder-info > p:not(.hint)'), p => p.textContent.trim())"),
-      ['🔊 App 開著時響鈴', '🔔 切到背景或鎖定螢幕時發通知']);
+      ['🔊 App 開著時響鈴', '🔔 切到背景或螢幕鎖定時發通知']);
     assert.match(await evaluate("document.querySelector('#rest-push-hint').textContent"), /登入/);
     assert.equal(await evaluate('window.pushDeviceCalls.permission'), 0);
   });
@@ -273,11 +273,11 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
       await evaluate('window.allowRestPermission()');
       await waitFor('window.pushReceiptHeld === true');
       await waitFor(() => schedules().some(call => call.body.p_deadline));
-      await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒排程中' && !document.querySelector('#rest-push-state').hidden");
+      await waitFor("document.querySelector('#rest-push-state')?.textContent === '螢幕鎖定提醒排程中' && !document.querySelector('#rest-push-state').hidden");
     } finally {
       await evaluate('window.releasePushReceipt()');
     }
-    await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程' && !document.querySelector('#rest-push-state').hidden");
+    await waitFor("document.querySelector('#rest-push-state')?.textContent === '螢幕鎖定提醒已排程' && !document.querySelector('#rest-push-state').hidden");
     const first = schedules().at(-1).body;
     assert.equal(Date.parse(first.p_deadline), await deadline());
     const row = (await readState()).sessions.at(-1).rows.find(item => item.confirmed);
@@ -288,13 +288,13 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     assert.equal(rpc('register_rest_push')[0].body.p_subscription.endpoint, 'https://web.push.apple.com/Q47-test-device');
   });
 
-  await check('延長倒數時，伺服器回 HTTP 200 但回傳 false 會顯示鎖屏提醒未就緒', async () => {
+  await check('延長倒數時，伺服器回 HTTP 200 但回傳 false 會顯示螢幕鎖定提醒未就緒', async () => {
     const first = schedules().at(-1).body;
     cloudFixture.faults.push({ pathname: '/rest/v1/rpc/set_rest_push_schedule', method: 'POST', status: 200, body: false });
     await click('[data-action=extend-rest]');
     await waitFor(() => schedules().at(-1).body.p_version > first.p_version);
     assert.equal(Date.parse(schedules().at(-1).body.p_deadline), Date.parse(first.p_deadline) + 30000);
-    await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒未就緒' && !document.querySelector('#rest-push-state').hidden");
+    await waitFor("document.querySelector('#rest-push-state')?.textContent === '螢幕鎖定提醒未就緒' && !document.querySelector('#rest-push-state').hidden");
   });
 
   await check('倒數中訂閱失效，回到前景自動重新訂閱並送出原截止，不重問權限', async () => {
@@ -311,7 +311,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     assert.notEqual(resumed.p_device_id, previousDevice);
     assert.equal(resumed.p_device_id, rpc('register_rest_push').at(-1).body.p_device_id);
     assert.equal(Date.parse(resumed.p_deadline), originalDeadline);
-    await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程' && !document.querySelector('#rest-push-state').hidden");
+    await waitFor("document.querySelector('#rest-push-state')?.textContent === '螢幕鎖定提醒已排程' && !document.querySelector('#rest-push-state').hidden");
     assert.equal(await deadline(), originalDeadline);
     assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 1, subscribe: 2 });
   });
@@ -393,7 +393,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
       await tapConfirm(rowId);
       await waitFor(() => schedules().length > before);
       const reminder = schedules().at(-1).body;
-      await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程'");
+      await waitFor("document.querySelector('#rest-push-state')?.textContent === '螢幕鎖定提醒已排程'");
       return reminder;
     };
     const assertBellAt = async deadline => {
@@ -479,7 +479,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
         await assertBellAt(next.p_deadline);
       });
     }
-    await check('舊版前景已響收據在鎖屏、無視窗或失去焦點時仍要求系統通知音', async () => {
+    await check('舊版前景已響收據在螢幕鎖定、無視窗或失去焦點時仍要求系統通知音', async () => {
       const current = schedules().at(-1).body;
       await inWorker(`(async () => {
         const cache = await caches.open('fitness-rest-push-delivery-v1');
@@ -638,7 +638,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
         await waitFor("JSON.parse(localStorage.getItem('fitness.rest-push.v1'))?.enabled");
         assert.ok(await evaluate("document.querySelector('#rest-bar').hidden"));
       } else {
-        await waitFor("document.querySelector('#rest-push-state').textContent === '鎖屏提醒未就緒'");
+        await waitFor("document.querySelector('#rest-push-state').textContent === '螢幕鎖定提醒未就緒'");
         await click('[data-action=extend-rest]');
         assert.equal(await deadline(), original + 30000);
         assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 1, subscribe: 0 });

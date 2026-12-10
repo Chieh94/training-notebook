@@ -249,7 +249,7 @@ test('驗證碼錯誤/過期回應保留中文可操作訊息、不保存登入'
   }
 });
 
-test('建立與取消鎖屏推播排程會要求背景傳送，訓練上傳維持一般請求', async () => {
+test('建立與取消螢幕鎖定推播排程會要求背景傳送，訓練上傳維持一般請求', async () => {
   const a = setup(url => url.endsWith('/verify') ? response(auth()) : response(true));
   await a.client.verifyOTP('a@example.test', '123456');
   const deadline = '2026-12-04T01:46:00.000Z';
