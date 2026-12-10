@@ -54,7 +54,12 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
         await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
         await visible(language === 'en' ? /Day 3/ : /トレーニング3/, /其他訓練日|開始訓練|本機已存/);
         assert.equal(await evaluate("Array.from(document.querySelectorAll('.bottom-nav button'), b=>b.scrollWidth <= b.clientWidth+1).every(Boolean)"), true);
-        if (width === 390) assert.equal(await evaluate("new Set(Array.from(document.querySelectorAll('.home-choices > *'),el=>Math.round(el.getBoundingClientRect().top))).size"), 1);
+        const sameRow = await evaluate(`(() => {
+          const title = document.querySelector('.home-choices h2').getBoundingClientRect();
+          const picker = document.querySelector('.change-training').getBoundingClientRect();
+          return title.right <= picker.left && Math.abs((title.top + title.bottom - picker.top - picker.bottom) / 2) <= 1;
+        })()`);
+        assert.ok(sameRow, language + ' ' + width + ' px');
         assert.equal(await evaluate("Array.from(document.querySelectorAll('.home-choices > *'),el=>el.getBoundingClientRect()).every(r=>r.left>=0&&r.right<=innerWidth)"), true);
       }
       await screenshot('v73-home-'+language+'.png');

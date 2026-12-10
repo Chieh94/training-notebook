@@ -9,6 +9,7 @@ import { REST_SOUND_IDS } from './rest-bell.mjs';
 import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, initializeProgressionRoles, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
+import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -50,6 +51,7 @@ function unique(items, label) {
 function exercise(value, version, snapshot = false) {
   object(value, '動作'); string(value.id, '動作 id'); string(value.name, '動作名稱');
   if (Object.hasOwn(value, 'customLibraryId') && (version < BODYWEIGHT_PROGRESSION_VERSION || value.customLibraryId !== true)) fail('動作設定');
+  if (Object.hasOwn(value,'sharedAssistance') && (version < CARD_MEASURES_VERSION || !isWeightUnit(value.sharedAssistance?.unit) || !(Number.isFinite(value.sharedAssistance.step) && value.sharedAssistance.step > 0))) fail('重量單位');
   if (Object.hasOwn(value, 'externalUnit') && (version < BODYWEIGHT_PROGRESSION_VERSION ||
       value.weightBasis !== 'weighted' || !['kg','lb'].includes(value.externalUnit))) fail('重量單位');
   if (Object.hasOwn(value, 'equipmentOrigin') && (value.customLibraryId || !(matchesLibraryId(value, value.equipmentOrigin) ||
@@ -79,6 +81,16 @@ function values(value, label, move, version, signedWeight = canAssist(move), all
   object(value, label);
   if (Object.hasOwn(value, 'rackPosition') && (version < 7 || !storedSetRack(move) ||
       !(isRackPosition(value.rackPosition) || (allowClearedRack && value.rackPosition === null)))) fail('架位須為非負整數');
+  if (Object.hasOwn(value, 'walkMode') && (version < CARD_MEASURES_VERSION || !isWalk(move.mode) || !isWalk(value.walkMode))) fail('動作設定');
+  if (Object.hasOwn(value, 'otherWalkValue')) {
+    if (version < CARD_MEASURES_VERSION || !isWalk(move.mode)) fail('動作設定');
+    number(value.otherWalkValue,label);
+  }
+  if (Object.hasOwn(value, 'stockUnit')) {
+    if (version < CARD_MEASURES_VERSION || !physicalStock(move) || !isWeightUnit(value.stockUnit) ||
+        value.stockUnit === 'kg' && value.weightUnit === 'lb' ||
+        value.stockUnit === 'lb' && value.weightLb != null && !matchesDumbbellKg(value.weightLb, value.weight)) fail('重量單位');
+  }
   number(value.value, label, false, false, '{label}主要數值');
   number(value.weight, label, false, signedWeight, '{label}重量');
   if (Object.hasOwn(value, 'weightUnit') || Object.hasOwn(value, 'inputWeightBasis')) {
@@ -260,7 +272,11 @@ function validateDocument(state, version) {
           if (version < 6 || typeof item.weightBasis !== 'string' || (!legacy && !modern) || (version < 7 && item.weightBasis === 'added')) fail('動作設定');
         }
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
+        if (Object.hasOwn(item,'walkMode') && (version < CARD_MEASURES_VERSION || !isWalk(item.walkMode) || program.id === state.currentProgramId && !isWalk(originalMove.mode))) fail('動作設定');
+        if (Object.hasOwn(item,'stockUnit') && (version < CARD_MEASURES_VERSION || !isWeightUnit(item.stockUnit))) fail('重量單位');
+        if (Object.hasOwn(item,'independentWeightUnits') && (version < CARD_MEASURES_VERSION || item.independentWeightUnits !== true)) fail('重量單位');
         const move = planExercise(originalMove, item, state);
+        if (item.stockUnit && move.weightBasis !== 'dumbbell' && program.id === state.currentProgramId) fail('重量單位');
         unique(item.sets, '計畫組');
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
@@ -268,7 +284,8 @@ function validateDocument(state, version) {
           // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
           const signed = program.id !== state.currentProgramId || canAssist(move);
           values(set, '計畫組', move, version, signed); bool(set.warmup, '計畫組熱身設定');
-          if ((item.loadEquipment || item.weightBasis === 'weighted' && version >= EQUIPMENT_VERSION) && !validCardLoad(move, set)) fail('原始磅數與公斤數不符');
+          if (item.independentWeightUnits && set.weightUnit && set.inputWeightBasis !== move.weightBasis && program.id === state.currentProgramId) fail('原始磅數與公斤數不符');
+          if (!item.independentWeightUnits && (item.loadEquipment || item.weightBasis === 'weighted' && version >= EQUIPMENT_VERSION) && !validCardLoad(move, set)) fail('原始磅數與公斤數不符');
           if (version < EXACT_PLAN_POUNDS_VERSION && needsExactPlanPounds(set)) fail('不支援的資料格式版本');
         }
       }
@@ -292,12 +309,34 @@ function validateDocument(state, version) {
     number(session.manualDuration, '手動時長');
     unique(session.plannedItems, '計畫項目快照');
     validateTrainingCards(session.plannedItems, version);
+    const ids = new Map([...session.rows.map(row => [row.itemId, row.exercise]), ...session.plannedItems.map(item => [item.id,item.exercise])]);
+    if (Object.hasOwn(session,'cardMeasures')) {
+      if (version < CARD_MEASURES_VERSION) fail('不支援的資料格式版本');
+      object(session.cardMeasures,'重量單位');
+      for (const [id,prefs] of Object.entries(session.cardMeasures)) {
+        object(prefs,'重量單位');
+        const move = ids.get(id);
+        if (!move || Object.keys(prefs).some(key => !['weightUnit','walkMode'].includes(key)) ||
+            Object.hasOwn(prefs,'weightUnit') && (!selectableWeight(move) || !isWeightUnit(prefs.weightUnit)) ||
+            Object.hasOwn(prefs,'walkMode') && (!isWalk(move.mode) || !isWalk(prefs.walkMode))) fail('動作設定');
+      }
+    }
+    const planIds = new Set(session.plannedItems.map(item => item.id));
+    if (Object.hasOwn(session,'regrouped') && (version < CARD_MEASURES_VERSION || !Array.isArray(session.regrouped) ||
+      session.regrouped.some(peers => !Array.isArray(peers) || !peers.length || peers.some(key => !planIds.has(key))) ||
+      new Set(session.regrouped.flat()).size !== session.regrouped.flat().length)) fail('組合設定不完整');
+    if (Object.hasOwn(session,'dropPlan')) {
+      if (version < CARD_MEASURES_VERSION) fail('不支援的資料格式版本');
+      object(session.dropPlan,'計畫組');
+      const sets = new Set(session.plannedItems.flatMap(card => card.sets.filter(set => !set.warmup).map(set => set.id)));
+      if (Object.entries(session.dropPlan).some(([id,count]) => !sets.has(id) || !validDropCount(count))) fail('遞減段數須為 0–3');
+    }
     const originalItems = program.days[session.day - 1].items;
     if (session.plannedItems.length !== originalItems.length) fail('計畫項目快照不完整');
     for (const [index, item] of session.plannedItems.entries()) {
       exercise(item.exercise, version, true); unique(item.sets, '計畫組快照');
       const original = originalItems[index];
-      if (groupKeys.some(key => item[key] !== original[key]) || Object.hasOwn(item.exercise, 'sideRestSeconds') ||
+      if ((!session.regrouped?.some(peers => peers.includes(item.id)) && groupKeys.some(key => item[key] !== original[key])) || Object.hasOwn(item.exercise, 'sideRestSeconds') ||
           (Object.hasOwn(item, 'sideRestSeconds') && !item.exercise.unilateral) ||
           (item.exercise.unilateral && Object.hasOwn(original, 'sideRestSeconds') && !Object.hasOwn(item, 'sideRestSeconds'))) fail('計畫項目快照與版本不符');
       const active = !paused && Object.hasOwn(original, 'progression');
@@ -336,12 +375,13 @@ function validateDocument(state, version) {
         if (Object.keys(rule).some(key => rule[key] !== item.progression.rule[key]) ||
             JSON.stringify([...item.progression.overridden].sort()) !== JSON.stringify(overrides)) fail('計畫項目快照與版本不符');
       }
+      if (original.walkMode && item.exercise.mode !== original.walkMode) fail('計畫項目快照與版本不符');
       if (item.id !== original.id || item.exercise.id !== original.exerciseId || item.sets.length !== original.sets.length) fail('計畫項目快照與版本不符');
       if (Object.hasOwn(original, 'weightBasis') && item.exercise.weightBasis !== original.weightBasis) fail('計畫項目快照與版本不符');
       for (const [setIndex, set] of item.sets.entries()) {
         values(set, '計畫組快照', item.exercise, version); bool(set.warmup, '計畫組快照熱身');
         if (session.planIncludesRpe === false && set.rpe !== null) fail('計畫組快照與版本不符');
-        if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition', 'dropCount'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
+        if (['id', 'value', 'weight', 'rpe', 'warmup', 'rackPosition', 'dropCount','stockUnit','otherWalkValue'].some(key => set[key] !== original.sets[setIndex][key])) fail('計畫組快照與版本不符');
         if (!sameOriginalMachineWeight(set, original.sets[setIndex])) fail('計畫組快照與版本不符');
       }
     }
@@ -393,7 +433,7 @@ function validateDocument(state, version) {
         const item = program.days[session.day - 1].items.find(i => i.id === row.itemId);
         const set = item?.sets.find(s => s.id === row.setId);
         if (!set || item.exerciseId !== row.exercise.id) fail('訓練組引用不存在的計畫');
-        if (['value', 'weight', 'rpe', 'rackPosition'].some(key => row.target[key] !== set[key])) fail('歷史目標與引用版本不符');
+        if (['value', 'weight', 'rpe', 'rackPosition','stockUnit','otherWalkValue'].some(key => row.target[key] !== set[key])) fail('歷史目標與引用版本不符');
         if (!sameOriginalMachineWeight(row.target, set)) fail('歷史目標與引用版本不符');
         if (row.plannedWarmup !== set.warmup) fail('計畫熱身快照與引用版本不符');
         const snapshot = session.plannedItems.find(i => i.id === row.itemId).exercise;
@@ -418,7 +458,8 @@ function validateDocument(state, version) {
     for (const item of day.items) for (const set of item.sets) {
       const parents = pairs.get(`${item.id}\u0000${set.id}`);
       if (!parents || parents[0].added) fail('訓練缺少原計畫組');
-      if (set.dropCount && parents.some(row => (drops.get(row.id)?.length ?? 0) < set.dropCount)) fail('遞減子列與主組不符');
+      const minDrops = session.dropPlan?.[set.id] ?? set.dropCount ?? 0;
+      if (minDrops && parents.some(row => (drops.get(row.id)?.length ?? 0) < minDrops)) fail('遞減子列與主組不符');
     }
   }
   object(state.progress, '排程進度');

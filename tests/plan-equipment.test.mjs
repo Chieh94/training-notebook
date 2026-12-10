@@ -318,7 +318,7 @@ test('舊器械與單卡器材各自建立 PR、單側最佳、歷史圖及週�
     const stats=statistics(state.sessions);
     assert.equal(stats.best.length,2*sides);
     const series=historyCharts(state.sessions).find(c=>c.exerciseId===move.id).series;
-    assert.deepEqual(series.map(s=>s.points.map(p=>p.value)),sides===1?[[10],[15,20]]:[[10],[10],[15,20],[15,20]]);
+    assert.deepEqual(series.map(s=>s.points.map(p=>p.value)),sides===1?[[10],[15,20]]:[[5],[5],[5,5],[5,5]]);
     if (move.unilateral) {
       assert.deepEqual(stats.sides.map(s=>s.sets),[1,1,2,2]);
       assert.match(exportWeekly(state,date,date),/單顆壺鈴）.*左組數 2/);
@@ -347,7 +347,7 @@ test('同場同器材的兩種單位各留圖點，公斤卡可由備份取回�
   const charts = historyCharts(after.sessions);
   const points = charts.find(chart=>chart.exerciseId === row.id).series.map(line => [line.unit,line.points[0].value]);
   assert.deepEqual(points,[['kg',15],['lb',45]]);
-  assert.equal(statistics(after.sessions).best.filter(best=>best.exerciseId === row.id).length,1);
+  assert.equal(statistics(after.sessions).best.filter(best=>best.exerciseId === row.id).length,2);
 });
 
 test('單卡改器材單位保留熱身、其他日及原始磅數，計秒無次數升降重', () => {

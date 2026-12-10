@@ -42,7 +42,7 @@ test('器械留白算有做，依目標判定，排除最佳、PR 及圖表；�
   assert.equal(statistics([session]).sets, 3);
   assert.deepEqual(statistics([session]).best, []);
   assert.equal(personalRecords([session]).get(session.id).size, 0);
-  assert.deepEqual(historyCharts([session]), []);
+  assert.equal(historyCharts([session])[0].series[0].points[0].volume, null);
   const zero = updateRow(rows[0], { weight: 0 });
   assert.deepEqual(zero.weightInterpretation, { loadKind: 'weighted', effectiveWeight: 0 });
   assert.equal(rowStatus(zero).status, 'unmet');
@@ -83,7 +83,7 @@ test('失敗標記與 E4、E5、組數及最佳結果分開；0 下可有效確�
   }
 });
 
-test('輔助、負重判讀與舊額外分線，輔助越少越好、同重比次數', () => {
+test('輔助、負重與對應的增減重量合線，輔助越少越好、同重比次數', () => {
   let state = fixtureState();
   const cases = [
     ['added', -20, 8], ['added', 0, 5], ['added', 5, 4],
@@ -94,18 +94,20 @@ test('輔助、負重判讀與舊額外分線，輔助越少越好、同重比�
     state = updateExercise(state, 'squat', { weightBasis });
     const session = startSession(state, 1, WEEK);
     if (!state.sessions.some(s => s.rows[0].exercise.weightBasis === weightBasis)) {
-      assert.equal(previousExercise(state.sessions, session, session.rows[0].exercise), null);
+      const previous = previousExercise(state.sessions, session, session.rows[0].exercise);
+      if (!state.sessions.length) assert.equal(previous, null);
+      else assert.ok(previous?.rows.every(row => row.exercise.weightBasis === 'added'));
     }
     session.rows[0] = updateRow(session.rows[0], { weight, value }, true);
     state = saveSession(state, session);
   }
   assert.deepEqual(statistics(state.sessions).best.map(result => [result.weightBasis, result.row.actual.weight, result.row.actual.value]),
     [['added', 5, 4], ['assisted', 10, 7], ['weighted', 10, 5], ['bodyweight', null, 8]]);
-  assert.deepEqual([...personalRecords(state.sessions).values()].map(marks => marks.size), [0,1,1,0,1,1,0,0,1,0]);
+  assert.deepEqual([...personalRecords(state.sessions).values()].map(marks => marks.size), [0,0,0,0,1,1,0,1,1,1]);
   assert.deepEqual(historyCharts(state.sessions)[0].series.map(line => [line.weightBasis, line.points.map(p => p.value)]),
-    [['added', [-20, 0, 5]], ['assisted', [20, 10, 10, 12]], ['weighted', [5, 10]], ['bodyweight', [8]]]);
+    [['assisted', [20,20,10,10,12]], ['bodyweight', [5,8]], ['weighted', [5,5,10]]]);
   const report = exportWeekly(state, WEEK, WEEK);
-  for (const result of ['−20 kg × 8 下', '輔助 10 kg × 6 下', '負重 10 kg × 5 下', '徒手 × 8 下']) assert.ok(report.includes(result));
+  for (const result of ['輔助 20 kg × 8 下', '輔助 10 kg × 6 下', '負重 10 kg × 5 下', '徒手 × 8 下']) assert.ok(report.includes(result));
 });
 
 test('新公斤口徑留白先判重量未填、明填 0 可比；純計時拒絕新口徑', () => {

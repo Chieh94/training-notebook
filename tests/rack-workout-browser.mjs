@@ -22,10 +22,10 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
   await check('§18 訓練頁輔助、徒手與架位在 390 px 三語可用，架位按項目帶入、清除並寫進歷史週報', async () => {
     let state = createState('2026-11-22');
     const pull = state.exercises.find(move => move.name === '引體向上');
-    const row = state.exercises.find(move => move.name === '反向划船（正手）');
+    const row = state.exercises.find(move => move.name === '低背槓深蹲');
+    row.trackRack = true;
     const body = state.exercises.find(move => move.name === '反手引體向上');
     assert.equal(pull.weightBasis, 'assisted');
-    assert.equal(row.trackRack, true);
     for (const move of [pull, row, body]) move.restSeconds = 0;
     const day = currentProgram(state).days[0];
     day.items = [pull, row, body].map((move, i) => ({
@@ -57,12 +57,14 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     await click(group(rowId) + ' [data-action=confirm-row]'); await saved();
     await click(group(bodyId) + ' [data-action=confirm-row]'); await saved();
 
-    for (const [language, header, rackText] of [['en', 'Assist kg', 'Rack 8'], ['ja', '補助 kg', 'ラック 8'], ['zh-Hant', '輔助 kg', '架位 8']]) {
+    for (const [language, header, rackText] of [['en', 'Machine assistance kg ⌄', 'Rack 8'], ['ja', 'マシン補助 kg ⌄', 'ラック 8'], ['zh-Hant', '機台輔助 kg ⌄', '架位 8']]) {
       await evaluate(`import('./src/i18n.mjs').then(m => m.setLanguage('${language}'))`);
       assert.equal(await evaluate(`document.querySelector('${rack(rowId)}').textContent`), rackText);
       assert.equal(await evaluate(`document.querySelector('${group(pullId)} .set-columns .col-weight').textContent`), header);
-      assert.equal(await evaluate(`document.documentElement.scrollWidth === innerWidth &&
-        [...document.querySelectorAll('.set-columns > span')].every(el => el.scrollWidth <= el.clientWidth + 1)`), true);
+      assert.equal(await evaluate('document.documentElement.scrollWidth'), 390);
+      const overflow = await evaluate(`[...document.querySelectorAll('.set-columns > *')]
+        .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.textContent, el.scrollWidth, el.clientWidth])`);
+      assert.deepEqual(overflow, [], language);
     }
     if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
     await evaluate('window.scrollTo(0, 0)');

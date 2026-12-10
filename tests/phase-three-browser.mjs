@@ -20,7 +20,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await fill('#start-form [name=day]', 1);
     await fill('#start-form [name=date]', WEEK);
     await evaluate("document.querySelector('#start-form').requestSubmit()");
-    assert.equal(await evaluate("document.querySelector('.set-columns .col-weight').textContent"), '器械 kg');
+    assert.equal(await evaluate("document.querySelector('.set-columns .col-weight button').textContent"), '器械重量 kg ⌄');
     assert.equal(await evaluate("document.querySelector('[data-action=open-plates]')"), null);
     const machineActions = await evaluate(`(() => {
       const footer = document.querySelector('.session-card-footer');
@@ -137,13 +137,20 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('.rest-setting');
     await waitFor("document.querySelector('#session-options-form')");
     assert.equal(await evaluate("document.activeElement.name"), 'restSeconds');
-    assert.match(await evaluate("document.querySelector('#previous-exercise-detail').textContent"), /2026-11-23/);
-    await fill('#session-options-form [name=note]', '踩穩再下');
+    assert.equal(await evaluate("document.querySelector('#previous-exercise-detail')"), null);
     await fill('#session-options-form [name=restSeconds]', 90);
     await evaluate("document.querySelector('#session-options-form').requestSubmit()");
     await waitFor("!document.querySelector('#exercise-dialog').open");
-    assert.equal((await readState()).exercises[0].restSeconds, 90);
+    const afterRest = await readState();
+    assert.equal(afterRest.exercises[0].restSeconds, state.exercises[0].restSeconds);
+    assert.equal(afterRest.sessions.at(-1).plannedItems[0].exercise.restSeconds, 90);
     assert.equal(await evaluate("document.querySelector('.rest-setting').textContent"), '休 1:30');
+    await click('[data-action=session-options]');
+    await click('[data-action=advanced-page][data-page=note]');
+    await fill('#session-options-form [name=note]', '踩穩再下');
+    await click('#session-options-form [type=submit]');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.equal((await readState()).exercises[0].note, '踩穩再下');
     await click(row(0) + ' [data-action=confirm-row]'); await saved();
     const confirmed = (await readState()).sessions.at(-1).rows[0];
     assert.equal(confirmed.actual.rpe, 8);
@@ -152,6 +159,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=skip-rest]');
     assert.match(await evaluate("document.querySelector('.exercise-note').textContent"), /踩穩再下/);
     await click('[data-action=session-options]');
+    assert.equal(await evaluate("document.querySelector('#previous-exercise-detail')"), null);
+    await click('[data-action=advanced-page][data-page=note]');
     assert.equal(await evaluate("document.querySelector('#session-options-form [name=note]').value"), '踩穩再下');
     await click('[data-action=close-dialog]');
     await click('[data-action=leave-session]');
@@ -163,7 +172,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const item = currentProgram(state).days[0].items[0];
     item.sets = item.sets.slice(0, 2).map(set => ({...set, value:30, weight:24}));
     const previous = startSession(state, 1, WEEK);
-    previous.rows = previous.rows.map(row => updateRow(row, {weight:row.side === 'left' ? 24 : 26}, true));
+    previous.rows = previous.rows.map((row, index) => updateRow(row, {weight:row.side === 'left' ? 24 : 26, value:30+index}, true));
     previous.ended = true;
     await writeState(evaluate, saveSession(state, previous));
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
@@ -172,7 +181,14 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-row]'), row => [
       row.querySelector('.set-index').textContent.trim(), row.querySelector('.col-previous').textContent.trim()])`),
-      [['1左','24 kg×30'],['1右','26 kg×30'],['2左','24 kg×30'],['2右','26 kg×30']]);
+      [['1左','30 步'],['1右','31 步'],['2左','32 步'],['2右','33 步']]);
+    const rowIds = await evaluate("Array.from(document.querySelectorAll('[data-row]'), row => row.dataset.row)");
+    for (const id of rowIds) {
+      await click(`[data-row="${id}"] [data-action=use-previous]`); await saved();
+    }
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-row]'), row => [
+      row.querySelector('.col-weight button').textContent.trim(), row.querySelector('[data-actual=value]').value, row.classList.contains('done')])`),
+      [['24 kg ⌄','30',false],['26 kg ⌄','31',false],['24 kg ⌄','32',false],['26 kg ⌄','33',false]]);
     for (const group of ['1左','2左']) {
       await evaluate(`Array.from(document.querySelectorAll('[data-row]')).find(row =>
         row.querySelector('.set-index').textContent.trim() === ${JSON.stringify(group)}).querySelector('[data-action=confirm-row]').click()`);
@@ -368,13 +384,18 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
-    assert.equal(await evaluate("document.querySelectorAll('.settings-group').length"), 4);
+    assert.equal(await evaluate("document.querySelectorAll('.settings-list .settings-group').length"), 3);
     assert.equal(await evaluate("document.querySelector('[data-section=body]')"), null);
-    assert.equal(await evaluate("document.querySelector('.settings-list').getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top"), true);
+    const reachable = selector => evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)});
+      node.scrollIntoView({block:'center', behavior:'instant'});
+      const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= document.querySelector('.bottom-nav').getBoundingClientRect().top;
+    })()`);
+    assert.equal(await reachable('.settings-list .settings-group:last-child button:last-of-type'), true);
+    await evaluate("window.scrollTo({top:0, behavior:'instant'})");
     await screenshot('mobile-v73-settings.png');
     await click('[data-section=equipment]');
     assert.equal(await evaluate("document.querySelectorAll('#plate-inventory [data-plate]').length"), 7);
-    assert.equal(await evaluate("document.querySelector('#plate-inventory').getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top"), true);
+    assert.equal(await reachable('#plate-inventory [data-plate]:last-child'), true);
     await click('#settings-back');
     await click('[data-section=ai]');
     await click('#report-profile > summary');

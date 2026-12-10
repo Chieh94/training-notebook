@@ -3,7 +3,6 @@ import { createState, nextDay, sessionSummary, startSession, saveSession, update
 import { dayName, dictionaries, sourceText } from '../src/i18n.mjs';
 
 export async function checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot }) {
-  const other = '[data-action=start-day]';
   const resume = '.home-hero [data-action=open-session]';
   const reload = async state => {
     await evaluate(`(async()=>{const store=await (await import('./src/storage.mjs')).openStore(); await store.save(${JSON.stringify(state)}); store.close()})()`);
@@ -31,11 +30,13 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     state = record(state, 1, '2026-11-28', 5, true);
     state = record(state, 2, '2026-11-30', 8, true);
     await reload(state);
-    const order = () => evaluate(`Array.from(document.querySelectorAll('${other}'), el => Number(el.dataset.day))`);
-    assert.deepEqual(await order(), [4,1,2]);
-    const lastDay = await evaluate("new Date().getFullYear() === 2026 ? '11/30' : '2026/11/30'");
-    assert.ok((await evaluate("document.querySelector('[data-action=start-day][data-day=\"2\"]').innerText")).includes('上次 ' + lastDay));
-    assert.match(await evaluate("document.querySelector('[data-action=start-day][data-day=\"4\"]').innerText"), /還沒做過/);
+    const selected = () => evaluate("Number(document.querySelector('#start-form [name=day]').value)");
+    assert.equal(await selected(),3);
+    assert.deepEqual(await evaluate("Array.from(document.querySelector('#start-form [name=day]').options, el=>Number(el.value))"),[1,2,3,4]);
+    assert.equal(await evaluate("document.querySelector('.home-preview').open"),false);
+    await click('.home-preview > summary');
+    assert.match(await evaluate("document.querySelector('.home-exercises').textContent"),/硬舉/);
+    await click('.home-preview > summary');
     assert.equal(await evaluate("document.querySelector('.unfinished-sessions')"), null);
     for (const width of [320,390]) {
       await viewport(width);
@@ -45,21 +46,21 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         return {fit:document.documentElement.scrollWidth <= innerWidth && items.every(r=>r.left>=card.left && r.right<=card.right+1), top:items.map(r=>r.top+r.height/2)};
       })()`);
       assert.ok(layout.fit, String(width));
-      if (width===390) assert.ok(Math.max(...layout.top)-Math.min(...layout.top)<8, '三顆膠囊在同一列');
+      assert.ok(layout.top[0] !== layout.top[1], '日期在換訓練日上方');
     }
     await screenshot('v73-home.png');
     await viewport(1365,950); await screenshot('v73-desktop.png'); await viewport(390);
     await fill('#start-form [name=day]', '1');
-    assert.deepEqual(await order(), [2,3,4]);
+    assert.equal(await selected(),1);
     await fill('#start-form [name=date]', '2026-11-30');
-    await click('[data-action=start-day][data-day="4"]');
+    await fill('#start-form [name=day]', 4); await click('#start-form [type=submit]');
     await waitFor("document.querySelector('[data-action=leave-session]')");
     assert.equal(await evaluate("document.querySelector('.session-progress h1').textContent"), '訓練四');
     await click('[data-action=leave-session]');
     assert.deepEqual((await readState()).sessions, state.sessions);
     assert.deepEqual((await readState()).progress, state.progress);
     await fill('#start-form [name=date]', '2026-11-30');
-    await click('[data-action=start-day][data-day="4"]');
+    await fill('#start-form [name=day]', 4); await click('#start-form [type=submit]');
     await click('[data-action=confirm-row]');
     await waitFor("document.querySelector('[data-row].done') && document.querySelector('#save-status').dataset.saved === 'true'");
     const started = (await readState()).sessions.at(-1);
@@ -99,8 +100,8 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const { actual, planned } = sessionSummary(latest);
     const description = [`已記 ${actual}／${planned} 組`, ...latest.plannedItems.map(item => item.exercise.name)];
     assert.equal(await textOf('.resume-description'), description.join(' · '));
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.home-hero + .unfinished-sessions .resume-card'), b=>b.dataset.id)"), [sameDay.id, backdated.id]);
-    assert.ok(await evaluate("!!document.querySelector('.unfinished-sessions + .other-days')"));
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.unfinished-sessions .resume-card'), b=>b.dataset.id)"), [sameDay.id, backdated.id]);
+    assert.ok(await evaluate("!!document.querySelector('.new-training #start-form [name=day]')"));
     assert.equal(await evaluate("document.querySelector('.new-training').open"), false);
     await screenshot('p252-resume-375.png');
     await click(`.resume-card[data-id="${sameDay.id}"]`);
@@ -205,7 +206,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         if (pointer === 'touch') await screenshot('p250-save-375.png');
       }
       await click('[data-tab=training]');
-      await evaluate("document.querySelector('#start-form [name=day]').focus()");
+      await evaluate("document.querySelector('#start-form [name=date]').focus()");
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.picker-pill .pill-face')).outlineStyle"), 'none');
       await tabKey();
       assert.ok(await evaluate("getComputedStyle(document.activeElement.closest('.picker-pill').querySelector('.pill-face')).outlineWidth === '3px'"));
@@ -237,14 +238,14 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
   }
   function unfinishedHome() {
     let data = createState('2026-12-01');
-    for (const day of [1,2,3,4]) data = record(data, day, '2026-12-0'+day, 1, false);
+    for (let index = 0; index < 8; index++) data = record(data, index % 4 + 1, '2026-12-0' + (index + 1), 1, false);
     return data;
   }
   async function checkHomeLanguages(completed) {
     await viewport(320,568);
     for (const [lang, label, resumeLabel, newLabel] of [
-      ['en', completed ? '? User guide' : '? Quick guide', 'Resume workout', 'Start a new workout (Day 1)'],
-      ['ja', completed ? '？ 使い方ガイド' : '？ 使い方を見る', 'トレーニングを再開', '新しいトレーニングを開始（トレーニング1）'],
+      ['en', 'Quick guide', 'Resume workout', 'Start a new workout (Day 1)'],
+      ['ja', '使い方を見る', 'トレーニングを再開', '新しいトレーニングを開始（トレーニング1）'],
     ]) {
       await evaluate(`import('./src/i18n.mjs').then(m=>m.setLanguage('${lang}'))`);
       assert.equal(await textOf(entry), label);
@@ -260,7 +261,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await reload(data);
       for (const [w,h] of [[320,568],[375,667],[390,844]]) {
         await viewport(w,h);
-        assert.equal(await textOf(entry), '？ 看圖解');
+        assert.equal(await textOf(entry), '看圖解');
         const layout = await checkEntryLayout();
         if (hasSessions) {
           const fromBottom = await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top");
@@ -284,7 +285,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.guide-footer button'), b => b.textContent)"), ['下一步']);
       await expectGuidePage(1);
-      assert.equal(await textOf('.guide-note'), '健身房的槓片不同？到 設定 › 槓鈴・槓片・啞鈴・壺鈴');
+      assert.equal(await textOf('.guide-note'), '健身房的槓片不同？到 設定 › 器材與重量');
       const bodyLine = await evaluate("parseFloat(getComputedStyle(document.querySelector('.guide-body')).lineHeight)");
       for (const number of [2, 3, 4, 5, 6]) {
         await tap('[data-guide=next]'); await stepIs(number);
@@ -321,7 +322,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       assert.equal(await textOf('[data-guide=finish]'), '完成');
       await tap('[data-guide=previous]'); await stepIs(5);
       await tap('[data-guide=close]'); await waitFor("!document.querySelector('#home-guide').open");
-      assert.equal(await textOf(entry), '？ 看圖解');
+      assert.equal(await textOf(entry), '看圖解');
     }
     await send('Emulation.setTouchEmulationEnabled', { enabled:false });
   });
@@ -363,7 +364,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       assert.match(await textOf('.guide-rest [role=timer]'), /^2:/);
       await tap('[data-guide=close]');
       await waitFor("!document.querySelector('#home-guide').open && document.activeElement.matches('[data-action=open-home-guide]')");
-      assert.equal(await textOf(entry), '？ 看圖解');
+      assert.equal(await textOf(entry), '看圖解');
     }
     await tap(entry); await stepIs(1);
     await evaluate("Promise.all(document.querySelector('#home-guide').getAnimations().map(a=>a.finished))");
@@ -379,9 +380,9 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await tap('[data-guide=next]'); await stepIs(5);
     await tap('[data-guide=next]'); await stepIs(6);
     await tap('[data-guide=finish]'); await waitFor("!document.querySelector('#home-guide').open");
-    assert.equal(await textOf(entry), '？ 使用指引');
+    assert.equal(await textOf(entry), '看圖解');
     await send('Page.reload'); await waitFor("document.querySelector('[data-action=open-home-guide]')");
-    assert.equal(await textOf(entry), '？ 使用指引');
+    assert.equal(await textOf(entry), '看圖解');
     await checkHomeLanguages(true);
     for (const [w,h] of [[320,568],[390,844]]) { await viewport(w,h); await checkEntryLayout(); }
     await screenshot('guide-completed.png');
@@ -405,7 +406,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const original = await readState();
     await reload(createState('2026-12-01'));
     const pages = [
-      ['training', ['.home-hero', '.day-card']],
+      ['training', ['.home-hero', '.home-edit']],
       ['plan', ['.plan-page', '.plan-item']],
       ['history', ['.week-card', '.history-charts', '#history-list']],
       ['profile', ['.settings-list', '.settings-group']],

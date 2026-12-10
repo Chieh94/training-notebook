@@ -6,6 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
 import { checkLanguages } from '../tests/language-browser.mjs';
+import { checkBeginnerCards } from '../tests/beginner-controls-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
 import { checkTrainingGroups } from '../tests/training-groups-browser.mjs';
 import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
@@ -188,8 +189,18 @@ try {
     const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     await writeFile(path.join(output, name), Buffer.from(shot.data, 'base64'));
   };
-  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const fill = (selector, value) => evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  const expandParent = selector => evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    const body = element?.closest('.plan-card-body[hidden]');
+    if (body) body.closest('[data-item]').querySelector('[data-action=expand-card]').click();
+    const tools = element?.closest('.plan-tools:not([open])');
+    if (tools && element.tagName === 'BUTTON') tools.querySelector('summary').click();
+  })()`);
+  const click = async selector => {
+    await expandParent(selector);
+    return evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  };
+  const fill = async (selector, value) => { await expandParent(selector); return evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`); };
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
   const openSetting = async section => {
@@ -261,6 +272,7 @@ try {
     }
   }
   cloudFixture = createCloudFixture(origin + '/');
+  await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
   cloudFixture = createCloudFixture(origin + '/');
   await checkGoogleReturns({ check, fresh, secondWindow, evaluate, click, send, waitFor, screenshot,
@@ -295,7 +307,7 @@ try {
     assert.equal(await evaluate("document.querySelector('.brand-mark')"), null);
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '訓練');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.bottom-nav button'), button => [button.textContent.trim(), Boolean(button.querySelector('svg'))])"), [
-      ['訓練', true], ['課表', true], ['歷史', true], ['設定', true],
+      ['訓練', true], ['課表', true], ['紀錄', true], ['設定', true],
     ]);
     const manifest = await evaluate("fetch(document.querySelector('link[rel=manifest]').href).then(response=>response.json())");
     assert.equal(manifest.name, '健身紀錄'); assert.equal(manifest.short_name, '健身紀錄');
@@ -312,7 +324,7 @@ try {
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await checkTrainingGroups({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
-  await check('增減重量（舊）可填負數輔助，槓鈴與單顆啞鈴拒絕負數', async () => {
+  await check('增減重量可填負數輔助，槓鈴與單顆啞鈴拒絕負數', async () => {
     const original = await readState();
     const legacy = structuredClone(original);
     const item = legacy.programs.find(plan => plan.id === legacy.currentProgramId).days[0].items.at(-1);
@@ -691,12 +703,19 @@ try {
     assert.equal(await evaluate("document.querySelectorAll('#week-muscles th').length"), 3);
     assert.equal(await evaluate("document.querySelector('#week-export')"), null);
     assert.equal(await evaluate("document.querySelector('#week-muscles').open"), false);
+    const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-metric=volume]'), button => [button.dataset.id, button.ariaPressed])");
+    assert.ok(weightedCharts.length);
+    for (const [id, pressed] of weightedCharts) {
+      assert.equal(pressed, 'true', '負重計次圖預設總訓練量');
+      await click(`[data-action=chart-metric][data-id="${id}"][data-metric=highest]`);
+    }
     const charts = await evaluate(String.raw`Array.from(document.querySelectorAll('article.history-chart'), chart => ({
       name: chart.querySelector('h2').textContent.trim(),
       series: Array.from(chart.querySelectorAll('g.chart-series'), series => ({
         unit: series.dataset.unit,
         labels: Array.from(series.querySelectorAll('text.chart-extreme'), label => Number(label.dataset.value)),
-        points: Array.from(series.querySelectorAll('[data-action="chart-point"]'), point => ({role:point.getAttribute('role'),tabindex:point.getAttribute('tabindex')})),
+        points: Array.from(series.querySelectorAll('[data-action="chart-point"]:has(.chart-dot, .pr-star)'), point => ({role:point.getAttribute('role'),tabindex:point.getAttribute('tabindex')})),
+        incomplete: Array.from(series.querySelectorAll('.chart-point text'), marker => marker.textContent),
         line: (series.querySelector('polyline')?.getAttribute('points') || '').trim().split(/\s+/).filter(Boolean).map(pair => pair.split(',').map(Number)),
       })),
     }))`);
@@ -719,6 +738,7 @@ try {
     assert.equal(new Set(deadlift.line.map(point => point[1])).size, 1, '硬舉平線');
     oneSeries('槓鈴站姿肩推', 1, [50], 'kg');
     oneSeries('槓鈴臥推', 1, [80], 'kg');
+    assert.deepEqual(chart('槓鈴臥推').series[0].incomplete, ['資料不完整']);
     charts.flatMap(entry => entry.series).flatMap(series => series.points).forEach(point => assert.deepEqual(point, { role:'button', tabindex:'0' }));
     assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
     assert.equal(await evaluate("Boolean(document.querySelector('article.history-chart').compareDocumentPosition(document.querySelector('#history-list')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true);
@@ -1198,7 +1218,8 @@ try {
     await click('[data-action=save-plan]'); await saved();
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
     assert.equal(await evaluate("document.querySelector('#notice').textContent"), '已儲存');
-    await savedFeedback('[data-action=save-plan]', '儲存課表');
+    await savedFeedback('[data-action=save-plan]', '✓ 儲存課表');
+    assert.equal(await evaluate("document.querySelector('[data-action=save-plan] [aria-hidden=true]').textContent.trim()"), '✓');
     await fill('[data-plan-field=weight]', '-1');
     assert.equal(await evaluate("document.querySelector('.unsaved-note').innerText"), '有未儲存的修改', '無效輸入也不能顯示已儲存');
     await fill('[data-plan-field=weight]', '123');

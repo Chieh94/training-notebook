@@ -61,11 +61,11 @@ test('單側農夫走路只有左 26×30 破左側紀錄；動作、方式與口
   assert.deepEqual([...records.get('本次')], [rows[0].id]);
 });
 
-test('額外負重 −20、−10、徒手、+5 同類；失敗組以完成下數比較', () => {
+test('增減重量依輔助、徒手及負重分線；失敗組以完成下數比較', () => {
   const exercise = { weightBasis: 'added' };
   const rows = [[-20, 8], [-10, 8], [null, 6], [5, 3]].map(([weight, value]) => set(weight, value, { exercise }));
   rows[3].failed = true;
   rows.push(set(5, 3, { exercise }));
-  assert.deepEqual([...personalRecords([session('本次', rows)]).get('本次')], rows.slice(1, 4).map(r => r.id));
+  assert.deepEqual([...personalRecords([session('本次', rows)]).get('本次')], [rows[1].id]);
   assert.equal(statistics([rowSession(rows)]).best[0].row.id, rows[3].id);
 });

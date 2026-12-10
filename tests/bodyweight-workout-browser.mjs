@@ -98,7 +98,8 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await logWeight('2026-11-21', 72.5); await start('2026-11-22');
     await reference(bodyCard, 72.5, 2);
     assert.equal(await evaluate(`document.querySelector('${bodyCard} .set-columns .col-weight').textContent`), '體重 kg');
-    await reference(timedBodyCard, 72.5, 2);
+    await reference(timedBodyCard, null, 0);
+    assert.equal(await evaluate(`document.querySelector('${timedBodyCard} .col-weight')`), null);
     assert.equal(await evaluate(`document.querySelector('${timedBodyCard} .set-columns .col-value').textContent`), '秒');
     await fill(bodyCard + ' [data-actual=value]', 9);
     await fill(bodyCard + ' [data-actual=rpe]', 8.5);
@@ -136,7 +137,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await fill('[data-session-field=bodyweight]', ''); await saved();
     await reference(bodyCard, 73.5, 3);
     await reference(extraCard, 73.5, 1);
-    await reference(timedBodyCard, 73.5, 2);
+    await reference(timedBodyCard, null, 0);
     const cleared = await latest();
     assert.equal(cleared.bodyweight, null);
     assert.ok(cleared.rows.filter(row => row.exercise.id === pull.id).every(row => row.actual.weight === 73.5));

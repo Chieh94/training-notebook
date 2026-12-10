@@ -39,7 +39,7 @@ test('課表草稿依當下的順序與組數匯出，排除舊熱身組和逐�
   const text = exportPlan(state, { days, draft: true });
   assert.ok(text.startsWith('# 課表草稿（尚未儲存）'));
   assert.match(text, /一週 2 練/);
-  assert.match(text, /## 訓練一\n\n1\. 反向划船（背・重量×次數・增減重量（舊）・單側（左右各一筆））：第 1 組 6 下 @ −10 kg（輔助），槓位 0 孔；第 2–3 組 8 下 @ \+5 kg，槓位 4 孔；休息 1:30；左右 0 秒；備註：頂端暫停 2 秒\n2\. 深蹲/);
+  assert.match(text, /## 訓練一\n\n1\. 反向划船（背・重量×次數・增減重量・單側（左右各一筆））：第 1 組 6 下 @ 輔助 10 kg，槓位 0 孔；第 2–3 組 8 下 @ 外加 5 kg，槓位 4 孔；休息 1:30；左右 0 秒；備註：頂端暫停 2 秒\n2\. 深蹲/);
   assert.match(text, /## 訓練二\n\n尚未安排動作。/);
   assert.match(text, /\| 背 \| 3 \|/);
   assert.match(text, /\| 股四頭 \| 4 \|/);

@@ -678,3 +678,20 @@ test('P151 與 3724dc2 雙向讀寫格式 5、6、7，保留舊計畫、歷史�
     });
   }
 });
+
+test('d1c9d4f 可繼續讀原資料，首次寫入雙記法的格式 21 在舊端交易前拒絕', async t => {
+  const {oldCore,oldStorage} = await loadRelease(t,'d1c9d4f',['i18n-exercises','rest-bell','progression','bodyweight','plan-equipment','training-groups']);
+  const old = oldCore.createState('2026-12-10');
+  const current = parseBackup(oldStorage.exportJSON(old));
+  assert.equal(current.schemaVersion,old.schemaVersion);
+  const days=structuredClone(currentProgram(current).days);
+  const card=days.flatMap(day=>day.items).find(item=>current.exercises.find(move=>move.id===item.exerciseId)?.mode==='steps');
+  const {switchPlanWalk}=await import('../src/card-measures.mjs');
+  switchPlanWalk(card,'steps','distance');
+  const upgraded=reviseProgram(current,days,'2026-12-10');
+  const backup=exportJSON(upgraded);
+  assert.equal(upgraded.schemaVersion,21);
+  assert.deepEqual(parseBackup(backup),upgraded);
+  await assertImportRejectedBeforeWrite(t,oldStorage,backup);
+  assert.deepEqual(oldStorage.parseBackup(oldStorage.exportJSON(old)),old);
+});

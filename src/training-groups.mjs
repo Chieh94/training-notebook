@@ -193,6 +193,14 @@ export function restAfterRow(session, row) {
         (rounds[index] ??= []).push(...entries);
       }
     }
+    if (session.regrouped?.some(ids => ids.includes(parent.itemId))) {
+      for (const [index, entries] of rounds.entries()) {
+        const next = entries.map(pending).find(Boolean);
+        if (!next) continue;
+        const withinRound = index + 1 <= round;
+        return decision(withinRound ? 'transition' : 'round', withinRound ? membership.head.transitionSeconds : membership.head.roundRestSeconds, next);
+      }
+    }
     const laterItems = membership.members.slice(membership.members.indexOf(card) + 1);
     const inRound = rounds[round - 1].filter(other => laterItems.some(item => item.id === other.itemId)).map(pending).find(Boolean);
     if (inRound) return decision('transition', membership.head.transitionSeconds, inRound);

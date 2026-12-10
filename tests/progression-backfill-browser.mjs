@@ -126,7 +126,9 @@ export async function checkBackfill({ check, evaluate, send, waitFor, click, fil
       await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="2"]');
       const [bench,,, row] = plan.days[1].items;
       assert.match(await evaluate(`document.querySelector('[data-item="${bench.id}"] .plan-suggestion').textContent`), /82\.5/);
-      await click(`[data-item="${row.id}"] [data-action=progression-item]`);
+      const rowCard=`[data-item="${row.id}"]`;
+      await click(rowCard+' [data-action=expand-card]'); await click(rowCard+' [data-plan-suggestion] button');
+      await click('#exercise-dialog [data-action=progression-item]');
       await fill('[name=progressionRole]', 'off'); await click('#progression-form [type=submit]');
       await click('[data-action=save-plan]'); await saved(); await reload();
       assert.equal(currentProgram(await readState()).days[1].items[3].progression, undefined);

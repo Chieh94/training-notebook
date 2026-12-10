@@ -1,6 +1,11 @@
 import { bestResults, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
 
+import { inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
+import { dumbbellDisplayWeight } from './plates.mjs';
+import { isMainRow } from './training-groups.mjs';
+
 function pointRange(points) {
+  if (!points.length) return { min: 0, max: 0 };
   let min = Infinity, max = -Infinity;
   for (const { value } of points) {
     min = Math.min(min, value);
@@ -9,67 +14,79 @@ function pointRange(points) {
   return { min, max };
 }
 
-function chartWeightUnit(row) {
-  const { loadEquipment, weightBasis } = row.exercise;
-  const native = loadEquipment || weightBasis === 'weighted' || weightBasis === 'assisted';
-  return native && row.actual.weightUnit === 'lb' && row.actual.inputWeightBasis === weightBasis ? 'lb' : 'kg';
-}
-
 function chartGroup(row) {
-  const group = performanceGroup(row.exercise, row.side);
-  if (chartWeightUnit(row) === 'lb') group.push('lb');
-  return group;
+  const { exercise } = row;
+  const volume = isVolume(exercise);
+  const group = performanceGroup(exercise, volume ? null : row.side);
+  group.push(inputWeightUnit(exercise,row.actual));
+  return JSON.stringify(group);
 }
 
-// 每次訓練沿用 E9／G6 的最佳組，只轉換成圖表資料，不更動統計或原始記錄。
+function isVolume(move) {
+  return move.mode === 'reps' && ['barbell','dumbbell','machine','weighted'].includes(move.weightBasis);
+}
+
+function summarizeRows(rows, unit) {
+  const weight = values => unit === 'lb' ? dumbbellDisplayWeight(values.weight, 'lb', values.weightLb) : values.weight;
+  const formal = rows.filter(row => isMainRow(row) && row.actual.weight != null && row.actual.value != null);
+  const highest = formal.length ? Math.max(...formal.map(row => weight(row.actual))) : null;
+  const complete = rows.every(row => row.actual.value != null && row.actual.weight != null);
+  const volume = complete ? Number(rows.reduce((sum,row) => sum + weight(row.actual) * row.actual.value, 0).toFixed(4)) : null;
+  const reps = rows.reduce((sum,row) => sum + (row.actual.value ?? 0),0);
+  return { rows: structuredClone(rows), highest, volume, reps };
+}
+
 export function historyCharts(sessions) {
-  const charts = new Map();
-  const bodyweights = [];
+  const charts = new Map(), bodyweights = [];
   const records = personalRecords(sessions);
-  const ordered = sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
-
+  const ordered = sessions.filter(s => s.counted).sort((a,b) => a.date.localeCompare(b.date));
   for (const session of ordered) {
-    if (session.bodyweight != null) {
-      bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
+    if (session.bodyweight != null) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
+    const buckets = new Map();
+    for (const raw of session.rows) {
+      if (!raw.confirmed || raw.warmup || raw.plannedWarmup) continue;
+      const row = interpretedRow(raw);
+      const key = chartGroup(row);
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(row);
     }
-    for (const best of bestResults(session.rows, chartGroup)) {
-      const { exerciseId, name, mode, weightBasis, side, loadKind, row } = best;
-      if (!charts.has(exerciseId)) charts.set(exerciseId, { exerciseId, name, series: new Map() });
-      const chart = charts.get(exerciseId);
-      const key = JSON.stringify(chartGroup(row));
-      if (!chart.series.has(key)) {
-        chart.series.set(key, { key, mode, weightBasis, side, loadKind, unit: chartWeightUnit(row), points: [], ...(row.exercise.loadEquipment ? { equipmentId: row.exercise.loadEquipment.id } : {}) });
+    for (const [key,rows] of buckets) {
+      const { exercise } = rows[0];
+      const unit = inputWeightUnit(exercise,rows[0].actual);
+      const volume = isVolume(exercise);
+      const main = rows.filter(row => isMainRow(row) && row.actual.value != null);
+      const best = bestResults(main, () => key)[0];
+      if (!best && !volume && !isWalk(exercise.mode)) continue;
+      const primary = isWalk(exercise.mode) || exercise.mode === 'time' || exercise.mode === 'seconds' || exercise.weightBasis === 'bodyweight';
+      const top = main.reduce((prev,row) => !prev || row.actual.value > prev.actual.value ? row : prev, null);
+      const row = primary ? top : best?.row ?? rows[0];
+      if (!row) continue;
+      let chart = charts.get(exercise.id);
+      if (!chart) { chart = { exerciseId: exercise.id, name: exercise.name, series: new Map() }; charts.set(exercise.id,chart); }
+      let line = chart.series.get(key);
+      if (!line) {
+        line = { key, mode: exercise.mode, weightBasis: exercise.weightBasis, side: volume ? null : row.side,
+          loadKind: primary ? 'bodyweight' : 'weighted', unit: primary ? UNITS[exercise.mode] : unit, volume, points: [],
+          ...(exercise.loadEquipment ? { equipmentId: exercise.loadEquipment.id } : {}) };
+        chart.series.set(key,line);
       }
-      chart.series.get(key).points.push({
-        sessionId: session.id, date: session.date, row, isPR: records.get(session.id).has(row.id),
-      });
+      const summary = volume ? summarizeRows(rows,unit) : {};
+      const bodyReps = exercise.mode === 'reps' && exercise.weightBasis === 'bodyweight';
+      const value = volume ? summary.highest : bodyReps ? rows.reduce((sum, entry) => sum + (entry.actual.value ?? 0), 0)
+        : primary ? row.actual.value : unit === 'lb' ? dumbbellDisplayWeight(row.actual.weight,unit,row.actual.weightLb) : row.actual.weight;
+      line.points.push({ sessionId: session.id, date: session.date, row: structuredClone(row), isPR: records.get(session.id).has(row.id), ...summary, value });
     }
   }
-
-  const result = [...charts.values()].map(chart => {
-    const series = [...chart.series.values()];
-    // 各側共用座標單位。額外負重全部為零才畫主要值，有輔助或加重就畫 kg。
-    const addedWeightModes = new Set(series
-      .filter(line => line.weightBasis === 'added' && line.mode !== 'time' &&
-        line.points.some(point => (point.row.actual.weight ?? 0) !== 0))
-      .map(line => line.mode));
-    for (const line of series) {
-      if (line.weightBasis === 'added') line.loadKind = addedWeightModes.has(line.mode) ? 'weighted' : 'bodyweight';
-      const weighted = line.loadKind === 'weighted';
-      if (!weighted) line.unit = UNITS[line.mode];
-      for (const point of line.points) {
-        point.value = line.unit === 'lb' ? point.row.actual.weightLb : weighted ? (point.row.actual.weight ?? 0) : point.row.actual.value;
-      }
-      Object.assign(line, pointRange(line.points));
-    }
-    return { ...chart, series };
-  });
-  if (bodyweights.length) {
-    result.unshift({ kind: 'bodyweight', name: '體重', series: [
-      { unit: 'kg', points: bodyweights, ...pointRange(bodyweights) },
-    ] });
-  }
+  const result = [...charts.values()].map(chart => ({ ...chart, series: [...chart.series.values()].map(line =>
+    ({ ...line, ...pointRange(line.points.filter(point => point.value != null)) })) }));
+  if (bodyweights.length) result.unshift({ kind:'bodyweight', name:'體重', series:[{unit:'kg',points:bodyweights,...pointRange(bodyweights)}] });
   return result;
+}
+
+export function metricSeries(line, metric) {
+  if (!line.volume) return line;
+  const points = line.points.map(point => ({ ...point, value: point[metric] }));
+  return { ...line, unit: metric === 'volume' ? line.unit + '·次' : line.unit, points, ...pointRange(points.filter(point => point.value != null)) };
 }
 
 export function historyChartCandidates(state, nameOf = move => move.name) {

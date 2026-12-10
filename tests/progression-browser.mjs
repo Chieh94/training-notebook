@@ -21,11 +21,15 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
   const firstCard = `[data-item="${first.id}"]`;
   const hint = firstCard + ' .plan-suggestion';
   const openReason = async id => {
-    const menu = `[data-item="${id}"] .plan-menu`;
-    await click(menu + ' summary');
-    const result = menu + ' [data-action=progression-item] + [data-action=progression-preview]';
+    const card=`[data-item="${id}"]`;
+    if (!await evaluate(`document.querySelector('${card} [data-action=expand-card]').ariaExpanded === 'true'`)) await click(card+' [data-action=expand-card]');
+    const result=card+' [data-plan-suggestion] button';
     assert.ok(await evaluate(`document.querySelector('${result}').checkVisibility()`));
     await click(result);
+  };
+  const openRule = async id => {
+    await openReason(id);
+    if (await evaluate("!!document.querySelector('#progression-apply-form')")) await click('#exercise-dialog [data-action=progression-item]');
   };
   const verifyHintContrast = async (selector = hint) => {
     const luminance = rgb => {
@@ -35,6 +39,8 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     };
     for (const scheme of ['dark', 'light']) {
       await send('Emulation.setEmulatedMedia', { features:[{name:'prefers-color-scheme', value:scheme}] });
+      // 按鈕背景有 120 ms 轉場；等轉場結束再量，才是使用者實際看到的配色。
+      await evaluate(`Promise.all(document.querySelector('${selector}').getAnimations().map(a => a.finished)).then(() => true)`);
       const colors = await evaluate(`(() => {
         const style = getComputedStyle(document.querySelector('${selector}'));
         return [style.color, style.borderInlineStartColor, style.backgroundColor];
@@ -51,7 +57,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         progression: { role: 'accessory', overrides: { step: 5, failCount: 3 } } } });
     const openAssistance = async () => {
       await click('[data-item="bw-slot"] .plan-menu summary');
-      await click(itemButton('bw-slot', 'progression-item'));
+      await openRule('bw-slot');
     };
     const ruleSubmit = '#progression-form [type=submit]';
     const ruleClosed = "!document.querySelector('#exercise-dialog').open";
@@ -134,18 +140,18 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       });
       const miss = { reps: [8, 8, 7] };
       const ready = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
-      const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
-      const rule = itemButton('bw-slot', 'progression-item');
+      const open = '[data-item="bw-slot"] .plan-suggestion.reduce';
+      const rule = () => openRule('bw-slot');
       const closed = "!document.querySelector('#exercise-dialog').open";
       await load(ready); await click('[data-tab=plan]'); await click(open);
       assert.equal(await evaluate("document.querySelector('[name=progressionChoice]').options.length"), 1);
       assert.match(await evaluate("document.querySelector('[name=progressionChoice]').textContent"), /減為 2 個正式組/);
       await click('#progression-apply-form [data-action=close-dialog]'); await waitFor(closed);
-      await click(rule);
+      await rule();
       assert.equal(await evaluate("document.querySelector('[name=hasAssistanceEquipment]').checked"), false);
       await click('[name=hasAssistanceEquipment]');
       await click('#progression-form [data-action=close-dialog]'); await waitFor(closed);
-      await click(rule);
+      await rule();
       assert.equal(await evaluate("document.querySelector('[name=hasAssistanceEquipment]').checked"), false);
       await click('[name=hasAssistanceEquipment]');
       await fill('[name=equipmentAssistUnit]', 'kg'); await fill('[name=equipmentAssistStep]', 2.5);
@@ -186,7 +192,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const miss = { reps: [8, 8, 7], bodyweight: 70 };
       const ready = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
       await load(ready); await click('[data-tab=plan]');
-      const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
+      const open = '[data-item="bw-slot"] .plan-suggestion.reduce';
       await click(open);
       assert.equal(await evaluate("document.querySelector('[name=externalUnit]').value"), '');
       await fill('[name=externalLoad]', 10);
@@ -194,7 +200,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await fill('[name=externalUnit]', 'lb'); await fill('[name=externalLoad]', 10);
       assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /輔助 10 lb/);
       await click('#progression-apply-form [data-action=close-dialog]');
-      await click(itemButton('bw-slot', 'progression-item'));
+      await openRule('bw-slot');
       assert.ok(await evaluate("document.querySelector('[name=loadPrompt]').checked"));
       await click('[name=hasAssistanceEquipment]'); await click('#progression-form [type=submit]');
       await click(trigger('save-plan')); await saved(); await click(open);
@@ -210,7 +216,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('[data-tab=plan]');
       const hint = '[data-item="bw-slot"] .plan-suggestion.reduce';
       assert.match(await evaluate(`document.querySelector('${hint}').textContent`), /升高一孔/);
-      await click(hint + ' button');
+      await click(hint);
       const submit = '#progression-apply-form [type=submit]';
       assert.equal(await evaluate("document.querySelector('[data-hole-input]').hidden"), false);
       assert.ok(await evaluate(`document.querySelector('${submit}').disabled`));
@@ -231,7 +237,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const initial = bodyweightPlan('反手引體向上', { card: { weightBasis: 'weighted', externalUnit: 'lb' }, weight: 5, warmup: 2.5 });
       const miss = { reps: [8, 8, 7] };
       const loaded = recordBodyweightSets(recordBodyweightSets(initial, miss), { ...miss, date: '2026-12-02' });
-      const open = '[data-item="bw-slot"] .plan-suggestion.reduce button';
+      const open = '[data-item="bw-slot"] .plan-suggestion.reduce';
       const submit = '#progression-apply-form [type=submit]';
       await load(loaded); await click('[data-tab=plan]'); await click(open);
       assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /額外負重 0 lb/);
@@ -269,7 +275,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       }), { loads: [0, 0, 0] });
       await load(state);
       await click('[data-tab=plan]');
-      const open = '[data-item="bw-slot"] .plan-suggestion button';
+      const open = '[data-item="bw-slot"] .plan-suggestion';
       const form = '#progression-apply-form';
       await click(open);
       assert.equal(await evaluate("document.querySelector('[name=externalUnit]').value"), 'lb');
@@ -305,11 +311,11 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const hint = '[data-item="bw-slot"] .plan-suggestion';
       await load(state); await click('[data-tab=plan]');
       assert.equal(await evaluate(`document.querySelector('${hint}')`), null);
-      await click(itemButton('bw-slot', 'progression-item'));
+      await openRule('bw-slot');
       assert.equal(await evaluate("document.querySelector('[name=loadPrompt]').checked"), false);
       await click('[name=loadPrompt]'); await click('#progression-form [type=submit]');
       await click(trigger('save-plan')); await saved();
-      await click(hint + ' button');
+      await click(hint);
       assert.equal(await evaluate("document.querySelector('[name=externalUnit]').disabled"), false);
       await fill('[name=externalLoad]', 2.5);
       assert.match(await evaluate("document.querySelector('[data-progression-diff] td').textContent"), /徒手 × 8 下/);
@@ -328,7 +334,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('[data-tab=plan]');
       assert.equal(await evaluate("document.querySelector('.plan-suggestion')"), null);
       assert.equal(await evaluate("[...document.querySelectorAll('[data-action=progression-preview]')].some(button => button.checkVisibility())"), false);
-      await click(itemButton(excluded.id, 'progression-item'));
+      await openRule(excluded.id);
       await fill('[name=progressionRole]', 'off');
       await click('#progression-form [type=submit]');
       await click(trigger('save-plan')); await saved();
@@ -458,7 +464,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(trigger('progression-defaults'));
       await fill('[name="main.successCount"]', 3);
       await click('#progression-form [type=submit]');
-      await click(itemButton(first.id, 'progression-item'));
+      await openRule(first.id);
       await fill('[name=progressionRole]', 'main');
       assert.equal(await evaluate("document.querySelector('[name=\"main.successCount\"]').placeholder"), '3');
       await fill('[name="main.easyRpe"]', 9);
@@ -473,7 +479,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(result.progressionDefaults.main.successCount, 3);
       assert.deepEqual(result.days[0].items[0].progression, {role:'main', overrides:{increment:5}});
       assert.ok(!result.days[0].items[1].progression);
-      await click(itemButton(first.id, 'progression-item'));
+      await openRule(first.id);
       await click(trigger('inherit-progression'));
       await click('#progression-form [type=submit]');
       await click(trigger('save-plan')); await saved();
@@ -485,10 +491,6 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('[data-tab=plan]');
       await click('[data-action=select-plan-day][data-day="4"]');
       const [bench, press] = currentProgram(fixture).days[3].items;
-      const openRule = async item => {
-        await click(`[data-item="${item.id}"] .plan-menu summary`);
-        await click(itemButton(item.id, 'progression-item'));
-      };
       const saveRule = async () => {
         await click('#progression-form [type=submit]');
         await click(trigger('save-plan'));
@@ -498,23 +500,23 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const fieldValue = () => evaluate(`document.querySelector('${increment}').value`);
       const cancel = '#progression-form [data-action=close-dialog]';
 
-      await openRule(bench);
+      await openRule(bench.id);
       await fill('[name=progressionRole]', 'main');
       assert.equal(await fieldValue(), '');
       await click(cancel);
       assert.equal(await evaluate(`document.querySelector('[data-item="${press.id}"] .plan-equipment')`), null);
-      await openRule(press);
+      await openRule(press.id);
       await fill('[name=progressionRole]', 'main');
       assert.equal(await fieldValue(), '');
       await click(cancel);
       // Reopen the same fixed-barbell card with an accessory role.
-      await openRule(press);
+      await openRule(press.id);
       await fill('[name=progressionRole]', 'accessory');
       assert.equal(await fieldValue(), '');
       await click(cancel);
       assert.deepEqual((await readState()).programs, fixture.programs);
 
-      await openRule(press);
+      await openRule(press.id);
       await fill('[name=progressionRole]', 'main');
       assert.equal(await fieldValue(), '');
       assert.equal(await evaluate(`document.querySelector('${increment}').placeholder`), '2.5');
@@ -523,14 +525,14 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(trigger('open-history-ai'));
       assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /加重幅度 2\.5 kg/);
       await click('[data-tab=plan]');
-      await openRule(press);
+      await openRule(press.id);
       await fill(increment, 3);
       await saveRule();
-      await openRule(press);
+      await openRule(press.id);
       assert.equal(await fieldValue(), '3');
       await click(trigger('inherit-progression'));
       await saveRule();
-      await openRule(press);
+      await openRule(press.id);
       assert.equal(await fieldValue(), '');
       assert.equal(await evaluate(`document.querySelector('${increment}').placeholder`), '2.5');
       await click(cancel);
@@ -599,7 +601,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       ]) {
         await load(finishedSquat); await click('[data-tab=plan]');
         assert.equal(await evaluate(`document.querySelector('${squatHint} strong').textContent`), '加重至 110 kg，或增加反覆');
-        await click(squatHint + ' button');
+        await click(squatHint);
         assert.deepEqual(await optionLabels(), ['110 kg，5 × 3', '107.5 kg，5 × 3']);
         assert.equal(await selectedLabel(), '110 kg，5 × 3');
         await chooseOption(2); await pressPath('reps');
@@ -646,7 +648,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await waitFor("!document.querySelector('#progression-form [data-dialog-error]').hidden");
       await fill(field('maxIncreasePct'),10); await click('#progression-form [type=submit]');
       await click(trigger('save-plan')); await saved();
-      await click(firstCard + ' .plan-menu summary'); await click(itemButton(first.id,'progression-item'));
+      await click(firstCard + ' .plan-menu summary'); await openRule(first.id);
       await click(section + ' summary');
       assert.equal(await evaluate(`document.querySelector('${field('maxSteps')}').placeholder`),'4');
       await fill(field('maxSteps'),3);
@@ -658,7 +660,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       lift.rows = lift.rows.map(row=>row.itemId===first.id ? updateRow(row,{rpe:6},true) : row);
       await load(saveSession(configured,{...lift,ended:true})); await click('[data-tab=plan]');
       assert.match(await evaluate(`document.querySelector('${hint} strong').textContent`),/加重至 105 kg/);
-      await click(hint + ' button');
+      await click(hint);
       assert.deepEqual(await optionLabels(), [105,102.5,107.5].map(weight => `${weight} kg，${first.sets.filter(s => !s.warmup).length} × ${first.sets.find(s => !s.warmup).value}`));
       await chooseOption(3);
       assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"),/107.5 kg/);
@@ -685,7 +687,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         await load(before); await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="2"]');
         const prompt = `[data-item="${db.id}"] .plan-suggestion`;
         assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`), custom ? '下一個重量 30 lb' : '加重至 30 lb');
-        await click(prompt+' button');
+        await click(prompt);
         const submit = '#progression-apply-form [type=submit]';
         assert.equal(await evaluate(`document.querySelector('${submit}').disabled`), custom);
         assert.equal(await selectedLabel(), custom ? undefined : '30 lb，3 × 8');
@@ -695,7 +697,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         await waitFor("document.querySelector('[name=progressionRole]').value==='accessory'");
         await click('#progression-form [data-action=close-dialog]');
         assert.deepEqual((await readState()).programs, before.programs);
-        await click(prompt+' button');
+        await click(prompt);
         if (custom) await chooseOption(1);
         assert.doesNotMatch(await evaluate("document.querySelector('#exercise-dialog').innerText"), /總量|[%％]|最高 RPE/);
         await click(submit); await saved();
@@ -717,7 +719,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="2"]');
       const prompt = `[data-item="${db.id}"] .plan-suggestion`;
       assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`),'增加反覆');
-      await click(prompt+' button');
+      await click(prompt);
       assert.ok(await evaluate(`document.querySelector('${pathButton('weight')}').disabled`));
       assert.equal(await evaluate("document.querySelector('#progression-path-reason').textContent"),'各組做到 12 下後才能加重');
       assert.equal(await selectedLabel(),'20 lb，各組 11 下');
@@ -738,7 +740,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await load(finished); await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="3"]');
       const prompt = `[data-item="${card.id}"] .plan-suggestion`;
       assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`),'加重至 55 kg');
-      await click(prompt+' button');
+      await click(prompt);
       assert.equal(await selectedLabel(),`55 kg，${card.sets.length} × 8`);
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-progression-diff] tbody td:last-child'),c=>c.textContent)"),
         card.sets.map(() => '機台重量 55 kg × 8 下'));
@@ -761,7 +763,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="3"]');
       const prompt = `[data-item="${card.id}"] .plan-suggestion`;
       assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`),'增加反覆，或手選 50 kg');
-      await click(prompt+' button');
+      await click(prompt);
       assert.equal(await selectedLabel(),'40 kg，3 × 6'); await click(pathButton('weight'));
       const submit = '#progression-apply-form [type=submit]';
       assert.equal(await selectedLabel(),undefined);
@@ -792,7 +794,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         const reason = tiny ? /0.2 kg.*1.25 kg.*6 下/ : /50 kg.*25%.*10%/;
         assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`), tiny ? '維持目前處方' : '下一個重量 50 kg');
         assert.match(exportWeekly(finished, '2026-11-03', '2026-11-03'), reason);
-        await click(prompt+' button');
+        await click(prompt);
         assert.doesNotMatch(await evaluate("document.querySelector('#exercise-dialog').innerText"), reason);
         if (tiny) assert.equal(await evaluate("document.querySelector('#progression-apply-form [type=submit]')"),null);
         else {
@@ -823,17 +825,28 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     });
     await check('課表卡只在有變動時顯示預覽，本卡輸入或規則草稿會收起舊建議', async () => {
       await load(complete); await click('[data-tab=plan]');
-      const field = firstCard + ' [data-plan-field=weight]';
+      const field = `${firstCard} [data-set="${first.sets[0].id}"] [data-plan-field=weight]`;
       const showingHint = () => evaluate(`!!document.querySelector('${hint}')`);
+      const fieldFocused = () => evaluate(`document.activeElement === document.querySelector('${field}')`);
       assert.equal(await evaluate("document.querySelectorAll('.plan-suggestion').length"), 1);
       assert.equal(await evaluate(`document.querySelector('${hint} strong').textContent`), '加重至 62.5 kg');
       const move = complete.exercises.find(entry => entry.id === first.exerciseId);
-      assert.equal(await evaluate(`document.querySelector('${hint} button').getAttribute('aria-label')`), '預覽調整：' + move.name);
-      await evaluate(`document.querySelector('${field}').focus()`);
-      await fill(field, -1);
+      assert.equal(await evaluate(`document.querySelector('${hint}').getAttribute('aria-label')`), '預覽調整：' + move.name);
+      await click(itemButton(first.id, 'expand-card'));
+      await evaluate(`(() => {
+        const input = document.querySelector('${field}');
+        input.focus();
+        input.select();
+      })()`);
+      assert.equal(await fieldFocused(), true, '展開後可聚焦第一組重量欄');
+      await send('Input.insertText', { text: '-1' });
+      assert.equal(await evaluate(`document.querySelector('${field}').value`), '-1');
+      assert.equal(await evaluate(`document.querySelector('${field}').validity.rangeUnderflow`), true, '負重量低於欄位下限');
+      assert.equal(await fieldFocused(), true, '輸入無效重量後焦點仍在第一組重量欄');
       assert.equal(await showingHint(), false);
-      assert.ok(await evaluate(`document.activeElement === document.querySelector('${field}:invalid')`));
+      await screenshot('plan-invalid-weight-focus.png');
       await fill(field, 61);
+      assert.equal(await evaluate(`document.querySelector('${field}').validity.valid`), true, '改回正重量後欄位有效');
       assert.equal(await showingHint(), false);
       await openReason(first.id);
       assert.match(await evaluate("document.querySelector('#exercise-dialog').textContent"), /請先儲存後重新計算/);
@@ -853,8 +866,18 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
 
     await check('320、375、390 px 三語及深淺模式，雙路標題單行且預覽按鈕完整', async () => {
       await load(finishedSquat); await click('[data-tab=plan]');
-      await verifyHintContrast(squatHint);
       if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
+      await evaluate("import('./src/i18n.mjs').then(m => m.setLanguage('zh-Hant'))");
+      await send('Emulation.setDeviceMetricsOverride', { width:320, height:844, deviceScaleFactor:1, mobile:true });
+      await send('Emulation.setEmulatedMedia', { features:[{ name:'prefers-color-scheme', value:'light' }] });
+      const toggle = itemButton(squat.id, 'expand-card');
+      assert.equal(await evaluate(`document.querySelector('${toggle}').ariaExpanded`), 'false');
+      assert.equal(await evaluate(`document.querySelector('${squatHint}').checkVisibility()`), false, '收合時隱藏預覽調整');
+      await screenshot('progression-card-320-collapsed.png');
+      await click(toggle);
+      assert.equal(await evaluate(`document.querySelector('${toggle}').ariaExpanded`), 'true');
+      assert.equal(await evaluate(`document.querySelector('${squatHint}').checkVisibility()`), true, '展開後顯示預覽調整');
+      await verifyHintContrast(squatHint);
       for (const lang of ['zh-Hant', 'en', 'ja']) {
         await evaluate(`(async()=>{(await import('./src/i18n.mjs')).setLanguage('${lang}')})()`);
         for (const width of [320, 375, 390]) {
@@ -862,16 +885,18 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
           for (const scheme of ['light', 'dark']) {
             await send('Emulation.setEmulatedMedia', { features:[{ name:'prefers-color-scheme', value:scheme }] });
             await evaluate(`document.querySelector('${squatCard}').scrollIntoView({block:'start',behavior:'instant'})`);
+            await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
             const layout = await evaluate(`(() => {
-              const box = document.querySelector('${squatHint}'), title = box.querySelector('strong'), button = box.querySelector('button');
+              const box = document.querySelector('${squatHint}'), title = box.querySelector('strong'), button = box.querySelector('span');
               const text = title.getBoundingClientRect(), link = button.getBoundingClientRect(), style = getComputedStyle(title);
+              const point = {x:link.x + link.width / 2, y:link.y + link.height / 2};
               return {
-                title:title.textContent, link:button.textContent, arrow:getComputedStyle(button,'::after').content,
+                title:title.textContent, link:button.textContent, arrow:getComputedStyle(button,'::after').content, point,
                 singleLine:style.whiteSpace === 'nowrap' && text.height <= parseFloat(style.lineHeight) + 1,
                 font:parseFloat(style.fontSize), ellipsis:style.textOverflow, fits:title.scrollWidth <= title.clientWidth,
                 visible:link.top >= 0 && link.bottom < innerHeight && link.left >= text.right && link.right <= innerWidth &&
                   link.height >= 44 && button.scrollWidth <= button.clientWidth + 1 &&
-                  document.elementFromPoint(link.x+link.width/2,link.y+link.height/2) === button,
+                  document.elementFromPoint(point.x,point.y) === button,
                 noDetails:box.children.length === 2 && !box.querySelector('small'), within:document.documentElement.scrollWidth <= innerWidth
               };
             })()`);
@@ -888,11 +913,13 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
               assert.ok(layout.fits, `完整中文標題 ${width} px`);
               await screenshot(`progression-153-card-${width}-${scheme}.png`);
             }
+            for (const type of ['mousePressed', 'mouseReleased']) {
+              await send('Input.dispatchMouseEvent', {type, ...layout.point, button:'left', clickCount:1});
+            }
+            assert.equal(await evaluate(`document.querySelector('${pathButton('weight')}').getAttribute('aria-pressed')`),'true');
+            assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /110 kg/);
+            await click('#progression-apply-form [data-action=close-dialog]');
           }
-          await click(squatHint + ' button');
-          assert.equal(await evaluate(`document.querySelector('${pathButton('weight')}').getAttribute('aria-pressed')`),'true');
-          assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /110 kg/);
-          await click('#progression-apply-form [data-action=close-dialog]');
         }
       }
       await send('Emulation.setEmulatedMedia', { features:[{ name:'prefers-color-scheme', value:'light' }] });
@@ -902,11 +929,11 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await load(complete); await click('[data-tab=plan]');
       const unrelated = `[data-item="${second.id}"] [data-plan-field=value]`;
       await fill(unrelated, 13);
-      await click(hint + ' button');
+      await click(hint);
       assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /62.5 kg/);
       await click('#progression-apply-form [data-action=close-dialog]');
       assert.equal((await readState()).programs.length, complete.programs.length);
-      await click(hint + ' button');
+      await click(hint);
       await click('#progression-apply-form [type=submit]'); await saved();
       await waitFor("!document.querySelector('#exercise-dialog').open");
       const after = await readState();
@@ -921,7 +948,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     });
     await check('另一分頁更改實績後，過期處方不能寫入', async () => {
       await load(complete); await click('[data-tab=plan]');
-      await click(hint + ' button');
+      await click(hint);
       const changed = structuredClone(complete);
       changed.sessions[0].rows[0].actual.rpe = 9;
       await evaluate(`(async()=>{const s=await(await import('./src/storage.mjs')).openStore();try{await s.save(${JSON.stringify(changed)})}finally{s.close()}})()`);
@@ -934,7 +961,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click('#progression-apply-form [data-action=close-dialog]');
     });
     await check('另一分頁已儲存新處方，舊預覽確認保留新版本與實績', async () => {
-      await load(complete); await click('[data-tab=plan]'); await click(hint+' button');
+      await load(complete); await click('[data-tab=plan]'); await click(hint);
       const edited = structuredClone(currentProgram(complete).days);
       edited[0].items[0].sets[0].value += 1;
       const newer = reviseProgram(complete,edited,'2026-12-05');
@@ -972,7 +999,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(await evaluate(`document.querySelector('${hint}.reduce strong').textContent`), '降重或減一組');
       await verifyHintContrast();
       await screenshot('plan-progression-reduction.png');
-      await click(hint + ' button');
+      await click(hint);
       assert.doesNotMatch(await evaluate("document.querySelector('#exercise-dialog').innerText"), /連續|[%％]|總量/);
       assert.ok(await evaluate("!!document.querySelector('select[name=progressionChoice]') && !document.querySelector('[data-progression-path]')"));
       await click('#progression-apply-form [data-action=close-dialog]');

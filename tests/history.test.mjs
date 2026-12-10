@@ -99,7 +99,7 @@ test('H04 只有一次訓練：單點，最高最低皆為該數值', () => {
   assert.deepEqual([series.min, series.max], [80, 80]);
 });
 
-test('H05 單側農夫走路：左 24、26，右 24、24，左右獨立取最佳與極值', () => {
+test('H05 單側農夫走路：左右分線按步數畫圖並保留各組的重量', () => {
   const exercise = { id: 'farmer', name: '單側農夫走路', mode: 'steps', weightBasis: 'dumbbell', unilateral: true };
   const series = chartSeries([24, 26].map((weight, index) => session([
     record(weight, 30, exercise, { side: 'left' }),
@@ -108,20 +108,18 @@ test('H05 單側農夫走路：左 24、26，右 24、24，左右獨立取最佳
   assert.equal(series.length, 2);
   const left = series.find(entry => entry.side === 'left');
   const right = series.find(entry => entry.side === 'right');
-  assert.deepEqual(values(left), [24, 26]);
-  assert.deepEqual([left.min, left.max], [24, 26]);
-  assert.deepEqual(values(right), [24, 24]);
-  assert.deepEqual([right.min, right.max], [24, 24]);
+  assert.deepEqual([values(left), values(right)], [[30,30],[30,30]]);
+  assert.deepEqual([left.min,left.max,right.min,right.max,left.unit], [30,30,30,30,'步']);
+  assert.deepEqual(left.points.map(point => point.row.actual.weight), [24,26]);
 });
 
-test('H06／P73 懸吊徒手 40 秒與加重 10×25 秒：一條線畫額外重量，原值仍可點選', () => {
+test('H06／P73 懸吊徒手 40 秒與加重 10×25 秒：依重量口徑分線，各點保留秒數', () => {
   const sessions = sequence([[null, 40], [10, 25]], {
     id: 'hang', name: '懸吊', mode: 'seconds', weightBasis: 'added',
   });
-  const [line, ...others] = chartSeries(sessions);
-  assert.deepEqual(others, []);
-  assert.deepEqual([values(line), line.unit, line.min, line.max], [[0, 10], 'kg', 0, 10]);
-  assert.deepEqual(line.points.map(point => point.row.actual.value), [40, 25]);
+  const lines = chartSeries(sessions);
+  assert.deepEqual(lines.map(line => [line.weightBasis,line.unit,values(line)]), [['bodyweight','秒',[40]],['weighted','秒',[25]]]);
+  assert.deepEqual(lines.map(line => line.points[0].row.actual.weight), [null,10]);
   assert.deepEqual(statistics(sessions).best.map(best => best.row.actual), [{ weight: 10, value: 25, rpe: null }]);
 });
 
@@ -147,14 +145,13 @@ test('v6 懸吊兩場備份匯入後保留原值與兩組，最佳與折線使�
   const stats = statistics(sessions);
   assert.equal(stats.sets, 2);
   assert.deepEqual(stats.best.map(entry => entry.row.actual), [{ weight: 10, value: 25, rpe: null }]);
-  assert.deepEqual(chartSeries(sessions).map(values), [[0, 10]]);
+  assert.deepEqual(chartSeries(sessions).map(values), [[40],[25]]);
 });
 
-test('P73 引體向上三次 −20×8、−10×8、留白×6：最佳徒手，一條線畫 −20、−10、0 kg', () => {
+test('P73 引體向上三次 −20×8、−10×8、留白×6：最佳徒手，輔助以正值畫圖，徒手另按次數', () => {
   const sessions = sequence([[-20, 8], [-10, 8], [null, 6]], pullUp);
-  const [line, ...others] = chartSeries(sessions);
-  assert.deepEqual(others, []);
-  assert.deepEqual([values(line), line.unit, line.min, line.max], [[-20, -10, 0], 'kg', -20, 0]);
+  const lines = chartSeries(sessions);
+  assert.deepEqual(lines.map(line => [line.weightBasis,line.unit,values(line)]), [['assisted','kg',[20,10]],['bodyweight','下',[6]]]);
   assert.deepEqual(statistics(sessions).best.map(best => best.row.actual), [{ weight: null, value: 6, rpe: null }]);
 });
 
@@ -169,16 +166,16 @@ test('P73 同動作同口徑的左右側共用 kg，其他記錄方式仍使用�
     session([record(0, 8, exercise, { side: 'left' }), record(-10, 9, exercise, { side: 'right' })]),
     session([record(null, 30, { ...exercise, mode: 'seconds' }, { side: 'left' })], 1),
   ]);
-  assert.deepEqual(lines.map(line => [line.unit, values(line)]), [['kg', [0]], ['kg', [-10]], ['秒', [30]]]);
+  assert.deepEqual(lines.map(line => [line.unit, values(line)]), [['下', [8]], ['kg', [10]], ['秒', [30]]]);
 });
 
-test('H07 槓鈴臥推重量留白：該次不畫點，亦不建立空圖', () => {
+test('H07 槓鈴臥推重量留白：保留當日資料不完整的點', () => {
   const exercise = { id: 'bench', name: '槓鈴臥推' };
   const sessions = sequence([[80, 5], [null, 5], [85, 3]], exercise);
   const [series] = chartSeries(sessions);
-  assert.deepEqual(values(series), [80, 85]);
-  assert.deepEqual(series.points.map(point => point.date), ['2026-11-23', '2026-11-25']);
-  assert.deepEqual(historyCharts([sessions[1]]), []);
+  assert.deepEqual(values(series), [80, null, 85]);
+  assert.deepEqual(series.points.map(point => point.date), ['2026-11-23','2026-11-24','2026-11-25']);
+  assert.equal(chartSeries([sessions[1]])[0].points[0].volume, null);
 });
 
 test('同日期保留每次訓練各一點，按日期排序且不變更輸入資料', () => {
@@ -211,7 +208,7 @@ test('相同動作變更記錄方式或重量口徑：保留當時設定，分�
   ]);
 });
 
-test('未計次、未確認、空白主要值、熱身與未知重量均不參與圖表', () => {
+test('未計次、未確認及熱身不入圖，缺少數值的已確認工作組標示不完整', () => {
   const sessions = [
     { ...session([record(200, 5)], 0), counted: false },
     session([record(180, 5, {}, { confirmed: false })], 1),
@@ -219,7 +216,8 @@ test('未計次、未確認、空白主要值、熱身與未知重量均不參�
     session([record(140, 5, {}, { warmup: true })], 3),
     session([record(null, 5)], 4),
   ];
-  assert.deepEqual(historyCharts(sessions), []);
+  const [line] = chartSeries(sessions);
+  assert.deepEqual(line.points.map(point => [point.sessionId,point.volume]), [[sessions[2].id,null],[sessions[4].id,null]]);
 });
 
 test('沿用 E9 同重取主要值較大者，點選保留該組 RPE；只記秒數取最長', () => {

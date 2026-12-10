@@ -201,6 +201,8 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click(`[data-action=open-session][data-id="${json.sessions.at(-1).id}"]`);
     assert.equal(await value(field(pullRows[2], 'weight')), '5', '重開依已填重量展開');
+    assert.equal(await value(field(pullRows[1], 'weight')), '0');
+    assert.equal(await evaluate(`document.querySelector('${pullRows[1]} .original-weight').textContent`), '徒手');
   });
 
   await check('上次輔助與重量×秒數負目標自動展開，手動收起保留 −20，純秒數無重量', async () => {

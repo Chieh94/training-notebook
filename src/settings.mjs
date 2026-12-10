@@ -7,8 +7,8 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
-  cloud: '雲端同步', ai: '本週訓練報告',
-  exercises: '動作清單', equipment: '槓鈴・槓片・啞鈴・壺鈴', shortcut: '休息計時與捷徑', backups: '備份與還原', language: '語言',
+  cloud: '雲端同步與登入', ai: '本週訓練報告',
+  exercises: '動作清單', equipment: '器材與重量', shortcut: '休息計時與提醒', backups: '備份與還原', language: '語言',
   author: '作者資訊',
 };
 
@@ -43,21 +43,22 @@ export function authorInfo() {
 
 function settingRow(page, detail = '', note = '') {
   return `<button type="button" class="setting-row" data-action="open-setting" data-section="${page}">
-    <span>${t(settingTitles[page])}${note}</span>
-    <span class="setting-detail">${escapeHTML(detail)}</span><span aria-hidden="true">›</span></button>`;
+    <span>${t(settingTitles[page])}</span>
+    <span class="setting-detail">${note || escapeHTML(detail)}</span><span aria-hidden="true">›</span></button>`;
 }
 
 export function settingsList(profile, cloudNote, pushEnabled = false, checking = false) {
   const progression = `<button type="button" class="setting-row" data-action="progression-defaults" aria-haspopup="dialog">
     <span>${t('全域升降重規則')}</span><span class="setting-detail"></span><span aria-hidden="true">›</span></button>`;
+  const personal = `<button type="button" class="setting-row" data-action="personal-info"><span>${t('個人資料')}</span><span aria-hidden="true">›</span></button>`;
   const groups = [
-    settingRow('cloud', '', cloudNote),
-    settingRow('ai'),
-    settingRow('exercises') + progression + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', profile.shortcutEnabled && !pushEnabled ? t('已設定') : ''),
-    settingRow('language', languages[getLanguage()]) + settingRow('backups') + settingRow('author')
-      + `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`,
+    ['訓練', settingRow('ai') + personal + settingRow('exercises') + progression
+      + settingRow('equipment', t('槓鈴、槓片、啞鈴、壺鈴'))
+      + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑'))],
+    ['資料', settingRow('cloud','',cloudNote) + settingRow('backups')],
+    ['一般', settingRow('language',languages[getLanguage()]) + settingRow('author') + `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`],
   ];
-  return `<div class="settings-list">${groups.map(html => `<div class="settings-group">${html}</div>`).join('')}</div>`;
+  return `<div class="settings-list">${groups.map(([title,html])=>`<section><h2>${t(title)}</h2><div class="settings-group">${html}</div></section>`).join('')}</div>`;
 }
 
 function numberSetting(label, name, value, limits, unit = '') {

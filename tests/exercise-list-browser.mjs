@@ -60,6 +60,8 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   };
 
   await check('新動作清單背部 17 項、其餘 10 部位各 15 項，摺疊與搜尋保留原展開狀態', async () => {
+    await waitFor("navigator.serviceWorker.controller?.state === 'activated'");
+    await send('Network.clearBrowserCache');
     await loadList(library);
     const titles = await evaluate(`${groups}.map(group => group.querySelector('summary').textContent.trim())`);
     assert.equal(titles.length, 11);
@@ -128,6 +130,8 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     const lateral = byName('啞鈴側平舉');
     const files = [1, 2, 3].map(n => `/figures/dumbbell-lateral-raise-${n}.svg`);
     await fill('#exercise-search', lateral.name);
+    await waitFor("navigator.serviceWorker.controller?.state === 'activated'");
+    await evaluate(`document.querySelector('${detailButton(lateral.id)} img').decode()`);
     const openLateral = async () => {
       await click(detailButton(lateral.id));
       assert.equal(await evaluate("document.querySelector('#page-title').textContent"), lateral.name);

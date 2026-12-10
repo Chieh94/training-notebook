@@ -1,9 +1,9 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-eaa8ca3421bc0e8f96ce0f301e87e5133c9ae5237e8110c798ac804535a1d3d1';
+const CACHE_NAME = 'training-notebook-22a62d1229d264200f8e18f6a6745bcac8227457584af06bb36f2b2698077941';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 const ASSETS = [
-  './src/progress.mjs', './src/update.mjs', './src/history-editor.mjs',
+  './src/session-card-settings.mjs', './src/card-measures.mjs', './src/progress.mjs', './src/update.mjs', './src/history-editor.mjs',
   './', './index.html', './styles.css', './src/app.mjs', './src/i18n.mjs', './src/i18n-exercises.mjs', './src/i18n-app.mjs', './src/i18n-plan.mjs', './src/i18n-settings.mjs', './src/i18n-cloud.mjs', './src/core.mjs', './src/library.mjs',
   './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',

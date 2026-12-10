@@ -37,10 +37,10 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
   });
 
   const pages = [
-    ['cloud', 'Cloud sync', 'クラウド同期'],
+    ['cloud', 'Cloud sync and sign-in', 'クラウド同期とログイン'],
     ['ai', 'Weekly training report', '週間トレーニングレポート'],
-    ['equipment', 'Barbells, plates, dumbbells & kettlebells', 'バーベル・プレート・ダンベル・ケトルベル'],
-    ['shortcut', 'Rest timer and shortcut', '休憩タイマーとショートカット'],
+    ['equipment', 'Equipment and weights', '器具と重量'],
+    ['shortcut', 'Rest timer and reminders', '休憩タイマーと通知'],
     ['backups', 'Backup and restore', 'バックアップと復元'],
     ['language', 'Language', '言語'],
   ];

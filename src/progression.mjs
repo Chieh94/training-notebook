@@ -188,6 +188,7 @@ const same = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 export { same as sameProgressionConfig };
 const official = item => item.sets.filter(set => !set.warmup);
 const uniform = values => values.length && values[0] != null && values.every(v => v === values[0]) ? values[0] : null;
+import { isWalk, rowMode } from './card-measures.mjs';
 const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
 export const hasProgressionRecord = session => session.counted && session.rows.some(row => isMainRow(row) && confirmedResult(row));
 
@@ -245,8 +246,10 @@ function evidence(session, item, policy, options) {
   const sets = official(item);
   const plannedLoad = sets.map(set => nativeLoad(set, equipment));
   const allPlanBlank = sets.every(set => set.weight == null);
-  const expectedRows = sets.length * (item.exercise.unilateral ? 2 : 1);
-  const rows = session.rows.filter(row => isMainRow(row) && row.itemId === item.id && !row.added && !(row.plannedWarmup ?? row.warmup));
+  const plannedRows = session.rows.filter(row => isMainRow(row) && row.itemId === item.id && !row.added && !(row.plannedWarmup ?? row.warmup));
+  const walking = isWalk(item.exercise.mode);
+  const rows = walking ? plannedRows.filter(row => rowMode(row) === item.exercise.mode && row.target.value != null) : plannedRows;
+  const expectedRows = walking ? rows.length : sets.length * (item.exercise.unilateral ? 2 : 1);
   // Imported rows can appear in either order. Report each set in planned order and its left side first.
   const setOrder = new Map(sets.map((set, index) => [set.id, index]));
   rows.sort((a, b) => setOrder.get(a.setId) - setOrder.get(b.setId) || Number(a.side === 'right') - Number(b.side === 'right'));
@@ -889,6 +892,10 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     if (!item?.progression || item.exercise.id !== current.exercise.id) {
       priorIdentity = null; priorActual = null; successes = 0; failures = 0;
       regressionCount = 0; priorRegressionLoad = null;
+      continue;
+    }
+    if (isWalk(item.exercise.mode) && !entry.rows.some(row => row.itemId === itemId && isMainRow(row) && !row.added && !row.warmup && confirmedResult(row) && rowMode(row) === item.exercise.mode && row.target.value != null)) {
+      if (entry === session) return null;
       continue;
     }
     const data = evidence(entry, item, previewPolicy === undefined ? item.bodyweightPolicy : previewPolicy, options);

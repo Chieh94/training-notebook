@@ -152,11 +152,11 @@ for (const [mode, unit] of [['time','秒'], ['seconds','秒'], ['steps','步'], 
   });
 }
 
-test('輔助重量使用負號，動作備註只留在設定及訓練頁', () => {
+test('負數以輔助重量呈現，動作備註只留在設定及訓練頁', () => {
   const state = fixtureState();
   Object.assign(state.exercises[0], { weightBasis: 'added', note: '站在輔助踏板上' });
   const text = report(workout(state, WEEK, [{ value: 8, weight: -20 }]));
-  assert.match(text, /−20 kg × 8/);
+  assert.match(text, /輔助 20 kg × 8/);
   assert.doesNotMatch(text, /站在輔助踏板上/);
 });
 
@@ -176,7 +176,7 @@ test('舊備份匯出保留背景、提問原文和 v6 訓練內容', () => {
 基準背景
 重量單位：kg
 升降重：目前未啟用。本週場次當時未記錄規則。
-增減重量（舊）以負數記輔助，留白代表徒手，不含體重。
+增減重量以負數記輔助，留白代表徒手，不含體重。
 ## 本週 2026-11-23～2026-11-29
 預計 1 次；實際 1／1 次。
 依序訓練：2026-11-23 訓練一。

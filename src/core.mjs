@@ -1,11 +1,12 @@
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises, displayExerciseName, isEarlySeedOrigin, libraryFamilyId } from './library.mjs';
-import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, weightBasisLabel } from './plan-equipment.mjs';
+import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, usesKettlebell, weightBasisLabel } from './plan-equipment.mjs';
 export { WEIGHT_BASES, planEquipmentChoices };
 import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
+import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
-import { TRAINING_GROUP_VERSION, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
+import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
@@ -24,7 +25,7 @@ export const BODYWEIGHT_PROGRESSION_VERSION = 13;
 export const ASSISTED_CARD_VERSION = 14;
 export const CONFIRMED_ASSISTANCE_VERSION = 15;
 export const PROGRESSION_ROLES_VERSION = 19;
-export const SCHEMA_VERSION = KETTLEBELL_VERSION;
+export const SCHEMA_VERSION = CARD_MEASURES_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -111,7 +112,7 @@ function validateValues(values, exercise, allowClearedRack = true) {
     if (result[key] === '' || result[key] === undefined) result[key] = null;
     const signedWeight = key === 'weight' && exercise.weightBasis === 'added' && exercise.mode !== 'time';
     if (result[key] !== null && (!Number.isFinite(result[key]) || (!signedWeight && result[key] < 0))) {
-      throw new Error(t('請填有效數值，只有增減重量（舊）可填負數'));
+      throw new Error(t('請填有效數值，只有增減重量可填負數'));
     }
   }
   if (!matchesDumbbellKg(result.weightLb, result.weight)) delete result.weightLb;
@@ -129,6 +130,14 @@ function validateValues(values, exercise, allowClearedRack = true) {
 
 function setTargets(set, exercise) {
   const targets = { value: set.value, weight: set.weight, weightLb: set.weightLb, rpe: null };
+  if (Object.hasOwn(set, 'otherWalkValue')) {
+    if (!isWalk(exercise.mode) || set.otherWalkValue !== null && !(Number.isFinite(set.otherWalkValue) && set.otherWalkValue >= 0)) throw new Error(t('動作設定不完整'));
+    targets.otherWalkValue = set.otherWalkValue;
+  }
+  if (set.stockUnit) {
+    if (!physicalStock(exercise) || !isWeightUnit(set.stockUnit)) throw new Error(t('重量單位'));
+    targets.stockUnit = set.stockUnit;
+  }
   if (set.weightUnit === 'lb') Object.assign(targets, { weightUnit: 'lb', inputWeightBasis: set.inputWeightBasis });
   if (Object.hasOwn(set, 'rackPosition')) targets.rackPosition = set.rackPosition;
   return validateValues(targets, exercise, false);
@@ -326,7 +335,7 @@ export function updateExercise(state, exerciseId, patch, planDraft = []) {
     ((item.weightBasis ?? updated.weightBasis) !== 'added' || updated.mode === 'time')))) {
     throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
   }
-  const schemaVersion = Math.max(state.schemaVersion, updated.setRack ? 7 : 0, updated.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0,
+  const schemaVersion = Math.max(state.schemaVersion, updated.sharedAssistance ? CARD_MEASURES_VERSION : 0, updated.setRack ? 7 : 0, updated.machineUnit === 'lb' ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     updated.customLibraryId ? BODYWEIGHT_PROGRESSION_VERSION : 0,
     isEarlySeedOrigin(updated.id, origin) ? BAR_AND_ORIGIN_VERSION : 0);
   const freezeCharts = !Object.hasOwn(state.profile, 'historyChartIds') && existing.name !== updated.name &&
@@ -371,6 +380,8 @@ export function planExercise(exercise, item, catalog) {
   const weightBasis = item.weightBasis ?? exercise.weightBasis;
   const weightedTimer = exercise.mode === 'time' && (item.weightBasis === 'barbell' || item.weightBasis === 'dumbbell');
   const move = { ...exercise, weightBasis, mode: weightedTimer ? 'seconds' : exercise.mode, restSeconds: item.restSeconds ?? exercise.restSeconds };
+  if (isWalk(item.walkMode)) move.mode = item.walkMode;
+  if (item.stockUnit && weightBasis === 'dumbbell') move.equipmentZone = item.stockUnit;
   const origin = libraryEquipmentId(exercise, catalog);
   if (origin && origin !== move.equipmentOrigin) move.equipmentOrigin = origin;
   if (weightBasis === 'barbell' && isSpecialBarOrigin(origin)) {
@@ -389,6 +400,11 @@ export function planExercise(exercise, item, catalog) {
     else delete move.machineUnit;
     if (item.loadEquipment.step != null) move.machineStep = item.loadEquipment.step;
     else delete move.machineStep;
+  }
+  if (weightBasis === 'assisted' && !item.assistanceMachine && exercise.sharedAssistance) {
+    move.machineUnit = exercise.sharedAssistance.unit === 'lb' ? 'lb' : undefined;
+    if (!move.machineUnit) delete move.machineUnit;
+    move.machineStep = exercise.sharedAssistance.step;
   }
   if (weightBasis === 'assisted' && item.assistanceMachine) {
     if (item.assistanceMachine.unit === 'lb') move.machineUnit = 'lb';
@@ -411,7 +427,7 @@ function progressionPrescription(item, move, rule) {
       set.weightUnit ?? null, set.inputWeightBasis ?? null, set.rackPosition ?? null]);
   const fields = Object.keys(rule).sort().map(key => [key, rule[key]]);
   return JSON.stringify([item.exerciseId, move.weightBasis, move.mode, move.unilateral, fields, sets,
-    item.rackProgression, item.externalUnit, item.assistanceMachine?.unit, item.assistanceMachine?.step, item.loadEquipment?.id, item.loadEquipment?.unit, item.loadEquipment?.step]);
+    item.rackProgression, item.stockUnit, item.externalUnit, item.assistanceMachine?.unit, item.assistanceMachine?.step, item.loadEquipment?.id, item.loadEquipment?.unit, item.loadEquipment?.step]);
 }
 
 export function reviseProgram(state, days, date, defaults) {
@@ -455,6 +471,12 @@ export function reviseProgram(state, days, date, defaults) {
         overrides.loadEquipment = clone(item.loadEquipment);
         schemaVersion = Math.max(schemaVersion, EQUIPMENT_VERSION);
       }
+      if (item.walkMode || item.stockUnit || item.independentWeightUnits) {
+        if (item.walkMode && (!isWalk(original.mode) || !isWalk(item.walkMode))) throw new Error(t('動作設定不完整'));
+        if (item.stockUnit && (effectiveBasis !== 'dumbbell' || !isWeightUnit(item.stockUnit))) throw new Error(t('重量單位'));
+        for (const key of ['walkMode', 'stockUnit', 'independentWeightUnits']) if (Object.hasOwn(item, key)) overrides[key] = item[key];
+        schemaVersion = Math.max(schemaVersion, CARD_MEASURES_VERSION);
+      }
       const previousAssistance = (prior || warmupSource)?.availableAssistance;
       validateBodyweightCard(item, original, state, previousAssistance && sameProgressionConfig(previousAssistance, item.availableAssistance));
       for (const key of ['loadPrompt','rackProgression','rackOrder','externalUnit','assistanceMachine','availableAssistance']) {
@@ -493,7 +515,8 @@ export function reviseProgram(state, days, date, defaults) {
         if (setIds.has(setId)) throw new Error(t('課表組 ID 重複'));
         setIds.add(setId);
         const target = setTargets(set, exercise);
-        if ((item.loadEquipment || item.weightBasis === 'weighted') && !validCardLoad(exercise, target)) throw new Error(t('原始磅數與公斤數不符'));
+        if (!item.independentWeightUnits && (item.loadEquipment || item.weightBasis === 'weighted') && !validCardLoad(exercise, target)) throw new Error(t('原始磅數與公斤數不符'));
+        if (target.stockUnit || Object.hasOwn(target, 'otherWalkValue')) schemaVersion = Math.max(schemaVersion, CARD_MEASURES_VERSION);
         if (target.weightUnit === 'lb') schemaVersion = Math.max(schemaVersion, target.inputWeightBasis === 'weighted' ? BODYWEIGHT_PROGRESSION_VERSION : NATIVE_MACHINE_POUNDS_VERSION);
         if (Object.hasOwn(target, 'rackPosition')) schemaVersion = Math.max(schemaVersion, 7);
         if (needsExactPlanPounds(target)) schemaVersion = Math.max(schemaVersion, EXACT_PLAN_POUNDS_VERSION);
@@ -578,7 +601,7 @@ function extraBodyweightReference(session, exercise, state) {
 }
 
 export function updateSessionBodyweight(session, value) {
-  if (value !== null && (!Number.isFinite(value) || value < 0)) throw new Error(t('請填有效數值，只有增減重量（舊）可填負數'));
+  if (value !== null && (!Number.isFinite(value) || value < 0)) throw new Error(t('請填有效數值，只有增減重量可填負數'));
   const rows = session.rows.map(row => usesBodyweightReference(row)
     ? { ...row, actual: { ...row.actual, weight: value ?? row.bodyweightReference } } : row);
   return { ...session, bodyweight: value, rows };
@@ -589,6 +612,7 @@ function makeRows(exercise, itemId, set, added, existingIds = [], reference = nu
     const rowId = id(`row-${set.id}-${side || 'both'}`, existingIds);
     const target = added ? emptyValues() : setTargets(set, exercise);
     const row = { id: rowId, itemId, setId: set.id, exercise: clone(exercise), side, target, actual: { ...clone(target), rpe: null }, confirmed: false, confirmedAt: null, failed: false, warmup: Boolean(set.warmup), plannedWarmup: Boolean(set.warmup), added };
+    delete row.actual.otherWalkValue;
     if (exercise.weightBasis === 'bodyweight' && !set.warmup) {
       row.bodyweightReference = reference;
       row.actual.weight = bodyweight ?? reference;
@@ -597,8 +621,9 @@ function makeRows(exercise, itemId, set, added, existingIds = [], reference = nu
   });
 }
 
-function makeDrop(parent, index, existingIds) {
+export function plannedDrop(parent, index, existingIds) {
   const actual = emptyValues();
+  if (parent.actual.walkMode) actual.walkMode = parent.actual.walkMode;
   if (usesBodyweightReference(parent)) actual.weight = parent.actual.weight;
   const row = { ...parent, id: id('drop', existingIds), dropOf: parent.id, dropIndex: index,
     target: emptyValues(), actual, confirmed: false, confirmedAt: null, failed: false };
@@ -611,7 +636,7 @@ export function appendDrop(session, parentId) {
   if (!parent || !isMainRow(parent) || parent.warmup || parent.plannedWarmup || !rowStatus(parent).done) throw new Error(t('請先確認主組'));
   const chain = dropsOf(session.rows, parent.id);
   if (chain.length >= 3) throw new Error(t('遞減段數須為 0–3'));
-  const drop = makeDrop(parent, chain.length + 1, session.rows.map(row => row.id));
+  const drop = plannedDrop(parent, chain.length + 1, session.rows.map(row => row.id));
   const rows = session.rows.slice();
   rows.splice(rows.indexOf(chain.at(-1) ?? parent) + 1, 0, drop);
   return { ...session, rows };
@@ -713,6 +738,7 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   let latest = null;
   for (const session of state.sessions) {
     if (session.progressionPaused || session.lightDay || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
+    if (isWalk(item.exercise.mode) && !session.rows.some(row => row.itemId === itemId && isMainRow(row) && row.confirmed && rowMode(row) === item.exercise.mode && walkTarget(row) != null)) continue;
     if (beforeActivation || session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
   }
   const source = latest?.plannedItems.find(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId);
@@ -737,7 +763,7 @@ export function startSession(state, day, date, sessionId) {
     for (const parent of makeRows(item.exercise, item.id, set, false, [], reference)) {
       rows.push(parent);
       for (let i = 1; i <= (set.dropCount ?? 0); i++) {
-        const drop = makeDrop(parent, i, dropIds);
+        const drop = plannedDrop(parent, i, dropIds);
         rows.push(drop);
         dropIds.add(drop.id);
       }
@@ -776,6 +802,8 @@ export function addSetToItem(session, itemId, state = { sessions: [] }) {
   }
   const reference = extraBodyweightReference(session, exercise, state);
   const added = extraSetRows(rows, exercise, itemId, reference, session.bodyweight);
+  const mode = session.cardMeasures?.[itemId]?.walkMode;
+  if (mode) for (const row of added) row.actual.walkMode = mode;
   return { ...session, rows: [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)] };
 }
 
@@ -797,7 +825,8 @@ export function addExtraRows(session, exercise, count = 1, history = [], bodywei
 
 export function rowStatus(row) {
   if (!row.confirmed || !filled(row.actual.value)) return { done: false, status: 'not-done' };
-  const target = row.target || emptyValues();
+  const target = isWalk(row.exercise.mode) ? { ...row.target, value: walkTarget(row) } : row.target || emptyValues();
+  if (isWalk(row.exercise.mode) && target.value == null) return { done: true, status: 'no-target' };
   const { weightBasis } = row.exercise;
   if (usesBodyweightReference(row)) {
     if (!filled(target.value)) return { done: true, status: 'no-target' };
@@ -867,7 +896,8 @@ export function saveSession(state, session) {
   const hasKettlebellStock = saved.plannedItems.some(item => item.progression?.equipment.kind === 'machine' && item.progression.equipment.weights?.length);
   const hasTrainingGroups = saved.plannedItems.some(item => item.group || Object.hasOwn(item, 'sideRestSeconds') || item.sets.some(set => Object.hasOwn(set, 'dropCount'))) ||
     saved.rows.some(row => !isMainRow(row) || Object.hasOwn(row.exercise, 'sideRestSeconds'));
-  const schemaVersion = Math.max(state.schemaVersion, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
+  const usesCardMeasures = saved.cardMeasures || saved.regrouped || saved.dropPlan || saved.rows.some(row => row.actual.walkMode || row.actual.stockUnit);
+  const schemaVersion = Math.max(state.schemaVersion, usesCardMeasures ? CARD_MEASURES_VERSION : 0, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
@@ -885,11 +915,21 @@ export function deleteSession(state, sessionId) {
 export function previousExercise(sessions, current, exercise) {
   const earlier = earlierSessions(sessions, current);
   const matches = row => isMainRow(row) && !row.warmup && row.exercise.id === exercise.id &&
-    row.exercise.mode === exercise.mode && row.exercise.weightBasis === exercise.weightBasis &&
-    row.exercise.loadEquipment?.id === exercise.loadEquipment?.id && row.exercise.loadEquipment?.unit === exercise.loadEquipment?.unit;
+    (row.exercise.mode === exercise.mode || isWalk(row.exercise.mode) && isWalk(exercise.mode)) &&
+    (row.exercise.weightBasis === exercise.weightBasis ||
+      [row.exercise.weightBasis, exercise.weightBasis].includes('added') && ['added','assisted','weighted','bodyweight'].includes(row.exercise.weightBasis) && ['added','assisted','weighted','bodyweight'].includes(exercise.weightBasis)) &&
+    row.exercise.loadEquipment?.id === exercise.loadEquipment?.id;
+  function compatible(row, source) {
+    if (rowMode(row) !== rowMode(source)) return false;
+    const target = interpretedRow(row), previous = interpretedRow(source);
+    if (target.exercise.weightBasis !== previous.exercise.weightBasis && !(row.exercise.weightBasis === 'added' && source.exercise.weightBasis === 'added')) return false;
+    const unit = row.confirmed || row.actual.weight != null && physicalStock(row.exercise) ? inputWeightUnit(row.exercise, row.actual)
+      : current.cardMeasures?.[row.itemId]?.weightUnit ?? (row.exercise.weightBasis === 'dumbbell' ? snapshotDumbbellZone(row.exercise) : row.exercise.externalUnit ?? row.exercise.machineUnit ?? 'kg');
+    return unit === inputWeightUnit(source.exercise, source.actual);
+  }
   for (let i = earlier.length - 1; i >= 0; i--) {
     const session = earlier[i];
-    const formalRows = session.rows.filter(matches);
+    const formalRows = session.rows.filter(row => matches(row) && (exercise.weightBasis === 'added' || row.exercise.weightBasis !== 'added' || interpretedRow(row).exercise.weightBasis === exercise.weightBasis));
     const rows = formalRows.filter(row => rowStatus(row).done);
     if (!rows.length) continue;
     const byRowId = new Map();
@@ -900,12 +940,12 @@ export function previousExercise(sessions, current, exercise) {
       const previous = formalRows.filter(row => row.side === side);
       currentRows.filter(row => row.side === side).forEach((row, index) => {
         const source = previous[index];
-        if (source && rowStatus(source).done) byRowId.set(row.id, source);
+        if (source && rowStatus(source).done && compatible(row, source)) byRowId.set(row.id, source);
         if (source) {
           const priorChain = previousDrops.get(source.id);
           for (const drop of currentDrops.get(row.id) ?? []) {
             const last = priorChain?.find(entry => entry.dropIndex === drop.dropIndex);
-            if (last && rowStatus(last).done) byRowId.set(drop.id, last);
+            if (last && rowStatus(last).done && compatible(drop, last)) byRowId.set(drop.id, last);
           }
         }
       });
@@ -934,6 +974,8 @@ function exportWeightBasis(exercise) {
 }
 
 export function formatRow(row, planned = false, translate = sourceText, includeRpe = true) {
+  const rawBasis = row.exercise.weightBasis;
+  row = interpretedRow(row, planned);
   const values = planned ? row.target : row.actual;
   const withRpe = result => includeRpe ? translate('{result}＠{rpe}', { result, rpe: values.rpe ?? '' }) : result;
   const failed = !planned && row.failed && rowStatus(row).done;
@@ -945,16 +987,20 @@ export function formatRow(row, planned = false, translate = sourceText, includeR
     : translate('{value}（失敗）', { value });
   const interpretation = weightInterpretation(row.exercise, values);
   const weight = values.weight < 0 ? `−${Math.abs(values.weight)}` : values.weight;
-  if (!planned && usesBodyweightReference(row) && filled(weight)) {
+  if (!planned && rawBasis !== 'added' && usesBodyweightReference(row) && filled(weight)) {
     const load = translate('徒手 {weight} kg', { weight });
     return withRpe(`${load} × ${value}`);
   }
   const basis = row.exercise.weightBasis;
   const loadUnit = values.weightUnit ?? 'kg';
   let weightLabel = formatWeight(row.exercise, values.weight, values.weightLb);
-  if (['machine', 'assisted', 'weighted'].includes(basis)) {
+  if (physicalStock(row.exercise) && values.weight != null) {
+    const original = originalStockWeight(row.exercise, values);
+    weightLabel = usesKettlebell(row.exercise) ? translate(weightBasisLabel(row.exercise)) + ' ' + original : original;
+  }
+  if (['machine', 'assisted', 'weighted'].includes(basis) && !physicalStock(row.exercise)) {
     weightLabel = translate('{label} {weight} {unit}', {
-      label: translate(weightBasisLabel(row.exercise)), weight: loadUnit === 'lb' ? values.weightLb : weight, unit: loadUnit,
+      label: translate(rawBasis === 'added' && basis === 'weighted' ? '外加' : weightBasisLabel(row.exercise)), weight: loadUnit === 'lb' ? values.weightLb : weight, unit: loadUnit,
     });
   }
   const load = interpretation.loadKind === 'bodyweight' ? translate('徒手') : filled(weight) ? weightLabel : translate(planned ? '重量未設' : '重量未填');
@@ -1021,10 +1067,13 @@ export function performanceGroup(exercise, side) {
 // 回傳本列是否超越既有最佳。第一次可比較的成績只建立基準。
 function recordBestSet(best, row, groupForRow) {
   if (!isMainRow(row) || row.warmup || !rowStatus(row).done) return false;
+  if (rowMode(row) !== row.exercise.mode) row = { ...row, exercise: { ...row.exercise, mode: rowMode(row) } };
   const { loadKind, effectiveWeight } = weightInterpretation(row.exercise, row.actual);
   if (effectiveWeight === null) return false;
   const { id: exerciseId, name, mode, weightBasis } = row.exercise;
-  const key = JSON.stringify(groupForRow ? groupForRow(row) : performanceGroup(row.exercise, row.side));
+  const group = performanceGroup(row.exercise, row.side);
+  if (inputWeightUnit(row.exercise, row.actual) === 'lb') group.push('lb');
+  const key = JSON.stringify(groupForRow ? groupForRow(row) : group);
   const previous = best.get(key);
   if (previous) {
     const worseLoad = weightBasis === 'assisted' ? effectiveWeight > previous.weight : effectiveWeight < previous.weight;
@@ -1047,7 +1096,7 @@ export function personalRecords(sessions) {
   for (const session of ordered) {
     const marked = new Set();
     for (const row of session.rows) {
-      if (recordBestSet(best, row)) marked.add(row.id);
+      if (recordBestSet(best, interpretedRow(row))) marked.add(row.id);
     }
     records.set(session.id, marked);
   }
@@ -1155,9 +1204,8 @@ function planTargetText(move, set) {
     const signed = usesWeight && move.weightBasis === 'added';
     let weight = signed ? '徒手' : '未設定';
     if (Number.isFinite(set.weight) && (signed || set.weight >= 0)) {
-      const sign = signed && set.weight > 0 ? '+' : set.weight < 0 ? '−' : '';
-      const load = usesWeight ? formatWeight(move, Math.abs(set.weight), set.weightLb, set.weightUnit) : `${set.weight} kg`;
-      weight = `${sign}${load}${set.weight < 0 ? '（輔助）' : ''}`;
+      const load = physicalStock(move) && set.stockUnit ? originalStockWeight(move,set) : usesWeight ? formatWeight(move, Math.abs(set.weight), set.weightLb, set.weightUnit) : `${set.weight} kg`;
+      weight = signed ? (set.weight < 0 ? '輔助 ' + load : set.weight > 0 ? '外加 ' + load : '徒手') : load;
     }
     text += usesWeight ? ` @ ${weight}` : `（原重量目標 ${weight}）`;
   }
@@ -1228,6 +1276,7 @@ const sideLabel = side => side === 'left' ? '左' : side === 'right' ? '右' : '
 function numberText(value) { return value === null ? '—' : Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))); }
 function rpeText(rpe) { return `${numberText(rpe.average)}（${rpe.count} 筆）`; }
 function bestLoadLabel(result) {
+  if (result.row.exercise.weightBasis === 'added' && interpretedRow(result.row).exercise.weightBasis === 'bodyweight') return '徒手';
   if (result.weightBasis === 'assisted' || result.weightBasis === 'weighted') return WEIGHT_BASES[result.weightBasis];
   if (result.row.actual.weight < 0) return '輔助';
   return result.loadKind === 'bodyweight' ? '徒手' : '加重';
@@ -1272,7 +1321,15 @@ function rowTable(session, plannedOnly = false) {
       if (rowStatus(drop).done) actual += ' → 遞減 ' + formatRow(drop, false, sourceText, false);
     }
     const name = `${group ? group.prefix + ' ' : ''}${row.exercise.name}${rack}・項目 ${itemNumbers.get(row.itemId)} 第 ${setNumbers.get(key)} 組${row.added ? '（加做）' : ''}${!row.added && !plannedWarmup(row) && row.warmup ? '（原計畫正式組未完成）' : ''}${!row.added && plannedWarmup(row) && !row.warmup ? '（原計畫熱身組）' : ''}`;
-    lines.push(`| ${markdownText(name)} | ${markdownText(row.exercise.muscle)} | ${MODES[row.exercise.mode]}／${exportWeightBasis(row.exercise)} | ${sideLabel(row.side)} | ${markdownText(planned)} | ${markdownText(actual)} | ${plannedOnly ? '未完成' : STATUS_LABELS[status.status]} |`);
+    lines.push(`| ${markdownText(name)} | ${markdownText(row.exercise.muscle)} | ${MODES[rowMode(row)]}／${exportWeightBasis(interpretedRow(row).exercise)} | ${sideLabel(row.side)} | ${markdownText(planned)} | ${markdownText(actual)} | ${plannedOnly ? '未完成' : STATUS_LABELS[status.status]} |`);
+  }
+  if (!plannedOnly) {
+    const walking = rows.filter(row => row.side && isWalk(row.exercise.mode) && rowStatus(row).done);
+    for (const left of walking.filter(row => row.side === 'left')) {
+      const right=walking.find(row=>row.itemId===left.itemId && row.setId===left.setId && row.side==='right');
+      if (!right || rowMode(left)===rowMode(right)) continue;
+      lines.push('',`${markdownText(left.exercise.name)} · 第 ${setNumber(session.rows,left)} 組 左 ${markdownText(formatRow(left,false,sourceText,false))}／右 ${markdownText(formatRow(right,false,sourceText,false))}`);
+    }
   }
   return lines;
 }
@@ -1350,7 +1407,7 @@ function weeklyBodyData(state, summary) {
   const hasNewLoad = [...summary.sessions, ...summary.missingSessions].some(session =>
     session.rows.some(row => !row.warmup && ['assisted', 'weighted'].includes(row.exercise.weightBasis)));
   const hasBodyweightRows = summary.sessions.some(session => session.rows.some(row => !row.warmup && usesBodyweightReference(row)));
-  const signedNote = '增減重量（舊）以負數記輔助，留白代表徒手，不含體重。';
+  const signedNote = '增減重量以負數記輔助，留白代表徒手，不含體重。';
   let loadNote = hasNewLoad ? '機台輔助與額外負重依實際 kg／lb 記錄，留白代表重量未填。' + signedNote : signedNote;
   if (hasBodyweightRows) loadNote = '徒手動作的公斤數為記錄體重，依次數、秒數等主要數值比較表現。' + loadNote;
   if (lines.length) lines.unshift(summary.start === weekStart(summary.asOf) ? '## 身體資料' : '## 身體資料（目前資料）', '');
@@ -1469,6 +1526,7 @@ function weeklyProgression(state, summary) {
         continue;
       }
       const result = evaluateProgression(state.sessions, session, item.id, sourceText, cutoff, undefined, state);
+      if (!result) { lines.push(title + '這次沒有目前記法的正式組紀錄。'); continue; }
       lines.push(title + ruleNumber(item) + '。' + (result.action === 'ongoing' ? '進行中。' : progressionResultText(item, result)));
     }
     const extras = new Set(session.rows.filter(row => row.added && !row.warmup && !session.plannedItems.some(item => item.id === row.itemId)).map(row => row.exercise.name));
@@ -1541,7 +1599,7 @@ export function exportWeekly(state, date, asOf) {
   }
   lines.push('', '### 最佳結果', '');
   if (!summary.stats.best.length) lines.push('無可比較的有做正式組。');
-  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${exportWeightBasis(result.row.exercise)}／${sideLabel(result.side)}／${bestLoadLabel(result)}）：${markdownText(formatRow(result.row))}。`);
+  for (const result of summary.stats.best) lines.push(`- ${markdownText(result.name)}（${MODES[result.mode]}／${exportWeightBasis(interpretedRow(result.row).exercise)}／${sideLabel(result.side)}／${bestLoadLabel(result)}）：${markdownText(formatRow(result.row))}。`);
   lines.push('', '### 同肌群相隔天數', '');
   if (!summary.intervals.length) lines.push('資料不足：本週沒有有做正式組的肌群訓練日。');
   for (const interval of summary.intervals) lines.push(`- ${interval.date} ${markdownText(interval.muscle)}：${interval.days === null ? '資料不足' : `相隔 ${interval.days} 天`}。`);

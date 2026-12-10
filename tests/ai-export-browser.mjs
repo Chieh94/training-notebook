@@ -51,12 +51,18 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await click('[data-tab=profile]');
     await waitFor("document.querySelector('.settings-list')");
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-list h2')].map(heading => heading.textContent)`),
+      ['訓練', '資料', '一般']);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
-      ['cloud'], ['ai'], ['exercises', 'progression-defaults', 'equipment', 'shortcut'], ['language', 'backups', 'author', 'check-update'],
+      ['ai', 'personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut'],
+      ['cloud', 'backups'], ['language', 'author', 'check-update'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
-    assert.match(await text('[data-section=equipment]'), /槓鈴・槓片・啞鈴・壺鈴.*槓 20 kg/s);
+    assert.equal(await text('[data-section=equipment] > span'), '器材與重量');
+    assert.equal(await text('[data-section=equipment] .setting-detail'), '槓鈴、槓片、啞鈴、壺鈴');
+    assert.equal(await text('[data-section=shortcut] .setting-detail'), '推播、鈴聲與捷徑');
+    assert.equal(await text('[data-section=cloud] .setting-detail'), '未登入');
     await screenshot('ai-export-settings.png');
     const entry = '[data-section=exercises]';
     assert.match(await text(entry), /動作清單/);
@@ -108,7 +114,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.match(await text('[data-action=open-history-ai]'), /本週訓練報告/);
     await click('[data-action=open-history-ai]');
     assert.equal(await text('#page-title'), '本週訓練報告');
-    assert.equal(await text('#settings-back'), '‹ 歷史');
+    assert.equal(await text('#settings-back'), '‹ 紀錄');
     assert.equal(weekStart(await value('#week-date')), thisWeek, '歷史頁傳入空的本週');
     assert.match(await value(weekOutput), /## 身體資料\n/);
     await click('#settings-back');

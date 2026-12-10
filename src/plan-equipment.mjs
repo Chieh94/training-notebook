@@ -4,7 +4,7 @@ import { appendLibraryExercises, equipmentIdentity, libraryFamilyId } from './li
 export const KETTLEBELL_VERSION = 20;
 export const EQUIPMENT_VERSION = 16;
 export const BAR_AND_ORIGIN_VERSION = 17;
-export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '增減重量（舊）', bodyweight: '徒手', assisted: '輔助', weighted: '額外負重' };
+export const WEIGHT_BASES = { barbell: '槓鈴總重', dumbbell: '單顆啞鈴', machine: '器械', added: '增減重量', bodyweight: '徒手', assisted: '輔助', weighted: '額外負重' };
 
 const library = new Map(appendLibraryExercises([]).map(move => [move.id, move]));
 const specialLoads = new Map([

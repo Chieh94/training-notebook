@@ -231,7 +231,7 @@
     <nav class="bottom-nav" data-i18n-aria="主要頁面" aria-label="主要頁面">
       <button type="button" data-tab="training"><svg aria-hidden="true"><use href="#icon-training"/></svg><span data-i18n="訓練">訓練</span></button>
       <button type="button" data-tab="plan"><svg aria-hidden="true"><use href="#icon-plan"/></svg><span data-i18n="課表">課表</span></button>
-      <button type="button" data-tab="history"><svg aria-hidden="true"><use href="#icon-history"/></svg><span data-i18n="歷史">歷史</span></button>
+      <button type="button" data-tab="history"><svg aria-hidden="true"><use href="#icon-history"/></svg><span data-i18n="紀錄">紀錄</span></button>
       <button type="button" data-tab="profile"><svg aria-hidden="true"><use href="#icon-settings"/></svg><span data-i18n="設定">設定</span></button>
     </nav>
   </div>
@@ -246,7 +246,7 @@
     </form>
   </dialog>
   <dialog id="history-chart-dialog" aria-labelledby="history-chart-title">
-    <header class="row between"><h2 id="history-chart-title" data-i18n="歷史圖表">歷史圖表</h2>
+    <header class="row between"><h2 id="history-chart-title" data-i18n="紀錄圖表">紀錄圖表</h2>
       <button type="button" class="small primary" data-chart-done data-i18n="history.done">完成</button></header>
     <div class="history-chart-options"><div data-chart-checked></div><div data-chart-available></div></div>
     <p class="error" role="alert" hidden></p>
@@ -264,7 +264,8 @@
     <h2 id="dumbbell-title" data-i18n="選擇啞鈴重量">選擇啞鈴重量</h2>
     <div data-zone-field></div>
     <div class="quick-buttons" data-weight-choices></div>
-    <div class="actions end"><button type="button" data-action="manual-dumbbell" data-i18n="手動輸入">手動輸入</button><button type="button" data-action="close-dumbbell" data-i18n="關閉">關閉</button></div>
+    <form data-stock-entry hidden><label class="field"><span data-unit-label></span><input type="number" inputmode="decimal" min="0" step="any" name="weight" required></label><button type="submit" data-i18n="套用">套用</button></form>
+    <div class="actions end"><button type="button" data-action="new-stock-weight" data-i18n="新增重量">新增重量</button><button type="button" data-action="manual-dumbbell" data-i18n="手動輸入">手動輸入</button><button type="button" data-action="close-dumbbell" data-i18n="關閉">關閉</button></div>
   </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" data-login-bootstrap>

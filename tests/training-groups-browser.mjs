@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createPlanItem, createState, currentProgram, reviseProgram } from '../src/core.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 import { linkNext } from '../src/training-groups.mjs';
+import { cardControls } from './beginner-controls-browser.mjs';
 
 export async function checkTrainingGroups({ check, evaluate, send, click, fill, waitFor, saved, readState, screenshot }) {
   const original = await readState();
@@ -32,10 +33,10 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
   const label = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').textContent.trim()');
   const rowId = (i,n,side = 'both') => 'row-test-set-' + i + '-' + n + '-' + side + '-1';
   const row = id => '[data-row=' + JSON.stringify(id) + ']';
+  const controls = cardControls({click, fill, waitFor});
   const tick = async (id, value, weight) => {
     if (weight != null) {
-      await click(row(id) + ' [data-action=open-dumbbell]'); await click('[data-action=manual-dumbbell]');
-      await fill(row(id) + ' [data-actual=weight]', weight); await saved();
+      await controls.manual(row(id), weight); await saved();
     }
     if (value != null) { await fill(row(id) + ' [data-actual=value]', value); await saved(); }
     await click(row(id) + ' [data-action=confirm-row]');
@@ -50,7 +51,10 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     document.querySelector('#rest-shortcut').onclick = e => { e.preventDefault(); window.groupShortcuts.push(e.currentTarget.href); };
   })()`);
   const shortcuts = () => evaluate('window.groupShortcuts.map(url => new URL(url).searchParams.get("text"))');
-  const options = i => click(card(i) + ' [data-action=session-options]');
+  const options = async (i, page) => {
+    await click(card(i) + ' [data-action=session-options]');
+    await click(`[data-action=advanced-page][data-page="${page}"]`);
+  };
   const append = async () => {
     await click('[data-action=append-drop]');
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
@@ -78,7 +82,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     await click(plan(2) + ' [data-action=plan-side-edit]');
     await click('#plan-rest-form [data-delta="15"]');
     await click('#plan-rest-form [type=submit]');
-    assert.equal(await label(plan(2) + ' [data-action=plan-side-edit]'), '左右 0:30');
+    assert.equal(await label(plan(2) + ' [data-action=plan-side-edit]'), '換邊 0:30');
     await click('#plan-export summary');
     await waitFor("document.querySelector('#plan-markdown').value.includes('超級組 A')");
     const text = await evaluate("document.querySelector('#plan-markdown').value");
@@ -94,7 +98,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
   await check('換動作與輪間依首次確認排程，重載保留下一列，補記 A1 保留 A2 已延長的倒數', async () => {
     await click('[data-tab=training]'); await shortcutObserver();
     await evaluate("document.querySelector('#start-form').requestSubmit()");
-    await options(0);
+    await options(0, 'drops');
     assert.equal(await evaluate("document.querySelector('[data-action=append-drop]')"), null);
     await click('#exercise-dialog [data-action=close-dialog]');
     await tick(rowId(0,1));
@@ -112,8 +116,8 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     await waitFor("document.querySelector('#rest-next').textContent.includes('A1 第 2 組')");
     assert.equal(await deadline(), initial + 30000);
     await shortcutObserver(); await click('[data-action=open-session]');
-    await options(0); await append();
-    await options(0); await append();
+    await options(0, 'drops'); await append();
+    await options(0, 'drops'); await append();
     const [drop, last] = await children(rowId(0,1));
     await tick(drop.id, 8);
     assert.equal(await evaluate("document.querySelector('.next-workout-row').dataset.row"), last.id);
@@ -132,7 +136,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     assert.deepEqual(await shortcuts(), []);
     await tick(rowId(2,1,'left'));
     assert.deepEqual(await shortcuts(), ['150']);
-    await options(2); await fill('#session-options-form [name=sideRestSeconds]', 0);
+    await options(2, 'rest'); await fill('#session-options-form [name=sideRestSeconds]', 0);
     await click('#session-options-form [type=submit]'); await saved();
     await tick(rowId(2,2,'left'));
     assert.equal(await hidden(), true);
@@ -146,7 +150,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     await tick(d2.id, 10, 5);
     const originalEnd = await deadline();
     assert.equal(originalEnd, Date.parse((await children(parent))[1].confirmedAt) + 90000);
-    await options(3);
+    await options(3, 'drops');
     await abortNextDocumentWrite(evaluate); await click('[data-action=append-drop]');
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗' && !document.querySelector('#exercise-dialog').inert");
     assert.equal(await deadline(), originalEnd);
@@ -156,7 +160,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     const third = (await children(parent))[2];
     await tick(third.id, 7, 3);
     assert.equal(await deadline(), Date.parse((await children(parent))[2].confirmedAt) + 90000);
-    await options(3);
+    await options(3, 'drops');
     assert.equal(await evaluate("document.querySelector('[data-action=append-drop]')"), null);
     await click('#exercise-dialog [data-action=close-dialog]');
     assert.deepEqual(await shortcuts(), ['150','90','90']);
@@ -166,7 +170,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     await click('[data-action=skip-rest]');
   });
   await check('主組原休息已到期或已略過，末段仍從當次確認重新起算', async () => {
-    await options(3); await fill('#session-options-form [name=restSeconds]', 1);
+    await options(3, 'rest'); await fill('#session-options-form [name=restSeconds]', 1);
     await click('#session-options-form [type=submit]'); await saved();
     for (const n of [2,1]) {
       const parent = rowId(3,n);
@@ -174,8 +178,8 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
       const originalEnd = await deadline();
       if (n === 2) await waitFor("document.querySelector('#rest-bar.finished:not([hidden])')");
       else await click('[data-action=skip-rest]');
-      await options(3);
-      assert.equal(await label('[data-action=append-drop]'), '第 ' + n + ' 組接遞減');
+      await options(3, 'drops');
+      assert.equal(await label('[data-action=append-drop]'), '第 ' + n + ' 組接一段遞減');
       await append();
       const [drop] = await children(parent);
       await tick(drop.id, 8);

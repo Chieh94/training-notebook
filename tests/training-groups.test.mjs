@@ -103,7 +103,7 @@ test('遞減主組與子段、左右任一側、組內及輪間依序接續，0 
   assert.equal(confirm(solo, main(solo, 2, 0, 'left'), 5).seconds, 150);
 });
 
-test('側平舉第 3 組的兩段預設、留白與破紀錄重量都維持主組的統計、PR、歷史圖與連續升降重', () => {
+test('側平舉的已確認遞減段計入總量與明細，最高正式組重量、主組統計、PR 與升降重沿用主組', () => {
   const state = plan([0,0,0,3], items => { items.splice(0,3); items[0].sets[2].dropCount = 2; });
   const session = startSession(state, 1, date);
   const parent = main(session, 3, 2);
@@ -117,15 +117,22 @@ test('側平舉第 3 組的兩段預設、留白與破紀錄重量都維持主�
     const sessions = [first, s];
     const result = currentProgression({ ...state, sessions }, 1, 'card3', date).result;
     assert.ok(result);
-    return [sessionSummary(s), statistics(sessions), personalRecords(sessions), historyCharts(sessions), result];
+    return { summary: sessionSummary(s), stats: statistics(sessions), records: personalRecords(sessions),
+      charts: historyCharts(sessions), progression: result };
   };
   baseline.counted = session.counted = first.counted = true;
   const expected = snapshot(baseline);
-  assert.deepEqual(expected[0], { planned:3, actual:3, incomplete:0, unmet:0, added:0 });
+  assert.deepEqual(expected.summary, { planned:3, actual:3, incomplete:0, unmet:0, added:0 });
   assert.deepEqual(snapshot(session), expected);
+  const point = expected.charts[0].series[0].points.find(entry => entry.sessionId === session.id);
+  assert.deepEqual([point.reps, point.volume, point.highest], [33, 330, 10]);
   const [firstDrop, lastDrop] = dropsOf(session.rows, parent.id);
   assert.equal(confirm(session, firstDrop, 10, { weight: 500, value: 50 }).kind, 'drop');
   assert.equal(confirm(session, lastDrop, 15, { weight: 5, value: 10 }).seconds, 90);
+  // 三個主組加上兩段遞減。兩段只改本場圖點的次數、總量及逐組來源。
+  point.reps = 93;
+  point.volume = 25_380;
+  point.rows.push(...dropsOf(session.rows, parent.id));
   assert.deepEqual(snapshot(session), expected);
   const saved = saveSession(state, session), report = exportWeekly(saved, date, date);
   assert.deepEqual(parseBackup(exportJSON(saved)).sessions, saved.sessions);

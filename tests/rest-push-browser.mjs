@@ -407,6 +407,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
       const scheduled = await confirmRestRow(id);
       async function append() {
         await click('[data-action=session-options]');
+        await click('[data-action=advanced-page][data-page=drops]');
         await click('[data-action=append-drop]');
         await waitFor("!document.querySelector('#exercise-dialog').open");
       }
@@ -578,14 +579,16 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
       assert.equal(Date.parse(schedules().at(-1).body.p_deadline), Date.parse(row.confirmedAt) + seconds * 1000);
     }
     const round = schedules().at(-1).body;
-    await click(cards[0] + ' [data-action=session-options]'); await click('[data-action=append-drop]');
+    await click(cards[0] + ' [data-action=session-options]');
+    await click('[data-action=advanced-page][data-page=drops]');
+    await click('[data-action=append-drop]');
     await waitFor("!document.querySelector('#exercise-dialog').open");
     const drop = cards[0] + ' .drop-row';
     await fill(drop + ' [data-actual=value]', 8); await saved(); await confirm(drop);
     assert.deepEqual(schedules().at(-1).body, round);
     assert.equal(await deadline(), Date.parse(round.p_deadline));
     const sideCard = '[data-item-id="' + sideId + '"]';
-    assert.equal(await evaluate(`document.querySelector('${sideCard} [data-action=edit-side-rest]').textContent`), '左右 0:00');
+    assert.equal(await evaluate(`document.querySelector('${sideCard} [data-action=edit-side-rest]').textContent`), '換邊 0:00');
     assert.equal(await evaluate(`document.querySelectorAll('${sideCard} [data-action=confirm-row]').length`), 2);
     const beforeSide = schedules().length;
     await confirm(sideCard);
