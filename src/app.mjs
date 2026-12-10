@@ -32,7 +32,9 @@ const BASES = core.WEIGHT_BASES;
 const SHORTCUT_SHARE_URL = 'https://www.icloud.com/shortcuts/08bafa786bb14c8c85b5349d7381dba2';
 const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
-const loginReturn = window.googleReturn;
+const googleCallback = hasGoogleCallback(location.href);
+const startup = window.googleReturn;
+const loginReturn = googleCallback ? startup : null;
 let starting = true, duplicateReturn = false;
 const drawProgress = progressDialog(document.querySelector('#task-progress'), document.querySelector('.app-shell'));
 const loginStages = { 60: 'cloudRead', 90: 'localWrite', 100: 'complete' };
@@ -55,13 +57,13 @@ let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview, pendingImm
 let timerStorage, timerSourceStorage;
 try { timerStorage = window.sessionStorage; timerSourceStorage = window.localStorage; } catch { /* 私密模式可保留頁面內倒數。 */ }
 const cloudApi = createSupabaseClient();
-loginReturn?.mark('modules');
-const googleCallback = hasGoogleCallback(location.href);
+startup?.mark('modules');
 async function exchangeGoogle() {
   loginReturn?.mark('exchangeStart');
   try {
     await cloudApi.completeGoogleSignIn({ deadline: loginReturn?.deadline, onDuplicate: () => { duplicateReturn = true; } });
     loginReturn?.mark(duplicateReturn ? 'duplicate' : 'authenticated');
+    loginReturn?.checkStartup?.();
     return null;
   } catch {
     loginReturn?.mark('authError');
@@ -69,6 +71,9 @@ async function exchangeGoogle() {
   }
 }
 const googleExchange = googleCallback && !loginReturn?.failed ? exchangeGoogle() : null;
+window.addEventListener('pagehide', event => {
+  if (googleExchange && !event.persisted) cloudApi.finishGoogleSync('interrupted');
+});
 let bindingReady;
 const googleBinding = googleExchange && new Promise(resolve => { bindingReady = resolve; });
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
@@ -188,14 +193,16 @@ function refreshRest(options) {
   restBar.querySelector('#rest-time').textContent = restClock(timer.remaining);
   if (!document.hidden) restRefresh = setTimeout(refreshRest, 250);
 }
-function startRestAfterSave(row, sessionId, position, soundReady) {
+function startRestAfterSave(row, sessionId, position, soundReady, pushOwner) {
   if (position.preserveRest) return;
   const { seconds, kind } = position;
   if (kind === 'drop' || (seconds === 0 && kind !== 'set')) { skipRest(); return; }
   pendingImmediateSound = undefined;
   restAlarm.cancel();
   lastSoundedDeadline = undefined;
-  const timer = restTimer.start(seconds, Date.parse(row.confirmedAt), sessionId, position);
+  const useShortcut = (kind === 'set' || kind === 'round') && state.profile.shortcutEnabled &&
+    !restPush.status().enabled && !restPush.preparing && /iPhone|iPod|iPad/.test(navigator.userAgent);
+  const timer = restTimer.start(seconds, Date.parse(row.confirmedAt), sessionId, position, useShortcut ? null : pushOwner ?? null);
   // On the first tap the database can finish before audio unlocks. Only this
   // confirmation may complete its zero-second cue, while it is still timely.
   if (seconds === 0 && timer?.finished && restAlarm.endsAt !== timer.endsAt) {
@@ -208,10 +215,11 @@ function startRestAfterSave(row, sessionId, position, soundReady) {
       }
     });
   }
-  if (timer && !timer.finished && restPush.status().enabled) void restPush.schedule(timer.endsAt);
-  else void restPush.cancel();
+  if (timer && !timer.finished) {
+    if (pushOwner && pushOwner === cloudApi.getSession()?.user.id && restPush.status().enabled) void restPush.schedule(timer.endsAt);
+  } else void restPush.cancel();
   refreshRest();
-  if ((kind === 'set' || kind === 'round') && state.profile.shortcutEnabled && !restPush.status().enabled && /iPhone|iPod|iPad/.test(navigator.userAgent)) {
+  if (useShortcut) {
     const link = document.querySelector('#rest-shortcut');
     link.href = shortcutURL(state.profile.shortcutName, seconds);
     link.click();
@@ -340,7 +348,6 @@ window.addEventListener('pagehide', pauseRestAudio);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
 let savedProfile, settingsPage = null, aiView = null;
-let changingPush = false, renewalShown = false;
 let tab = 'training', exerciseList = null, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
 let exerciseSearch = '';
@@ -1151,51 +1158,35 @@ function renderShortcutActions(profile) {
 }
 function refreshPushSettings() {
   refreshRestPushState();
-  const { enabled, available, reason, needsRenewal } = restPush.status();
-  if (needsRenewal && !renewalShown) notify('推播訂閱已失效，請重新開啟鎖屏推播提醒。');
-  renewalShown = Boolean(needsRenewal);
+  const { enabled, reason } = restPush.status();
   const summary = main.querySelector('[data-action="open-setting"][data-section="shortcut"] .setting-detail');
-  if (summary) summary.textContent = t(enabled ? '鎖屏推播提醒' : savedProfile.shortcutEnabled ? '已設定' : '未開啟');
-  const toggle = main.querySelector('#rest-push-enabled');
-  if (!toggle) return;
-  toggle.checked = enabled;
-  toggle.disabled = changingPush || (!enabled && !available);
-  const shortcut = toggle.form.elements.shortcutEnabled;
-  shortcut.disabled = enabled || changingPush;
-  if (enabled) shortcut.checked = false;
-  main.querySelector('#rest-push-hint').textContent = t(reason || (enabled
-    ? '已開啟鎖屏推播，iPhone 計時器捷徑已關閉。' : '休息結束時，在這台 iPhone 顯示通知。'));
-}
-async function toggleRestPush(enable) {
-  if (changingPush) return;
-  changingPush = true;
-  refreshPushSettings();
-  try {
-    if (enable) {
-      if (!await restPush.enable()) return;
-      try {
-        if (savedProfile.shortcutEnabled) await persist(state, { profilePatch: { shortcutEnabled: false } });
-      } catch (error) {
-        await restPush.disable();
-        throw error;
-      }
-      // Enabling or renewing during a rest must keep the original deadline.
-      const endsAt = restTimer.endsAt;
-      if (endsAt > Date.now() && state.sessions.some(s => s.id === restTimer.sessionId && !s.ended)) {
-        void restPush.schedule(endsAt, null);
-      }
-      notify('已開啟鎖屏推播，iPhone 計時器捷徑已關閉。');
-    } else {
-      // 另一台裝置可能同步了捷徑設定。關掉本機推播時仍由使用者自行重開捷徑。
-      if (savedProfile.shortcutEnabled) await persist(state, { profilePatch: { shortcutEnabled: false } });
-      await restPush.disable();
-    }
-  } finally {
-    changingPush = false;
-    refreshPushSettings();
-    const actions = main.querySelector('#shortcut-actions');
-    if (actions) actions.innerHTML = renderShortcutActions(savedProfile);
+  if (summary) summary.textContent = savedProfile.shortcutEnabled && !enabled ? t('已設定') : '';
+  const hint = main.querySelector('#rest-push-hint');
+  if (!hint) return;
+  const message = reason || (window.Notification?.permission === 'default' ? '首次計時請允許通知。' : '');
+  hint.hidden = !message;
+  hint.textContent = message ? t(message) : '';
+  const shortcut = hint.closest('form').elements.shortcutEnabled;
+  if (shortcut.disabled !== enabled) {
+    shortcut.checked = !enabled && savedProfile.shortcutEnabled;
+    shortcut.disabled = enabled;
+    main.querySelector('#shortcut-actions').innerHTML = renderShortcutActions(savedProfile);
   }
+}
+async function prepareRestPush(owner, fromGesture = false) {
+  if (!owner || owner !== cloudApi.getSession()?.user.id || restPush.status().enabled) return;
+  if (await restPush.ensure(fromGesture)) {
+    // Permission can arrive after a save, extension, skip, logout or a different set.
+    const endsAt = restTimer.endsAt;
+    if (restTimer.pushOwner === owner && owner === cloudApi.getSession()?.user.id && endsAt > Date.now() &&
+        state?.sessions.some(session => session.id === restTimer.sessionId && !session.ended)) {
+      await restPush.schedule(endsAt, null);
+    }
+  }
+}
+async function refreshRestPush() {
+  await restPush.refresh();
+  if (restTimer.endsAt > Date.now()) await prepareRestPush(restTimer.pushOwner);
 }
 function profileHasEdits(planOnly = false) {
   const form = main.querySelector('#profile-form');
@@ -1203,7 +1194,6 @@ function profileHasEdits(planOnly = false) {
   const saved = { restSound: DEFAULT_REST_SOUND, ...savedProfile };
   return (!planOnly && Boolean(form.querySelector(':invalid'))) || Object.entries(readProfilePatch(form, saved))
     .filter(([key]) => !planOnly || key === 'trainingGoal' || key === 'background')
-    .filter(([key]) => key !== 'shortcutEnabled' || !restPush.status().enabled)
     .some(([key, value]) => JSON.stringify(value) !== JSON.stringify(key === 'equipmentZones' ? profileZones(savedProfile) : saved[key]));
 }
 function mayLeaveSettings() {
@@ -2052,7 +2042,11 @@ document.addEventListener('click', async event => {
       const timer = restTimer.add30();
       if (timer && !timer.finished) {
         prepareRestTone();
-        void restPush.schedule(timer.endsAt, previous);
+        const owner = cloudApi.getSession()?.user.id;
+        if (restTimer.pushOwner === undefined || restTimer.pushOwner === owner) {
+          void prepareRestPush(restTimer.pushOwner, true);
+          void restPush.schedule(timer.endsAt, previous);
+        }
       }
       refreshRest(); return;
     }
@@ -2332,9 +2326,11 @@ document.addEventListener('click', async event => {
       const next = { ...activeSession, rows: activeSession.rows.map(item => item.id === id ? updated : item) };
       const position = beginRest ? restAfterRow(next, updated) : null;
       const soundReady = position && (position.seconds > 0 || position.kind === 'set') ? prepareRestTone() : null;
+      const pushOwner = cloudApi.getSession()?.user.id;
+      if (position?.seconds > 0 && !position.preserveRest) void prepareRestPush(pushOwner, true);
       await applySessionEdit(next);
       if (!core.rowStatus(updated).done) notify('主要數值尚未填寫，這組不算有做。');
-      if (position && activeSession?.id === sessionId) startRestAfterSave(updated, sessionId, position, soundReady);
+      if (position && activeSession?.id === sessionId) startRestAfterSave(updated, sessionId, position, soundReady, pushOwner);
       render();
       if (position && activeSession?.id === sessionId && (position.kind !== 'set' || updated.side || !isMainRow(updated))) revealWorkoutRow(position.nextRowId);
     }
@@ -2708,7 +2704,6 @@ document.addEventListener('change', async event => {
       await saveActive();
       return;
     }
-    if (input.id === 'rest-push-enabled') { await toggleRestPush(input.checked); return; }
     if (input.dataset.actual && activeSession) refreshEditedRow(input);
     if (input.form?.id === 'exercise-form' && input.name === 'mode') {
       const basis = input.form.elements.weightBasis;
@@ -2840,7 +2835,7 @@ async function initialize() {
   try {
     store = await openStore();
     const initial = await store.initialize(core.createState(localDate()));
-    loginReturn?.mark('database');
+    startup?.mark('database');
     state = initial.state;
     restTimer.restoreSessionId(state.sessions);
     stopRestIfSessionRemoved();
@@ -2853,6 +2848,7 @@ async function initialize() {
     }
     bindingReady?.();
     setSaveStatus('本機已存'); render();
+    startup?.pageReady?.();
     let loginError = await googleExchange;
     if (loginError) {
       firstLogin?.close();
@@ -2863,7 +2859,7 @@ async function initialize() {
     syncController = createSyncController({
       store, api: cloudApi, createDefaultState: () => core.createState(localDate()),
       onFirstLogin: () => progress.open('login'),
-      beforeLogout: () => restPush.status().enabled ? restPush.disable() : undefined,
+      beforeLogout: () => restPush.disable(),
       beforeReplace: async () => {
         await saveQueue;
         const message = pendingInputMessage();
@@ -2877,7 +2873,7 @@ async function initialize() {
         if (lastPushAccount !== account) {
           lastPushAccount = account;
           refreshPushSettings();
-          void restPush.refresh();
+          void refreshRestPush();
         }
       },
       onConflict: value => { if (starting && value) { choice = true; loginReturn?.mark('conflict'); } cloudUI.onConflict(value); },
@@ -2886,16 +2882,19 @@ async function initialize() {
     });
     try {
       let syncCloud = !loginError && !loginReturn?.failed;
-      if (syncCloud && duplicateReturn) {
+      const cleanReturn = !googleCallback && navigator.onLine && cloudApi.pendingGoogleSync();
+      if (syncCloud && (duplicateReturn || cleanReturn)) {
         firstLogin?.advance(25, 60);
         const userId = cloudApi.getSession().user.id;
+        if (cleanReturn) await syncController.start({ syncCloud: false });
         const ownerResult = await cloudApi.waitForGoogleSync(() => loginReturn?.failed, loginReturn?.deadline);
         cloudApi.reloadSession();
-        syncCloud = ownerResult === 'choice' && cloudApi.getSession()?.user.id === userId;
+        const sameAccount = cloudApi.getSession()?.user.id === userId;
+        syncCloud = sameAccount && (ownerResult === 'choice' || (cleanReturn && ownerResult === 'interrupted'));
         if (ownerResult === 'complete' && await readReturnedData(userId)) {
-          loginReturn?.mark('peerComplete');
+          startup?.mark('peerComplete');
           await firstLogin?.finish();
-        } else if (!syncCloud) {
+        } else if (duplicateReturn && !syncCloud) {
           loginError = '同步失敗，本機資料仍保留，請稍後再試。';
         }
         firstLogin?.close();
@@ -2907,7 +2906,7 @@ async function initialize() {
     }
     catch (error) { loginReturn?.mark('syncError'); notify(error.message, true); }
     finally { if (googleExchange) cloudUI.setLoginState(false, loginError); }
-  } catch (error) { loginReturn?.fail('databaseError'); main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
+  } catch (error) { startup?.fail('databaseError'); main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
   finally {
     bindingReady?.(); firstLogin?.close();
     if (googleExchange) {
@@ -2933,14 +2932,20 @@ document.querySelector('#sync-alert').addEventListener('click', async () => {
   if (!mayLeaveSettings()) return;
   tab = 'profile'; settingsPage = 'cloud'; render();
 });
-window.addEventListener('online', () => { void restPush.refresh(); scheduleResume(true, true); });
+window.addEventListener('online', () => { void refreshRestPush(); scheduleResume(true, true); });
+navigator.serviceWorker?.addEventListener('controllerchange', () => { void refreshRestPush(); });
 window.addEventListener('google-return-failed', () => {
   syncController?.interruptFirstLogin(); progress.closeLogin(); cloudUI.setLoginState(false);
 });
 window.addEventListener('offline', () => { if (starting) { loginReturn?.mark('offline'); loginReturn?.finish(); } progress.closeLogin(); refreshPushSettings(); });
 let resumeTimer, resuming = false, checkRemote = false, readSharedData = false;
 function scheduleResume(remote = false, shared = false) {
-  if (document.hidden || starting || loginReturn?.failed || !syncController) return;
+  if (document.hidden || loginReturn?.failed) return;
+  if (savedProfile && main.querySelector('#startup-message')) {
+    setSaveStatus('本機已存'); render();
+    startup?.pageReady?.();
+  }
+  if (starting || !syncController) return;
   checkRemote ||= remote; readSharedData ||= shared;
   clearTimeout(resumeTimer);
   if (resuming) return;
@@ -2971,7 +2976,7 @@ document.addEventListener('visibilitychange', () => {
     const endedWithPush = endsAt <= Date.now() && restPush.deliveryStatus(endsAt) === 'ready';
     refreshRest({ notifyElapsed: !endedWithPush });
     if (endsAt > Date.now()) void prepareRestTone(false);
-    void restPush.refresh();
+    void refreshRestPush();
   }
   // 背景只盡力嘗試一次，沒有背景服務或重試迴圈。
   if (!document.hidden) scheduleResume(true, true);

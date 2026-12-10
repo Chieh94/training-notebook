@@ -652,6 +652,8 @@ html.soft-keyboard body:has(#report-profile[open]) .app-shell {
 .exercise-detail-header #page-action { grid-column: 1; grid-row: 1; }
 .exercise-detail-header .status-area { grid-column: 2; grid-row: 1; }
 #profile-form > .card { margin-bottom: 12px; }
+.rest-reminder-info h2 { margin: 0 0 .5rem; }
+.rest-reminder-info p { margin: .3rem 0 0; }
 #profile-form textarea { width: 100%; resize: vertical; min-height: 100px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 .setting-field { display: flex; min-height: 47px; align-items: center; justify-content: space-between; gap: 12px; }
 .setting-field + .setting-field { border-top: 1px solid var(--line); }

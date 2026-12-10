@@ -79,6 +79,18 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
     } finally { app.release(); token.release(); }
   }));
 
+  await check('舊版首頁沒有啟動監控時，新模組仍能開啟可操作的訓練頁', () => cold(async () => {
+    const app = holdAsset('/src/app.mjs');
+    try {
+      await send('Page.navigate', { url: origin + '/' }); await waitFor(() => app.received);
+      // Before this release the inline bootstrap returned null on the clean start URL.
+      await waitFor("typeof document.querySelector('#login-recovery button')?.onclick === 'function'");
+      await evaluate('window.googleReturn = null');
+      app.release(); await waitFor("document.querySelector('#start-form')");
+      await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=cloud]')");
+    } finally { app.release(); }
+  }));
+
   for (const failure of ['moduleError', 'timeout']) {
     await check(failure === 'timeout' ? '模組延遲滿實際 60 秒後解鎖並可重新整理' : '主模組下載失敗立即解鎖，可用鍵盤重新整理', () => cold(async () => {
       const app = holdAsset('/src/app.mjs');
@@ -136,7 +148,7 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
     } finally { get.release(); }
   }));
 
-  await check('IndexedDB 尚未開好時換碼可完成，前景逾時解鎖後遲到的初始化不啟動同步', () => cold(async () => {
+  await check('換碼後 IndexedDB 停滯，回前景自動用已存帳號進入可操作的首頁，換碼只有一次', () => cold(async () => {
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `
       if (new URL(location.href).searchParams.has('code')) {
         Object.defineProperty(navigator, 'locks', {value: undefined});
@@ -149,18 +161,53 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
           return request;
         };
       }` });
-    const reads = () => fixture.calls.filter(c => c.method === 'GET' && c.pathname === '/rest/v1/training_documents').length;
-    const before = reads();
+    const before = exchanges();
     await start();
     await waitFor("window.releaseDatabase && localStorage.getItem('training-notebook-auth-v1')");
     await checkEarly();
-    await evaluate(`const realNow = Date.now; Date.now = () => realNow() + 61000;
+    await evaluate(`const realNow = Date.now; Date.now = () => realNow() + 9000;
       window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); Date.now = realNow;`);
-    await waitFor('!' + recovery + '.hidden');
-    await evaluate('window.releaseDatabase()');
-    await waitFor(logs + ".some(r => 'syncEnd' in r.steps)");
+    await waitFor("document.querySelector('#start-form') && !window.releaseDatabase");
+    await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=cloud]')");
+    await click('[data-section=cloud]'); await waitFor(finished);
+    assert.equal(await evaluate("document.querySelector('.cloud-email').textContent"), fixture.accounts.a.email);
+    assert.equal(exchanges(), before + 1);
     assert.equal(await evaluate(open), false);
-    assert.equal(reads(), before);
+    assert.ok(await evaluate(logs + ".some(r => 'reopen' in r.steps)"));
+  }));
+
+  await check('登入完成後回到無回傳碼的首頁，卡住只自動重開一次，持續故障可點重新整理', () => cold(async () => {
+    await start(); await waitFor(finished);
+    const before = exchanges(), uploads = fixture.uploads.length;
+    const loads = () => evaluate("Number(sessionStorage.getItem('progress-test-loads'))");
+    const previous = await loads();
+    const gate = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (...args) => {
+        const request = open(...args);
+        if (args[0] === 'personal-strength') request.addEventListener('success', event => {
+          event.stopImmediatePropagation(); window.heldStartup = true;
+        }, {once: true});
+        return request;
+      };` });
+    const resumeAfter = ms => evaluate(`const original = Date.now; Date.now = () => original() + ${ms};
+      window.dispatchEvent(new Event('focus')); Date.now = original;`);
+    await send('Page.navigate', { url: origin + '/' });
+    await waitFor("window.heldStartup && document.querySelector('#startup-message')");
+    assert.equal(await evaluate(modal + ".querySelector('[role=status]').textContent"), '已登入，正在開啟健身紀錄…');
+    await resumeAfter(9000);
+    await waitFor(async () => await loads() === previous + 2 && await evaluate('window.heldStartup'));
+    await resumeAfter(61000);
+    await waitFor('!' + recovery + '.hidden');
+    assert.equal(await loads(), previous + 2);
+    assert.equal(await evaluate(open), false);
+    assert.match(await evaluate(recovery + ".querySelector('p').textContent"), /開啟健身紀錄/);
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: gate.identifier });
+    await click('#login-recovery button'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=cloud]')");
+    await click('[data-section=cloud]'); await waitFor(finished);
+    assert.equal(await evaluate("document.querySelector('.cloud-email').textContent"), fixture.accounts.a.email);
+    assert.equal(exchanges(), before); assert.equal(fixture.uploads.length, uploads);
   }));
 
   await check('雙視窗同碼只換一次與上傳一次，舊碼遇到另一帳號保留錯誤', () => cold(async () => {
@@ -212,6 +259,25 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
       assert.equal(reads(), before + 1);
       assert.equal(await evaluate("document.querySelector('[data-plan-field=value]').value"), '13');
     } finally { gate.release(); }
+  }));
+
+  await check('乾淨首頁在另一個登入視窗同步時可以操作，完成後讀回同一份資料', () => cold(async () => {
+    const read = hold('/rest/v1/training_documents', 'GET');
+    const reads = () => fixture.calls.filter(c => c.method === 'GET' && c.pathname === '/rest/v1/training_documents').length;
+    try {
+      await start(); await waitFor(() => read.received);
+      const before = reads(), auth = exchanges();
+      await secondWindow(origin + '/', async () => {
+        await waitFor("document.querySelector('#start-form') && !document.querySelector('#task-progress').open");
+        await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=cloud]')");
+        await click('[data-section=cloud]'); await waitFor(hasAccount);
+        assert.equal(reads(), before);
+        read.release(); await waitFor(logs + ".some(r => 'peerComplete' in r.steps)");
+        await waitFor(finished);
+        assert.equal(exchanges(), auth);
+        assert.equal(reads(), before + 1, '只有放行的原視窗讀取抵達伺服器');
+      });
+    } finally { read.release(); }
   }));
 
   await check('P257 首次 Google 登入取回未補角色的雲端舊檔，首畫有進度、無衝突且只回傳一次', () => cold(async () => {

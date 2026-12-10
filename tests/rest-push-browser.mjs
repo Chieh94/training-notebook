@@ -13,7 +13,9 @@ function mockPushDevice() {
     permission: { get: () => permission },
     requestPermission: { value: async () => {
       window.pushDeviceCalls.permission++;
-      return permission = 'granted';
+      if (!navigator.userActivation.isActive) throw new Error('通知權限必須由當下的操作觸發');
+      if (window.holdRestPermission) await new Promise(resolve => { window.allowRestPermission = resolve; });
+      return permission = window.restPermissionAnswer ?? 'granted';
     } },
   });
   // 真實 PushManager.subscribe 會嘗試連到推播服務，所有裝置訂閱都在記憶體模擬。
@@ -111,9 +113,8 @@ async function measureRestBell(sound) {
   return frames;
 }
 
-export async function checkRestPush({ check, evaluate, waitFor, send, click, fill, saved, openSetting,
+export async function checkRestPush({ check, fresh, evaluate, waitFor, send, click, fill, saved, openSetting,
   login, synced, screenshot, readState, cloudFixture, origin, getRegistrationId }) {
-  const push = '#rest-push-enabled';
   const shortcut = '[name=shortcutEnabled]';
   const rpc = name => cloudFixture.calls.filter(call => call.method === 'POST' && call.pathname === '/rest/v1/rpc/' + name);
   const schedules = () => rpc('set_rest_push_schedule');
@@ -161,19 +162,21 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     }
   });
 
-  await check('主畫面未登入時，鎖屏推播預設關閉且說明登入條件', async () => {
+  await check('休息提醒區只顯示前景響鈴與背景通知的說明，未登入時顯示原因', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + mockPushDevice.toString() + ')()' });
     await evaluate('window.beforePushReload = true');
     await send('Page.reload');
     await waitFor("!window.beforePushReload && document.querySelector('#start-form')");
     await openSetting('shortcut');
-    assert.deepEqual(await evaluate("(() => { const box = document.querySelector('#rest-push-enabled'); return [box.checked, box.disabled]; })()"), [false, true]);
+    assert.equal(await evaluate("document.querySelector('.rest-reminder-info input, .rest-reminder-info button')"), null);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.rest-reminder-info > p:not(.hint)'), p => p.textContent.trim())"),
+      ['🔊 App 開著時響鈴', '🔔 切到背景或鎖定螢幕時發通知']);
     assert.match(await evaluate("document.querySelector('#rest-push-hint').textContent"), /登入/);
     assert.equal(await evaluate('window.pushDeviceCalls.permission'), 0);
   });
 
-  await check('Google 登入後開啟鎖屏推播使用同帳號，並自動關閉已儲存的 iPhone 捷徑', async () => {
+  await check('登入及查看設定不觸發通知權限，既有 iPhone 捷徑偏好可讀寫', async () => {
     await openSetting('cloud');
     await login('b'); await synced();
     assert.equal(await evaluate("document.querySelector('.cloud-email').textContent"), cloudFixture.accounts.b.email);
@@ -183,15 +186,8 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       await click('#profile-form button[type=submit]'); await saved();
     }
     assert.equal((await readState()).profile.shortcutEnabled, true);
-    assert.equal(await evaluate("document.querySelector('#rest-push-enabled').disabled"), false);
-    await click(push);
-    await waitFor(() => rpc('register_rest_push').length === 1);
-    await waitFor(async () => !(await readState()).profile.shortcutEnabled);
-    await waitFor("document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
-    assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
-    assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 1, subscribe: 1 });
-    assert.equal(rpc('register_rest_push')[0].userId, cloudFixture.accounts.b.id);
-    assert.equal(rpc('register_rest_push')[0].body.p_subscription.endpoint, 'https://web.push.apple.com/Q47-test-device');
+    assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 0, subscribe: 0 });
+    assert.match(await evaluate("document.querySelector('#rest-push-hint').textContent"), /首次計時/);
     assert.deepEqual(await evaluate('[innerWidth, innerHeight]'), [390, 844]);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await waitFor("document.querySelector('#notice').hidden");
@@ -238,7 +234,7 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     savedPreviewNotes = previews.at(-1);
   });
 
-  await check('先開啟推播再確認一組，手機快取未完成時仍送出排程，兩者完成才顯示已排程', async () => {
+  await check('首次確認一組直接詢問通知，等待時仍存檔計時，允許後自動排同一筆提醒', async () => {
     await click('[data-tab=training]');
     await fill('#start-form [name=day]', 1);
     await evaluate("document.querySelector('#start-form').requestSubmit()");
@@ -267,7 +263,14 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
       };
     })()`);
     try {
-      await click('[data-action=confirm-row]'); await saved();
+      await evaluate(`window.holdRestPermission = true; window.externalTimers = 0;
+        document.querySelector('#rest-shortcut').addEventListener('click', e => { e.preventDefault(); window.externalTimers++; });`);
+      const tap = await send('Runtime.evaluate', { userGesture: true, expression: "document.querySelector('[data-action=confirm-row]').click()" });
+      assert.equal(tap.exceptionDetails, undefined);
+      await waitFor("window.allowRestPermission && !document.querySelector('#rest-bar').hidden");
+      assert.ok((await readState()).sessions.at(-1).rows.some(row => row.confirmed));
+      assert.equal(schedules().length, 0);
+      await evaluate('window.allowRestPermission()');
       await waitFor('window.pushReceiptHeld === true');
       await waitFor(() => schedules().some(call => call.body.p_deadline));
       await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒排程中' && !document.querySelector('#rest-push-state').hidden");
@@ -279,6 +282,10 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     assert.equal(Date.parse(first.p_deadline), await deadline());
     const row = (await readState()).sessions.at(-1).rows.find(item => item.confirmed);
     assert.equal(Date.parse(first.p_deadline), Date.parse(row.confirmedAt) + 137000);
+    assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 1, subscribe: 1 });
+    assert.equal(await evaluate('window.externalTimers'), 0);
+    assert.equal(rpc('register_rest_push')[0].userId, cloudFixture.accounts.b.id);
+    assert.equal(rpc('register_rest_push')[0].body.p_subscription.endpoint, 'https://web.push.apple.com/Q47-test-device');
   });
 
   await check('延長倒數時，伺服器回 HTTP 200 但回傳 false 會顯示鎖屏提醒未就緒', async () => {
@@ -290,14 +297,15 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒未就緒' && !document.querySelector('#rest-push-state').hidden");
   });
 
-  await check('倒數中重新開啟鎖屏推播，會用新訂閱送出原截止並顯示已排程', async () => {
+  await check('倒數中訂閱失效，回到前景自動重新訂閱並送出原截止，不重問權限', async () => {
     const originalDeadline = await deadline();
     const previousDevice = schedules().at(-1).body.p_device_id;
     await openSetting('shortcut');
-    await click(push);
-    await waitFor("!document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
+    assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').disabled && !document.querySelector('[name=shortcutEnabled]').checked"), true);
+    assert.equal((await readState()).profile.shortcutEnabled, true);
     const schedulesBeforeEnable = schedules().length;
-    await click(push);
+    cloudFixture.faults.push({ pathname: '/rest/v1/rest_push_subscriptions', method: 'GET', status: 200, body: [{ active: false }] });
+    await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
     await waitFor(() => rpc('register_rest_push').length === 2 && schedules().length > schedulesBeforeEnable);
     const resumed = schedules().at(-1).body;
     assert.notEqual(resumed.p_device_id, previousDevice);
@@ -305,6 +313,7 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     assert.equal(Date.parse(resumed.p_deadline), originalDeadline);
     await waitFor("document.querySelector('#rest-push-state')?.textContent === '鎖屏提醒已排程' && !document.querySelector('#rest-push-state').hidden");
     assert.equal(await deadline(), originalDeadline);
+    assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 1, subscribe: 2 });
   });
 
   // CDP 直接對本機已啟用的 SW 投遞 push，只有系統顯示動作改成記錄呼叫。
@@ -584,21 +593,15 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
   });
 
-  await check('關閉鎖屏推播後捷徑維持關閉', async () => {
+  await check('本機推播優先於 iPhone 捷徑，儲存音色仍保留原先的捷徑偏好', async () => {
     await openSetting('shortcut');
-    const disableCount = rpc('disable_rest_push').length;
-    await click(push);
-    await waitFor(() => rpc('disable_rest_push').length > disableCount);
-    await waitFor("!document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
-    assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').checked"), false);
-    assert.equal((await readState()).profile.shortcutEnabled, false);
+    assert.ok(await evaluate("document.querySelector('[name=shortcutEnabled]').disabled"));
+    await click('#profile-form button[type=submit]'); await saved();
+    assert.equal((await readState()).profile.shortcutEnabled, true);
   });
 
   await check('登出會在原帳號撤銷推播，換帳號後不繼承此裝置的推播開關', async () => {
     const registered = rpc('register_rest_push').length;
-    await click(push);
-    await waitFor(() => rpc('register_rest_push').length === registered + 1);
-    await waitFor("document.querySelector('#rest-push-enabled').checked && !document.querySelector('#rest-push-enabled').disabled");
     const lastDevice = rpc('register_rest_push').at(-1);
     assert.equal(lastDevice.userId, cloudFixture.accounts.b.id);
     await openSetting('cloud');
@@ -611,7 +614,39 @@ export async function checkRestPush({ check, evaluate, waitFor, send, click, fil
     await login('a');
     await waitFor("document.querySelector('#cloud-account-choice')");
     await openSetting('shortcut');
-    assert.equal(await evaluate("document.querySelector('#rest-push-enabled').checked"), false);
-    assert.equal(rpc('register_rest_push').length, registered + 1);
+    assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').disabled"), false);
+    assert.equal(rpc('register_rest_push').length, registered);
   });
+
+  for (const answer of ['denied', 'granted']) {
+    const skip = answer === 'granted';
+    await check(skip ? '等待通知授權時略過休息，允許後不會再排已略過的提醒' : '拒絕系統通知仍能記錄、計時及延長，後續操作不再詢問', () => fresh(async () => {
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + mockPushDevice.toString() + ')()' });
+      await openSetting('cloud'); await login('b');
+      await click('[data-tab=training]'); await waitFor("document.querySelector('#start-form')");
+      await fill('#start-form [name=day]', 1); await evaluate("document.querySelector('#start-form').requestSubmit()");
+      await waitFor("document.querySelector('[data-action=confirm-row]')");
+      const before = schedules().length;
+      await evaluate(`window.restPermissionAnswer = ${JSON.stringify(answer)}; window.holdRestPermission = true;`);
+      const tap = await send('Runtime.evaluate', { userGesture: true, expression: "document.querySelector('[data-action=confirm-row]').click()" });
+      assert.equal(tap.exceptionDetails, undefined);
+      await waitFor("window.allowRestPermission && !document.querySelector('#rest-bar').hidden");
+      const original = await deadline();
+      if (skip) await click('[data-action=skip-rest]');
+      await evaluate('window.allowRestPermission()');
+      if (skip) {
+        await waitFor("JSON.parse(localStorage.getItem('fitness.rest-push.v1'))?.enabled");
+        assert.ok(await evaluate("document.querySelector('#rest-bar').hidden"));
+      } else {
+        await waitFor("document.querySelector('#rest-push-state').textContent === '鎖屏提醒未就緒'");
+        await click('[data-action=extend-rest]');
+        assert.equal(await deadline(), original + 30000);
+        assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 1, subscribe: 0 });
+        await openSetting('shortcut');
+        assert.match(await evaluate("document.querySelector('#rest-push-hint').textContent"), /系統設定允許通知/);
+      }
+      assert.equal(schedules().length, before);
+      assert.ok((await readState()).sessions.at(-1).rows.some(row => row.confirmed));
+    }));
+  }
 }

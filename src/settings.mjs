@@ -53,7 +53,7 @@ export function settingsList(profile, cloudNote, pushEnabled = false, checking =
   const groups = [
     settingRow('cloud', '', cloudNote),
     settingRow('ai'),
-    settingRow('exercises') + progression + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', t(pushEnabled ? '鎖屏推播提醒' : profile.shortcutEnabled ? '已設定' : '未開啟')),
+    settingRow('exercises') + progression + settingRow('equipment', t('槓 {weight} kg', { weight: profile.barWeight })) + settingRow('shortcut', profile.shortcutEnabled && !pushEnabled ? t('已設定') : ''),
     settingRow('language', languages[getLanguage()]) + settingRow('backups') + settingRow('author')
       + `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`,
   ];
@@ -175,8 +175,9 @@ export function renderSettingForm(page, profile, extra = '') {
     fields = `<section class="card"><label class="field"><span>${t('App 內休息提示音')}</span>
         <select name="restSound">${REST_SOUND_IDS.map(id => `<option value="${id}" ${id === (profile.restSound ?? DEFAULT_REST_SOUND) ? 'selected' : ''}>${t(restSoundNames[id])}</option>`).join('')}</select></label>
       <button type="button" data-action="preview-rest-sound">${t('試聽')}</button></section>
-      <section class="card"><label class="check"><input type="checkbox" id="rest-push-enabled" aria-describedby="rest-push-hint">${t('鎖屏推播提醒')}</label>
-      <p class="hint">${t('鎖屏推播使用 iPhone 的系統提示聲。可在「設定 → 音效與觸覺回饋」調整音量，或在「預設提示」選音。這也會影響其他使用預設聲音的 App。')}</p>
+      <section class="card rest-reminder-info"><h2>${t('組間休息結束時')}</h2>
+      <p><span aria-hidden="true">🔊</span> ${t('App 開著時響鈴')}</p>
+      <p><span aria-hidden="true">🔔</span> ${t('切到背景或鎖定螢幕時發通知')}</p>
       <p id="rest-push-hint" class="hint" role="status"></p></section>
       <section class="card"><div id="shortcut-actions" class="row">${extra}</div>
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
@@ -229,7 +230,7 @@ export function readProfilePatch(form, savedProfile) {
       return patch;
     }
     case 'shortcut':
-      return { restSound: inputs.restSound.value, shortcutEnabled: inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };
+      return { restSound: inputs.restSound.value, shortcutEnabled: inputs.shortcutEnabled.disabled ? savedProfile.shortcutEnabled : inputs.shortcutEnabled.checked, shortcutName: inputs.shortcutName.value };
     default: throw new Error(t('找不到這一頁的設定。'));
   }
 }

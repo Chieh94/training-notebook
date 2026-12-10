@@ -8,7 +8,7 @@ const messages = {
 export function loginDiagnostics(storage) {
   const stages = ['html', 'first', 'modules', 'exchangeStart', 'authenticated', 'duplicate', 'authError', 'database',
     'cloudRead', 'localWrite', 'complete', 'conflict', 'accountChoice', 'syncError', 'syncEnd',
-    'focus', 'pageshow', 'visible', 'timeout', 'moduleError', 'databaseError', 'offline', 'peerComplete'];
+    'focus', 'pageshow', 'visible', 'timeout', 'moduleError', 'databaseError', 'offline', 'peerComplete', 'savedReturn', 'reopen', 'pageReady'];
   const records = [];
   for (const key of Object.keys(storage).filter(key => key.startsWith('training-notebook-login-log-')).sort().slice(-20)) {
     try {

@@ -1,13 +1,13 @@
 import { VAPID_PUBLIC_KEY } from './rest-push-key.mjs';
 
-// This installation's switch and schedule receipt stay outside the training backup.
+// The device registration and its schedule receipt stay outside the training backup.
 const storageKey = 'fitness.rest-push.v1';
 const signedOut = '請先登入同步帳號。';
 const homeScreen = '請從 iPhone 主畫面開啟 App。';
 const unsupported = '此裝置無法使用鎖屏推播。';
 const denied = '請在系統設定允許通知。';
 const offline = '目前離線，休息結束時使用 App 內短音。';
-const expired = '推播訂閱已失效，請重新開啟鎖屏推播提醒。';
+const expired = '下次計時會重新連接通知。';
 const failed = '無法啟用鎖屏推播，請稍後再試。';
 
 function browserStorage() { try { return globalThis.localStorage; } catch { return null; } }
@@ -34,6 +34,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   const online = () => env.navigator?.onLine !== false;
   const registration = () => env.navigator?.serviceWorker?.getRegistration();
   let settingChange = 0;
+  let activation, promptedOwner, disabledOwner, lastFailure;
   let deliveryWrite = Promise.resolve();
   let sendAttempt = 0;
 
@@ -69,9 +70,11 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   function unavailable() {
     if (!account()) return signedOut;
     const nav = env.navigator;
-    const ios = /iPhone|iPod|iPad/.test(nav?.userAgent) || (nav?.platform === 'MacIntel' && nav.maxTouchPoints > 1);
-    if (!ios || !(nav.standalone || env.matchMedia?.('(display-mode: standalone)').matches)) return homeScreen;
-    if (!storage || !env.caches || !env.Notification || !env.PushManager || !nav.serviceWorker?.getRegistration) return unsupported;
+    const ios = /iPhone|iPod|iPad/.test(nav?.userAgent) || /iPhone|iPod|iPad/.test(nav?.platform) ||
+      (nav?.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+    if (!ios) return unsupported;
+    if (!(nav.standalone || env.matchMedia?.('(display-mode: standalone)').matches)) return homeScreen;
+    if (!storage || !env.caches || !env.Notification?.requestPermission || !nav.serviceWorker?.getRegistration) return unsupported;
     if (env.Notification.permission === 'denied') return denied;
     return online() ? '' : offline;
   }
@@ -81,9 +84,31 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
     return {
       enabled: Boolean(device?.enabled),
       available: !reason,
-      reason: reason || (device?.needsRenewal ? expired : ''),
+      reason: reason || (lastFailure?.owner === account() ? lastFailure.reason : '') || (device?.needsRenewal ? expired : ''),
       needsRenewal: Boolean(device?.needsRenewal),
     };
+  }
+
+  function ensure(fromGesture = false) {
+    const owner = account();
+    if (unavailable() || disabledOwner === owner) return Promise.resolve(false);
+    if (activation?.owner === owner) return activation.promise;
+    if (env.Notification.permission !== 'granted') {
+      if (!fromGesture || promptedOwner === owner) return Promise.resolve(false);
+      promptedOwner = owner;
+    } else if (ownDevice()?.enabled) return Promise.resolve(true);
+    const attempt = { owner };
+    activation = attempt;
+    lastFailure = null;
+    // Call enable in the tap handler itself. Waiting for a training save loses the iOS user gesture.
+    attempt.promise = enable().catch(error => {
+      if (activation === attempt) lastFailure = { owner, reason: error.message === denied ? denied : failed };
+      return false;
+    }).finally(() => {
+      if (activation === attempt) activation = null;
+      onChange();
+    });
+    return attempt.promise;
   }
 
   async function enable() {
@@ -110,7 +135,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
         throw new Error(failed);
       }
       // A PushSubscription belongs to this browser origin. Rotate any leftover
-      // endpoint before binding a freshly enabled switch or a different account.
+      // endpoint before binding a fresh registration or a different account.
       if (subscription && !await subscription.unsubscribe()) throw new Error(failed);
       guard();
       created = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKeyBytes() });
@@ -157,6 +182,8 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
 
   async function disable() {
     ++settingChange;
+    disabledOwner = account();
+    activation = promptedOwner = lastFailure = null;
     const device = ownDevice();
     if (!device) return;
     save({ ...device, enabled: false, needsRenewal: false, pendingDisable: true, deadline: null, acknowledged: false, dirty: false });
@@ -235,6 +262,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       const eligible = !unavailable() && env.Notification.permission === 'granted';
       const next = { ...device, version, deadline, dirty: true, acknowledged: false, delivery: deadline !== null && eligible };
       save(next);
+      onChange();
       return await send(next);
     } catch { return false; }
   }
@@ -244,7 +272,11 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   }
   function deliveryStatus(endsAt) {
     const device = ownDevice();
-    if (!device?.enabled) return device?.needsRenewal ? 'fallback' : 'off';
+    if (!device?.enabled) {
+      if (activation?.owner && activation.owner === account()) return 'pending';
+      const owner = account();
+      return device?.needsRenewal || (owner && (lastFailure?.owner === owner || env.Notification?.permission === 'denied')) ? 'fallback' : 'off';
+    }
     if (!Number.isFinite(endsAt) || device.deadline !== endsAt || unavailable() || env.Notification.permission !== 'granted') return 'fallback';
     if (device.acknowledged) return 'ready';
     return device.dirty && device.delivery ? 'pending' : 'fallback';
@@ -262,6 +294,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   }
 
   async function refresh() {
+    if (disabledOwner !== account()) disabledOwner = undefined;
     onChange();
     const device = ownDevice(), epoch = settingChange;
     if (!device) {
@@ -301,5 +334,6 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       }
     } catch { /* A temporary outage is not a revoked subscription. */ }
   }
-  return { status, enable, disable, refresh, schedule, cancel: endsAt => update(null, endsAt), deliveryStatus, matchesDelivery, foregroundSounded };
+  return { status, enable, ensure, get preparing() { return Boolean(activation && activation.owner === account()); },
+    disable, refresh, schedule, cancel: endsAt => update(null, endsAt), deliveryStatus, matchesDelivery, foregroundSounded };
 }

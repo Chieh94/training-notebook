@@ -1366,7 +1366,7 @@ try {
     assert.equal(await evaluate("(async()=>{for(const name of await caches.keys()){const c=await caches.open(name);if((await c.keys()).some(r=>new URL(r.url).origin !== location.origin))return false;}return true;})()"), true);
     await screenshot('mobile-cloud-expired.png');
   });
-  await checkRestPush({ check, evaluate, waitFor, send, click, fill, saved, openSetting, login, synced,
+  await checkRestPush({ check, fresh, evaluate, waitFor, send, click, fill, saved, openSetting, login, synced,
     screenshot, readState, cloudFixture, origin, getRegistrationId: () => workerRegistrationId });
   assert.deepEqual(errors, [], '瀏覽器執行錯誤');
   assert.deepEqual(workerErrors, [], 'Service Worker 執行錯誤');

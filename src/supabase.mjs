@@ -224,9 +224,11 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
         !attempt.syncResult && attempt.until > now());
     },
     async waitForGoogleSync(stopped, until = Date.now() + 60000) {
-      while (joinedAttempt && !stopped() && Date.now() < until) {
+      const attemptId = joinedAttempt ?? googleAttempt()?.id;
+      const userId = session?.user.id;
+      while (attemptId && userId && !stopped() && Date.now() < until) {
         const attempt = googleAttempt();
-        if (attempt?.id !== joinedAttempt || !(attempt.until > now()) || savedSession()?.user.id !== attempt.userId) break;
+        if (attempt?.id !== attemptId || !(attempt.until > now()) || attempt.userId !== userId || savedSession()?.user.id !== userId) break;
         if (attempt.syncResult) return attempt.syncResult;
         await new Promise(resolve => setTimeout(resolve, 150));
       }
@@ -234,7 +236,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
     },
     finishGoogleSync(result) {
       const attempt = googleAttempt();
-      if (googleOwner && attempt?.id === googleOwner && attempt.userId === session?.user.id) {
+      if (googleOwner && attempt?.id === googleOwner && !attempt.syncResult && attempt.userId === session?.user.id) {
         try { storage.setItem(ATTEMPT_KEY, JSON.stringify({ ...attempt, syncResult: result })); } catch { /* A peer can still recover by reopening. */ }
       }
     },

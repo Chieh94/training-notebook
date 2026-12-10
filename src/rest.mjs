@@ -67,10 +67,12 @@ export function createRestTimer({ storage, sourceStorage, now = Date.now, onElap
     return { endsAt: active.endsAt, remaining: Math.max(0, Math.ceil(difference / 1000)), finished: difference <= 0 };
   }
 
-  function start(seconds, confirmedAtMs = now(), sessionId, position) {
+  function start(seconds, confirmedAtMs = now(), sessionId, position, pushOwner) {
     if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isFinite(confirmedAtMs)) throw new Error(t('請填有效的休息秒數與確認時間'));
     if (active) skip();
     active = { endsAt: confirmedAtMs + seconds * 1000, notified: false, sessionId };
+    // null also records a local-only rest; old timers have no owner field.
+    if (pushOwner !== undefined) active.pushOwner = pushOwner;
     if (position) {
       sourceRowId = position.sourceRowId;
       Object.assign(active, { kind: position.kind, nextRowId: position.nextRowId });
@@ -107,5 +109,5 @@ export function createRestTimer({ storage, sourceStorage, now = Date.now, onElap
       return !!active && active.sessionId === sessionId && sourceRowId === rowId && active.endsAt === endsAt && endsAt > now();
     },
     get kind() { return active?.kind; }, get nextRowId() { return active?.nextRowId; },
-    get sessionId() { return active?.sessionId; }, get endsAt() { return active?.endsAt; } };
+    get sessionId() { return active?.sessionId; }, get pushOwner() { return active?.pushOwner; }, get endsAt() { return active?.endsAt; } };
 }

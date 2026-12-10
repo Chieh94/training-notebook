@@ -75,7 +75,7 @@ test('a changed receipt deadline during the foreground check shows and closes a 
   assert.deepEqual(calls, [['show', '休息提醒已更新', true], ['close']]);
 });
 
-test('push defaults off, requires signed-in iOS home screen, explicit permission, and a successful registration', async () => {
+test('background delivery requires a signed-in Home Screen app, system permission and a successful registration', async () => {
   const { client, env, api, calls, login } = fixture();
   assert.deepEqual(client.status(), { enabled: false, available: true, reason: '', needsRenewal: false });
   login(null);
@@ -87,6 +87,8 @@ test('push defaults off, requires signed-in iOS home screen, explicit permission
   env.navigator.standalone = true;
   env.navigator.userAgent = 'desktop';
   assert.equal(client.status().available, false);
+  env.navigator.platform = 'iPhone';
+  assert.equal(client.status().available, true);
   env.navigator.userAgent = 'iPhone';
   env.Notification.requestPermission = () => { calls.push(['permission']); return 'denied'; };
   await assert.rejects(client.enable(), /允許通知/);
@@ -96,6 +98,51 @@ test('push defaults off, requires signed-in iOS home screen, explicit permission
   await assert.rejects(client.enable());
   assert.equal(client.status().enabled, false);
   assert.equal(await client.schedule(3000), false);
+});
+
+test('a workout gesture requests permission synchronously and overlapping timers share one registration', async () => {
+  const { client, calls, env } = fixture();
+  delete env.PushManager; // Some devices expose the manager only on the registration.
+  const permission = Promise.withResolvers();
+  env.Notification.requestPermission = () => { calls.push(['permission']); return permission.promise; };
+  assert.equal(await client.ensure(), false);
+  assert.deepEqual(calls, []);
+  const first = client.ensure(true), second = client.ensure(true);
+  assert.deepEqual(calls, [['permission']]);
+  assert.equal(first, second);
+  env.Notification.permission = 'granted'; permission.resolve('granted');
+  assert.equal(await first, true);
+  assert.equal(await client.ensure(true), true);
+  assert.equal(calls.filter(([name]) => name === 'register').length, 1);
+});
+
+test('denying or dismissing permission leaves the timer in fallback and further sets do not prompt again', async () => {
+  for (const answer of ['denied', 'default']) {
+    const { client, calls, env } = fixture();
+    env.Notification.requestPermission = () => { calls.push(['permission']); return env.Notification.permission = answer; };
+    assert.equal(await client.ensure(true), false);
+    assert.equal(await client.ensure(true), false);
+    assert.equal(await client.ensure(), false);
+    assert.equal(client.deliveryStatus(3000), 'fallback');
+    assert.deepEqual(calls, [['permission']]);
+    env.Notification.permission = 'granted';
+    assert.equal(await client.ensure(), true);
+    assert.equal(await client.schedule(3000), true);
+  }
+});
+
+test('an automatic renewal during sign-out cannot re-register the old owner', async () => {
+  const { client, api, calls, login } = fixture();
+  await client.ensure(true);
+  const entered = Promise.withResolvers(), response = Promise.withResolvers();
+  api.disableRestPush = () => { entered.resolve(); return response.promise; };
+  const removing = client.disable(); await entered.promise;
+  assert.equal(await client.ensure(), false);
+  response.resolve(true); await removing;
+  assert.equal(await client.ensure(), false);
+  login(null); await client.refresh();
+  login('one'); assert.equal(await client.ensure(), true);
+  assert.equal(calls.filter(([name]) => name === 'register').length, 2);
 });
 
 test('schedule, extend, replace and skip use one device, increasing versions and only the current deadline shows ready', async () => {
@@ -438,7 +485,7 @@ test('expired server subscriptions turn the switch off, prompt renewal after rel
   const restored = makeClient();
   assert.equal(restored.status().enabled, false);
   assert.equal(restored.status().needsRenewal, true);
-  assert.match(restored.status().reason, /重新開啟/);
+  assert.match(restored.status().reason, /下次計時/);
   assert.equal(await restored.schedule(4500), false);
   assert.equal(restored.deliveryStatus(3500), 'fallback');
   await restored.enable();

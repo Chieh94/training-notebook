@@ -37,30 +37,38 @@
       const hasError = ['error', 'error_code', 'error_description'].some(key => url.searchParams.has(key) || hash.has(key));
       const hasCode = Boolean(url.searchParams.get('code') ?? hash.get('code'));
       const style = document.getElementById('app-style');
+      const callback = hasError || url.searchParams.has('code') || hash.has('code');
       const progressEligible = hasCode && !hasError;
-      if (!progressEligible) {
-        style.setAttribute('blocking', 'render'); style.rel = 'stylesheet';
-        if (!hasError && !url.searchParams.has('code') && !hash.has('code')) return null;
+      const attemptKey = 'training-notebook-google-attempt-v1', authKey = 'training-notebook-auth-v1';
+      // A Home Screen return can open the clean start URL after another document saved the login.
+      function savedReturnId() {
+        try {
+          const attempt = JSON.parse(localStorage.getItem(attemptKey));
+          if (!attempt?.first || !attempt.digest || !attempt.userId || !(attempt.until > started)) return null;
+          return JSON.parse(localStorage.getItem(authKey))?.user?.id === attempt.userId ? attempt.id : null;
+        } catch { return null; }
       }
-
+      const savedAtOpen = !callback && savedReturnId();
+      if (!progressEligible && !savedAtOpen) { style.setAttribute('blocking', 'render'); style.rel = 'stylesheet'; }
       let first = false, knownBound = false, language = 'zh-Hant';
       try {
-        const attempt = JSON.parse(localStorage.getItem('training-notebook-google-attempt-v1'));
-        first = attempt?.first === true && !attempt.digest && attempt.until > started && navigator.onLine;
+        const attempt = JSON.parse(localStorage.getItem(attemptKey));
+        first = progressEligible && attempt?.first === true && !attempt.digest && attempt.until > started && navigator.onLine;
         knownBound = attempt?.until > started && (attempt.first === false || attempt.syncResult === 'complete');
         language = localStorage.getItem('ui-language') || language;
       } catch { /* Confirm binding after IndexedDB opens. */ }
       const words = {
-        'zh-Hant': ['正在建立本機資料，第一次需要一點時間，請勿關閉 App。', '登入還沒完成，請重新整理再試一次。', '重新整理'],
-        en: ['Setting up data on this device for the first time. Please keep the app open.', 'Sign-in is not complete. Please refresh and try again.', 'Refresh'],
-        ja: ['この端末にデータを作成しています。初回は少し時間がかかります。アプリを閉じずにお待ちください。', 'ログインが完了していません。再読み込みして、もう一度お試しください。', '再読み込み'],
+        'zh-Hant': ['正在建立本機資料，第一次需要一點時間，請勿關閉 App。', '登入還沒完成，請重新整理再試一次。', '重新整理', '已登入，正在開啟健身紀錄…', '暫時無法開啟健身紀錄，請重新整理。'],
+        en: ['Setting up data on this device for the first time. Please keep the app open.', 'Sign-in is not complete. Please refresh and try again.', 'Refresh', 'Signed in. Opening your training log…', 'Unable to open your training log. Please refresh.'],
+        ja: ['この端末にデータを作成しています。初回は少し時間がかかります。アプリを閉じずにお待ちください。', 'ログインが完了していません。再読み込みして、もう一度お試しください。', '再読み込み', 'ログインしました。トレーニング記録を開いています…', 'トレーニング記録を開けません。再読み込みしてください。'],
       };
-      const labels = Object.hasOwn(words, language) ? words[language] : words['zh-Hant'];
+      const [setupText, loginErrorText, reloadText, signedInText, startupErrorText] = Object.hasOwn(words, language) ? words[language] : words['zh-Hant'];
       const prefix = 'training-notebook-login-log-';
       const key = prefix + started + '-' + (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2));
       const record = { started, standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
         controlled: Boolean(navigator.serviceWorker?.controller), steps: { html: 0 } };
-      let phase = 'waiting', keepLog = first, timer, dialog, recovery;
+      let phase = 'waiting', keepLog = first, rendered = false, timer, retryTimer, dialog, recovery;
+      let waitingForLogin = progressEligible && !knownBound && navigator.onLine;
       function mark(step) {
         record.steps[step] ??= Date.now() - started;
         if (!keepLog) return;
@@ -69,59 +77,91 @@
           for (const old of Object.keys(localStorage).filter(k => k.startsWith(prefix)).sort().slice(0, -20)) localStorage.removeItem(old);
         } catch { /* Diagnostics are best effort. */ }
       }
+      function reopenSavedReturn() {
+        if (rendered || document.hidden || phase !== 'waiting') return false;
+        const id = savedReturnId();
+        // An unconsumed callback must keep its one-time code. A rendered page may already contain edits.
+        const current = new URL(location.href);
+        if (!id || hasError || current.searchParams.has('code') || new URLSearchParams(current.hash.slice(1)).has('code')) return false;
+        try {
+          const retryKey = 'training-notebook-startup-retry';
+          if (sessionStorage.getItem(retryKey) === id) return false;
+          sessionStorage.setItem(retryKey, id);
+        } catch { return false; }
+        phase = 'reopening';
+        keepLog = true; mark('reopen');
+        location.reload();
+        return true;
+      }
       function fail(reason) {
-        if ((!first && knownBound) || !progressEligible || phase !== 'waiting') return;
+        if (phase !== 'waiting' || rendered && !waitingForLogin) return;
+        if (reopenSavedReturn()) return;
         phase = 'failed';
-        keepLog = true;
+        keepLog ||= callback || Boolean(savedReturnId());
         document.documentElement.removeAttribute('data-login-unstyled');
-        clearTimeout(timer);
+        clearTimeout(timer); clearTimeout(retryTimer);
         mark(reason);
         window.dispatchEvent(new Event('google-return-failed'));
         if (dialog?.open) dialog.close();
         document.querySelector('.app-shell')?.removeAttribute('aria-busy');
-        if (recovery) { recovery.hidden = false; recovery.querySelector('button').focus(); }
+        if (recovery) showRecovery();
       }
-      function checkDeadline() {
+      function checkStartup() {
+        if (phase !== 'waiting' || document.hidden) return;
+        // An already-cached app module can render successfully without calling pageReady.
+        if (!rendered && document.getElementById('save-status')?.dataset.saved === 'true' && !document.getElementById('startup-message')) pageReady();
+        if (Date.now() - started >= 8000 && reopenSavedReturn()) return;
         if (Date.now() >= started + 60000) fail('timeout');
       }
-      function armDeadline() {
-        timer ??= setTimeout(() => fail('timeout'), Math.max(0, started + 60000 - Date.now()));
+      function showRecovery() {
+        const loginIncomplete = callback && (!savedReturnId() || (rendered && waitingForLogin));
+        recovery.querySelector('p').textContent = loginIncomplete ? loginErrorText : startupErrorText;
+        recovery.hidden = false; recovery.querySelector('button').focus();
       }
       function confirmFirst() {
         first = keepLog = true;
         mark('first');
         if (!progressEligible || phase !== 'waiting') return false;
-        checkDeadline();
-        if (phase === 'failed') return false;
-        armDeadline();
-        return true;
+        waitingForLogin = true;
+        checkStartup();
+        return phase === 'waiting';
       }
       function finish() {
-        if (phase !== 'waiting') return;
+        waitingForLogin = false;
+        if (!rendered || phase !== 'waiting') return;
         clearTimeout(timer);
         phase = 'done';
         document.documentElement.removeAttribute('data-login-unstyled');
         if (dialog?.hasAttribute('data-early')) { dialog.removeAttribute('data-early'); if (dialog.open) dialog.close(); }
       }
+      function pageReady() {
+        rendered = true;
+        mark('pageReady');
+        clearTimeout(retryTimer);
+        style.media = 'all';
+        document.documentElement.removeAttribute('data-login-unstyled');
+        if (!callback && phase === 'failed') { recovery.hidden = true; phase = 'waiting'; }
+        if (!waitingForLogin) finish();
+      }
       function attach() {
         dialog = document.getElementById('task-progress');
         recovery = document.getElementById('login-recovery');
-        recovery.querySelector('p').textContent = labels[1];
         const button = recovery.querySelector('button');
-        button.textContent = labels[2];
+        button.textContent = reloadText;
         button.onclick = () => location.reload();
         // The preload can fetch in parallel. It becomes a stylesheet only after this inline script can run.
-        if (progressEligible) {
-          if (first && phase === 'waiting') document.documentElement.setAttribute('data-login-unstyled', '');
+        if (progressEligible || savedAtOpen) {
+          if ((first || savedAtOpen) && phase === 'waiting') document.documentElement.setAttribute('data-login-unstyled', '');
           style.media = 'print';
           style.onload = () => { style.media = 'all'; document.documentElement.removeAttribute('data-login-unstyled'); };
           style.onerror = () => document.documentElement.removeAttribute('data-login-unstyled');
           style.rel = 'stylesheet';
         }
-        if (phase === 'failed') { recovery.hidden = false; button.focus(); return; }
-        if (!first || !confirmFirst()) return;
+        if (phase === 'failed') { showRecovery(); return; }
+        if (!savedAtOpen && (!first || !confirmFirst())) return;
+        if (savedAtOpen) { keepLog = true; mark('savedReturn'); }
         document.documentElement.lang = Object.hasOwn(words, language) ? language : 'zh-Hant';
-        dialog.querySelector('[role=status]').textContent = labels[0];
+        dialog.querySelector('[role=status]').textContent = savedAtOpen ? signedInText : setupText;
         dialog.dataset.early = '';
         dialog.addEventListener('cancel', event => event.preventDefault());
         document.addEventListener('keydown', event => {
@@ -130,14 +170,16 @@
         dialog.showModal();
       }
       for (const event of ['focus', 'pageshow']) window.addEventListener(event, () => {
-        if (!document.hidden && phase === 'waiting') { mark(event); checkDeadline(); }
+        if (!document.hidden && phase === 'waiting') { mark(event); checkStartup(); }
       });
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && phase === 'waiting') { mark('visible'); checkDeadline(); }
+        if (!document.hidden && phase === 'waiting') { mark('visible'); checkStartup(); }
       });
-      if (progressEligible && navigator.onLine && !knownBound) armDeadline();
+      window.addEventListener('storage', event => { if (event.key === attemptKey || event.key === authKey) checkStartup(); });
+      retryTimer = setTimeout(checkStartup, 8000);
+      timer = setTimeout(checkStartup, 60000);
       if (first) mark('html');
-      return { attach, confirmFirst, finish, fail, mark, deadline: started + 60000, get failed() { return phase === 'failed'; } };
+      return { attach, pageReady, checkStartup, confirmFirst, finish, fail, mark, deadline: started + 60000, get failed() { return phase === 'failed' || phase === 'reopening'; } };
     })();
   </script>
   <link rel="manifest" href="./manifest.webmanifest">
@@ -152,7 +194,7 @@
     <div class="progress-track" role="progressbar" aria-labelledby="task-progress-text" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
   </dialog>
   <section id="login-recovery" hidden><p role="alert"></p><button type="button"></button></section>
-  <script data-login-bootstrap>window.googleReturn?.attach();</script>
+  <script data-login-bootstrap>window.googleReturn.attach();</script>
   <a class="skip-link" href="#main" data-i18n="跳到主要內容">跳到主要內容</a>
   <div class="app-shell">
     <header class="app-header">
@@ -168,7 +210,7 @@
     <div id="update-panel"></div>
     <button id="sync-alert" class="notice sync-alert" type="button" hidden></button>
     <div id="notice" class="notice" role="status" hidden></div>
-    <main id="main" tabindex="-1"><p class="empty" data-i18n="正在開啟健身紀錄…">正在開啟健身紀錄…</p></main>
+    <main id="main" tabindex="-1"><p id="startup-message" class="empty" data-i18n="正在開啟健身紀錄…">正在開啟健身紀錄…</p></main>
     <aside id="rest-bar" data-i18n-aria="休息計時" aria-label="休息計時" hidden>
       <div class="rest-summary">
         <strong id="rest-time" role="timer"></strong>
@@ -226,10 +268,7 @@
   </dialog>
   <noscript><p class="notice">請開啟 JavaScript，才能使用本機訓練記錄。</p></noscript>
   <script type="module" data-login-bootstrap>
-    import('./src/app.mjs').catch(error => {
-      if (window.googleReturn) window.googleReturn.fail('moduleError');
-      else throw error;
-    });
+    import('./src/app.mjs').catch(() => window.googleReturn.fail('moduleError'));
   </script>
   <script type="module" src="./src/pwa.mjs"></script>
 </body>
