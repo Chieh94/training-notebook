@@ -52,11 +52,11 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('[data-tab=profile]');
     await waitFor("document.querySelector('.settings-list')");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-list h2')].map(heading => heading.textContent)`),
-      ['訓練', '資料', '一般']);
+      ['訓練', '一般', '資料']);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
       ['ai', 'personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut'],
-      ['cloud', 'backups'], ['language', 'author', 'check-update'],
+      ['language', 'author', 'check-update'], ['cloud', 'backups'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
     assert.equal(await text('[data-section=equipment] > span'), '器材與重量');
@@ -122,9 +122,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.equal(weekStart(await value('#week-date')), thisWeek);
     await openSetting('ai');
     await click('#report-profile > summary');
-    await click('[data-action=add-bodyweight]');
-    assert.equal(await value('#bodyweight-form [name=date]'), today);
-    await click('[data-action=close-bodyweight]');
+    assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
     const counted = startSession(fixture, 1, today);
     counted.rows[0] = updateRow(counted.rows[0], { value: 5 }, true);
     await load(saveSession(fixture, counted));

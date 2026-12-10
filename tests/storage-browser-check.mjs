@@ -1,7 +1,7 @@
 // 由 browser-check 將函式序列化後放進實際瀏覽器執行，不使用假 IndexedDB。
 export async function runStorageChecks(format2) {
   const { openStore, exportJSON, initialSync, parseBackup } = await import('./src/storage.mjs');
-  const { createState, initializeProgressionRoles } = await import('./src/core.mjs');
+  const { createState, initializeActivePlan } = await import('./src/core.mjs');
   const { appendLibraryExercises } = await import('./src/library.mjs');
   const check = (value, message) => { if (!value) throw new Error(message); };
   const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
@@ -108,7 +108,11 @@ export async function runStorageChecks(format2) {
   Object.assign(format4.profile, { height: null, sex: null, birthYear: null, bodyFat: null });
   const legacy = parseBackup(JSON.stringify(format4));
   const today = () => '2026-12-01';
-  const adopted = initializeProgressionRoles(legacy, today());
+  const adopted = initializeActivePlan(legacy, today());
+  same(adopted.programs.slice(0,-1),legacy.programs,'器材與角色合併為一筆新版，保留原始課表');
+  const current=adopted.programs.find(program=>program.id===adopted.currentProgramId);
+  const carry=current.days.flatMap(day=>day.items).find(card=>card.exerciseId==='exercise-14');
+  check(carry.loadEquipment.id==='library-core-14' && carry.progressionSince===current.id,'舊壺鈴與升降重角色指向同一版');
   check(!legacy.profile.trainingGoal && legacy.profile.background === format2.profile.background && legacy.profile.question === format2.profile.question,
     '目標初始空白，舊背景和提問保留原文');
   check(legacy.schemaVersion === 5 && legacy.exercises.length === format4.exercises.length + 2, '舊資料逐版升級只加兩個握法');

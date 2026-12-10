@@ -6,7 +6,7 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, initializeProgressionRoles, localDate } from './core.mjs';
+import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
@@ -251,6 +251,10 @@ function validateDocument(state, version) {
       unique(day.items, '課表項目');
       validateTrainingCards(day.items, version);
       for (const item of day.items) {
+        if (Object.hasOwn(item, 'autoProgression') && (version < AUTO_PROGRESSION_VERSION ||
+            !['weight', 'reps'].includes(item.autoProgression))) fail('動作升降重覆寫無效');
+        if (Object.hasOwn(item, 'autoProgressionSession') && (!item.autoProgression ||
+            typeof item.autoProgressionSession !== 'string' || !item.autoProgressionSession)) fail('動作升降重覆寫無效');
         if (Object.hasOwn(item, 'progression')) {
           if (version < PROGRESSION_VERSION || !program.progressionDefaults) fail('不支援的資料格式版本');
           validateItemProgression(item.progression, program.progressionDefaults);
@@ -586,7 +590,7 @@ function validSync(sync) {
 
 // 本機第一次採用或下載舊檔。只有已綁定、原本完全同步的裝置可自動讓位給雲端的補值。
 function adoptBundle(bundle, date) {
-  const state = initializeProgressionRoles(bundle.state, date);
+  const state = initializeActivePlan(bundle.state, date);
   if (state === bundle.state) return bundle;
   const sync = { ...bundle.sync };
   if (sync.baseRevision > 0 || sync.editSeq > 0) {
@@ -660,7 +664,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
       }
       const sync = { ...(previous?.sync ?? initialSync(snapshot)) };
       delete sync.progressionBackfillOnly;
-      const state = backup ? initializeProgressionRoles(snapshot, today()) : snapshot;
+      const state = backup ? initializeActivePlan(snapshot, today()) : snapshot;
       return { state, sync: { ...sync, editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() } };
     }, backup).then(bundle => bundle.state);
   }
@@ -684,7 +688,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
         if (!snapshot) return { state: previous.state, sync };
         // 下載採用雲端修訂作基底。手動歷史還原的同步序號已由呼叫端增加一次。
         if (Object.hasOwn(syncChange, 'syncedSeq')) return adoptBundle({ state: snapshot, sync }, today());
-        return { state: initializeProgressionRoles(snapshot, today()), sync };
+        return { state: initializeActivePlan(snapshot, today()), sync };
       }, Boolean(change.backup), guard);
     },
     save(state, { expectedState } = {}) { return write(state, false, expectedState); },

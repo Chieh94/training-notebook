@@ -39,6 +39,12 @@ export function validStockList(list) {
     Number.isFinite(weight) && weight > 0 && (i === 0 || weight > list[i - 1]));
 }
 
+const defaultKettlebells = { kg: [8, 12, 16, 20, 24, 28, 32], lb: [18, 26, 35, 44, 53, 62, 70] };
+
+export function kettlebellWeights(profile, unit) {
+  return [...(profile.kettlebellWeights?.[unit] ?? defaultKettlebells[unit])];
+}
+
 export function dumbbellWeights(profile, zone) {
   const list = profile.equipmentZones?.[zone];
   if (list) return [...list].sort((a, b) => a - b);

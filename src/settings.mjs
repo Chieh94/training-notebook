@@ -1,5 +1,5 @@
 import { t, getLanguage } from './i18n.mjs';
-import { dumbbellWeights, plateInventory, zoneLabels } from './plates.mjs';
+import { dumbbellWeights, kettlebellWeights, plateInventory, zoneLabels } from './plates.mjs';
 import { SPECIAL_BAR_LABELS } from './plan-equipment.mjs';
 import { DEFAULT_REST_SOUND, REST_SOUND_IDS } from './rest-bell.mjs';
 
@@ -55,8 +55,8 @@ export function settingsList(profile, cloudNote, pushEnabled = false, checking =
     ['訓練', settingRow('ai') + personal + settingRow('exercises') + progression
       + settingRow('equipment', t('槓鈴、槓片、啞鈴、壺鈴'))
       + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑'))],
+    ['settings.general', settingRow('language',languages[getLanguage()]) + settingRow('author') + `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`],
     ['資料', settingRow('cloud','',cloudNote) + settingRow('backups')],
-    ['一般', settingRow('language',languages[getLanguage()]) + settingRow('author') + `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`],
   ];
   return `<div class="settings-list">${groups.map(([title,html])=>`<section><h2>${t(title)}</h2><div class="settings-group">${html}</div></section>`).join('')}</div>`;
 }
@@ -124,8 +124,8 @@ function equipmentFields(profile) {
     <section class="card"><h2>${t('啞鈴（單顆）')}</h2>
       ${stockFields(zones.lb, 'lb', 'dumbbell')}${stockFields(zones.kg, 'kg', 'dumbbell')}</section>
     <section class="card"><h2>${t('壺鈴庫存（單顆）')}</h2>
-      <p class="hint">${t('每種重量填一次。課表中設定為壺鈴的動作卡，在排課和訓練時都能從卡片所選單位的庫存選重。升降重建議也使用這份庫存。訓練頁底部的「{extra}」沿用該動作的共用器材設定。', { extra: t('臨時加做') })}</p>
-      ${['kg', 'lb'].map(unit => stockFields(profile.kettlebellWeights?.[unit] ?? [], unit, 'kettlebell')).join('')}</section>`;
+      <p class="hint">${t('排課、訓練與臨時加做都從對應單位的壺鈴庫存選重。')}</p>
+      ${['kg', 'lb'].map(unit => stockFields(kettlebellWeights(profile, unit), unit, 'kettlebell')).join('')}</section>`;
 }
 
 function bodyFields(profile) {
@@ -150,7 +150,7 @@ function personalText(name, label, example, value) {
 ${escapeHTML(value)}</textarea></div>`;
 }
 
-export function renderAiSettings({ weekPicker, profile, bodyweightCard, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
+export function renderAiSettings({ weekPicker, profile, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
   return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('週報')}</h2>${weekPicker}</div>
     <button type="button" class="primary" data-action="copy-week">${t('複製週報')}</button>
@@ -163,7 +163,7 @@ export function renderAiSettings({ weekPicker, profile, bodyweightCard, hasPlanE
       ${bodyFields(profile)}
       <button type="submit" class="primary">${t('儲存個人資料')}</button>
     </form>
-    ${bodyweightCard}</details>
+    </details>
     <section class="card ai-exports"><button type="button" data-action="copy-plan">${t('複製目前課表')}</button>
     ${hasPlanEdits ? `<p class="hint">${t('課表頁有未儲存的修改，這裡複製已儲存版本')}</p>` : ''}
     ${exportPreview('plan', planMarkdown)}</section>`;
@@ -208,12 +208,12 @@ export function readProfilePatch(form, savedProfile) {
       for (const zone of ['squat', 'bench']) {
         equipmentZones[zone] = plates.filter((_, i) => rows[i].querySelector(`[name=${zone}]`).checked).map(plate => plate.weight);
       }
-      const kettlebellWeights = {};
+      const bellStock = {};
       for (const section of form.querySelectorAll('[data-stock-kind]')) {
         const list = [...section.querySelectorAll('[data-weight]')].map(chip => Number(chip.dataset.weight));
         const pending = num(section.querySelector('input'));
         if (pending !== null) list.push(pending);
-        const stock = section.dataset.stockKind === 'kettlebell' ? kettlebellWeights : equipmentZones;
+        const stock = section.dataset.stockKind === 'kettlebell' ? bellStock : equipmentZones;
         stock[section.dataset.unit] = list.sort((a, b) => a - b);
       }
       const specialBarWeights = {};
@@ -222,8 +222,8 @@ export function readProfilePatch(form, savedProfile) {
         if (kg != null) specialBarWeights[key] = kg;
       }
       const patch = { barWeight: num(inputs.barWeight), plates, equipmentZones };
-      if (['kg', 'lb'].some(unit => JSON.stringify(kettlebellWeights[unit]) !== JSON.stringify(savedProfile.kettlebellWeights?.[unit] ?? []))) {
-        patch.kettlebellWeights = kettlebellWeights;
+      if (['kg', 'lb'].some(unit => JSON.stringify(bellStock[unit]) !== JSON.stringify(kettlebellWeights(savedProfile, unit)))) {
+        patch.kettlebellWeights = bellStock;
       }
       if (Object.keys(SPECIAL_BAR_LABELS).some(key => specialBarWeights[key] !== savedProfile.specialBarWeights?.[key])) {
         patch.specialBarWeights = specialBarWeights;

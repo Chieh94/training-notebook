@@ -57,6 +57,8 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     }
     await evaluate("import('./src/i18n.mjs').then(i18n => i18n.setLanguage('zh-Hant'))");
 
+    for (const id of ids.slice(0,2)) await click(`[data-item="${id}"] .plan-item-title`);
+    await top();
     const cell = await point('.plan-item .set-editor > span');
     // 原生觸控捲動含放手後的慣性；下一個手勢要使用停穩後的把手座標。
     await evaluate(`window.tableScrollEnded = false;

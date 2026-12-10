@@ -44,14 +44,9 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await waitFor("document.querySelector('#start-form')");
   };
   const logWeight = async (date, weight) => {
-    await openSetting('ai');
-    await click('#report-profile > summary');
-    await click('[data-action=add-bodyweight]');
-    await fill('#bodyweight-form [name=date]', date);
-    await fill('#bodyweight-form [name=weight]', weight);
-    await click('#bodyweight-form [type=submit]');
-    await waitFor("!document.querySelector('#bodyweight-dialog').open");
-    await saved();
+    const state = await readState();
+    state.bodyweights.push({id:'manual-'+date, date, value:weight, createdAt:date+'T08:00:00Z'});
+    await load(state);
   };
   const reference = async (selector, expected, count) => {
     const cells = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' [data-bodyweight-reference]')}), cell => ({
@@ -94,7 +89,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     assert.equal((await latest()).rows.find(row => row.exercise.id === timer.id).actual.weight, null);
     await finish();
   });
-  await check('從設定記體重後開訓、帶入上次、變更本次體重、加組及臨時加做都沿用本場徒手體重', async () => {
+  await check('舊手動體重可供開訓帶入，變更本次體重、加組及臨時加做都沿用本場徒手體重', async () => {
     await logWeight('2026-11-21', 72.5); await start('2026-11-22');
     await reference(bodyCard, 72.5, 2);
     assert.equal(await evaluate(`document.querySelector('${bodyCard} .set-columns .col-weight').textContent`), '體重 kg');

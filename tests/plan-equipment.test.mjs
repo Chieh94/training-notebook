@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExercise, addExtraRows, addSetToItem, createState, createPlanItem, currentProgram, currentProgression, deleteExercise, exportPlan, exportWeekly, personalRecords, statistics, planEquipmentChoices, planExercise, reviseProgram, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { initializeActivePlan, addExercise, addExtraRows, addSetToItem, createState, createPlanItem, currentProgram, currentProgression, deleteExercise, exportPlan, exportWeekly, personalRecords, statistics, planEquipmentChoices, planExercise, reviseProgram, saveSession, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { appendLibraryExercises } from '../src/library.mjs';
 import { applyCardPrescription, bodyweightOptions, confirmableBodyweightOrigins } from '../src/bodyweight.mjs';
 import { libraryEquipmentId, measureLabel, unknownBarWeight, weightBasisLabel } from '../src/plan-equipment.mjs';
-import { nativeWeightFields } from '../src/plates.mjs';
+import { kettlebellWeights, nativeWeightFields } from '../src/plates.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { recordBodyweightSets } from './fixtures.mjs';
 
@@ -109,6 +109,8 @@ test('依同編號場次找回身分時，計畫與實績快照均只採已記�
 
 test('特殊器材依各卡實際級距，級距未知與特殊槓均不產生升降重量', () => {
   const base = createState(date);
+  base.profile.kettlebellWeights = {kg:[], lb:[]};
+  base.schemaVersion = Math.max(base.schemaVersion, 20);
   function result(name, weight, step, failed = false) {
     const move = names(base,name);
     const card = createPlanItem(move,'main',base.exercises);
@@ -418,4 +420,48 @@ test('壺鈴三種動作依單位取獨立庫存，磅數、歷史快照與備�
   const badSnapshot = structuredClone(state);
   badSnapshot.sessions.at(-1).plannedItems[3].progression.equipment.weights = [10, 20];
   assert.throws(() => roundTrip(badSnapshot));
+});
+
+test('三種內建壺鈴在新卡、加做與舊課表都用壺鈴，重開保留歷史與原磅數', () => {
+  const base = createState(date);
+  const moves = base.exercises.filter(move=>move.name.includes('壺鈴'));
+  assert.equal(moves.length, 3);
+  const oldCards = moves.map((move,i) => ({
+    id:'old-'+i, exerciseId:move.id, stockUnit:i===0?'kg':'lb', independentWeightUnits:true,
+    restSeconds:137, sets:[{id:'kg-'+i,value:10,weight:12,stockUnit:'kg',rpe:null,warmup:false},
+      {id:'lb-'+i,value:8,...nativeWeightFields(17.125,'lb','dumbbell'),stockUnit:'lb',rpe:null,warmup:false}]
+  }));
+  base.schemaVersion = 21;
+  currentProgram(base).days = [{day:1,items:oldCards}];
+  let source = roundTrip(base);
+  const session = startSession(source,1,date);
+  session.rows[0] = updateRow(session.rows[0], {value:10}, true);
+  source = saveSession(source,{...session,ended:true});
+  const previous = structuredClone(source);
+  const adopted = initializeActivePlan(source,date);
+  assert.deepEqual(source,previous);
+  assert.deepEqual(adopted.programs.slice(0,-1),source.programs);
+  assert.deepEqual(adopted.sessions,source.sessions);
+  assert.equal(initializeActivePlan(adopted,date),adopted);
+  const stored = roundTrip(adopted);
+  for (const [i,move] of moves.entries()) {
+    const card = currentProgram(stored).days[0].items[i];
+    const defaults = createPlanItem(move,'new',stored);
+    assert.equal(defaults.loadEquipment.id,card.loadEquipment.id);
+    assert.equal(card.restSeconds,137);
+    assert.equal(card.loadEquipment.unit,i===0?'kg':'lb');
+    assert.deepEqual(card.sets.map(set=>[set.weight,set.weightLb,set.stockUnit]),oldCards[i].sets.map(set=>[set.weight,set.weightLb,set.stockUnit]));
+    const added = addExtraRows(startSession(stored,1,date),move,1,stored);
+    assert.equal(added.rows.at(-1).exercise.loadEquipment.id,card.loadEquipment.id);
+  }
+});
+
+test('未設定壺鈴庫存時提供兩份預設，明確的空庫存和自訂重量原樣保存', () => {
+  assert.deepEqual(kettlebellWeights({},'kg'),[8,12,16,20,24,28,32]);
+  assert.deepEqual(kettlebellWeights({},'lb'),[18,26,35,44,53,62,70]);
+  const profile={kettlebellWeights:{kg:[],lb:[17.125]},equipmentZones:{kg:[10],lb:[13]}};
+  assert.deepEqual(kettlebellWeights(profile,'kg'),[]);
+  const pounds=kettlebellWeights(profile,'lb');
+  pounds.push(37);
+  assert.deepEqual(profile.kettlebellWeights.lb,[17.125]);
 });

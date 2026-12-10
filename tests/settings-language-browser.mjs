@@ -125,9 +125,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
               assert.equal(label, lang === 'en' ? en : ja);
               assert.equal(value, profile[field] ?? '');
             }
-            await click('[data-action=add-bodyweight]');
-            assert.equal(await evaluate("document.querySelector('#bodyweight-dialog-title').textContent"), lang === 'en' ? 'Log body weight' : '体重を記録');
-            await click('[data-action=close-bodyweight]');
+            assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
           }
           if (page[0] === 'shortcut') {
             assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), profile.shortcutName);
@@ -136,8 +134,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
           if (page[0] === 'equipment') {
             assert.equal(await evaluate("document.querySelector('[data-action=remove-plate]').getAttribute('aria-label')"), lang === 'en' ? 'Remove this plate size' : 'このプレートを削除');
             const hint = await evaluate("document.querySelector('[data-kettlebell-zone]').closest('.card').querySelector('.hint').textContent");
-            assert.match(hint, lang === 'en' ? /kettlebell card in your plan.*card’s unit.*Load suggestions/ : /プランに登録したケトルベルのカード.*カードと同じ単位の在庫.*重量調整の提案/);
-            assert.match(hint, lang === 'en' ? /“Extra exercise” at the bottom of the workout screen uses the exercise’s shared equipment settings/ : /トレーニング画面下部の「種目を追加」では、その種目に共通の器具設定/);
+            assert.match(hint, lang === 'en' ? /extra exercises use the kettlebell stock/ : /追加種目では、選んだ単位のケトルベル在庫/);
           }
         }
       }

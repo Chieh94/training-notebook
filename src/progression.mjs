@@ -1,4 +1,4 @@
-import { validStockList, calculatePlates, dumbbellDisplayWeight, dumbbellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
+import { validStockList, calculatePlates, dumbbellDisplayWeight, dumbbellWeights, kettlebellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { usesKettlebell, libraryEquipmentId, needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
@@ -126,7 +126,7 @@ export function makeProgressionSnapshot(defaults, config, exercise, profile) {
   } else if (kind === 'dumbbell') {
     equipment.weights = dumbbellWeights(profile, equipment.unit);
   } else if (kind === 'machine' || kind === 'assisted') {
-    const stock = usesKettlebell(exercise) && profile.kettlebellWeights?.[equipment.unit];
+    const stock = usesKettlebell(exercise) && kettlebellWeights(profile, equipment.unit);
     if (stock?.length) equipment.weights = [...stock];
     equipment.step = exercise.loadEquipment?.step ?? config.overrides?.step ?? exercise.machineStep ?? rule.step;
   }

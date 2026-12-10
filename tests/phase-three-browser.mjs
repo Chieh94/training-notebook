@@ -310,7 +310,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-tab=training]');
   });
 
-  await check('週報的個人資料顯示最新體重，可展開同日量測、獨立存檔及刪除手動紀錄', async () => {
+  await check('設定的個人資料僅編輯固定欄位，週報仍讀取舊有體重', async () => {
     let state = fixtureState();
     for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
       const session = startSession(state, 1, date);
@@ -318,6 +318,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       session.bodyweight = weight;
       state = saveSession(state, session);
     }
+    state.bodyweights.push({id:'manual-old',date:'2026-11-25',value:80.5,createdAt:'2026-11-25T08:00:00Z'});
     await writeState(evaluate, state);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
@@ -327,17 +328,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=open-setting][data-section=ai]');
     await fill('#week-date', WEEK);
     await click('#report-profile > summary');
-    const latest = "document.querySelector('#bodyweight-records .latest-weight strong').textContent";
-    const rowWeights = () => evaluate("Array.from(document.querySelectorAll('.weight-entries li strong'), e => e.textContent)");
-    const deleteWeight = '#bodyweight-records [data-action=delete-bodyweight]';
-    assert.equal(await evaluate(latest), '77.5 kg');
-    assert.equal(await evaluate("document.querySelector('#bodyweight-records svg')"), null);
-    assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), false);
-    await click('#bodyweight-records summary');
-    assert.deepEqual(await rowWeights(), ['77.5 kg', '78 kg']);
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.weight-entries time'), e => e.dateTime)"), ['2026-11-25', WEEK]);
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.weight-entries small'), e => e.textContent)"), ['訓練記錄', '訓練記錄']);
-    assert.equal(await evaluate(`document.querySelector('${deleteWeight}')`), null);
+    assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
     await fill('[name=height]', 300);
     assert.equal(await evaluate("document.querySelector('[name=height]').validity.rangeOverflow"), true);
     await click('#profile-form [type=submit]');
@@ -351,36 +342,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.match(await evaluate('window.leavePrompt'), /請先儲存這一頁/);
     assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
     await evaluate("window.confirm = window.nativeConfirm");
-    const addWeight = async (date, weight) => {
-      await click('[data-action=add-bodyweight]');
-      assert.equal(await evaluate("document.querySelector('#bodyweight-form [name=date]').value === new Date().toLocaleDateString('sv-SE')"), true);
-      await fill('#bodyweight-form [name=date]', date);
-      await fill('#bodyweight-form [name=weight]', weight);
-      await click('#bodyweight-form [type=submit]');
-      await waitFor("!document.querySelector('#bodyweight-dialog').open");
-      await saved();
-    };
-    await addWeight('2026-11-25', 79.5);
-    await addWeight('2026-11-25', 80.5);
-    assert.equal(await evaluate(latest), '80.5 kg');
     assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 79\.25 kg/);
-    assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), true);
-    assert.deepEqual(await rowWeights(), ['80.5 kg', '79.5 kg', '77.5 kg', '78 kg']);
-    assert.equal(await evaluate(`document.querySelectorAll('${deleteWeight}').length`), 2);
-    assert.equal((await readState()).profile.height, null, '體重獨立存入，不會順帶儲存固定欄位草稿');
-    assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
-    await click(deleteWeight);
-    await waitFor(`${latest} === '79.5 kg'`);
-    await click(deleteWeight);
-    await waitFor(`${latest} === '77.5 kg'`);
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 77\.75 kg/);
-    assert.deepEqual(await rowWeights(), ['77.5 kg', '78 kg']);
-    assert.equal(await evaluate("document.querySelector('#bodyweight-records details').open"), true);
-    assert.equal((await readState()).bodyweights.length, 0);
     await click('#profile-form [type=submit]'); await saved();
-    await addWeight('2026-11-26', 79.8);
-    await addWeight('2026-11-30', 80.7);
-    await addWeight('2026-12-01', 80.5);
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
@@ -400,7 +363,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-section=ai]');
     await click('#report-profile > summary');
     assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
-    assert.equal(await evaluate(latest), '80.5 kg');
+    assert.equal(await evaluate("document.querySelector('#bodyweight-records, [data-action=add-bodyweight]')"), null);
+    assert.deepEqual((await readState()).bodyweights, state.bodyweights);
     await screenshot('mobile-v73-body.png');
     await click('[data-tab=training]');
   });

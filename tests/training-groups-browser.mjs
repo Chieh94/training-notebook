@@ -78,10 +78,11 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     await menu(3, 'plan-drops');
     await fill('#plan-drops-form [name=test-set-3-3]', 2);
     await click('#plan-drops-form [type=submit]');
-    await click(plan(2) + ' [data-action=plan-side-step][data-delta="15"]');
-    await click(plan(2) + ' [data-action=plan-side-edit]');
-    await click('#plan-rest-form [data-delta="15"]');
-    await click('#plan-rest-form [type=submit]');
+    for (const seconds of [15,30]) {
+      await click(plan(2) + ' [data-action=plan-side-edit]');
+      await click(`#plan-rest-form [data-seconds="${seconds}"]`);
+      await click('#plan-rest-form [type=submit]');
+    }
     assert.equal(await label(plan(2) + ' [data-action=plan-side-edit]'), '換邊 0:30');
     await click('#plan-export summary');
     await waitFor("document.querySelector('#plan-markdown').value.includes('超級組 A')");

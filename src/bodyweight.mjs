@@ -183,6 +183,8 @@ export function applyCardPrescription(items, card, exercise, patch, warmupId) {
     clearGroup(companion);
     delete companion.progression;
     delete companion.progressionSince;
+    delete companion.autoProgression;
+    delete companion.autoProgressionSession;
     delete companion.availableAssistance;
     insertBeforeGroup(items, card, companion);
     patch = { ...patch, sets: patch.sets.filter(set => !set.warmup) };

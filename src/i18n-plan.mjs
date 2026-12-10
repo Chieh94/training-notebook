@@ -1,4 +1,13 @@
 export const planStrings = {
+  '自訂秒數': ['Custom seconds', '秒数を指定'],
+  '套用偏好': ['Apply preferences', '適用設定'],
+  '這張課表卡自動套用': ['Apply automatically to this card', 'このカードに自動適用'],
+  '每次有建議時，由你選擇是否套用。': ['Choose whether to apply each suggestion.', '提案ごとに適用するか選びます。'],
+  '下次編輯時，先把{path}帶入草稿。儲存課表後生效。': ['When you next edit, {path} is filled into the draft. Save the plan to keep it.', '次回編集時に「{path}」を下書きに反映します。プランの保存で確定します。'],
+  '這次略過': ['Skip this time', '今回はスキップ'],
+  '已帶入{path}': ['{path} added to draft', '「{path}」を下書きに反映'],
+  '還原這次調整': ['Undo adjustment', '今回の調整を戻す'],
+
   '加重至 {weight}': ['Increase to {weight}', '{weight}に増量'],
   '加重至 {weight}，或增加反覆': ['Increase to {weight} or add reps', '{weight}に増量、または回数を増やす'],
   '增加反覆': ['Add reps', '回数を増やす'],

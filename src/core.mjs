@@ -25,7 +25,8 @@ export const BODYWEIGHT_PROGRESSION_VERSION = 13;
 export const ASSISTED_CARD_VERSION = 14;
 export const CONFIRMED_ASSISTANCE_VERSION = 15;
 export const PROGRESSION_ROLES_VERSION = 19;
-export const SCHEMA_VERSION = CARD_MEASURES_VERSION;
+export const AUTO_PROGRESSION_VERSION = 22;
+export const SCHEMA_VERSION = AUTO_PROGRESSION_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -267,6 +268,40 @@ export function initializeProgressionRoles(state, date) {
   return { ...marked, programs: [...state.programs, program], currentProgramId: program.id };
 }
 
+// 僅替目前課表建立新版，既有課表與訓練快照保留當時的器材與原始數值。
+export function initializeActivePlan(state, date) {
+  const initialized = initializeProgressionRoles(state, date);
+  const previous = currentProgram(initialized);
+  const moves = new Map(state.exercises.map(move => [move.id, move]));
+  const programId = previous.id === state.currentProgramId ? id('program', state.programs.map(program => program.id)) : previous.id;
+  let changed = false;
+  const days = previous.days.map(day => ({ ...day, items: day.items.map(card => {
+    if (card.loadEquipment) return card;
+    const original = moves.get(card.exerciseId);
+    const basis = card.weightBasis ?? original.weightBasis;
+    if (basis !== 'dumbbell' && basis !== 'machine') return card;
+    const equipment = newCardEquipment(original, state);
+    if (!usesKettlebell(equipment)) return card;
+    changed = true;
+    const oldMove = planExercise(original, card, state);
+    const { stockUnit, ...updated } = card;
+    if (stockUnit) equipment.loadEquipment.unit = stockUnit;
+    const sets = card.sets.map(set => {
+      if (set.weight == null) return { ...set };
+      if (inputWeightUnit(oldMove, set) !== 'lb') return { ...set, stockUnit: 'kg' };
+      const pounds = dumbbellDisplayWeight(set.weight, 'lb', set.weightLb);
+      if (!matchesDumbbellKg(pounds, set.weight)) return { ...set, stockUnit: 'kg' };
+      return { ...set, stockUnit: 'lb', weightLb: pounds, weightUnit: 'lb', inputWeightBasis: 'machine' };
+    });
+    return { ...updated, ...equipment, independentWeightUnits: true, sets,
+      ...(card.progression ? { progressionSince: programId } : {}) };
+  }) }));
+  if (!changed) return initialized;
+  const program = { ...previous, id: programId, effectiveDate: assertDate(date), days };
+  return { ...initialized, schemaVersion: Math.max(initialized.schemaVersion, CARD_MEASURES_VERSION),
+    programs: [...state.programs, program], currentProgramId: programId };
+}
+
 // 全域關閉的舊檔在本人儲存啟用草稿時才補，和草稿共用一版。
 export function saveProgramDraft(state, days, date, defaults = currentProgram(state).progressionDefaults) {
   if (!needsProgressionRoles(state, defaults)) return reviseProgram(state, days, date, defaults);
@@ -465,6 +500,12 @@ export function reviseProgram(state, days, date, defaults) {
       if (effectiveBasis === 'machine' && !item.loadEquipment && (prior?.loadEquipment ||
           (!warmupSource && prior?.weightBasis !== item.weightBasis && newCardEquipment(original, state).loadEquipment))) throw new Error(t('動作設定不完整'));
       const overrides = {};
+      if (item.autoProgression !== undefined) {
+        if (!['weight', 'reps'].includes(item.autoProgression)) throw new Error(t('動作升降重覆寫無效'));
+        overrides.autoProgression = item.autoProgression;
+        if (item.autoProgressionSession) overrides.autoProgressionSession = item.autoProgressionSession;
+        schemaVersion = Math.max(schemaVersion, AUTO_PROGRESSION_VERSION);
+      }
       if (Object.hasOwn(item, 'loadEquipment')) {
         if (!validateLoadEquipment(original, item) || (prior?.loadEquipment?.id !== item.loadEquipment.id &&
             warmupSource?.loadEquipment?.id !== item.loadEquipment.id && libraryEquipmentId(original, state) !== item.loadEquipment.id)) throw new Error(t('動作設定不完整'));
@@ -813,7 +854,10 @@ export function addExtraRows(session, exercise, count = 1, history = [], bodywei
   const rows = [...session.rows];
   const itemId = id('extra-item', [...(session.plannedItems ?? []).map(item => item.id), ...rows.map(row => row.itemId)]);
   const reference = extraBodyweightReference(session, exercise, state);
-  const snapshot = state.exercises ? planExercise(exercise, {}, state) : withDumbbellZone(exercise);
+  const catalog = state.exercises ? state : undefined;
+  const equipment = newCardEquipment(exercise, catalog);
+  const snapshot = usesKettlebell(equipment) ? planExercise(exercise, equipment, catalog)
+    : state.exercises ? planExercise(exercise, {}, state) : withDumbbellZone(exercise);
   for (let index = 0; index < count; index++) {
     rows.push(...extraSetRows(rows, snapshot, itemId, reference, session.bodyweight));
   }
@@ -893,11 +937,12 @@ export function saveSession(state, session) {
     saved.rows.some(row => row.actual.inputWeightBasis === 'weighted' || row.target.inputWeightBasis === 'weighted');
   const needsNewEquipment = move => move.specialBarWeight != null || isEarlySeedOrigin(move.id, move.equipmentOrigin);
   const hasNewEquipment = saved.plannedItems.some(item => needsNewEquipment(item.exercise)) || saved.rows.some(row => needsNewEquipment(row.exercise));
+  const hasCardEquipment = saved.rows.some(row => row.exercise.loadEquipment) || saved.plannedItems.some(item => item.exercise.loadEquipment);
   const hasKettlebellStock = saved.plannedItems.some(item => item.progression?.equipment.kind === 'machine' && item.progression.equipment.weights?.length);
   const hasTrainingGroups = saved.plannedItems.some(item => item.group || Object.hasOwn(item, 'sideRestSeconds') || item.sets.some(set => Object.hasOwn(set, 'dropCount'))) ||
     saved.rows.some(row => !isMainRow(row) || Object.hasOwn(row.exercise, 'sideRestSeconds'));
   const usesCardMeasures = saved.cardMeasures || saved.regrouped || saved.dropPlan || saved.rows.some(row => row.actual.walkMode || row.actual.stockUnit);
-  const schemaVersion = Math.max(state.schemaVersion, usesCardMeasures ? CARD_MEASURES_VERSION : 0, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
+  const schemaVersion = Math.max(state.schemaVersion, usesCardMeasures ? CARD_MEASURES_VERSION : 0, hasCardEquipment ? EQUIPMENT_VERSION : 0, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
     usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };

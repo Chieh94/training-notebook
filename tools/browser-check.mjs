@@ -272,7 +272,7 @@ try {
     }
   }
   cloudFixture = createCloudFixture(origin + '/');
-  await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved});
+  await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
   cloudFixture = createCloudFixture(origin + '/');
   await checkGoogleReturns({ check, fresh, secondWindow, evaluate, click, send, waitFor, screenshot,
@@ -703,10 +703,20 @@ try {
     assert.equal(await evaluate("document.querySelectorAll('#week-muscles th').length"), 3);
     assert.equal(await evaluate("document.querySelector('#week-export')"), null);
     assert.equal(await evaluate("document.querySelector('#week-muscles').open"), false);
-    const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-metric=volume]'), button => [button.dataset.id, button.ariaPressed])");
+    const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-metric=highest]'), button => [button.dataset.id, button.ariaPressed])");
     assert.ok(weightedCharts.length);
     for (const [id, pressed] of weightedCharts) {
-      assert.equal(pressed, 'true', '負重計次圖預設總訓練量');
+      assert.equal(pressed, 'true', '負重計次圖預設最高使用重量');
+      const selector = `[data-action=chart-metric][data-id="${id}"]`;
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${selector}'), b=>b.dataset.metric)`), ['highest','volume']);
+      if (id === weightedCharts[0][0]) {
+        await evaluate(`document.querySelector('${selector}').closest('article').scrollIntoView({block:'center',behavior:'instant'})`);
+        await screenshot('194-history-highest.png');
+      }
+      await click(selector+'[data-metric=volume]');
+      assert.equal(await evaluate(`document.querySelector('${selector}').closest('article').querySelector('.chart-unit')`), null);
+      assert.doesNotMatch(await evaluate(`document.querySelector('${selector}').closest('article').innerText`), /每組.*重量.*次數|重量.*[××].*次數/);
+      if (id === weightedCharts[0][0]) await screenshot('194-history-volume.png');
       await click(`[data-action=chart-metric][data-id="${id}"][data-metric=highest]`);
     }
     const charts = await evaluate(String.raw`Array.from(document.querySelectorAll('article.history-chart'), chart => ({

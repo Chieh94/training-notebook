@@ -1,4 +1,5 @@
 export const settingsStrings = {
+  '排課、訓練與臨時加做都從對應單位的壺鈴庫存選重。': ['Plans, workouts and extra exercises use the kettlebell stock for the selected unit.', 'プラン・トレーニング・追加種目では、選んだ単位のケトルベル在庫を使います。'],
   '每種重量填一次。課表中設定為壺鈴的動作卡，在排課和訓練時都能從卡片所選單位的庫存選重。升降重建議也使用這份庫存。訓練頁底部的「{extra}」沿用該動作的共用器材設定。': ['Enter each weight once. When you edit or train with a kettlebell card in your plan, you can choose from the weights listed in the card’s unit. Load suggestions use the same list. “{extra}” at the bottom of the workout screen uses the exercise’s shared equipment settings.', '各重量は1回ずつ入力してください。プランに登録したケトルベルのカードでは、プランの編集時もトレーニング中も、カードと同じ単位の在庫から重量を選べます。重量調整の提案にもこの在庫を使います。トレーニング画面下部の「{extra}」では、その種目に共通の器具設定を使います。'],
   '壺鈴庫存（單顆）': ['Kettlebell inventory (per bell)', 'ケトルベルの在庫（1個あたり）'],
   '庫存': ['Stock', '在庫'],
