@@ -1,4 +1,4 @@
-import { displayExerciseName, matchesExerciseName } from './library.mjs';
+import { displayExerciseName, hasCatalogueName, matchesExerciseName } from './library.mjs';
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import * as core from './core.mjs';
 import { localDate } from './core.mjs';
@@ -778,7 +778,7 @@ function renderSession() {
     <button type="button" class="primary" data-action="end-session">${t('結束')}</button>
   </header><div class="session-card">${content || `<p class="empty">${t('這天還沒有計畫組。')}</p>`}
     <section class="card session-details"><h3>${t('臨時加做')}</h3><form id="extra-form" class="row"><label class="field grow"><span>${t('動作名稱')}</span><input name="exerciseName" list="exercise-names" placeholder="${t('輸入或選擇動作')}" required autocomplete="off"></label><button type="submit">${t('加一組')}</button></form>
-    <datalist id="exercise-names">${state.exercises.map(item => `<option value="${esc(displayExerciseName(item))}"></option>`).join('')}</datalist>
+    <datalist id="exercise-names">${[...new Set(state.exercises.map(move => displayExerciseName(move)))].map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>
     <div class="soft-divider"></div>
     <div class="form-grid">${numeric(t('本次體重（kg）'), 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
       ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `data-session-field="manualDuration" placeholder="${t('自動計算')}"`)}
@@ -1788,10 +1788,33 @@ function addPlanItem(move) {
   card.scrollIntoView({ block: 'center' });
 }
 async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state)); render(); }
+function addExistingExercise(move, context) {
+  return context.type === 'plan' ? addPlanItem(move) : addExtra(move);
+}
+function showExerciseMatches(matches, name, context) {
+  modalContext = context;
+  const labels = matches.map(move => [
+    displayExerciseName(move), hasCatalogueName(move) ? t('內建名稱') : t('自訂名稱'), t(move.muscle), t(BASES[move.weightBasis]),
+  ].join(' · '));
+  const choices = matches.map((move, index) => {
+    const label = labels[index];
+    const unique = labels.indexOf(label) === labels.lastIndexOf(label);
+    return `<label class="check"><input type="radio" name="exerciseId" value="${esc(move.id)}" required>
+      <span>${esc(unique ? label : label + ' · ' + move.id)}</span></label>`;
+  });
+  dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('選擇動作')}</h2>
+    <form id="exercise-match-form"><fieldset><legend>${esc(t('有多個動作符合「{name}」，請選擇要加入的動作。', { name }))}</legend>
+      ${choices.join('')}</fieldset>
+      <p class="notice error" role="alert" data-dialog-error hidden></p>
+      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
+        <button type="submit" class="primary">${context.type === 'extra' ? t('加一組') : t('選擇動作')}</button></div></form>`;
+  dialog.showModal();
+}
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
-  const found = state.exercises.find(move => matchesExerciseName(move, clean, true));
-  if (found) { if (context.type === 'plan') addPlanItem(found); else await addExtra(found); return; }
+  const matches = state.exercises.filter(move => matchesExerciseName(move, clean, true));
+  if (matches.length === 1) return addExistingExercise(matches[0], context);
+  if (matches.length > 1) return showExerciseMatches(matches, clean, context);
   showExerciseDialog({ name: clean, muscle: '胸', mode: 'reps', weightBasis: 'barbell', unilateral: false }, context);
 }
 async function saveActive() {
@@ -2428,6 +2451,17 @@ document.addEventListener('submit', async event => {
     if (form.id === 'progression-apply-form') { await applyProgressionPreview(form); return; }
     if (form.id === 'start-form') { weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
+    if (form.id === 'exercise-match-form') {
+      const submit = form.querySelector('[type=submit]');
+      if (submit.disabled) return;
+      const move = exercise(values.get('exerciseId'));
+      if (!move) throw new Error(t('找不到動作'));
+      submit.disabled = true;
+      try {
+        await addExistingExercise(move, modalContext);
+        dialog.close();
+      } finally { submit.disabled = false; }
+    }
     if (form.id === 'rack-form') {
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
@@ -2657,6 +2691,7 @@ document.addEventListener('change', async event => {
       weight.value = input.value;
       input.value = '';
       weight.dispatchEvent(new Event('input', { bubbles: true }));
+      weight.dispatchEvent(new Event('change', { bubbles: true }));
       return;
     }
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }

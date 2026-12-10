@@ -264,7 +264,7 @@ function recordOrigin(move) {
   return early && originalNames.get(early) === name ? early : null;
 }
 
-function hasCatalogueName(move) {
+export function hasCatalogueName(move) {
   const key = recordOrigin(move);
   return Boolean(key && originalNames.get(key) === move.name);
 }

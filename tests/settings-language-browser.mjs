@@ -135,6 +135,9 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
           }
           if (page[0] === 'equipment') {
             assert.equal(await evaluate("document.querySelector('[data-action=remove-plate]').getAttribute('aria-label')"), lang === 'en' ? 'Remove this plate size' : 'このプレートを削除');
+            const hint = await evaluate("document.querySelector('[data-kettlebell-zone]').closest('.card').querySelector('.hint').textContent");
+            assert.match(hint, lang === 'en' ? /kettlebell card in your plan.*card’s unit.*Load suggestions/ : /プランに登録したケトルベルのカード.*カードと同じ単位の在庫.*重量調整の提案/);
+            assert.match(hint, lang === 'en' ? /“Extra exercise” at the bottom of the workout screen uses the exercise’s shared equipment settings/ : /トレーニング画面下部の「種目を追加」では、その種目に共通の器具設定/);
           }
         }
       }

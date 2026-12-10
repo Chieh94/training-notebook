@@ -123,7 +123,7 @@ function equipmentFields(profile) {
     <section class="card"><h2>${t('啞鈴（單顆）')}</h2>
       ${stockFields(zones.lb, 'lb', 'dumbbell')}${stockFields(zones.kg, 'kg', 'dumbbell')}</section>
     <section class="card"><h2>${t('壺鈴庫存（單顆）')}</h2>
-      <p class="hint">${t('每種重量填一次。課表、訓練和升降重建議會使用同單位的壺鈴庫存。')}</p>
+      <p class="hint">${t('每種重量填一次。課表中設定為壺鈴的動作卡，在排課和訓練時都能從卡片所選單位的庫存選重。升降重建議也使用這份庫存。訓練頁底部的「{extra}」沿用該動作的共用器材設定。', { extra: t('臨時加做') })}</p>
       ${['kg', 'lb'].map(unit => stockFields(profile.kettlebellWeights?.[unit] ?? [], unit, 'kettlebell')).join('')}</section>`;
 }
 

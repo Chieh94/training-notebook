@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { createPlanItem, createState, currentProgram, reviseProgram, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExercise, createPlanItem, createState, currentProgram, reviseProgram, rowStatus, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
+import { KETTLEBELL_VERSION } from '../src/plan-equipment.mjs';
 import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
@@ -27,6 +28,99 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     return evaluate('document.activeElement.dataset.item');
   };
   const mobile = async width => send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+  await check('臨時加做可分別選取與譯名同名的自訂、內建動作，取消不加組', async () => {
+    const date = '2026-12-10', alias = 'Barbell bench press';
+    const base = addExercise(createState(date), { name: alias, restSeconds: 0 });
+    const personal = base.exercises.at(-1);
+    const bench = base.exercises.find(move => move.name === '槓鈴臥推');
+    bench.restSeconds = 0;
+    const card = createPlanItem(bench, 'bench-card', base);
+    card.sets = [{ id: 'bench-set', weight: 20, value: 5, warmup: false }];
+    await load(reviseProgram(base, [{ items: [card] }], date));
+    await fill('#start-form [name=day]', 1);
+    await fill('#start-form [name=date]', date);
+    await click('#start-form [type=submit]');
+    await click('[data-action=confirm-row]'); await saved();
+    const rows = async () => (await readState()).sessions.at(-1).rows;
+    const original = await rows();
+    const addByName = async name => {
+      await fill('#extra-form [name=exerciseName]', name);
+      await click('#extra-form [type=submit]');
+    };
+    const picker = '#exercise-match-form';
+    const labels = () => evaluate(`Array.from(document.querySelectorAll('${picker} [name=exerciseId]'), radio => [radio.value, radio.labels[0].textContent.trim()])`);
+    const choose = async id => {
+      await click(picker + ` [value="${id}"]`);
+      await click(picker + ' [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+    };
+    await addByName(alias);
+    assert.equal(await evaluate(`document.querySelector('${picker}').checkValidity()`), false);
+    const zh = Object.fromEntries(await labels());
+    assert.match(zh[bench.id], /槓鈴臥推.*內建名稱/);
+    assert.match(zh[personal.id], /Barbell bench press.*自訂名稱/);
+    await click(picker + ' [data-action=close-dialog]');
+    assert.deepEqual(await rows(), original);
+    await addByName(alias);
+    await choose(personal.id);
+    assert.deepEqual((await rows()).map(row => row.exercise.id), [bench.id, personal.id]);
+
+    await openSetting('language');
+    await click('[data-action=set-language][data-lang=en]');
+    await click('[data-tab=training]');
+    await addByName(alias);
+    const en = Object.fromEntries(await labels());
+    assert.match(en[bench.id], /Barbell bench press.*Built-in name/);
+    assert.match(en[personal.id], /Barbell bench press.*Custom name/);
+    await choose(bench.id);
+    await addByName('バーベルベンチプレス');
+    await waitFor(async () => (await rows()).length === 4);
+    const added = await rows();
+    assert.deepEqual(added.map(row => row.exercise.id), [bench.id, personal.id, bench.id, bench.id]);
+    assert.deepEqual(added[0], original[0]);
+    await addByName('My new exercise');
+    assert.equal(await evaluate("document.querySelector('#exercise-form [name=name]').value"), 'My new exercise');
+    await click('#exercise-form [data-action=close-dialog]');
+    await openSetting('language');
+    await click('[data-action=set-language][data-lang=zh-Hant]');
+  });
+  await check('壺鈴庫存改重立即更新已確認組的達標標記，底部加做沿用共用器材', async () => {
+    const date = '2026-12-10', base = createState(date);
+    base.schemaVersion = KETTLEBELL_VERSION;
+    base.profile.kettlebellWeights = { kg: [12, 16], lb: [35, 53] };
+    base.profile.equipmentZones = { ...base.profile.equipmentZones, lb: [7, 9] };
+    const swing = base.exercises.find(move => move.name === '壺鈴擺盪');
+    swing.restSeconds = 0;
+    const card = createPlanItem(swing, 'swing-card', base);
+    card.loadEquipment.unit = 'kg';
+    card.sets = [{ id: 'swing-set', weight: 16, value: 8, warmup: false }];
+    await load(reviseProgram(base, [{ items: [card] }], date));
+    await fill('#start-form [name=day]', 1);
+    await fill('#start-form [name=date]', date);
+    await click('#start-form [type=submit]');
+    const workout = '[data-item-id=swing-card]';
+    await click(workout + ' [data-action=confirm-row]'); await saved();
+    const row = async () => (await readState()).sessions.at(-1).rows[0];
+    const initial = await row();
+    const status = () => evaluate(`document.querySelector('${workout} .row-status').textContent`);
+    assert.equal(await status(), '達標');
+    for (const [weight, label, result] of [[12, '未達標', 'unmet'], [16, '達標', 'met']]) {
+      await fill(workout + ' [data-kettlebell-pick]', weight);
+      assert.equal(await status(), label);
+      await saved();
+      const storedRow = await row();
+      assert.equal(storedRow.actual.weight, weight);
+      assert.equal(storedRow.confirmedAt, initial.confirmedAt);
+      assert.deepEqual(rowStatus(storedRow), { done: true, status: result });
+    }
+    await fill('#extra-form [name=exerciseName]', swing.name);
+    await click('#extra-form [type=submit]');
+    const extra = '[data-item-id^=extra-item] [data-action=open-dumbbell]';
+    await waitFor(`document.querySelector('${extra}')`);
+    await click(extra);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#dumbbell-picker [data-weight]'), button => Number(button.dataset.weight))"), [7, 9]);
+    await click('[data-action=close-dumbbell]');
+  });
   await check('壺鈴公斤與磅庫存分開保存，課表與訓練可選庫存或手填', async () => {
     const date = '2026-12-09';
     const base = createState(date);
@@ -37,6 +131,9 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     card.sets = [{ id: 'stock-set', weight: null, value: 8, warmup: false }];
     await load(reviseProgram(base, [{ items: [card] }], date));
     await openSetting('equipment');
+    const hint = await evaluate("document.querySelector('[data-kettlebell-zone]').closest('.card').querySelector('.hint').textContent");
+    assert.match(hint, /課表中設定為壺鈴的動作卡.*卡片所選單位.*升降重建議/);
+    assert.match(hint, /訓練頁底部的「臨時加做」沿用該動作的共用器材設定/);
     const kg = '[data-kettlebell-zone=kg]', lb = '[data-kettlebell-zone=lb]';
     await fill(kg + ' input', 24);
     await click(kg + ' [data-action=add-kettlebell]');
