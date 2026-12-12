@@ -26,8 +26,9 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     await click(card+' [data-action=progression-preferences]');
   };
   const openRule = async id => {
-    await openReason(id);
-    await click('#exercise-dialog [data-action=progression-item]');
+    const card=`[data-item="${id}"]`;
+    if (!await evaluate(`document.querySelector('${card} .plan-menu').open`)) await click(card+' .plan-menu summary');
+    await click(card+' .plan-menu [data-action=progression-item]');
   };
   const verifyHintContrast = async (selector = hint) => {
     const luminance = rgb => {

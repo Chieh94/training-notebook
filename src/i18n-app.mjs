@@ -90,7 +90,7 @@ export const appStrings = {
   "{name}紀錄折線圖": ["{name} record chart","{name}の記録グラフ"],
   "資料已更新，請重新編輯紀錄圖表。": ["Data changed. Reopen the chart editor.","データが更新されました。グラフを編集し直してください。"],
   "總訓練量": ["Training volume","総負荷量"],
-  "最高使用重量": ["Highest weight used","最高使用重量"],
+  "訓練使用重量": ["Training weight","使用重量"],
   "資料不完整": ["Incomplete data","データ不足"],
   "記下第一組後，這裡就有動作紀錄。": ["Log a set to see exercise records here.","セットを記録すると種目の記録が表示されます。"],
   "一般": ["General","一般"],

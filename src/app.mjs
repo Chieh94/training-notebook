@@ -837,7 +837,7 @@ function renderSession() {
     return `<section class="card session-heading ${group ? groupClass(group,itemId) : ''} ${weightLabel ? 'with-weight' : 'no-weight'}" data-item-id="${esc(itemId)}">
       ${renderGroupHeading(group, itemId, false)}
       <div class="session-title"><div class="session-name-rest"><h2>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h2>
-        <span class="rest-pills"><button type="button" class="rest-setting" data-action="edit-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('休 {time}', { time: restClock(move.restSeconds) })}</button>
+        <span class="rest-pills">${group ? '' : `<button type="button" class="rest-setting" data-action="edit-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('休 {time}', { time: restClock(move.restSeconds) })}</button>`}
         ${move.unilateral ? `<button type="button" class="rest-setting" data-action="edit-side-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('換邊 {time}', { time: restClock(card?.sideRestSeconds ?? move.sideRestSeconds ?? 0) })}</button>` : ''}</span></div><div class="session-tools">
         ${move.trackRack && !core.supportsSetRack(move,state) ? `<button type="button" data-action="edit-rack" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('架位 {value}', {value: core.rackPosition(activeSession, itemId) ?? '—'})}</button>` : ''}
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('增減重量')}</button>` : ''}
@@ -947,6 +947,7 @@ function renderPlanMenu(item, index, items) {
     ${index > 0 ? `<button type="button" data-action="move-item" data-direction="-1" data-id="${id}">${t('上移')}</button>` : ''}
     ${index < items.length - 1 ? `<button type="button" data-action="move-item" data-direction="1" data-id="${id}">${t('下移')}</button>` : ''}
     <button type="button" data-action="plan-exercise-settings" data-id="${esc(item.exerciseId)}">${t('動作設定…')}</button>
+    <button type="button" data-action="progression-item" data-id="${id}" aria-haspopup="dialog">${t('調整規則')}</button>
     <button type="button" data-action="progression-preferences" data-id="${id}" aria-haspopup="dialog">${t('套用偏好')}</button>
     ${index < items.length - 1 ? `<button type="button" data-action="link-next" data-id="${id}" ${item.group && item.group === items[index + 1].group ? 'disabled' : ''}>${t('與下一張連成一組')}</button>` : ''}
     ${item.group ? `<button type="button" data-action="unlink-card" data-id="${id}">${t('從組合移出這張')}</button>` : ''}
@@ -1001,7 +1002,7 @@ function renderPlanItem(item, index, items, group) {
       <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: displayExerciseName(move) }))}">${planThumb(move)}</span>
       <div class="plan-heading-content"><div class="plan-name-line">
         <button class="plan-item-title" type="button" data-action="expand-card" data-id="${id}" aria-expanded="${expandedCards.has(item.id)}"><h3>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h3></button>
-        <span class="rest-pills"><button type="button" class="rest-setting" data-action="plan-rest-edit" data-plan-rest aria-haspopup="dialog" aria-label="${esc(t('{name} 組間休息', {name:displayExerciseName(move)}))}">${t('休 {time}', {time:restClock(move.restSeconds)})}</button>
+        <span class="rest-pills">${group ? '' : `<button type="button" class="rest-setting" data-action="plan-rest-edit" data-plan-rest aria-haspopup="dialog" aria-label="${esc(t('{name} 組間休息', {name:displayExerciseName(move)}))}">${t('休 {time}', {time:restClock(move.restSeconds)})}</button>`}
           ${move.unilateral ? `<button type="button" class="rest-setting" data-action="plan-side-edit" aria-haspopup="dialog">${t('換邊 {time}', {time:restClock(item.sideRestSeconds ?? 0)})}</button>` : ''}</span></div>
         <button type="button" class="plan-card-summary" data-action="expand-card" data-id="${id}" aria-expanded="${expandedCards.has(item.id)}"><small>${planCardSummary(move,sets)}</small></button></div>
       ${renderPlanMenu(item, index, items)}</div>
@@ -1246,7 +1247,7 @@ function renderHistoryChart(chart, chartIndex) {
     const caption = sample.volume ? (panels.size > 1 ? `<p class="hint">${esc(t(weightBasisLabel(sample.points[0].row.exercise)))} · ${esc(t(chart.series[entries[0].index].unit))}</p>` : '') : `<p class="hint">${esc(t(MODES[sample.mode]))} · ${esc(t(weightBasisLabel(sample.points[0].row.exercise)))}${sample.weightBasis === 'dumbbell' ? ' · '+t('單顆口徑') : sample.weightBasis === 'weighted' ? ' · '+t('只計外加重量') : ''}</p>`;
     return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width} ${height}" width="${width}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${lines}</svg></div><p class="chart-period">${esc(formatDate(dates[0][1]))}${dates.length > 1 ? ` — ${esc(formatDate(dates.at(-1)[1]))}` : ''}</p></section>`;
   }).join('');
-  const toggle = chart.series.some(line=>line.volume) ? `<div class="unit-choices chart-metric">${[['highest','最高使用重量'],['volume','總訓練量']].map(([key,label])=>`<button data-action="chart-metric" data-id="${esc(chart.exerciseId)}" data-metric="${key}" aria-pressed="${key===metric}">${t(label)}</button>`).join('')}</div>` : '';
+  const toggle = chart.series.some(line=>line.volume) ? `<div class="unit-choices chart-metric">${[['highest','訓練使用重量'],['volume','總訓練量']].map(([key,label])=>`<button data-action="chart-metric" data-id="${esc(chart.exerciseId)}" data-metric="${key}" aria-pressed="${key===metric}">${t(label)}</button>`).join('')}</div>` : '';
   return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${toggle}${content}</article>`;
 }
 
@@ -1265,7 +1266,7 @@ function showChartPoint(element) {
       const pct = delta != null && before !== 0 ? ' ('+Number((100*delta/before).toFixed(2))+'%)' : '';
       return `<p><b>${t(label)}</b> ${value == null ? t('資料不完整') : value+' '+unit}${delta == null ? '' : ' · '+(delta>0?'+':'')+delta+' '+unit+pct}</p>`;
     };
-    metrics = detail('highest','最高使用重量',series.unit)+detail('volume','總訓練量',series.unit+'·'+t('次'))
+    metrics = detail('highest','訓練使用重量',series.unit)+detail('volume','總訓練量',series.unit+'·'+t('次'))
       +`<p>${t('{count} 組',{count:point.rows.length})} · ${point.reps} ${t('次')}</p><ul>${point.rows.map(row=>`<li>${esc(core.recordSetLabel(state.sessions.find(s=>s.id===point.sessionId),row,t))} ${row.dropOf ? t('遞減組')+' '+row.dropIndex+' · ' : ''}${esc(core.formatRow(row,false,t,false))}</li>`).join('')}</ul>`;
   }
   popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
@@ -1450,7 +1451,8 @@ function setPlanRest(item, seconds) {
   if (seconds === defaultSeconds) delete item.restSeconds;
   else item.restSeconds = seconds;
   const card = main.querySelector(`[data-item="${CSS.escape(item.id)}"]`);
-  card.querySelector('[data-plan-rest]').textContent = t('休 {time}', { time: restClock(seconds) });
+  const rest = card.querySelector('[data-plan-rest]');
+  if (rest) rest.textContent = t('休 {time}', { time: restClock(seconds) });
   updatePlanSuggestion(card, item);
   updatePlanSaveNote();
 }
@@ -1609,7 +1611,6 @@ function showProgressionPreferences(day, card) {
   modalContext = {type:'progression-preferences', day, id:card.id};
   const preview = progressionPreview(day, card.id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(displayExerciseName(exercise(card.exerciseId)))} · ${t('套用偏好')}</h2>
-    <button type="button" class="rule-line" data-action="progression-item" data-id="${esc(card.id)}">${t('調整規則')} ›</button>
     ${preview.choices.length ? `<button type="button" class="rule-line" data-action="progression-preview" data-id="${esc(card.id)}">${t('預覽調整')} ›</button>` : card.progression && progressionDraft?.enabled !== false ? `<p class="hint">${esc(preview.reason)}</p>` : ''}
     <form id="progression-preferences-form" class="stack">
       ${automaticControl(Boolean(card.autoProgression))}

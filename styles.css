@@ -933,7 +933,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .session-heading { background:var(--card); }
 #main .group-member { border-inline-start:4px solid var(--green); }
 #main .group-start:not(.group-end),#main .group-continue:not(.group-end) { margin-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0; }
-#main .group-continue { border-top:0; border-top-left-radius:0; border-top-right-radius:0; margin-top:0; }
+#main .group-member.group-continue { border-top:0; border-top-left-radius:0; border-top-right-radius:0; margin-top:0; }
 .history-chart-tools { display:flex; justify-content:space-between; align-items:center; }
 .history-chart-tools h2 { margin:0; }
 .unit-choices,.advanced-footer { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
