@@ -1,18 +1,11 @@
 import http from 'node:http';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { contentPolicy } from './content-policy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const types = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json; charset=utf-8' };
-function contentPolicy(html = '') {
-  const hashes = { script: [], style: [] };
-  for (const [, tag, source] of html.replace(/\r\n?/g, '\n').matchAll(/<(script|style)\b[^>]* data-login-bootstrap[^>]*>([\s\S]*?)<\/\1>/g)) {
-    hashes[tag].push("'sha256-" + createHash('sha256').update(source).digest('base64') + "'");
-  }
-  return `default-src 'self'; script-src 'self' ${hashes.script.join(' ')}; style-src 'self' ${hashes.style.join(' ')}; img-src 'self' data:; connect-src 'self' https://qdpiguoxuchtuzbdcohz.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;
-}
 const assetPolicy = contentPolicy();
 export function createServer({ transform } = {}) {
   return http.createServer(async (request, response) => {

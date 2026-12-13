@@ -18,7 +18,7 @@ import { activeProgressionProgram, effectiveProgression } from './progression.mj
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
-import { openStore, exportJSON } from './storage.mjs';
+import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
@@ -351,6 +351,7 @@ let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, m
 let savedProfile, settingsPage = null, aiView = null;
 let tab = 'training', exerciseList = null, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
+let persistence = null, persistenceAsked = false;
 let exerciseSearch = '';
 const openMuscles = new Set();
 const weightColumns = new Map();
@@ -462,6 +463,7 @@ function persist(next, { profilePatch, expectedState } = {}) {
     if (Object.hasOwn(snapshot.profile, 'kettlebellWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, KETTLEBELL_VERSION);
     snapshot.bodyweights = state.bodyweights;
     const saved = await store.save(snapshot, { expectedState });
+    requestPersistence();
     if (expectedState) state = nextState;
     savedProfile = saved.profile;
     state = { ...state, schemaVersion: Math.max(state.schemaVersion, saved.schemaVersion), profile: saved.profile, bodyweights: saved.bodyweights,
@@ -1384,7 +1386,23 @@ function renderProfile() {
   return renderSettingForm(settingsPage, savedProfile, extra);
 }
 function renderBackupPage() {
-  return `<section id="backup-restore" class="card"><details class="inline-help backup-help"><summary aria-label="${t('備份說明')}">?</summary><p>${t('完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。')}</p></details><button type="button" data-action="export-json">${t('匯出整份 JSON')}</button><div class="soft-divider"></div><form id="import-form"><label class="field"><span>${t('選擇 JSON 備份檔')}</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">${t('匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。')}</p><div class="actions"><button type="submit">${t('匯入並取代（先自動備份）')}</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">${t('找回被取代的資料')}</h3><button type="button" class="small" data-action="refresh-backups">${t('重新整理')}</button></div><div id="backup-list">${renderBackups()}</div></section>`;
+  return `<section id="backup-restore" class="card"><details class="inline-help backup-help"><summary aria-label="${t('備份說明')}">?</summary><p>${t('完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。')}</p></details><button type="button" data-action="export-json">${t('匯出整份 JSON')}</button>${renderPersistence()}<div class="soft-divider"></div><form id="import-form"><label class="field"><span>${t('選擇 JSON 備份檔')}</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">${t('匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。')}</p><div class="actions"><button type="submit">${t('匯入並取代（先自動備份）')}</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">${t('找回被取代的資料')}</h3><button type="button" class="small" data-action="refresh-backups">${t('重新整理')}</button></div><div id="backup-list">${renderBackups()}</div></section>`;
+}
+// 第一次存檔後才請求永久保存，部分瀏覽器會詢問使用者。
+function requestPersistence() {
+  if (persistenceAsked) return;
+  persistenceAsked = true;
+  storagePersistence(undefined, { request: true }).then(updatePersistence);
+}
+function updatePersistence(status) {
+  persistence = status;
+  const slot = document.querySelector('#persistence-status');
+  if (slot) slot.outerHTML = renderPersistence();
+}
+function renderPersistence() {
+  const text = { persisted: '這台裝置已允許永久保存，瀏覽器不會因空間不足自動清除資料。',
+    'not-persisted': '這個瀏覽器可能在空間不足時清除本機資料。建議登入雲端同步，或定期匯出 JSON。' }[persistence];
+  return `<p id="persistence-status" class="hint"${text ? '' : ' hidden'}>${text ? t(text) : ''}</p>`;
 }
 function renderBackups() {
   if (!backups.length) return `<p class="hint">${t('目前沒有取代前的自動備份。')}</p>`;
@@ -3093,6 +3111,7 @@ async function initialize() {
   let syncResult = 'interrupted', choice = false;
   try {
     store = await openStore();
+    storagePersistence().then(updatePersistence);
     const initial = await store.initialize(core.createState(localDate()));
     startup?.mark('database');
     state = initial.state;

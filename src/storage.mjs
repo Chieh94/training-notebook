@@ -600,6 +600,18 @@ function adoptBundle(bundle, date) {
   return { state, sync };
 }
 
+export const MAX_BACKUPS = 20;
+
+// P300：請瀏覽器把本機資料列為永久保存，空間不足時不自動清除。request 為 false 時只查狀態。
+export async function storagePersistence(storage = globalThis.navigator?.storage, { request = false } = {}) {
+  if (typeof storage?.persisted !== 'function') return 'unsupported';
+  try {
+    if (await storage.persisted()) return 'persisted';
+    if (request && typeof storage.persist === 'function' && await storage.persist()) return 'persisted';
+    return 'not-persisted';
+  } catch { return 'unsupported'; }
+}
+
 export async function openStore(name = DB_NAME, today = localDate) {
   if (!globalThis.indexedDB) throw new Error(t('這個瀏覽器無法使用 IndexedDB，資料尚未保存。'));
   const db = await new Promise((resolve, reject) => {
@@ -642,7 +654,16 @@ export async function openStore(name = DB_NAME, today = localDate) {
           const next = operation(previous);
           if (!next) return;
           result = { state: cleanState(next.state), sync: validSync(structuredClone(next.sync)) };
-          if (backup && previous) transaction.objectStore('backups').add({ createdAt: new Date().toISOString(), state: previous.state });
+          if (backup && previous) {
+            // 取代前的自動備份只留最近 MAX_BACKUPS 份，與雲端歷史相同。
+            const backups = transaction.objectStore('backups');
+            backups.add({ createdAt: new Date().toISOString(), state: previous.state }).onsuccess = () => {
+              backups.getAllKeys().onsuccess = event => {
+                const keys = event.target.result;
+                for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BACKUPS))) backups.delete(key);
+              };
+            };
+          }
           const put = documents.put({ key: 'current', ...result });
           put.onsuccess = () => { if (!guard()) { cancelled = true; transaction.abort(); } };
         } catch (error) { operationError = error; transaction.abort(); }

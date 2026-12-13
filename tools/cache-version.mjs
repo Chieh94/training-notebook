@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { withMetaPolicy } from './content-policy.mjs';
 
 const root = new URL('../', import.meta.url);
 const workerURL = new URL('sw.js', root);
@@ -29,6 +30,13 @@ export async function cacheVersion() {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  if (process.argv[2] === '--write') {
+    // 先更新 index.html 的內容安全政策，快取雜湊才會包含它。
+    const indexURL = new URL('index.html', root);
+    const html = await readFile(indexURL, 'utf8');
+    const next = withMetaPolicy(html);
+    if (next !== html) await writeFile(indexURL, next);
+  }
   const version = await cacheVersion();
   if (process.argv[2] === '--write') {
     await writeFile(workerURL, version.source.replace(

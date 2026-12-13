@@ -1,6 +1,6 @@
 // 由 browser-check 將函式序列化後放進實際瀏覽器執行，不使用假 IndexedDB。
 export async function runStorageChecks(format2) {
-  const { openStore, exportJSON, initialSync, parseBackup } = await import('./src/storage.mjs');
+  const { openStore, exportJSON, initialSync, parseBackup, MAX_BACKUPS } = await import('./src/storage.mjs');
   const { createState, initializeActivePlan } = await import('./src/core.mjs');
   const { appendLibraryExercises } = await import('./src/library.mjs');
   const check = (value, message) => { if (!value) throw new Error(message); };
@@ -89,6 +89,14 @@ export async function runStorageChecks(format2) {
     same(restored.state, second, '可還原下載前內容');
     check(restored.sync.editSeq === 3 && restored.sync.syncedSeq === 2 && restored.sync.baseRevision === 8, '還原必須是新修改且保留雲端基準');
     check(!exportJSON(restored.state).includes('baseRevision'), 'JSON 不輸出裝置同步資訊');
+    // P301：連續取代 25 次，只留最近 20 份；最新一份是最後一次取代前的內容。
+    for (let i = 0; i < 25; i++) {
+      await store.importJSON(JSON.stringify({ ...second, profile: { ...second.profile, background: `第 ${i} 次匯入` } }));
+    }
+    const kept = await store.listBackups();
+    check(kept.length === MAX_BACKUPS, `自動備份只留 ${MAX_BACKUPS} 份，實際 ${kept.length}`);
+    check(kept[0].state.profile.background === '第 23 次匯入', '最新的備份保留');
+    check(kept.every((backup, i) => i === 0 || backup.id < kept[i - 1].id), '刪掉的是最舊的備份');
   } finally { store.close(); }
   format2.profile.background = '升級前既有資料，零筆訓練';
   format2.profile.question = '舊提問，請保留原文。';
