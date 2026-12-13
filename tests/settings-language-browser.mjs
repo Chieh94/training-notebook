@@ -37,7 +37,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
   });
 
   const pages = [
-    ['cloud', 'Cloud sync and sign-in', 'クラウド同期とログイン'],
+    ['cloud', 'Sign-in and cloud sync', 'ログインとクラウド同期'],
     ['ai', 'Weekly training report', '週間トレーニングレポート'],
     ['equipment', 'Equipment and weights', '器具と重量'],
     ['shortcut', 'Rest timer and reminders', '休憩タイマーと通知'],

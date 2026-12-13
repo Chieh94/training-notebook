@@ -7,7 +7,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
-  cloud: '雲端同步與登入', ai: '本週訓練報告',
+  cloud: '登入與雲端同步', ai: '本週訓練報告',
   exercises: '動作清單', equipment: '器材與重量', shortcut: '休息計時與提醒', backups: '備份與還原', language: '語言',
   author: '作者資訊',
 };

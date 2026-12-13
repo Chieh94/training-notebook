@@ -48,7 +48,7 @@ export const settingsStrings = {
   '語言': ['Language', '言語'],
   '繁體中文（預設）': ['繁體中文 (Default)', '繁體中文（デフォルト）'],
   '雲端同步': ['Cloud sync', 'クラウド同期'],
-  '雲端同步與登入': ['Cloud sync and sign-in', 'クラウド同期とログイン'],
+  '登入與雲端同步': ['Sign-in and cloud sync', 'ログインとクラウド同期'],
   '器材與重量': ['Equipment and weights', '器具と重量'],
   '槓鈴、槓片、啞鈴、壺鈴': ['Barbells, plates, dumbbells & kettlebells', 'バーベル・プレート・ダンベル・ケトルベル'],
   '休息計時與提醒': ['Rest timer and reminders', '休憩タイマーと通知'],
