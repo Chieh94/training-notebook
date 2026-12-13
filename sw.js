@@ -1,5 +1,5 @@
 // 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除 IndexedDB，啟用新版時只刪舊版程式快取。
-const CACHE_NAME = 'training-notebook-0ddd2f06b5f4284a893f73bcb8d1cb2e7a3eb48ec89c4efa3a92d6a8802ea131';
+const CACHE_NAME = 'training-notebook-251afc02b1be0a80f1d86c90431146be1ec71a2b1b113e4f884c6e08b00f0413';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
 // 首頁 ./ 不另存，導覽請求一律回 index.html。
@@ -14,25 +14,54 @@ const ASSETS = [
 ];
 // 預設課表動作圖放不分版的圖檔快取，發布新版時不必重抓。
 const PRECACHED_FIGURES = [
-  './figures/low-bar-squat-1.svg', './figures/low-bar-squat-2.svg', './figures/low-bar-squat-3.svg', './figures/low-bar-squat-thumb.svg',
-  './figures/romanian-deadlift-1.svg', './figures/romanian-deadlift-2.svg', './figures/romanian-deadlift-3.svg', './figures/romanian-deadlift-thumb.svg',
-  './figures/db-bulgarian-split-squat-1.svg', './figures/db-bulgarian-split-squat-2.svg', './figures/db-bulgarian-split-squat-3.svg', './figures/db-bulgarian-split-squat-thumb.svg',
-  './figures/hanging-knee-raise-1.svg', './figures/hanging-knee-raise-2.svg', './figures/hanging-knee-raise-3.svg', './figures/hanging-knee-raise-thumb.svg',
-  './figures/bench-press-1.svg', './figures/bench-press-2.svg', './figures/bench-press-3.svg', './figures/bench-press-thumb.svg',
-  './figures/pull-up-1.svg', './figures/pull-up-2.svg', './figures/pull-up-3.svg', './figures/pull-up-thumb.svg',
-  './figures/incline-db-press-1.svg', './figures/incline-db-press-2.svg', './figures/incline-db-press-3.svg', './figures/incline-db-press-thumb.svg',
-  './figures/inverted-row-1.svg', './figures/inverted-row-2.svg', './figures/inverted-row-3.svg', './figures/inverted-row-thumb.svg',
-  './figures/deadlift-1.svg', './figures/deadlift-2.svg', './figures/deadlift-3.svg', './figures/deadlift-thumb.svg',
-  './figures/anderson-front-squat-1.svg', './figures/anderson-front-squat-2.svg', './figures/anderson-front-squat-3.svg', './figures/anderson-front-squat-thumb.svg',
-  './figures/leg-curl-1.svg', './figures/leg-curl-2.svg', './figures/leg-curl-3.svg', './figures/leg-curl-thumb.svg',
-  './figures/single-arm-farmer-carry-1.svg', './figures/single-arm-farmer-carry-2.svg', './figures/single-arm-farmer-carry-3.svg', './figures/single-arm-farmer-carry-thumb.svg',
-  './figures/standing-press-1.svg', './figures/standing-press-2.svg', './figures/standing-press-3.svg', './figures/standing-press-thumb.svg',
-  './figures/single-arm-kb-rack-carry-1.svg', './figures/single-arm-kb-rack-carry-2.svg', './figures/single-arm-kb-rack-carry-3.svg', './figures/single-arm-kb-rack-carry-thumb.svg',
+  './figures/low-bar-squat-1.svg', './figures/low-bar-squat-2.svg', './figures/low-bar-squat-3.svg',
+  './figures/romanian-deadlift-1.svg', './figures/romanian-deadlift-2.svg', './figures/romanian-deadlift-3.svg',
+  './figures/db-bulgarian-split-squat-1.svg', './figures/db-bulgarian-split-squat-2.svg', './figures/db-bulgarian-split-squat-3.svg',
+  './figures/hanging-knee-raise-1.svg', './figures/hanging-knee-raise-2.svg', './figures/hanging-knee-raise-3.svg',
+  './figures/bench-press-1.svg', './figures/bench-press-2.svg', './figures/bench-press-3.svg',
+  './figures/pull-up-1.svg', './figures/pull-up-2.svg', './figures/pull-up-3.svg',
+  './figures/incline-db-press-1.svg', './figures/incline-db-press-2.svg', './figures/incline-db-press-3.svg',
+  './figures/inverted-row-1.svg', './figures/inverted-row-2.svg', './figures/inverted-row-3.svg',
+  './figures/deadlift-1.svg', './figures/deadlift-2.svg', './figures/deadlift-3.svg',
+  './figures/anderson-front-squat-1.svg', './figures/anderson-front-squat-2.svg', './figures/anderson-front-squat-3.svg',
+  './figures/leg-curl-1.svg', './figures/leg-curl-2.svg', './figures/leg-curl-3.svg',
+  './figures/single-arm-farmer-carry-1.svg', './figures/single-arm-farmer-carry-2.svg', './figures/single-arm-farmer-carry-3.svg',
+  './figures/standing-press-1.svg', './figures/standing-press-2.svg', './figures/standing-press-3.svg',
+  './figures/single-arm-kb-rack-carry-1.svg', './figures/single-arm-kb-rack-carry-2.svg', './figures/single-arm-kb-rack-carry-3.svg',
 ];
+// 每檔內容雜湊由 tools/cache-version.mjs 寫入；與前版相同的檔直接從前版快取複製，只下載有改的檔。
+const ASSET_VERSIONS = {"./src/session-card-settings.mjs":"44ec5e5aed678f3e","./src/card-measures.mjs":"088c53b3bd6b9996","./src/progress.mjs":"05b316657c8e8937","./src/update.mjs":"d7ed1abb79fcbbe3","./src/history-editor.mjs":"ba0c84ed1dac1b51","./index.html":"0ff0d6f076eccd2d","./styles.css":"9f5a24b32f049e8a","./src/app.mjs":"3aa80ce72619f80d","./src/i18n.mjs":"fd919d417cdcf89b","./src/i18n-exercises.mjs":"d97f89fbaad7b977","./src/i18n-app.mjs":"4167cd3d6a70f95d","./src/i18n-plan.mjs":"88610d7f11bc8f83","./src/i18n-settings.mjs":"8cb7d788f86955d4","./src/i18n-cloud.mjs":"02a068a3d6d8f195","./src/core.mjs":"c3104889a6c44c98","./src/library.mjs":"2cd4469f6d8c1294","./src/storage.mjs":"b54cf70bc97077b4","./src/pwa.mjs":"4f4f16c5649d198a","./src/history.mjs":"ad686386c4cca205","./src/plates.mjs":"35bc9419ed11f27d","./src/rest.mjs":"e7cfa605f8c17f57","./src/plan-drag.mjs":"00a76a5c00d32680","./src/supabase.mjs":"7f3960d91c19b698","./src/sync.mjs":"ca4f266d6a39066e","./src/cloud-ui.mjs":"2bc930935e47f832","./src/settings.mjs":"712af0f684b2283d","./manifest.webmanifest":"4dd3362fa86fd461","./icons/icon.svg":"331713a47a109701","./icons/icon-192.png":"7cc7fa7f4f76bb01","./icons/icon-512.png":"b028791acf295903","./src/exercise-figures.mjs":"0ca177cdaf0e5473","./src/progression.mjs":"ee7f386ce082a8e0","./src/progression-ui.mjs":"da20f2dae6337f52","./src/bodyweight.mjs":"dd600ba55e70ea2b","./src/plan-equipment.mjs":"42db8a65cbb2c2ac","./src/rest-push.mjs":"2b0c4dccfeb0e0c9","./src/rest-push-key.mjs":"681b2fd90dcc4fc4","./src/rest-bell.mjs":"bfb20470f3ec4f21","./src/home-guide.mjs":"38977cd90137f841","./src/training-groups.mjs":"f5602113632266e2"};
+const VERSIONS_KEY = './.asset-versions';
+async function previousVersions() {
+  const found = [];
+  for (const name of await caches.keys()) {
+    if (name === CACHE_NAME || name === FIGURES_CACHE || !name.startsWith('training-notebook-')) continue;
+    const cache = await caches.open(name);
+    const saved = await cache.match(new URL(VERSIONS_KEY, self.registration.scope));
+    if (!saved) continue;
+    try { found.push({ cache, versions: await saved.json() }); } catch { /* 損壞的紀錄就當作沒有前版。 */ }
+  }
+  return found;
+}
+async function storeAsset(cache, asset, previous) {
+  const url = new URL(asset, self.registration.scope);
+  const version = ASSET_VERSIONS[asset];
+  for (const old of previous) {
+    if (!version || old.versions[asset] !== version) continue;
+    const kept = await old.cache.match(url);
+    if (kept) return cache.put(url, kept);
+  }
+  const response = await fetch(new Request(url, { cache: 'reload' }));
+  if (!response.ok) throw new TypeError(`無法下載 ${asset}（${response.status}）`);
+  await cache.put(url, response);
+}
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(ASSETS.map(asset => new Request(new URL(asset, self.registration.scope), { cache: 'reload' })));
+    const previous = await previousVersions();
+    await Promise.all(ASSETS.map(asset => storeAsset(cache, asset, previous)));
+    await cache.put(new URL(VERSIONS_KEY, self.registration.scope), new Response(JSON.stringify(ASSET_VERSIONS),
+      { headers: { 'Content-Type': 'application/json' } }));
     const figures = await caches.open(FIGURES_CACHE);
     const missing = [];
     for (const figure of PRECACHED_FIGURES) {

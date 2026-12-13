@@ -9,10 +9,11 @@ const workerURL = new URL('sw.js', root);
 
 export async function cacheVersion() {
   const source = await readFile(workerURL, 'utf8');
-  const { CACHE_NAME, ASSETS, PRECACHED_FIGURES } = runInNewContext(`${source}\n({ CACHE_NAME, ASSETS, PRECACHED_FIGURES });`, {
+  const { CACHE_NAME, ASSETS, PRECACHED_FIGURES, ASSET_VERSIONS } = runInNewContext(`${source}\n({ CACHE_NAME, ASSETS, PRECACHED_FIGURES, ASSET_VERSIONS });`, {
     self: { addEventListener() {} },
   }, { timeout: 1000 });
   const hash = createHash('sha256');
+  const versions = {};
   for (const asset of ASSETS) {
     const file = asset === './' ? './index.html' : asset;
     let content = await readFile(new URL(file, root));
@@ -21,8 +22,10 @@ export async function cacheVersion() {
       content = Buffer.from(content.toString('utf8').replace(/\r\n/g, '\n'));
     }
     hash.update(`${asset}\0${content.length}\0`).update(content);
+    versions[asset] = createHash('sha256').update(content).digest('hex').slice(0, 16);
   }
-  return { source, assets: Array.from(ASSETS), figures: Array.from(PRECACHED_FIGURES), current: CACHE_NAME, expected: `training-notebook-${hash.digest('hex')}` };
+  return { source, assets: Array.from(ASSETS), figures: Array.from(PRECACHED_FIGURES), versions: { ...ASSET_VERSIONS }, expectedVersions: versions,
+    current: CACHE_NAME, expected: `training-notebook-${hash.digest('hex')}` };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
@@ -31,6 +34,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     await writeFile(workerURL, version.source.replace(
       /const CACHE_NAME = '[^']+';/,
       `const CACHE_NAME = '${version.expected}';`,
+    ).replace(
+      /const ASSET_VERSIONS = \{[^}]*\};/,
+      `const ASSET_VERSIONS = ${JSON.stringify(version.expectedVersions)};`,
     ));
   }
   console.log(version.expected);

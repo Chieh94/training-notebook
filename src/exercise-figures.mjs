@@ -837,10 +837,56 @@ const figures = [
   ], 2],
 ];
 
+// 縮圖裁切自 thumbFrame 那一格：左、上、寬（高 = 寬 × 54 / 44），單位同原圖 viewBox 0 0 120 146。
+const thumbCrops = {
+  '45-degree-back-extension': [1, 20.47, 107], 'alternating-dumbbell-curl': [11.16, 10.5, 103.69], 'anderson-front-squat': [11.38, 13.8, 101.04], 'arnold-press': [19.25, 5.75, 107.76],
+  'barbell-curl': [14.62, 10.5, 105.52], 'barbell-drag-curl': [7.12, 9, 105.52], 'barbell-floor-press': [0, 9.53, 119.45], 'barbell-glute-bridge': [16.75, 11.35, 99.25],
+  'barbell-good-morning': [23.2, 22.5, 93.09], 'barbell-hip-thrust': [6.25, 16.72, 101.5], 'barbell-preacher-curl': [15.9, 22.75, 88.2], 'barbell-row': [12.25, 22.63, 88],
+  'barbell-standing-calf-raise': [-11.12, 1.5, 112.24], 'barbell-static-hold': [9.88, 10, 103.48], 'barbell-wrist-curl': [1, 1.84, 118], 'bayesian-cable-curl': [4.5, 7.06, 107.25],
+  'bench-dip': [9.25, 24.84, 87.25], 'bench-press': [1.62, 2, 116.76], 'bent-over-dumbbell-reverse-fly': [4.5, 0.56, 112.75], 'cable-curl': [10.65, 6.25, 110.2],
+  'cable-glute-kickback': [5.75, 14.89, 103.25], 'cable-lateral-raise': [3.75, 3.24, 112.25], 'cable-pull-through': [10.5, 33.36, 94.75], 'chest-dip': [11.66, 34.25, 90.97],
+  'chest-supported-row': [10.34, 30, 76.51], 'chin-up': [26.75, 6.63, 91.25], 'close-grip-bench-press': [4.75, 34.28, 96.5], 'close-grip-lat-pulldown': [8.12, 4.5, 107.76],
+  'concentration-curl': [12.75, 14.82, 97.25], 'db-bulgarian-split-squat': [5.2, 30.54, 94.7], 'dead-bug': [10.14, 4.25, 111.22], 'dead-hang': [2.36, 3, 114.28],
+  'deadlift': [9.04, 11.9, 101.12], 'decline-barbell-press': [5.25, 15.72, 105.6], 'deficit-deadlift': [12.75, 42.2, 95], 'diamond-push-up': [3, 13.2, 111.5],
+  'donkey-calf-raise': [9.89, 0, 111.22], 'dragon-flag': [1.75, 21.73, 94.75], 'dumbbell-bench-press': [18.65, 34.86, 84.6], 'dumbbell-farmers-walk': [13, 14.25, 102.26],
+  'dumbbell-fly': [8.5, 28.84, 111.2], 'dumbbell-lateral-raise': [6, 4.01, 111], 'dumbbell-reverse-lunge': [15.15, 39.75, 77.2], 'dumbbell-romanian-deadlift': [28.67, 46.5, 71.91],
+  'dumbbell-step-up': [7.79, 9.5, 105.93], 'dumbbell-triceps-kickback': [12.75, 25.69, 94], 'dumbbell-walking-lunge': [42.5, 32.75, 79.24], 'ez-bar-curl': [5.06, 12, 102.87],
+  'face-pull': [-1.15, 1.5, 115.3], 'forearm-plank': [0.25, 6.91, 118.5], 'front-squat': [15, 36.48, 89.25], 'glute-ham-raise': [0.75, 19.13, 93.5],
+  'goblet-squat': [24.4, 49.5, 68.44], 'hack-squat-calf-raise': [1.25, -5.49, 118.75], 'hack-squat': [4.5, -2.58, 114], 'half-kneeling-dumbbell-press': [3.42, -2.25, 110.41],
+  'hammer-curl': [13.08, 10.5, 104.09], 'hand-gripper': [5.67, 22.75, 93.91], 'hanging-knee-raise': [16.44, 0.3, 75.17], 'hanging-straight-leg-raise': [12, -9.78, 88.25],
+  'high-bar-back-squat': [16.25, 37.66, 88.75], 'high-to-low-cable-fly': [-1, 6.44, 109], 'in-place-ankle-hops': [5.76, 2.25, 108.98], 'incline-barbell-press': [5.05, 24.42, 109.6],
+  'incline-db-press': [8.1, 26.4, 87.76], 'incline-dumbbell-curl': [11.75, 21.64, 86.75], 'incline-dumbbell-triceps-extension': [5.5, 20.81, 107.25], 'incline-prone-y-raise': [-1.83, 0, 115.91],
+  'inverted-row-overhand': [1.99, 3, 100.02], 'inverted-row': [0.5, 27.74, 98], 'inverted-row-underhand': [0.24, 3, 100.02], 'jm-press': [-1.63, 0, 113.26],
+  'jump-rope': [16.41, 13.75, 100.43], 'kneeling-ab-wheel-rollout': [2, 28.9, 115.25], 'kneeling-cable-crunch': [5.68, 0.5, 112.65], 'l-sit': [16, 21.2, 95],
+  'landmine-press': [10.5, 11.7, 108.25], 'landmine-rotation': [3.9, 4.75, 112.44], 'lat-pulldown': [3.5, 0.27, 117.5], 'leg-curl': [14.85, 10.57, 99.3],
+  'leg-extension': [3.5, 4.15, 104.25], 'leg-press-calf-raise': [1, -2.01, 109], 'leg-press': [-1, -4.18, 116], 'low-bar-squat': [19.05, 41.99, 85.7],
+  'low-to-high-cable-fly': [-1, 6.44, 109], 'lying-barbell-triceps-extension': [1, -2.38, 115.5], 'machine-abdominal-crunch': [10.25, 26.92, 97.5], 'machine-hip-thrust': [1.5, 18.29, 105.25],
+  'machine-lateral-raise': [12.25, 9.27, 106.5], 'machine-preacher-curl': [2.64, 11.5, 105.72], 'machine-row': [7, 20.82, 99.5], 'machine-shoulder-press': [3.34, 2, 108.57],
+  'machine-tibialis-raise': [11.95, 1, 112.85], 'nordic-hamstring-curl': [0.25, 17.08, 111.5], 'one-arm-dumbbell-row': [6.5, 34.41, 91], 'overhead-dumbbell-triceps-extension': [26.38, 9.5, 108.98],
+  'overhead-rope-triceps-extension': [2.9, 2.75, 115.7], 'pallof-press': [0.04, 12.5, 105.93], 'pause-squat': [10, 28.32, 105], 'pec-deck-fly': [7.16, 5.8, 106.54],
+  'pendlay-row': [8, 18.55, 103], 'pendulum-squat': [7.25, 25.93, 95.25], 'plate-pinch': [7.31, -1.75, 108.37], 'pull-up': [18.26, 5.8, 83.48],
+  'push-press': [3.49, 2.25, 111.02], 'push-up': [3.75, 22.11, 114.55], 'rack-pull': [12.95, 12.75, 104.09], 'radial-deviation': [1, 1.84, 118],
+  'reverse-barbell-curl': [13.62, 10.5, 105.52], 'reverse-hyperextension': [16.75, 24.39, 97.75], 'reverse-pec-deck': [5.25, 16.37, 101.25], 'reverse-wrist-curl': [1, 1.84, 118],
+  'romanian-deadlift': [26.39, 47.75, 74.96], 'rope-hammer-curl': [3.46, 6.25, 111.83], 'rope-triceps-pushdown': [2.58, 8.75, 111.83], 'safety-bar-squat': [-1.35, 0, 110.2],
+  'seated-cable-row': [2, 8.39, 114.25], 'seated-calf-raise': [12.81, 1, 111.63], 'seated-dumbbell-press': [4.54, 5.5, 108.17], 'seated-hip-abduction': [8.25, 12.36, 103.5],
+  'seated-leg-curl': [12, 15.27, 97.75], 'seated-machine-chest-press': [12.2, 12.37, 91.75], 'seated-machine-triceps-dip': [6.75, 7.75, 104.5], 'side-plank': [0.25, 3.16, 118.5],
+  'single-arm-cable-pushdown': [5.56, 1.25, 111.63], 'single-arm-dead-hang': [2.36, 3, 114.28], 'single-arm-dumbbell-preacher-curl': [16.06, 23, 87.39], 'single-arm-dumbbell-wrist-curl': [1, 1.84, 118],
+  'single-arm-farmer-carry': [8.36, 19.4, 95.37], 'single-arm-kb-rack-carry': [6.59, 5.3, 108.17], 'single-arm-lat-pulldown': [-0.82, 4.75, 107.15], 'single-arm-overhead-dumbbell-extension': [0.86, 4.75, 112.04],
+  'single-leg-dumbbell-calf-raise': [19.13, 2.75, 110], 'single-leg-dumbbell-romanian-deadlift': [12, 32.26, 102.25], 'single-leg-hip-thrust': [9.5, 5.69, 101.75], 'single-leg-leg-press-calf-raise': [1, -1.55, 108.25],
+  'single-leg-seated-calf-raise': [9.72, 1, 116.31], 'smith-incline-press': [9.9, 12.75, 99.4], 'smith-machine-squat': [7.58, 16, 100.83], 'smith-machine-standing-calf-raise': [-8.94, 3.25, 111.63],
+  'spider-curl': [4.75, 17.88, 96.75], 'stability-ball-leg-curl': [26, 17.03, 91], 'standing-calf-raise-machine': [20.73, 6.75, 109.8], 'standing-press': [3.98, 0.75, 112.04],
+  'standing-single-leg-curl': [9.56, 9.5, 106.13], 'step-calf-raise': [-10.21, 1.75, 111.43], 'stiff-leg-deadlift': [14, 42.99, 90.25], 'straight-arm-pulldown': [7.25, 7.25, 106.74],
+  'straight-bar-triceps-pushdown': [5.79, 5.5, 111.43], 'sumo-deadlift': [7.75, 34.43, 104], 't-bar-row': [2.75, 26.2, 89.5], 'thick-grip-rack-pull': [12.19, 10, 105.11],
+  'tiptoe-farmers-walk': [10.46, 2.75, 106.33], 'towel-dead-hang': [2.38, 2.75, 114.48], 'trap-bar-deadlift': [9.5, 24.38, 99], 'triceps-dip': [5.75, 19.25, 99],
+  'two-hand-kettlebell-swing': [25.89, 11.5, 102.46], 'weighted-crunch': [2.75, 6.85, 115.75], 'wide-grip-upright-row': [4.5, 4.13, 110], 'wrist-roller': [1.75, -16.24, 116.5],
+  'zercher-squat': [11.25, 28.87, 95.75],
+};
+
 const byName = new Map();
 export const figureStrings = {};
 for (const [name, slug, frames, thumbFrame = 3] of figures) {
-  byName.set(name, { slug, thumbFrame, captions: frames.map(([chinese]) => chinese) });
+  const [x, y, width] = thumbCrops[slug];
+  byName.set(name, { slug, thumbFrame, thumbCrop: [x, y, width, Math.round(width * 5400 / 44) / 100], captions: frames.map(([chinese]) => chinese) });
   for (const [chinese, english, japanese] of frames) {
     figureStrings[chinese] = [english, japanese];
   }

@@ -33,7 +33,7 @@ const backSlugs = {
 };
 
 function frameFiles(slug) {
-  return [1, 2, 3, 'thumb'].map(frame => slug + '-' + frame + '.svg');
+  return [1, 2, 3].map(frame => slug + '-' + frame + '.svg');
 }
 
 test('全部 167 個內建動作均有圖，沿用與共用的動作對應各自的定稿代號', () => {
@@ -86,7 +86,7 @@ test('暫停臥推共用槓鈴臥推圖檔及前兩格圖說，末格標示停�
   assert.match(dictionaries.ja[caption], /[1１一]\s*秒/);
 });
 
-test('每個代號都有三張 SVG，縮圖只裁切替代文字所指格次的 viewBox', async () => {
+test('每個代號都有三張 SVG，縮圖在替代文字所指格次內裁切 44:54', async () => {
   const expected = [...new Set(exerciseFigureNames.flatMap(name => frameFiles(exerciseFigure(name).slug)))].sort();
   assert.deepEqual((await readdir(directory)).sort(), expected);
   const viewBox = /viewBox="([^"]+)"/;
@@ -99,18 +99,17 @@ test('每個代號都有三張 SVG，縮圖只裁切替代文字所指格次的 
       assert.doesNotMatch(svg, /<metadata\b/);
     }
     assert.ok([1, 2, 3].includes(thumbFrame), name);
-    const source = images[thumbFrame - 1], thumb = images[3];
-    const crop = thumb.match(viewBox)[1];
-    const [, , width, height] = crop.split(/\s+/).map(Number);
-    assert.ok(width > 0 && height > 0 && Math.abs(width / height - 44 / 54) < 0.0001, slug);
-    assert.notEqual(source.match(viewBox)[1], crop, slug);
-    assert.equal(thumb, source.replace(viewBox, 'viewBox="' + crop + '"'), slug);
+    assert.equal(images[thumbFrame - 1].match(viewBox)[1], '0 0 120 146', slug);
+    const [x, y, width, height] = exerciseFigure(name).thumbCrop;
+    assert.ok(width > 0 && height > 0 && Math.abs(width / height - 44 / 54) < 0.001, slug);
+    // 部分縮圖本來就略超出原圖邊界，超出處顯示底色；裁切中心仍須落在原圖內。
+    assert.ok(x + width / 2 > 0 && x + width / 2 < 120 && y + height / 2 > 0 && y + height / 2 < 146, slug);
   }
 });
 
-test('App 預先快取的圖片剛好是預設課表十四組的五十六張', async () => {
+test('App 預先快取的圖片剛好是預設課表十四組的四十二張', async () => {
   const expected = Object.values(defaultSlugs).flatMap(frameFiles).sort();
-  assert.equal(expected.length, 56);
+  assert.equal(expected.length, 42);
   const { assets, figures } = await cacheVersion();
   assert.deepEqual([...figures].sort(), expected.map(file => './figures/' + file));
   // 動作圖放不分版的圖檔快取，發布新版時不必重抓。

@@ -108,7 +108,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
         }))`);
         assert.deepEqual(thumbs, moves.map(({ id, name }) => {
           const { slug, thumbFrame } = exerciseFigure(name);
-          return [id, name, `/figures/${slug}-thumb.svg`, `${name} 第 ${thumbFrame} 格`, 44, 54];
+          return [id, name, `/figures/${slug}-${thumbFrame}.svg`, `${name} 第 ${thumbFrame} 格`, 44, 54];
         }), muscle);
         const height = await evaluate(`Math.ceil(document.querySelector('${group}').getBoundingClientRect().height
           + document.querySelector('.bottom-nav').getBoundingClientRect().height + 12)`);
@@ -139,7 +139,9 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
       assert.deepEqual(frames.map(frame => frame.src), files);
       assert.deepEqual(frames.map(frame => frame.text), ['雙肘微彎，持鈴站穩', '雙肘帶動，向外略向前抬', '肘近肩高，手腕略低於肘']);
     };
-    assert.deepEqual(await cachedFigureStatuses(['/figures/dumbbell-lateral-raise-thumb.svg', ...files]), [200, null, null, null]);
+    // 縮圖直接裁切其中一格，列表只先下載那一格。
+    const lateralThumb = exerciseFigure(lateral.name).thumbFrame;
+    assert.deepEqual(await cachedFigureStatuses(files), [1, 2, 3].map(n => n === lateralThumb ? 200 : null));
     await openLateral();
     assert.deepEqual(await cachedFigureStatuses(files), [200, 200, 200]);
     await withOfflineFigures(async () => {
@@ -166,7 +168,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     const known = await readThumb(bench);
     await fill('#exercise-search', extra.name);
     const fallback = await readThumb(extra);
-    assert.equal(known.src, '/figures/bench-press-thumb.svg');
+    assert.equal(known.src, `/figures/bench-press-${exerciseFigure('槓鈴臥推').thumbFrame}.svg`);
     assert.match(known.label, /槓鈴臥推.*3/);
     assert.equal(fallback.src, null);
     assert.equal(fallback.label, '三');
@@ -253,7 +255,8 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
 
     const row = byName('單手啞鈴划船');
     const files = [1, 2, 3].map(n => `/figures/one-arm-dumbbell-row-${n}.svg`);
-    assert.deepEqual(await cachedFigureStatuses(['/figures/one-arm-dumbbell-row-thumb.svg', ...files]), [200, null, null, null]);
+    const rowThumb = exerciseFigure(row.name).thumbFrame;
+    assert.deepEqual(await cachedFigureStatuses(files), [1, 2, 3].map(n => n === rowThumb ? 200 : null));
     await click(detailButton(row.id));
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), row.name);
     assert.deepEqual((await readFrames()).map(frame => frame.src), files);
@@ -284,7 +287,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
       await img.decode();
       return new URL(img.currentSrc).pathname;
     })()`);
-    assert.equal(thumb, '/figures/bench-press-thumb.svg');
+    assert.equal(thumb, `/figures/bench-press-${exerciseFigure(pause.name).thumbFrame}.svg`);
     await click(button);
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), pause.name);
     const frames = await readFrames();

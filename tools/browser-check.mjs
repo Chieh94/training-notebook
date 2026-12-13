@@ -43,7 +43,9 @@ let updateVersion = false;
 let shortcutShareFixture = null;
 let blockFigureRequests = false;
 const progressWorker = createUpdateFixture();
+const updateRequests = [];
 const server = createServer({ transform(name, data) {
+  if (updateVersion) updateRequests.push(name);
   const testVersion = progressWorker.transform(name, data);
   if (testVersion) return testVersion;
   if (blockFigureRequests && name.startsWith('figures/')) throw new Error('動作圖離線驗收已斷開圖檔來源');
@@ -513,14 +515,14 @@ try {
         await img.decode();
         return img.naturalWidth > 0 && img.naturalHeight > 0 ? new URL(img.currentSrc).pathname : null;
       })))()`);
-      assert.deepEqual(await decodedFiles(entry + ' img'), ['/figures/anderson-front-squat-thumb.svg']);
+      assert.deepEqual(await decodedFiles(entry + ' img'), ['/figures/anderson-front-squat-3.svg']);
       await click(entry);
       assert.deepEqual(await decodedFiles('.exercise-frames img'), [1, 2, 3].map(n => `/figures/anderson-front-squat-${n}.svg`));
     });
     await click('[data-tab=training]');
   });
   await check('換版後離線同時讀得到舊課表的胸靠划船與新課表的反向划船', async () => {
-    const files = slug => ['thumb', '1', '2', '3'].map(frame => './figures/' + slug + '-' + frame + '.svg');
+    const files = slug => ['1', '2', '3'].map(frame => './figures/' + slug + '-' + frame + '.svg');
     const previous = files('chest-supported-row');
     await evaluate(`(async () => {
       const old = await caches.open('training-notebook-acceptance-old-plan');
@@ -566,6 +568,9 @@ try {
     assert.equal(await evaluate(`caches.has('${staleCache}')`), false);
     assert.equal(await evaluate(`caches.open('training-notebook-figures-v1').then(c => c.match('${staleFigure}')).then(Boolean)`), true);
     assert.equal(await evaluate("caches.has('training-notebook-figures-v1')"), true);
+    // 程式檔內容沒變，換版只重抓 sw.js，其餘從前版快取複製。
+    assert.ok(updateRequests.includes('sw.js'));
+    assert.deepEqual(updateRequests.filter(name => name !== 'sw.js'), []);
   });
   await check('離線重新開啟、記錄、保存與再次讀取', async () => {
     await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
