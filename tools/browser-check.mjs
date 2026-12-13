@@ -545,6 +545,15 @@ try {
   await check('PWA 新版安裝與套用更新保留原資料', async () => {
     await waitFor("navigator.serviceWorker.controller !== null");
     await evaluate('window.acceptanceBeforeUpdate=true');
+    const staleFigure = './figures/chest-supported-row-2.svg';
+    const staleCache = 'training-notebook-' + '0'.repeat(64);
+    await evaluate(`(async () => {
+      const old = await caches.open('${staleCache}');
+      await old.add('${staleFigure}');
+      await (await caches.open('training-notebook-figures-v1')).delete('${staleFigure}');
+    })()`);
+    const previousVersion = await evaluate("caches.keys().then(keys => keys.find(key => /^training-notebook-[0-9a-f]{64}$/.test(key) && !key.endsWith('0'.repeat(64))))");
+    assert.ok(previousVersion);
     updateVersion = true;
     await evaluate("(async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update();})()");
     await waitFor("document.querySelector('#apply-update') !== null");
@@ -552,6 +561,11 @@ try {
     await waitFor("window.acceptanceBeforeUpdate === undefined && document.querySelector('#start-form') !== null");
     assert.equal((await readState()).sessions.length, 1);
     assert.equal(await evaluate("caches.has('training-notebook-acceptance-update')"), true);
+    // 換版後刪掉舊版程式快取，舊快取裡的動作圖先搬進圖檔快取。
+    assert.equal(await evaluate(`caches.has('${previousVersion}')`), false);
+    assert.equal(await evaluate(`caches.has('${staleCache}')`), false);
+    assert.equal(await evaluate(`caches.open('training-notebook-figures-v1').then(c => c.match('${staleFigure}')).then(Boolean)`), true);
+    assert.equal(await evaluate("caches.has('training-notebook-figures-v1')"), true);
   });
   await check('離線重新開啟、記錄、保存與再次讀取', async () => {
     await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });

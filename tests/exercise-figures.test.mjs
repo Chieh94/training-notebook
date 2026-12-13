@@ -111,7 +111,9 @@ test('每個代號都有三張 SVG，縮圖只裁切替代文字所指格次的 
 test('App 預先快取的圖片剛好是預設課表十四組的五十六張', async () => {
   const expected = Object.values(defaultSlugs).flatMap(frameFiles).sort();
   assert.equal(expected.length, 56);
-  const { assets } = await cacheVersion();
-  assert.deepEqual(assets.filter(asset => asset.startsWith('./figures/')).sort(), expected.map(file => './figures/' + file));
+  const { assets, figures } = await cacheVersion();
+  assert.deepEqual([...figures].sort(), expected.map(file => './figures/' + file));
+  // 動作圖放不分版的圖檔快取，發布新版時不必重抓。
+  assert.equal(assets.some(asset => asset.startsWith('./figures/')), false);
   assert.ok(assets.includes('./src/exercise-figures.mjs'));
 });

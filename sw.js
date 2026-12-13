@@ -1,15 +1,19 @@
-// 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除任何 IndexedDB 或既有快取。
-const CACHE_NAME = 'training-notebook-4bdc61e6961090e07c59bef0413d68cdfc00ad4c4767fe5025b4a7a236a3b6be';
+// 更新靜態資源後執行 node tools/cache-version.mjs --write；不清除 IndexedDB，啟用新版時只刪舊版程式快取。
+const CACHE_NAME = 'training-notebook-0ddd2f06b5f4284a893f73bcb8d1cb2e7a3eb48ec89c4efa3a92d6a8802ea131';
 // 重畫已發布的圖時，請換檔名或升級圖檔快取名稱。
 const FIGURES_CACHE = 'training-notebook-figures-v1';
+// 首頁 ./ 不另存，導覽請求一律回 index.html。
 const ASSETS = [
-  './src/session-card-settings.mjs', './src/card-measures.mjs', './src/progress.mjs', './src/update.mjs', './src/history-editor.mjs',
-  './', './index.html', './styles.css', './src/app.mjs', './src/i18n.mjs', './src/i18n-exercises.mjs', './src/i18n-app.mjs', './src/i18n-plan.mjs', './src/i18n-settings.mjs', './src/i18n-cloud.mjs', './src/core.mjs', './src/library.mjs',
-  './src/storage.mjs', './src/pwa.mjs', './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs', './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest',
-  './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
-  './src/exercise-figures.mjs',
-  './src/progression.mjs', './src/progression-ui.mjs', './src/bodyweight.mjs', './src/plan-equipment.mjs',
-  './src/rest-push.mjs', './src/rest-push-key.mjs', './src/rest-bell.mjs', './src/home-guide.mjs', './src/training-groups.mjs',
+  './src/session-card-settings.mjs', './src/card-measures.mjs', './src/progress.mjs', './src/update.mjs', './src/history-editor.mjs', './index.html',
+  './styles.css', './src/app.mjs', './src/i18n.mjs', './src/i18n-exercises.mjs', './src/i18n-app.mjs', './src/i18n-plan.mjs',
+  './src/i18n-settings.mjs', './src/i18n-cloud.mjs', './src/core.mjs', './src/library.mjs', './src/storage.mjs', './src/pwa.mjs',
+  './src/history.mjs', './src/plates.mjs', './src/rest.mjs', './src/plan-drag.mjs', './src/supabase.mjs', './src/sync.mjs',
+  './src/cloud-ui.mjs', './src/settings.mjs', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
+  './src/exercise-figures.mjs', './src/progression.mjs', './src/progression-ui.mjs', './src/bodyweight.mjs', './src/plan-equipment.mjs', './src/rest-push.mjs',
+  './src/rest-push-key.mjs', './src/rest-bell.mjs', './src/home-guide.mjs', './src/training-groups.mjs',
+];
+// 預設課表動作圖放不分版的圖檔快取，發布新版時不必重抓。
+const PRECACHED_FIGURES = [
   './figures/low-bar-squat-1.svg', './figures/low-bar-squat-2.svg', './figures/low-bar-squat-3.svg', './figures/low-bar-squat-thumb.svg',
   './figures/romanian-deadlift-1.svg', './figures/romanian-deadlift-2.svg', './figures/romanian-deadlift-3.svg', './figures/romanian-deadlift-thumb.svg',
   './figures/db-bulgarian-split-squat-1.svg', './figures/db-bulgarian-split-squat-2.svg', './figures/db-bulgarian-split-squat-3.svg', './figures/db-bulgarian-split-squat-thumb.svg',
@@ -26,11 +30,38 @@ const ASSETS = [
   './figures/single-arm-kb-rack-carry-1.svg', './figures/single-arm-kb-rack-carry-2.svg', './figures/single-arm-kb-rack-carry-3.svg', './figures/single-arm-kb-rack-carry-thumb.svg',
 ];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(
-    ASSETS.map(asset => new Request(new URL(asset, self.registration.scope), { cache: 'reload' })),
-  )));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(ASSETS.map(asset => new Request(new URL(asset, self.registration.scope), { cache: 'reload' })));
+    const figures = await caches.open(FIGURES_CACHE);
+    const missing = [];
+    for (const figure of PRECACHED_FIGURES) {
+      const url = new URL(figure, self.registration.scope);
+      if (!await figures.match(url)) missing.push(url);
+    }
+    await figures.addAll(missing);
+  })());
 });
-self.addEventListener('activate', event => { event.waitUntil(self.clients.claim()); });
+// 只刪舊版程式快取；IndexedDB、圖檔快取與休息提醒快取都不動。
+const OLD_VERSION = /^training-notebook-[0-9a-f]{64}$/;
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const figuresPrefix = new URL('./figures/', self.registration.scope).href;
+    const figures = await caches.open(FIGURES_CACHE);
+    for (const name of await caches.keys()) {
+      if (name === CACHE_NAME || !OLD_VERSION.test(name)) continue;
+      // 舊版快取裡的動作圖先搬到圖檔快取，換掉預設課表後斷網仍看得到。
+      const old = await caches.open(name);
+      for (const request of await old.keys()) {
+        if (!request.url.startsWith(figuresPrefix) || await figures.match(request)) continue;
+        const response = await old.match(request);
+        if (response) await figures.put(request, response);
+      }
+      await caches.delete(name);
+    }
+    await self.clients.claim();
+  })());
+});
 self.addEventListener('push', event => {
   let reminder;
   try { reminder = event.data?.json(); } catch { return; }

@@ -1018,7 +1018,7 @@ function renderPlanItem(item, index, items, group) {
 }
 function planThumb(move) {
   const figure = exerciseFigure(move.name);
-  return figure ? `<img src="./figures/${figure.slug}-thumb.svg" alt="" width="44" height="52">` : `<span>${esc(t(move.muscle))}</span>`;
+  return figure ? `<img src="./figures/${figure.slug}-thumb.svg" loading="lazy" alt="" width="44" height="52">` : `<span>${esc(t(move.muscle))}</span>`;
 }
 function planCardSummary(move,sets) {
   const values = [...new Set(sets.map(set => set.value).filter(value => value != null))];
@@ -1043,7 +1043,7 @@ function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
 function exerciseListButton(move) {
   const figure = exerciseFigure(move.name);
   const thumb = figure
-    ? `<img class="exercise-thumb" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: displayExerciseName(move), frame: figure.thumbFrame }))}" width="44" height="54">`
+    ? `<img class="exercise-thumb" loading="lazy" src="./figures/${figure.slug}-thumb.svg" alt="${esc(t('{name} 第 {frame} 格', { name: displayExerciseName(move), frame: figure.thumbFrame }))}" width="44" height="54">`
     : `<span class="exercise-thumb" aria-hidden="true">${esc(t(move.muscle)[0])}</span>`;
   return `<button type="button" class="exercise-button" data-action="${exerciseList.selecting ? 'pick-exercise' : 'exercise-detail'}" data-id="${esc(move.id)}">
     ${thumb}<span><strong>${esc(displayExerciseName(move))}</strong><small>${esc(t(MODES[move.mode]))} · ${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small></span>

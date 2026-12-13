@@ -9,7 +9,7 @@ const workerURL = new URL('sw.js', root);
 
 export async function cacheVersion() {
   const source = await readFile(workerURL, 'utf8');
-  const { CACHE_NAME, ASSETS } = runInNewContext(`${source}\n({ CACHE_NAME, ASSETS });`, {
+  const { CACHE_NAME, ASSETS, PRECACHED_FIGURES } = runInNewContext(`${source}\n({ CACHE_NAME, ASSETS, PRECACHED_FIGURES });`, {
     self: { addEventListener() {} },
   }, { timeout: 1000 });
   const hash = createHash('sha256');
@@ -22,7 +22,7 @@ export async function cacheVersion() {
     }
     hash.update(`${asset}\0${content.length}\0`).update(content);
   }
-  return { source, assets: Array.from(ASSETS), current: CACHE_NAME, expected: `training-notebook-${hash.digest('hex')}` };
+  return { source, assets: Array.from(ASSETS), figures: Array.from(PRECACHED_FIGURES), current: CACHE_NAME, expected: `training-notebook-${hash.digest('hex')}` };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
