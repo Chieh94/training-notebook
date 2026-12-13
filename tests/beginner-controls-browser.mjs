@@ -102,7 +102,7 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
     }
     await evaluate("document.querySelector('[data-kettlebell-zone]').closest('.card').scrollIntoView({block:'center',behavior:'instant'})");await screenshot('194-kettlebell-stock.png');
     await click('#settings-back'); await click('[data-section=language]'); await click('[data-action=set-language][data-lang=en]'); await click('#settings-back');
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.settings-list h2'),h=>h.textContent)"),['Training','General','Data']);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.settings-list h2'),h=>h.textContent)"),['System settings','Training']);
     for (const width of [320,375,390]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
       const aligned=await evaluate(`(()=>{

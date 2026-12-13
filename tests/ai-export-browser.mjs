@@ -52,11 +52,11 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('[data-tab=profile]');
     await waitFor("document.querySelector('.settings-list')");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-list h2')].map(heading => heading.textContent)`),
-      ['訓練', '一般', '資料']);
+      ['系統設定', '訓練']);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
+      ['cloud', 'check-update', 'language', 'backups', 'author'],
       ['ai', 'personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut'],
-      ['language', 'author', 'check-update'], ['cloud', 'backups'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
     assert.equal(await text('[data-section=equipment] > span'), '器材與重量');

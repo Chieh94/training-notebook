@@ -51,13 +51,12 @@ export function settingsList(profile, cloudNote, pushEnabled = false, checking =
   const progression = `<button type="button" class="setting-row" data-action="progression-defaults" aria-haspopup="dialog">
     <span>${t('全域升降重規則')}</span><span class="setting-detail"></span><span aria-hidden="true">›</span></button>`;
   const personal = `<button type="button" class="setting-row" data-action="personal-info"><span>${t('個人資料')}</span><span aria-hidden="true">›</span></button>`;
+  const update = `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`;
   const groups = [
-    ['訓練', settingRow('ai') + personal + settingRow('exercises') + progression
+    ['系統設定', settingRow('cloud', '', cloudNote) + update + settingRow('language', languages[getLanguage()]) + settingRow('backups') + settingRow('author')],
+    ['訓練',settingRow('ai') + personal + settingRow('exercises') + progression
       + settingRow('equipment', t('槓鈴、槓片、啞鈴、壺鈴'))
-      + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑'))],
-    ['settings.general', settingRow('language',languages[getLanguage()]) + settingRow('author') + `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`],
-    ['資料', settingRow('cloud','',cloudNote) + settingRow('backups')],
-  ];
+      + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑'))],  ];
   return `<div class="settings-list">${groups.map(([title,html])=>`<section><h2>${t(title)}</h2><div class="settings-group">${html}</div></section>`).join('')}</div>`;
 }
 

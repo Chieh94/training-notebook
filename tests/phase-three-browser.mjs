@@ -347,7 +347,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
-    assert.equal(await evaluate("document.querySelectorAll('.settings-list .settings-group').length"), 3);
+    assert.equal(await evaluate("document.querySelectorAll('.settings-list .settings-group').length"), 2);
     assert.equal(await evaluate("document.querySelector('[data-section=body]')"), null);
     const reachable = selector => evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)});
       node.scrollIntoView({block:'center', behavior:'instant'});
