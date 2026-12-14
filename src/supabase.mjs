@@ -144,7 +144,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       if (!response.ok) {
         const expired = auth && response.status === 401;
         if (data?.code === '23514' && /_data_size\b/.test(String(data.message))) {
-          throw new SyncRequestError('雲端空間已達上限（50 MB），這次沒有上傳；本機資料仍保留，請先匯出 JSON 備份。', 'DATA_TOO_LARGE', response.status);
+          throw new SyncRequestError('雲端空間已達上限（10 MB），這次沒有上傳；本機資料仍保留，請先匯出 JSON 備份。', 'DATA_TOO_LARGE', response.status);
         }
         const message = expired ? '登入已過期，請重新登入。' : response.status === 429 ? '請求太頻繁，請稍後再試。' : '雲端請求失敗，請稍後再試。';
         throw new SyncRequestError(message, expired ? 'AUTH_EXPIRED' : 'REQUEST_FAILED', response.status);
@@ -373,7 +373,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       return authenticated('/rest/v1/rpc/save_training_conflict', { method: 'POST', body: { p_base_revision: baseRevision, p_data: data } });
     },
     async listHistory() {
-      const rows = await authenticated('/rest/v1/training_history?select=id,revision,created_at,session_count,kind,schema_version&order=created_at.desc,id.desc&limit=40');
+      const rows = await authenticated('/rest/v1/training_history?select=id,revision,created_at,session_count,kind,schema_version&order=created_at.desc,id.desc&limit=10');
       if (!Array.isArray(rows)) throw new SyncRequestError('雲端歷史回應不正確，請稍後再試。');
       return rows;
     },

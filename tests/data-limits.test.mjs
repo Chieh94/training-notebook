@@ -40,7 +40,7 @@ function client(body, status) {
 test('超過資料庫大小上限時回傳專屬提示，其他檢查錯誤仍是一般失敗', async () => {
   for (const name of ['training_documents_data_size', 'training_history_data_size']) {
     const full = client({ code: '23514', message: `new row for relation violates check constraint "${name}"` }, 400);
-    await assert.rejects(full.upload(0, {}, 'u1'), error => error.code === 'DATA_TOO_LARGE' && /50 MB/.test(error.message));
+    await assert.rejects(full.upload(0, {}, 'u1'), error => error.code === 'DATA_TOO_LARGE' && /10 MB/.test(error.message));
     await assert.rejects(full.saveConflict(0, {}), error => error.code === 'DATA_TOO_LARGE');
   }
   const other = client({ code: '23514', message: 'violates check constraint "other_check"' }, 400);
@@ -64,7 +64,7 @@ test('訓練中只能移除還沒確認過的加做組，單側左右一起移�
 });
 
 test('P302 備份省略與課表項目相同的組動作快照，讀回逐字相同，舊格式缺快照仍拒絕', async () => {
-  const { SCHEMA_VERSION } = await import('../src/core.mjs');
+  const { COMPACT_ROWS_VERSION: SCHEMA_VERSION } = await import('../src/core.mjs');
   let state = createState('2026-12-01');
   for (const day of [1, 2]) {
     const session = startSession(state, day, `2026-12-0${day + 1}`);

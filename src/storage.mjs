@@ -6,7 +6,7 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ARCHIVE_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
@@ -103,6 +103,62 @@ function values(value, label, move, version, signedWeight = canAssist(move), all
   number(value.rpe, label, true, false, '{label} RPE');
 }
 const canAssist = move => move.weightBasis === 'added' && move.mode !== 'time';
+
+const ARCHIVE_KEYS = ['before', 'exercises', 'lines', 'points', 'records', 'bodyweights'];
+const LINE_KEYS = ['exerciseId', 'name', 'key', 'mode', 'weightBasis', 'side', 'loadKind', 'unit', 'volume', 'equipmentId'];
+// P312 每週摘要：欄位固定、互相引用的索引都要存在，組數值沿用訓練組的檢查。
+function validateArchive(archive, exerciseIds, version) {
+  if (version < ARCHIVE_VERSION) fail('不支援的資料格式版本');
+  object(archive, '訓練摘要');
+  if (Object.keys(archive).some(key => !ARCHIVE_KEYS.includes(key)) || ARCHIVE_KEYS.some(key => !Object.hasOwn(archive, key))) fail('訓練摘要');
+  date(archive.before, '訓練摘要');
+  for (const key of ARCHIVE_KEYS.slice(1)) array(archive[key], '訓練摘要');
+  for (const move of archive.exercises) {
+    exercise(move, version, true);
+    if (!exerciseIds.has(move.id)) fail('訓練引用不存在的動作');
+  }
+  const index = (value, list) => Number.isSafeInteger(value) && value >= 0 && value < list.length;
+  const row = entry => {
+    object(entry, '訓練摘要');
+    if (Object.keys(entry).length !== 3 || !index(entry.x, archive.exercises)) fail('訓練摘要');
+    const move = archive.exercises[entry.x];
+    if (move.unilateral ? !['left', 'right'].includes(entry.side) : entry.side !== null) fail('單側資料');
+    values(entry.actual, '組實際', move, version, canAssist(move), true);
+    if (entry.actual.value === null) fail('訓練摘要');
+  };
+  for (const line of archive.lines) {
+    object(line, '訓練摘要');
+    if (Object.keys(line).some(key => !LINE_KEYS.includes(key)) || LINE_KEYS.slice(0, 9).some(key => !Object.hasOwn(line, key))) fail('訓練摘要');
+    if (!exerciseIds.has(line.exerciseId)) fail('訓練引用不存在的動作');
+    string(line.name, '訓練摘要'); string(line.key, '訓練摘要'); string(line.unit, '訓練摘要');
+    if (!MODES.includes(line.mode) || !Object.hasOwn(WEIGHT_BASES, line.weightBasis) || ![null, 'left', 'right'].includes(line.side)
+        || !['bodyweight', 'weighted'].includes(line.loadKind) || typeof line.volume !== 'boolean'
+        || (Object.hasOwn(line, 'equipmentId') && typeof line.equipmentId !== 'string')) fail('訓練摘要');
+  }
+  for (const point of archive.points) {
+    object(point, '訓練摘要');
+    if (!index(point.l, archive.lines)) fail('訓練摘要');
+    const volume = archive.lines[point.l].volume;
+    const keys = volume ? ['l', 'date', 'value', 'isPR', 'highest', 'volume', 'reps', 'sets', 'row'] : ['l', 'date', 'value', 'isPR', 'row'];
+    if (Object.keys(point).length !== keys.length || keys.some(key => !Object.hasOwn(point, key))) fail('訓練摘要');
+    date(point.date, '訓練摘要');
+    if (point.date >= archive.before) fail('訓練摘要');
+    number(point.value, '訓練摘要', false, true); bool(point.isPR, '訓練摘要');
+    if (volume) {
+      number(point.highest, '訓練摘要'); number(point.volume, '訓練摘要'); number(point.reps, '訓練摘要');
+      if (!Number.isSafeInteger(point.sets) || point.sets < 0) fail('訓練摘要');
+    }
+    row(point.row);
+    if (archive.exercises[point.row.x].id !== archive.lines[point.l].exerciseId) fail('訓練摘要');
+  }
+  archive.records.forEach(row);
+  for (const entry of archive.bodyweights) {
+    object(entry, '訓練摘要');
+    if (Object.keys(entry).length !== 2) fail('訓練摘要');
+    date(entry.date, '訓練摘要'); number(entry.value, '體重');
+    if (entry.value === null || entry.date >= archive.before) fail('訓練摘要');
+  }
+}
 
 function sameOriginalMachineWeight(left, right) {
   return left.weightUnit === right.weightUnit && (left.weightUnit !== 'lb' ||
@@ -467,6 +523,7 @@ function validateDocument(state, version) {
       if (minDrops && parents.some(row => (drops.get(row.id)?.length ?? 0) < minDrops)) fail('遞減子列與主組不符');
     }
   }
+  if (Object.hasOwn(state, 'archive')) validateArchive(state.archive, exerciseIds, version);
   object(state.progress, '排程進度');
   if (state.progress.lastSessionId === null) {
     if (state.progress.lastDay !== null || state.sessions.length) fail('排程缺少最後計次記錄');
@@ -499,6 +556,7 @@ function cleanState(state) {
     currentProgramId: state.currentProgramId,
     sessions: state.sessions,
     progress: state.progress,
+    ...(Object.hasOwn(state, 'archive') ? { archive: state.archive } : {}),
     meta: { updatedAt: state.meta.updatedAt, cloudRevision: null, syncStatus: 'local' },
   });
   if (snapshot.schemaVersion === 1) {

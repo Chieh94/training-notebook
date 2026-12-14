@@ -1,0 +1,67 @@
+// P312：一年以前的訓練只留每週摘要。這個模組只處理儲存格式，不依賴其他模組。
+//
+// state.archive = {
+//   before: 'YYYY-MM-DD',          // 這個週一之前（不含）且已結束的訓練已封存
+//   exercises: [動作快照],          // 去重後的動作快照，組以 x 指向
+//   lines: [折線資訊],              // { exerciseId, name, key, mode, weightBasis, side, loadKind, unit, volume, equipmentId? }
+//   points: [每週一點],             // { l, date, value, highest?, volume?, reps?, sets?, isPR, row: 封存組 }
+//   records: [封存組],              // 各比較口徑的歷來最佳（原始組）
+//   bodyweights: [{ date, value }], // 每週最後一次訓練時的體重
+// }
+// 封存組 = { x, side, actual }
+
+const EMPTY_TARGET = Object.freeze({ value: null, weight: null, rpe: null });
+const EMPTY = Object.freeze({ points: [], records: [], bodyweights: [] });
+const cache = new WeakMap();
+
+function expandRow(row, exercises, id) {
+  return {
+    id, itemId: 'archive', setId: id, side: row.side, exercise: structuredClone(exercises[row.x]),
+    target: { ...EMPTY_TARGET }, actual: structuredClone(row.actual),
+    confirmed: true, confirmedAt: null, warmup: false, added: false, plannedWarmup: false, failed: false,
+  };
+}
+
+export function expandArchive(archive) {
+  if (!archive) return EMPTY;
+  if (cache.has(archive)) return cache.get(archive);
+  const { exercises, lines } = archive;
+  const result = {
+    points: archive.points.map((entry, index) => {
+      const { exerciseId, name, ...line } = lines[entry.l];
+      const { l, row, ...values } = entry;
+      return { exerciseId, name, line: structuredClone(line), point: {
+        ...values, sessionId: `archive-${entry.date}`, archived: true, rows: [],
+        row: expandRow(row, exercises, `archive-point-${index}`),
+      } };
+    }),
+    records: archive.records.map((row, index) => expandRow(row, exercises, `archive-record-${index}`)),
+    bodyweights: archive.bodyweights.map(entry => ({ ...entry })),
+  };
+  cache.set(archive, result);
+  return result;
+}
+
+export const archivedRecordRows = state => expandArchive(state?.archive).records;
+
+// 把展開後的內容存回精簡格式；動作快照與折線資訊各只存一份。
+export function packArchive(before, { points, records, bodyweights }) {
+  const exercises = [], exerciseIndex = new Map();
+  const lines = [], lineIndex = new Map();
+  const ref = move => {
+    const key = JSON.stringify(move);
+    if (!exerciseIndex.has(key)) { exerciseIndex.set(key, exercises.length); exercises.push(structuredClone(move)); }
+    return exerciseIndex.get(key);
+  };
+  const slim = row => ({ x: ref(row.exercise), side: row.side ?? null, actual: structuredClone(row.actual) });
+  const packedPoints = points.map(({ exerciseId, name, line, point }) => {
+    const meta = { exerciseId, name, ...line };
+    const key = JSON.stringify(meta);
+    if (!lineIndex.has(key)) { lineIndex.set(key, lines.length); lines.push(structuredClone(meta)); }
+    const entry = { l: lineIndex.get(key), date: point.date, value: point.value, isPR: Boolean(point.isPR) };
+    if (line.volume) Object.assign(entry, { highest: point.highest, volume: point.volume, reps: point.reps, sets: point.sets ?? point.rows.length });
+    entry.row = slim(point.row);
+    return entry;
+  });
+  return { before, exercises, lines, points: packedPoints, records: records.map(slim), bodyweights: bodyweights.map(({ date, value }) => ({ date, value })) };
+}

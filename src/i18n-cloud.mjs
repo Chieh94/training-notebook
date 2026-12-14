@@ -53,7 +53,7 @@ export const cloudStrings = {
   '目前離線，資料仍保留在這台裝置。': ['You’re offline. Your data is still on this device.', 'オフラインです。データはこの端末に保存されています。'],
   '雲端回應無法讀取，請稍後再試。': ['Couldn’t read the cloud response. Try again later.', 'クラウドの応答を読み取れません。しばらくしてから再試行してください。'],
   '登入已過期，請重新登入。': ['Your session expired. Sign in again.', 'ログインの有効期限が切れました。もう一度ログインしてください。'],
-  '雲端空間已達上限（50 MB），這次沒有上傳；本機資料仍保留，請先匯出 JSON 備份。': ['Cloud storage is full (50 MB limit). Nothing was uploaded; your data is still on this device. Export a JSON backup first.', 'クラウドの容量上限（50 MB）に達したため、アップロードしませんでした。データはこの端末に残っています。先に JSON バックアップを書き出してください。'],
+  '雲端空間已達上限（10 MB），這次沒有上傳；本機資料仍保留，請先匯出 JSON 備份。': ['Cloud storage is full (10 MB limit). Nothing was uploaded; your data is still on this device. Export a JSON backup first.', 'クラウドの容量上限（10 MB）に達したため、アップロードしませんでした。データはこの端末に残っています。先に JSON バックアップを書き出してください。'],
   '請求太頻繁，請稍後再試。': ['Too many requests. Try again later.', 'リクエストが多すぎます。しばらくしてから再試行してください。'],
   '雲端請求失敗，請稍後再試。': ['The cloud request failed. Try again later.', 'クラウドへのリクエストに失敗しました。しばらくしてから再試行してください。'],
   '連線逾時，請稍後再試。': ['The connection timed out. Try again later.', '接続がタイムアウトしました。しばらくしてから再試行してください。'],

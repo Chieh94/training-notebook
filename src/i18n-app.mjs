@@ -99,6 +99,8 @@ export const appStrings = {
   "機台輔助填機器提供的輔助量。額外負重填身體以外的重量，可用 kg 或 lb，留白代表未填。增減重量以負數記輔助，留白代表徒手。": ["Enter assistance provided by the machine, or additional load in kg or lb. For signed loads, negative means assistance and blank means bodyweight.","マシン補助には補助重量、追加負荷には体重を除く重量（kg/lb）を入力します。符号付きの負荷では負数が補助、空欄が自重です。"],
   '編輯': ['Edit', '編集'],
   '歷史圖表': ['History charts', '履歴グラフ'],
+  '一年前的紀錄只保留每週摘要': ['Records older than a year keep only a weekly summary', '1年以上前の記録は週ごとの要約のみ保存されます'],
+  '訓練摘要': ['Training summary', 'トレーニング要約'],
   '編輯歷史圖表': ['Edit history charts', '履歴グラフを編集'],
   '資料已更新，請重新編輯歷史圖表。': ['Your data has changed. Reopen the chart editor to review it.', 'データが更新されました。履歴グラフの編集画面を開き直してください。'],
   '匯出本機登入診斷': ['Export local sign-in diagnostics', '端末のログイン診断を書き出す'],

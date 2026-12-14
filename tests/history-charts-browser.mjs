@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { addExtraRows, createState, historyChartIds, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { addDays, addExtraRows, createState, historyChartIds, nextDay, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 function chartData(extraCharts = false) {
@@ -224,4 +224,40 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     });
     await fresh(async () => { await signIn(); await assertEmpty(); });
   });
+
+  await check('P312 新的一場第一次計次時，一年前的訓練壓成每週摘要；圖表摘要點可點開', () => fresh(async () => {
+    let old = createState('2025-06-02'), date = '2025-06-02';
+    for (let i = 0; i < 120; i++) {
+      const session = startSession(old, nextDay(old), date);
+      session.rows = session.rows.map(entry => updateRow(entry, { value: entry.target.value ?? 5,
+        weight: entry.exercise.weightBasis === 'bodyweight' ? null : 40 + (i % 7) * 2.5 }, true, `${date}T10:00:00.000Z`));
+      session.ended = true;
+      old = saveSession(old, session);
+      date = addDays(date, i % 4 === 3 ? 4 : 1);
+    }
+    await load(old);
+    assert.equal((await readState()).sessions.length, 120);
+    await click('[data-tab=training]');
+    await waitFor("document.querySelector('#start-form')");
+    await fill('#start-form [name=date]', '2026-12-14');
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor("document.querySelector('.session-toolbar')");
+    await click('[data-action=confirm-row]');
+    await waitFor("document.querySelector('#save-status').textContent === '本機已存'");
+    let state;
+    await waitFor(async () => (state = await readState()).archive);
+    assert.equal(state.schemaVersion, 24);
+    assert.equal(state.archive.before, '2025-12-15');
+    assert.ok(state.sessions.every(session => session.date >= '2025-12-15' || session.id === state.progress.lastSessionId));
+    assert.ok(state.sessions.length < 121 && state.archive.points.length > 0);
+    await history();
+    const point = await evaluate("(() => { const el = Array.from(document.querySelectorAll('.history-chart .chart-point')).find(p => /2025/.test(p.getAttribute('aria-label'))); return Boolean(el); })()");
+    assert.equal(point, true, '圖表有一年前的摘要點');
+    await evaluate("Array.from(document.querySelectorAll('.history-chart .chart-point')).find(p => /2025/.test(p.getAttribute('aria-label'))).dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    await waitFor("document.querySelector('#chart-point-dialog').open");
+    const text = await evaluate("document.querySelector('#chart-point-dialog').textContent");
+    assert.match(text, /一年前的紀錄只保留每週摘要|2025/);
+    await screenshot('p312-archive-point.png');
+    await click('[data-action=close-chart]');
+  }));
 }

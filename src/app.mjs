@@ -17,6 +17,8 @@ import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightC
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
+import { archivedRecordRows } from './archive.mjs';
+import { archiveOldSessions } from './retention.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
@@ -812,7 +814,7 @@ function renderPlateButton(itemId, formalRows) {
     data-plate-row="${esc(row?.id ?? '')}" aria-haspopup="dialog" title="${t('槓片計算機')}">${esc(label)}</button>`;
 }
 function renderSession() {
-  const records = core.personalRecords(state.sessions).get(activeSession.id);
+  const records = core.personalRecords(state.sessions, archivedRecordRows(state)).get(activeSession.id);
   const membership = groupMembership(activeSession.plannedItems);
   const drops = dropsByParent(activeSession.rows);
   const groups = new Map((activeSession.plannedItems || []).map(item => [item.id, []]));
@@ -1090,8 +1092,8 @@ function renderExerciseDetail(move) {
     return `<figure><img src="./figures/${figure.slug}-${frame}.svg" alt="${esc(t('{name} 第 {frame} 格', { name: displayExerciseName(move), frame }))}">
       <figcaption>${esc(t(caption))}</figcaption></figure>`;
   }).join('');
-  const sessions = state.sessions.filter(session => session.counted)
-    .map(session => ({ rows: session.rows.filter(row => row.exercise.id === move.id) }));
+  const sessions = [{ rows: archivedRecordRows(state).filter(row => row.exercise.id === move.id) }, ...state.sessions.filter(session => session.counted)
+    .map(session => ({ rows: session.rows.filter(row => row.exercise.id === move.id) }))];
   const best = core.statistics(sessions).best.map(({ mode, weightBasis, side, row }) => {
     const labels = [t(MODES[mode]), t(weightBasisLabel(interpretedRow(row).exercise))];
     if (side) labels.push(side === 'left' ? t('左') : t('右'));
@@ -1279,7 +1281,7 @@ function showChartPoint(element) {
       return `<p><b>${t(label)}</b> ${value == null ? t('資料不完整') : value+' '+unit}${delta == null ? '' : ' · '+(delta>0?'+':'')+delta+' '+unit+pct}</p>`;
     };
     metrics = detail('highest','訓練使用重量',series.unit)+detail('volume','總訓練量',series.unit+'·'+t('次'))
-      +`<p>${t('{count} 組',{count:point.rows.length})} · ${point.reps} ${t('次')}</p><ul>${point.rows.map(row=>`<li>${esc(core.recordSetLabel(state.sessions.find(s=>s.id===point.sessionId),row,t))} ${row.dropOf ? t('遞減組')+' '+row.dropIndex+' · ' : ''}${esc(core.formatRow(row,false,t,false))}</li>`).join('')}</ul>`;
+      +`<p>${t('{count} 組',{count:point.sets ?? point.rows.length})} · ${point.reps} ${t('次')}</p>${point.archived ? `<p class="muted">${t('一年前的紀錄只保留每週摘要')}</p>` : ''}<ul>${point.rows.map(row=>`<li>${esc(core.recordSetLabel(state.sessions.find(s=>s.id===point.sessionId),row,t))} ${row.dropOf ? t('遞減組')+' '+row.dropIndex+' · ' : ''}${esc(core.formatRow(row,false,t,false))}</li>`).join('')}</ul>`;
   }
   popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
   popup.showModal();
@@ -2039,7 +2041,9 @@ async function addByName(name, context) {
 async function saveActive() {
   if (!activeSession) return;
   const snapshot = clone(activeSession);
-  const next = core.saveSession(state, snapshot);
+  let next = core.saveSession(state, snapshot);
+  // P312：新一場訓練第一次計次時，把一年前的訓練壓成每週摘要。
+  if (next !== state && !state.sessions.some(item => item.id === snapshot.id)) next = archiveOldSessions(next, snapshot.date);
   const saved = next.sessions.find(item => item.id === snapshot.id);
   if (saved) {
     await persist(next);
@@ -2161,7 +2165,7 @@ function refreshEditedRow(input) {
   button.textContent = status.done ? '✓' : '';
   button.setAttribute('aria-label', t(status.done ? '更新這組' : '確認這組'));
   if (row.confirmed && input.dataset.actual !== 'rpe') {
-    const records = core.personalRecords(state.sessions).get(activeSession.id);
+    const records = core.personalRecords(state.sessions, archivedRecordRows(state)).get(activeSession.id);
     for (const visible of main.querySelectorAll('[data-row]')) {
       const badge = visible.querySelector('.pr-badge');
       if (records?.has(visible.dataset.row)) {
@@ -2630,7 +2634,7 @@ document.addEventListener('click', async event => {
       finally { button.disabled = false; }
       if (restTimer.sessionId === id && restPush.status().enabled) skipRest();
       if (activeSession?.id !== id) return;
-      const summary = core.endSummary(state.sessions, activeSession);
+      const summary = core.endSummary(state.sessions, activeSession, archivedRecordRows(state));
       if (summary) { showSessionSummary(summary); return; }
       activeSession = null; render();
     }

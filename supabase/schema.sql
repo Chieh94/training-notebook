@@ -59,7 +59,7 @@ begin
 end;
 $policies$;
 
--- Trigger 只由主表更新觸發。使用者自己的兩種歷史各自保留最後 20 份。
+-- Trigger 只由主表更新觸發。使用者自己的兩種歷史各自保留最後 5 份（P313）。
 create or replace function public.archive_training_document()
 returns trigger
 language plpgsql security definer set search_path = ''
@@ -70,7 +70,7 @@ begin
   delete from public.training_history
     where user_id = old.user_id and kind = 'normal'
       and id in (select id from public.training_history
-        where user_id = old.user_id and kind = 'normal' order by id desc offset 20);
+        where user_id = old.user_id and kind = 'normal' order by id desc offset 5);
   return new;
 end;
 $function$;
@@ -185,7 +185,7 @@ begin
   delete from public.training_history
     where user_id = v_uid and kind = 'conflict'
       and id in (select id from public.training_history
-        where user_id = v_uid and kind = 'conflict' order by id desc offset 20);
+        where user_id = v_uid and kind = 'conflict' order by id desc offset 5);
   return jsonb_build_object('status', 'ok', 'revision', v_current.revision,
     'upload_id', v_current.upload_id, 'updated_at', v_current.updated_at, 'session_count', v_current.session_count);
 end;
@@ -197,14 +197,19 @@ revoke all on function public.save_training_conflict(bigint, jsonb) from public,
 grant execute on function public.upload_training(bigint, jsonb, uuid, text) to authenticated;
 grant execute on function public.save_training_conflict(bigint, jsonb) to authenticated;
 
--- P298B：開放註冊，改由資料庫限制單份資料大小（50 MB，約 1,700 次完整訓練）。
+-- P298B／P315：開放註冊，改由資料庫限制單份資料大小（10 MB，約 12 個月逐組紀錄加多年摘要的 2.5 倍）。
 -- 主表與歷史表都限制，衝突副本與上傳都會被擋；已有資料超過時整段交易回滾，不會改動。
 alter table public.training_documents
   drop constraint if exists training_documents_data_size,
-  add constraint training_documents_data_size check (octet_length(data::text) <= 52428800);
+  add constraint training_documents_data_size check (octet_length(data::text) <= 10485760);
 alter table public.training_history
   drop constraint if exists training_history_data_size,
-  add constraint training_history_data_size check (octet_length(data::text) <= 52428800);
+  add constraint training_history_data_size check (octet_length(data::text) <= 10485760);
+
+-- P313：既有超過 5 份的雲端歷史立即清掉（兩種各留最新 5 份）；可重貼。
+delete from public.training_history
+  where id in (select id from (select id, row_number() over (partition by user_id, kind order by id desc) as position
+    from public.training_history) ranked where ranked.position > 5);
 
 notify pgrst, 'reload schema';
 commit;

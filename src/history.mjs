@@ -3,6 +3,7 @@ import { bestResults, historyChartIds, performanceGroup, personalRecords, UNITS 
 import { inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
 import { isMainRow } from './training-groups.mjs';
+import { expandArchive } from './archive.mjs';
 
 function pointRange(points) {
   if (!points.length) return { min: 0, max: 0 };
@@ -36,12 +37,11 @@ function summarizeRows(rows, unit) {
   return { rows: structuredClone(rows), highest, volume, reps };
 }
 
-export function historyCharts(sessions) {
-  const charts = new Map(), bodyweights = [];
-  const records = personalRecords(sessions);
+// P312：每場訓練在各折線上的一點；封存時也用同一份計算，保證摘要點與原本畫出來的一樣。
+export function sessionChartPoints(sessions, records = personalRecords(sessions)) {
+  const entries = [];
   const ordered = sessions.filter(s => s.counted).sort((a,b) => a.date.localeCompare(b.date));
   for (const session of ordered) {
-    if (session.bodyweight != null) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
     const buckets = new Map();
     for (const raw of session.rows) {
       if (!raw.confirmed || raw.warmup || raw.plannedWarmup) continue;
@@ -61,21 +61,34 @@ export function historyCharts(sessions) {
       const top = main.reduce((prev,row) => !prev || row.actual.value > prev.actual.value ? row : prev, null);
       const row = primary ? top : best?.row ?? rows[0];
       if (!row) continue;
-      let chart = charts.get(exercise.id);
-      if (!chart) { chart = { exerciseId: exercise.id, name: exercise.name, series: new Map() }; charts.set(exercise.id,chart); }
-      let line = chart.series.get(key);
-      if (!line) {
-        line = { key, mode: exercise.mode, weightBasis: exercise.weightBasis, side: volume ? null : row.side,
-          loadKind: primary ? 'bodyweight' : 'weighted', unit: primary ? UNITS[exercise.mode] : unit, volume, points: [],
-          ...(exercise.loadEquipment ? { equipmentId: exercise.loadEquipment.id } : {}) };
-        chart.series.set(key,line);
-      }
+      const line = { key, mode: exercise.mode, weightBasis: exercise.weightBasis, side: volume ? null : row.side,
+        loadKind: primary ? 'bodyweight' : 'weighted', unit: primary ? UNITS[exercise.mode] : unit, volume,
+        ...(exercise.loadEquipment ? { equipmentId: exercise.loadEquipment.id } : {}) };
       const summary = volume ? summarizeRows(rows,unit) : {};
       const bodyReps = exercise.mode === 'reps' && exercise.weightBasis === 'bodyweight';
       const value = volume ? summary.highest : bodyReps ? rows.reduce((sum, entry) => sum + (entry.actual.value ?? 0), 0)
         : primary ? row.actual.value : unit === 'lb' ? dumbbellDisplayWeight(row.actual.weight,unit,row.actual.weightLb) : row.actual.weight;
-      line.points.push({ sessionId: session.id, date: session.date, row: structuredClone(row), isPR: records.get(session.id).has(row.id), ...summary, value });
+      entries.push({ exerciseId: exercise.id, name: exercise.name, line,
+        point: { sessionId: session.id, date: session.date, row: structuredClone(row), isPR: Boolean(records.get(session.id)?.has(row.id)), ...summary, value } });
     }
+  }
+  return entries;
+}
+
+export function historyCharts(sessions, archive = null) {
+  const charts = new Map();
+  const archived = expandArchive(archive);
+  const bodyweights = archived.bodyweights.map(entry => ({ sessionId: `archive-${entry.date}`, date: entry.date, value: entry.value, archived: true }));
+  for (const session of sessions.filter(s => s.counted).sort((a,b) => a.date.localeCompare(b.date))) {
+    if (session.bodyweight != null) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
+  }
+  const records = personalRecords(sessions, archived.records);
+  for (const { exerciseId, name, line: meta, point } of [...archived.points, ...sessionChartPoints(sessions, records)]) {
+    let chart = charts.get(exerciseId);
+    if (!chart) { chart = { exerciseId, name, series: new Map() }; charts.set(exerciseId,chart); }
+    let line = chart.series.get(meta.key);
+    if (!line) { line = { ...structuredClone(meta), points: [] }; chart.series.set(meta.key,line); }
+    line.points.push(point);
   }
   const result = [...charts.values()].map(chart => ({ ...chart, series: [...chart.series.values()].map(line =>
     ({ ...line, ...pointRange(line.points.filter(point => point.value != null)) })) }));
@@ -90,7 +103,7 @@ export function metricSeries(line, metric) {
 }
 
 export function historyChartCandidates(state, nameOf = move => move.name) {
-  const byId = new Map(historyCharts(state.sessions).map(chart => [chart.exerciseId, chart]));
+  const byId = new Map(historyCharts(state.sessions, state.archive).map(chart => [chart.exerciseId, chart]));
   const candidates = [];
   for (const move of state.exercises) {
     const chart = byId.get(move.id);

@@ -6,6 +6,7 @@ import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, 
 import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
+import { archivedRecordRows } from './archive.mjs';
 import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
@@ -28,7 +29,9 @@ export const PROGRESSION_ROLES_VERSION = 19;
 export const AUTO_PROGRESSION_VERSION = 22;
 // 格式 23（P302）：備份與上傳時，和同場課表項目相同的組動作快照可省略，讀取時補回。
 export const COMPACT_ROWS_VERSION = 23;
-export const SCHEMA_VERSION = COMPACT_ROWS_VERSION;
+// 格式 24（P312）：一年以前的訓練壓成每週摘要（archive），保留歷史圖表點與歷來最佳。
+export const ARCHIVE_VERSION = 24;
+export const SCHEMA_VERSION = ARCHIVE_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -387,6 +390,7 @@ export function exerciseInUse(state, exerciseId, { planDraft, activeSession } = 
   const inSession = session => session.rows.some(row => row.exercise.id === exerciseId)
     || session.plannedItems?.some(item => item.exercise.id === exerciseId);
   return state.programs.some(program => inDays(program.days)) || state.sessions.some(inSession)
+    || Boolean(state.archive?.exercises.some(move => move.id === exerciseId))
     || Boolean((planDraft && inDays(planDraft)) || (activeSession && inSession(activeSession)));
 }
 
@@ -1098,10 +1102,10 @@ export function sessionDuration(session) {
   return count < 2 ? null : Math.round((last - first) / 60000);
 }
 
-export function endSummary(sessions, session) {
+export function endSummary(sessions, session, seeds = []) {
   if (!session.counted) return null;
   const totals = sessionSummary(session);
-  const records = personalRecords(sessions).get(session.id);
+  const records = personalRecords(sessions, seeds).get(session.id);
   return {
     ...totals, completed: totals.planned - totals.incomplete,
     duration: sessionDuration(session), bodyweight: session.bodyweight,
@@ -1145,8 +1149,10 @@ export function bestResults(rows, groupForRow) {
   return [...best.values()].map(({ weight, ...result }) => ({ ...result, row: clone(result.row) }));
 }
 
-export function personalRecords(sessions) {
+// seeds：已封存的歷來最佳組（P312），先建立基準再比較現存訓練。
+export function personalRecords(sessions, seeds = []) {
   const best = new Map();
+  for (const row of seeds) recordBestSet(best, interpretedRow(row));
   const records = new Map();
   const ordered = sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
   for (const session of ordered) {
@@ -1157,6 +1163,17 @@ export function personalRecords(sessions) {
     records.set(session.id, marked);
   }
   return records;
+}
+
+// 各比較口徑的歷來最佳組，回傳原始（未經判讀）的組，供封存後繼續當作 PR 基準。
+export function recordRows(sessions, seeds = []) {
+  const best = new Map();
+  const raw = new Map();
+  // 組 id 只在同一場內唯一，另給比較用的序號才能找回原始組。
+  const visit = row => { const tag = `record-${raw.size}`; raw.set(tag, row); recordBestSet(best, interpretedRow({ ...row, id: tag })); };
+  seeds.forEach(visit);
+  for (const session of sessions.filter(entry => entry.counted).sort((a, b) => a.date.localeCompare(b.date))) session.rows.forEach(visit);
+  return [...best.values()].map(entry => clone(raw.get(entry.row.id)));
 }
 
 export function recordSetLabel(session, row, translate = sourceText) {
@@ -1659,7 +1676,7 @@ export function exportWeekly(state, date, asOf) {
   lines.push('', '### 同肌群相隔天數', '');
   if (!summary.intervals.length) lines.push('資料不足：本週沒有有做正式組的肌群訓練日。');
   for (const interval of summary.intervals) lines.push(`- ${interval.date} ${markdownText(interval.muscle)}：${interval.days === null ? '資料不足' : `相隔 ${interval.days} 天`}。`);
-  const records = personalRecords(state.sessions);
+  const records = personalRecords(state.sessions, archivedRecordRows(state));
   const weeklyPRs = [];
   for (const session of summary.sessions) {
     const marked = records.get(session.id);

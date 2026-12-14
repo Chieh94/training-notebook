@@ -41,11 +41,11 @@ test('SQL：兩個 API 函式自取 auth.uid、拒絕匿名、使用相同交易
   assert.match(sql, /if v_current\.upload_id = p_upload_id then[\s\S]*?return jsonb_build_object\('status', 'ok'/);
 });
 
-test('SQL：舊主表由 trigger 存一般歷史，兩種歷史各留最近 20 份', () => {
+test('SQL：舊主表由 trigger 存一般歷史，兩種歷史各留最近 5 份（P313）', () => {
   assert.match(sql, /before update on public\.training_documents/);
   assert.match(sql, /values \(old\.user_id, old\.data, old\.schema_version, old\.revision, old\.updated_at, old\.session_count, 'normal'\)/);
   for (const kind of ['normal', 'conflict']) {
-    assert.match(sql, new RegExp(`kind = '${kind}' order by id desc offset 20`));
+    assert.match(sql, new RegExp(`kind = '${kind}' order by id desc offset 5`));
   }
   const conflict = sql.slice(sql.indexOf('create or replace function public.save_training_conflict'));
   assert.doesNotMatch(conflict, /(?:insert into|update) public\.training_documents/);
@@ -83,9 +83,16 @@ for (const [status, code] of [[404, 'PGRST205'], [400, '23502'], [401, 'PGRST301
   });
 }
 
-test('P298B SQL：主表與歷史表單份資料上限 50 MB，可重貼', () => {
+test('P315 SQL：主表與歷史表單份資料上限 10 MB，可重貼', () => {
   for (const table of ['training_documents', 'training_history']) {
-    assert.match(sql, new RegExp(`alter table public\\.${table}\\s+drop constraint if exists ${table}_data_size,\\s+add constraint ${table}_data_size check \\(octet_length\\(data::text\\) <= 52428800\\);`));
+    assert.match(sql, new RegExp(`alter table public\\.${table}\\s+drop constraint if exists ${table}_data_size,\\s+add constraint ${table}_data_size check \\(octet_length\\(data::text\\) <= 10485760\\);`));
   }
   assert.ok(sql.indexOf('training_history_data_size') < sql.indexOf('commit;'));
+});
+
+test('P313 SQL：兩種雲端歷史各留最新 5 份，既有多出的也清掉', () => {
+  assert.equal((sql.match(/order by id desc offset 5\)/g) || []).length, 2);
+  assert.doesNotMatch(sql, /offset 20/);
+  assert.match(sql, /partition by user_id, kind order by id desc\) as position[\s\S]*ranked\.position > 5/);
+  assert.ok(sql.indexOf('ranked.position > 5') < sql.indexOf('commit;'));
 });
