@@ -143,6 +143,9 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       try { const text = await response.text(); data = text ? JSON.parse(text) : null; } catch { throw new SyncRequestError('雲端回應無法讀取，請稍後再試。'); }
       if (!response.ok) {
         const expired = auth && response.status === 401;
+        if (data?.code === '23514' && /_data_size\b/.test(String(data.message))) {
+          throw new SyncRequestError('雲端空間已達上限（50 MB），這次沒有上傳；本機資料仍保留，請先匯出 JSON 備份。', 'DATA_TOO_LARGE', response.status);
+        }
         const message = expired ? '登入已過期，請重新登入。' : response.status === 429 ? '請求太頻繁，請稍後再試。' : '雲端請求失敗，請稍後再試。';
         throw new SyncRequestError(message, expired ? 'AUTH_EXPIRED' : 'REQUEST_FAILED', response.status);
       }

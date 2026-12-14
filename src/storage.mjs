@@ -60,6 +60,7 @@ function exercise(value, version, snapshot = false) {
       !isSpecialBarOrigin(value.equipmentOrigin) || !Number.isFinite(value.specialBarWeight) || value.specialBarWeight <= 0)) fail('槓重');
   if (Object.hasOwn(value, 'loadEquipment') && (version < EQUIPMENT_VERSION || !validateLoadEquipment(value, value) ||
       value.loadEquipment.unit !== (value.machineUnit ?? 'kg') || value.loadEquipment.step !== value.machineStep)) fail('動作設定');
+  if (Object.hasOwn(value, 'recordedDumbbellUnit') && !['kg','lb'].includes(value.recordedDumbbellUnit)) fail('重量單位');
   if (Object.hasOwn(value, 'setRack') && (version < 7 || value.setRack !== true)) fail('動作設定');
   if (Object.hasOwn(value, 'machineUnit') && (version < NATIVE_MACHINE_POUNDS_VERSION || value.machineUnit !== 'lb' || !supportsMachineUnit(value))) fail('重量單位');
   if (Object.hasOwn(value, 'machineStep') && (!supportsMachineUnit(value) || !Number.isFinite(value.machineStep) || value.machineStep <= 0)) fail('器材級距須為正數');
