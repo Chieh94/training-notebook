@@ -156,3 +156,12 @@ test('Edge 拒絕缺少 Cron 憑證的請求，授權請求一輪接收多筆，
   assert.deepEqual(await response.json(), { sent: 0, skipped: 2, failed: 0, expired: 0 });
   assert.deepEqual(claimVersions, [8, 9]);
 });
+
+test('P298B SQL：每人最多 10 台推播裝置，以觸發器在新增時檢查', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const pushSql = (await readFile(new URL('../supabase/rest-push.sql', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  assert.match(pushSql, /before insert on public\.rest_push_subscriptions/);
+  assert.match(pushSql, /where user_id = new\.user_id\n\s+and device_id <> new\.device_id and active\) >= 10 then/);
+  assert.match(pushSql, /revoke all on function public\.limit_rest_push_devices\(\) from public, anon, authenticated/);
+  assert.ok(pushSql.indexOf('rest_push_device_limit') < pushSql.lastIndexOf('commit;'));
+});

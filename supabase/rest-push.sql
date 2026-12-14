@@ -138,5 +138,21 @@ grant execute on function public.register_rest_push(uuid,jsonb), public.disable_
   public.set_rest_push_schedule(uuid,bigint,timestamptz) to authenticated;
 grant execute on function public.claim_rest_push(uuid,uuid,bigint), public.expire_rest_push(uuid,uuid,uuid) to service_role;
 
+-- P298B：每位使用者最多 10 台啟用中的推播裝置。upsert 也會先觸發 BEFORE INSERT，所以不算同一台裝置；停用的舊裝置不佔名額。
+create or replace function public.limit_rest_push_devices()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.user_id::text, 938412));
+  if (select count(*) from public.rest_push_subscriptions where user_id = new.user_id
+      and device_id <> new.device_id and active) >= 10 then
+    raise exception 'Too many push devices' using errcode = '22023';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.limit_rest_push_devices() from public, anon, authenticated;
+create or replace trigger rest_push_device_limit
+  before insert on public.rest_push_subscriptions
+  for each row execute function public.limit_rest_push_devices();
+
 notify pgrst, 'reload schema';
 commit;

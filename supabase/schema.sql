@@ -197,5 +197,14 @@ revoke all on function public.save_training_conflict(bigint, jsonb) from public,
 grant execute on function public.upload_training(bigint, jsonb, uuid, text) to authenticated;
 grant execute on function public.save_training_conflict(bigint, jsonb) to authenticated;
 
+-- P298B：開放註冊，改由資料庫限制單份資料大小（50 MB，約 1,700 次完整訓練）。
+-- 主表與歷史表都限制，衝突副本與上傳都會被擋；已有資料超過時整段交易回滾，不會改動。
+alter table public.training_documents
+  drop constraint if exists training_documents_data_size,
+  add constraint training_documents_data_size check (octet_length(data::text) <= 52428800);
+alter table public.training_history
+  drop constraint if exists training_history_data_size,
+  add constraint training_history_data_size check (octet_length(data::text) <= 52428800);
+
 notify pgrst, 'reload schema';
 commit;

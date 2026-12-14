@@ -82,3 +82,10 @@ for (const [status, code] of [[404, 'PGRST205'], [400, '23502'], [401, 'PGRST301
     assert.equal(calls, 1);
   });
 }
+
+test('P298B SQL：主表與歷史表單份資料上限 50 MB，可重貼', () => {
+  for (const table of ['training_documents', 'training_history']) {
+    assert.match(sql, new RegExp(`alter table public\\.${table}\\s+drop constraint if exists ${table}_data_size,\\s+add constraint ${table}_data_size check \\(octet_length\\(data::text\\) <= 52428800\\);`));
+  }
+  assert.ok(sql.indexOf('training_history_data_size') < sql.indexOf('commit;'));
+});
