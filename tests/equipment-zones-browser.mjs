@@ -171,7 +171,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
       }
       return JSON.parse(await backupFile.text());
     })()`);
-    assert.equal(exported.schemaVersion, 21);
+    assert.equal(exported.schemaVersion, 23, 'P302 下載備份省略組快照，格式 23');
     assert.equal(exported.sessions.at(-1).cardMeasures.db48.weightUnit,'kg');
     assert.equal(exported.exercises.find(move => move.name === '胸靠划船').equipmentZone,legacy.exercises.find(move=>move.name==='胸靠划船').equipmentZone);
     assert.deepEqual(exported.profile.equipmentZones.squat, [20,10,5,2.5]);
@@ -182,6 +182,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     session.ended = false;
     backup.exercises.find(move => move.name === '上斜啞鈴臥推').equipmentZone = 'lb';
     for (const entry of [...session.plannedItems, ...session.rows]) {
+      if (!entry.exercise) continue; // P302：省略的組快照讀取時由課表項目補回。
       delete entry.exercise.equipmentZone;
       delete entry.exercise.recordedDumbbellUnit;
     }

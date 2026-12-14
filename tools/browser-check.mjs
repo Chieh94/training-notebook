@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createServer } from './serve.mjs';
+import { parseBackup } from '../src/storage.mjs';
 import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkBeginnerCards } from '../tests/beginner-controls-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
@@ -1156,7 +1157,8 @@ try {
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').textContent"), '立即同步');
     const row = cloudFixture.rows.get(cloudFixture.accounts.a.id);
     assert.equal((await readBundle()).sync.accountId, row.user_id);
-    assert.deepEqual((await readState()).sessions, row.data.sessions);
+    // P302：雲端上的組快照可能省略，以讀取時補回的內容比對。
+    assert.deepEqual((await readState()).sessions, parseBackup(JSON.stringify(row.data)).sessions);
   });
   await check('Google 重新登入與首次同步顯示進度，失敗後保留本機並可重試', async () => {
     await click('[data-action=cloud-logout]');
@@ -1197,7 +1199,7 @@ try {
     assert.equal(restored.sync.accountId, priorAccount);
     assert.equal(restored.sync.baseRevision, remoteRow.revision);
     assert.equal(restored.state.profile.background, remote.profile.background);
-    assert.deepEqual(restored.state.sessions, remote.sessions);
+    assert.deepEqual(restored.state.sessions, parseBackup(JSON.stringify(remote)).sessions);
     assert.equal(cloudFixture.uploads.length, uploads, '接回原帳號時不能覆寫雲端');
     await click('[data-action=cloud-history]');
     await waitFor("document.querySelector('#cloud-history [data-action=cloud-restore]')");

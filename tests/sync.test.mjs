@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { COMPACT_ROWS_VERSION } from "../src/core.mjs";
 import { currentProgram, reviseProgram, startSession, updateExercise, updateRow, saveSession, deleteSession, SCHEMA_VERSION } from '../src/core.mjs';
 import { legacyEquipmentRevision, asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
@@ -334,7 +335,7 @@ test('組合與遞減快照以格式 18 同步，格式 17 舊端保留資料並
   assert.equal(writer.server.calls.upload.length, 1);
   const updated = setup({ server:writer.server, store });
   await updated.controller.sync();
-  assert.deepEqual((await store.loadBundle()).state, source);
+  assert.deepEqual((await store.loadBundle()).state, { ...source, schemaVersion: COMPACT_ROWS_VERSION });
   for (const device of [writer, older, updated]) device.controller.dispose();
 });
 
@@ -392,7 +393,7 @@ test('P178 尚無升降重規則的輔助機原始磅數同步至新版，格式
   await first.store.save(source);
   await first.controller.sync();
   const remote = first.server.documents.get('a');
-  assert.equal(remote.schema_version, 10);
+  assert.equal(remote.schema_version, COMPACT_ROWS_VERSION);
   assert.equal(currentProgram(remote.data).progressionDefaults, undefined);
   const store = memoryStore('舊裝置');
   const before = await store.loadBundle();
@@ -417,7 +418,7 @@ test('格式 15 雙槓單卡器材和原始輔助磅數可模擬同步，格式 
   const writer = setup();
   await writer.store.save(source);
   await writer.controller.sync();
-  assert.equal(writer.server.documents.get('a').schema_version, 15);
+  assert.equal(writer.server.documents.get('a').schema_version, COMPACT_ROWS_VERSION);
   const store = memoryStore('格式 14');
   const before = await store.loadBundle();
   const older = setup({ server: writer.server, store, supportedVersion: 14 });
@@ -428,7 +429,7 @@ test('格式 15 雙槓單卡器材和原始輔助磅數可模擬同步，格式 
   const reader = setup({ server: writer.server, store });
   await reader.controller.sync();
   const after = (await store.loadBundle()).state;
-  assert.deepEqual(after, source);
+  assert.deepEqual(after, { ...source, schemaVersion: COMPACT_ROWS_VERSION });
   assert.deepEqual(currentProgram(after).days[0].items[0].availableAssistance, machine);
   assert.equal(after.sessions[0].rows[0].actual.weightLb, 10.125);
   assert.equal(writer.server.calls.upload.length, 1);
@@ -440,7 +441,7 @@ test('格式 14 單卡機台原始磅數可模擬同步，格式 13 裝置保留
   const writer = setup();
   await writer.store.save(source);
   await writer.controller.sync();
-  assert.equal(writer.server.documents.get('a').schema_version, 14);
+  assert.equal(writer.server.documents.get('a').schema_version, COMPACT_ROWS_VERSION);
   const store = memoryStore('格式 13');
   const before = await store.loadBundle();
   const older = setup({ server: writer.server, store, supportedVersion: 13 });
@@ -451,7 +452,7 @@ test('格式 14 單卡機台原始磅數可模擬同步，格式 13 裝置保留
   const reader = setup({ server: writer.server, store });
   await reader.controller.sync();
   const after = (await store.loadBundle()).state;
-  assert.deepEqual(after, source);
+  assert.deepEqual(after, { ...source, schemaVersion: COMPACT_ROWS_VERSION });
   assert.equal(after.sessions[0].rows[0].actual.weightLb, 10.125);
   assert.equal(writer.server.calls.upload.length, 1);
 });
@@ -462,7 +463,7 @@ test('格式 13 單卡選用與外加原始磅數可離線模擬同步，舊裝�
   const writer = setup();
   await writer.store.save(source);
   await writer.controller.sync();
-  assert.equal(writer.server.documents.get('a').schema_version, 13);
+  assert.equal(writer.server.documents.get('a').schema_version, COMPACT_ROWS_VERSION);
   const store = memoryStore('格式 12');
   const before = await store.loadBundle();
   const older = setup({ server: writer.server, store, supportedVersion: 12 });
@@ -473,7 +474,7 @@ test('格式 13 單卡選用與外加原始磅數可離線模擬同步，舊裝�
   const reader = setup({ server: writer.server, store });
   await reader.controller.sync();
   const after = (await store.loadBundle()).state;
-  assert.deepEqual(after, source);
+  assert.deepEqual(after, { ...source, schemaVersion: COMPACT_ROWS_VERSION });
   assert.equal(after.sessions[0].rows[0].actual.weightLb, 5.125);
   assert.equal(writer.server.calls.upload.length, 1);
 });
@@ -489,7 +490,7 @@ test('格式 12 多階覆寫與輕量日可模擬同步，格式 11 裝置保留
   const writer = setup();
   await writer.store.save(source);
   await writer.controller.sync();
-  assert.equal(writer.server.documents.get('a').schema_version,12);
+  assert.equal(writer.server.documents.get('a').schema_version,COMPACT_ROWS_VERSION);
   const store = memoryStore('較舊的裝置');
   const before = await store.loadBundle();
   const older = setup({server:writer.server,store,supportedVersion:11});
@@ -499,7 +500,7 @@ test('格式 12 多階覆寫與輕量日可模擬同步，格式 11 裝置保留
   older.controller.dispose();
   const reader = setup({server:writer.server,store});
   await reader.controller.sync();
-  assert.deepEqual((await store.loadBundle()).state,source);
+  assert.deepEqual((await store.loadBundle()).state,{ ...source, schemaVersion: COMPACT_ROWS_VERSION });
   assert.equal(writer.server.calls.upload.length,1);
 });
 
@@ -526,7 +527,7 @@ test('刪除已同步的訓練作為一般修改，第二台下載刪除，有�
   await a.store.save(remaining);
   await a.controller.sync();
   const remote = a.server.documents.get('a');
-  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, remaining.schemaVersion, 1]);
+  assert.deepEqual([remote.revision, remote.schema_version, remote.session_count], [2, COMPACT_ROWS_VERSION, 1]);
   await b.controller.sync();
   const second = await b.store.loadBundle();
   assert.deepEqual(second.state.sessions, [first.sessions[0]]);
@@ -571,7 +572,7 @@ test('下載 v6 雲端與還原 v6 雲端歷史，各自升版補值並保存原
   assert.equal(history.schema_version, 1);
   await a.controller.restoreHistory(history.id);
   assert.deepEqual((await a.store.loadBundle()).state, expected);
-  assert.equal(server.documents.get('a').schema_version, expected.schemaVersion);
+  assert.equal(server.documents.get('a').schema_version, COMPACT_ROWS_VERSION);
 });
 
 for (const [version, asBackup] of [[2, asFormat2Backup], [3, asFormat3Backup], [4, asFormat4Backup]]) {
@@ -637,7 +638,7 @@ test('新版 JSON 與兩台新版同步保留輔助、失敗、首次確認時�
   const expected = saveSession(source, session);
   assert.deepEqual(parseBackup(exportJSON(expected)), expected);
   await a.store.save(expected); await a.controller.sync();
-  assert.equal(a.server.documents.get('a').data.schemaVersion, 5);
+  assert.equal(a.server.documents.get('a').data.schemaVersion, COMPACT_ROWS_VERSION);
   const store = memoryStore('舊版裝置');
   const before = await store.loadBundle();
   for (const supportedVersion of [1, 2, 3, 4]) {
@@ -650,7 +651,7 @@ test('新版 JSON 與兩台新版同步保留輔助、失敗、首次確認時�
   }
   const updated = setup({ server: a.server, store });
   await updated.controller.sync();
-  assert.deepEqual((await store.loadBundle()).state, expected);
+  assert.deepEqual((await store.loadBundle()).state, { ...expected, schemaVersion: COMPACT_ROWS_VERSION });
   assert.equal(updated.controller.getSnapshot().status, '已同步');
 });
 
