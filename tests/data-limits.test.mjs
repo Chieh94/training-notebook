@@ -46,3 +46,19 @@ test('超過資料庫大小上限時回傳專屬提示，其他檢查錯誤仍�
   const other = client({ code: '23514', message: 'violates check constraint "other_check"' }, 400);
   await assert.rejects(other.upload(0, {}, 'u1'), error => error.code === 'REQUEST_FAILED' && /雲端請求失敗/.test(error.message));
 });
+
+test('訓練中只能移除還沒確認過的加做組，單側左右一起移除', async () => {
+  const { addSetToItem, removeExtraSet } = await import('../src/core.mjs');
+  const state = createState('2026-12-01');
+  const session = startSession(state, 1, '2026-12-02');
+  const side = session.plannedItems.find(item => item.exercise.unilateral);
+  const item = side ?? session.plannedItems[0];
+  const added = addSetToItem(session, item.id, state);
+  const extras = added.rows.filter(row => row.added);
+  assert.equal(extras.length, item.exercise.unilateral ? 2 : 1);
+  assert.equal(removeExtraSet(added, extras[0].id).rows.length, session.rows.length);
+  const confirmed = { ...added, rows: added.rows.map(row => row.id === extras.at(-1).id ? updateRow(row, { value: 5 }, true) : row) };
+  assert.equal(removeExtraSet(confirmed, extras[0].id), confirmed);
+  const planned = session.rows[0];
+  assert.equal(removeExtraSet(session, planned.id), session);
+});

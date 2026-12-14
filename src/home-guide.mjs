@@ -43,7 +43,7 @@ function progressionExample() {
 function weekExample() {
   const shortDate = date => formatDate(date, { short: true, year: false });
   return `<div class="guide-example">
-    <div class="guide-path">${t('設定')} › ${t('本週訓練報告')}</div>
+    <div class="guide-path">${t('紀錄')} › ${t('本週訓練報告')}</div>
     <div class="guide-row"><strong>${t('週報')}</strong><span>${shortDate('2026-12-07')}–${shortDate('2026-12-13')}</span></div>
     <span class="guide-sample-action guide-primary guide-highlight guide-copy">${t('複製週報')}</span>
   </div>`;

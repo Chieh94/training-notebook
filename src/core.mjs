@@ -848,6 +848,15 @@ export function addSetToItem(session, itemId, state = { sessions: [] }) {
   return { ...session, rows: [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)] };
 }
 
+// P305：只移除還沒確認過的加做組（單側左右一起移除）。
+export function removeExtraSet(session, rowId) {
+  const row = session.rows.find(entry => entry.id === rowId);
+  if (!row?.added) return session;
+  const group = session.rows.filter(entry => entry.itemId === row.itemId && entry.setId === row.setId);
+  if (group.some(entry => entry.confirmed || entry.confirmedAt || entry.confirmedBeforeTracking)) return session;
+  return { ...session, rows: session.rows.filter(entry => !group.includes(entry)) };
+}
+
 export function addExtraRows(session, exercise, count = 1, history = [], bodyweights = []) {
   if (!Number.isInteger(count) || count < 1) throw new Error(t('加做組數需為正整數'));
   const state = Array.isArray(history) ? { sessions: history, bodyweights } : history;

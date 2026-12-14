@@ -144,7 +144,7 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     assert.equal(session.rows[2].actual.weight, 5);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
-    await click('#history-list > summary');
+    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
     const historyButton = `#history-list [data-action=open-session][data-id="${session.id}"]`;
     const history = await evaluate(`document.querySelector('${historyButton}').innerText`);
     assert.match(history, /各組槓位 4 \/ —/);

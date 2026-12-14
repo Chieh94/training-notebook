@@ -107,7 +107,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await click(rows[0] + ' [data-action=confirm-row]'); await saved();
     const actual = async () => (await readState()).sessions.at(-1).rows
       .filter(row => row.itemId === 'db48').map(row => row.actual.weight);
-    assert.deepEqual(await actual(), [11.34, null]);
+    assert.deepEqual(await actual(), [11.34, 11.34], 'P303 確認後帶入下一組');
     await controls.unit(db,'kg'); await click(rows[1]+pick);
     await waitFor(`document.querySelector('${choose(7.5)}')`);
     await click(choose(12));
@@ -142,7 +142,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     assert.match(report, /胸靠划船[^\n]*12 kg/);
     assert.match(report, /上斜啞鈴臥推[^\n]*20 lb/);
     assert.match(report, /上斜啞鈴臥推[^\n]*25 lb/);
-    await click('#history-list > summary');
+    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
     await click('#history-list [data-action=open-session]');
     assert.equal(await content(db + ' .set-columns .col-weight'), '啞鈴 kg ⌄');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${db} [data-action=open-dumbbell]'), e => e.textContent.trim())`), ['25 lb ⌄', '12 kg ⌄']);

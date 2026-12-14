@@ -38,8 +38,9 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
     await seed(state);
     await screenshot('v73-showcase-home.png');
     await click('[data-tab=plan]'); await screenshot('v73-showcase-plan.png');
-    await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=ai]')");
-    await screenshot('v73-showcase-settings.png'); await click('[data-section=ai]');
+    await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
+    await screenshot('v73-showcase-settings.png');
+    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
     await click('#report-profile > summary');
     assert.equal(await evaluate("document.querySelector('#bodyweight-records')"), null);
     await screenshot('v73-showcase-body.png');

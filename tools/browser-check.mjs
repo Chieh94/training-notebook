@@ -206,6 +206,14 @@ try {
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
   const openSetting = async section => {
+    if (section === 'ai') {
+      // P309：本週訓練報告只從紀錄頁進入。
+      await click('[data-tab=history]');
+      await waitFor("document.querySelector('[data-action=open-history-ai]')");
+      await click('[data-action=open-history-ai]');
+      await waitFor("document.querySelector('#settings-back').hidden === false");
+      return;
+    }
     await click('[data-tab=profile]');
     const row = `[data-action=open-setting][data-section="${section}"]`;
     await waitFor(`document.querySelector(${JSON.stringify(row)})`);
@@ -443,13 +451,24 @@ try {
     await click(`${selector} [data-action="confirm-row"]`); await saved();
     const summary = await evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return (await import('./src/core.mjs')).sessionSummary(state.sessions[0]);})()");
     assert.equal(summary.actual, 1.5); assert.equal(summary.added, .5);
+    // P303：確認後同動作還沒填、還沒勾的組帶入同重量。
+    const carried = (await readState()).sessions[0].rows;
+    const left = carried.find(r => r.id === row.id), right = carried.find(r => r.side === 'right' && r.itemId === row.itemId);
+    assert.deepEqual(right.actual.weight, left.actual.weight); assert.ok(left.actual.weight > 0);
+    assert.equal(await evaluate(`document.querySelector('[data-row="${right.id}"] [data-actual="weight"]').value`),
+      await evaluate(`document.querySelector('[data-row="${row.id}"] [data-actual="weight"]').value`));
+    // P305：已確認過的加做組不能移除；新加、未勾的組可以移除（左右一起）。
+    assert.equal(await evaluate(`document.querySelector('[data-row="${row.id}"] [data-action="remove-session-set"]')`), null);
+    await click(`[data-action="add-session-set"][data-id="${row.itemId}"]`);
+    await waitFor("document.querySelectorAll('[data-row]').length === 5");
+    await click('[data-action="remove-session-set"]'); await saved();
+    await waitFor("document.querySelectorAll('[data-row]').length === 3");
     await finishCountedSession();
   });
   await check('重新載入後歷史與排程保留，舊訓練修改不再計次', async () => {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
     await click('[data-tab="history"]');
-    assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
     await openDetails('#history-list');
     await click('#history-list [data-action="open-session"]');
     await fill('[data-actual="weight"]', '105'); await saved();
@@ -769,7 +788,13 @@ try {
     oneSeries('槓鈴臥推', 1, [80], 'kg');
     assert.deepEqual(chart('槓鈴臥推').series[0].incomplete, ['資料不完整']);
     charts.flatMap(entry => entry.series).flatMap(series => series.points).forEach(point => assert.deepEqual(point, { role:'button', tabindex:'0' }));
-    assert.equal(await evaluate("document.querySelector('#history-list').open"), false);
+    // P310：上次展開或收合會被記住，重新繪製後維持。
+    for (const open of [false, true]) {
+      await evaluate(`document.querySelector('#history-list').open = ${open}`);
+      await waitFor(`localStorage.getItem('training-notebook-history-list-open') === '${open ? 1 : 0}'`);
+      await click('[data-tab="plan"]'); await click('[data-tab="history"]');
+      assert.equal(await evaluate("document.querySelector('#history-list').open"), open);
+    }
     assert.equal(await evaluate("Boolean(document.querySelector('article.history-chart').compareDocumentPosition(document.querySelector('#history-list')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true);
     const selectSquatPoint = `Array.from(document.querySelectorAll('article.history-chart')).find(chart=>chart.querySelector('h2').textContent.trim()==='低背槓深蹲').querySelectorAll('[data-action="chart-point"]')[1]`;
     await evaluate(`(() => { const point=${selectSquatPoint}; point.scrollIntoView({block:'center'}); point.dispatchEvent(new MouseEvent('click',{bubbles:true})); })()`);

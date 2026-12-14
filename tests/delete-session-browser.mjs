@@ -115,7 +115,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     await click('[data-action=leave-session]');
     await reload();
     await click('[data-tab=history]');
-    await click('#history-list > summary');
+    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
     const old = `#history-list [data-action=open-session][data-id="${finished.id}"]`;
     assert.match(await evaluate(`document.querySelector('${old}').textContent`), /已結束/);
     await click(old);
@@ -145,7 +145,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
       await load(baseline);
       await changeLanguage(lang);
       await click('[data-tab=history]');
-      await click('#history-list > summary');
+      await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
       await click(`#history-list [data-id="${finished.id}"]`);
       assert.equal(await evaluate(`document.querySelector('${remove}').textContent.trim()`), buttonText);
       await answerNextPrompt(true);

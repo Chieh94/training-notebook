@@ -123,7 +123,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     // Bring the starting handle above the fixed export/save controls.
     await evaluate(`(() => {
       const bottom = document.querySelector('${thirdHandle}').getBoundingClientRect().bottom;
-      const footer = document.querySelector('.plan-save').getBoundingClientRect().top;
+      const footer = (document.querySelector('.plan-save:not([hidden])') ?? document.querySelector('.bottom-nav')).getBoundingClientRect().top;
       window.scrollBy({ top: Math.max(0, bottom + 35 - footer), behavior: 'instant' });
       return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     })()`);

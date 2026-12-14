@@ -435,6 +435,10 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.plan-item'), c => c.querySelectorAll('.set-editor').length)"), [4,2,2,3]);
     assert.equal(await evaluate("document.querySelector('[data-plan-field=value]').labels[0].textContent"), '低背槓深蹲 第 1 組 目標次數');
     assert.equal(await evaluate("document.querySelectorAll('.set-editor').length"), 11);
+    // P307：沒有修改時不顯示儲存列，改了才出現。
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.plan-save')).display"), 'none');
+    await fill('[data-plan-field=value]', 12);
+    assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), false);
     if (await evaluate("!document.querySelector('#rest-bar').hidden")) {
       assert.equal(await evaluate("document.querySelector('.plan-save').getBoundingClientRect().bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top"), true);
       await click('[data-action=skip-rest]');
@@ -525,7 +529,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     } finally {
       await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
     }
-    assert.equal(await pinned(), true);
+    assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), true, '儲存後沒有修改就收起儲存列');
     await load(fixture); await click('[data-tab=plan]');
   });
   await check('§17.9 天數只裁草稿，五日頁籤、動作選單與逐組增刪儲存', async () => {
@@ -758,7 +762,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
     const report = await evaluate("document.querySelector('#weekly-markdown').value");
     assert.match(report, /27\.01 lb/); assert.match(report, /27\.005 lb/);
-    await click('#settings-back'); await click('#history-list > summary'); await click('#history-list [data-action=open-session]');
+    await click('#settings-back'); await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))"); await click('#history-list [data-action=open-session]');
     await controls.manual(second,27.014); await saved();
     await click('[data-action=leave-session]'); await start();
     const [, next] = await rows();

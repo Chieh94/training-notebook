@@ -272,7 +272,7 @@ export const planStrings = {
   '資料已變更，請重新核對課表。': ['The data has changed. Review the plan again.', 'データが更新されました。プランをもう一度確認してください。'],
   '資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。': ['The data has changed. Your draft is still here. Copy it before reloading the latest plan.', 'データが更新されました。下書きをコピーしてから、最新のプランを再読み込みしてください。'],
   '本機資料已更新': ['Local data updated', '端末データが更新されました'],
-  '還有 {count} 筆正式組未確認，結束後會算未完成。要結束訓練嗎？': ['{count} planned set entries are unconfirmed. Ending the session will count them as incomplete. End session?', '未確認の本セットが {count} 件あります。終了すると未完了に数えます。終了しますか？'],
+  '還有 {count} 組未完成，要結束訓練嗎？': ['{count} sets are not done yet. End session?', '未完了のセットが {count} 件あります。終了しますか？'],
   '升降重規則欄位不完整': ['Progression rule fields are incomplete.', '負荷調整ルールの項目が足りません。'],
   '連續次數須為正整數': ['Consecutive counts must be positive whole numbers.', '連続回数は正の整数にしてください。'],
   '加重幅度與器材級距須大於零': ['Load increases and equipment steps must be positive.', '増量幅と器具の刻みは正の値にしてください。'],

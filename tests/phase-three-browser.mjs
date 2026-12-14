@@ -62,7 +62,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     };
     const oldReport = await report();
     assert.ok(oldReport.includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
-    await click('#history-list > summary');
+    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
     await click(`#history-list [data-action=open-session][data-id="${old.id}"]`);
     assert.equal(await evaluate("document.querySelector('[data-actual=rpe]').value"), '7.5');
     await click('[data-action=leave-session]');
@@ -212,7 +212,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const [first, second] = state.sessions;
     const open = async id => {
       await click('[data-tab=history]');
-      await click('#history-list > summary');
+      await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
       await click(`[data-action=open-session][data-id="${id}"]`);
       await waitFor("document.querySelector('[data-row]')");
     };
@@ -323,9 +323,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
     assert.equal(await evaluate("document.querySelector('#bodyweight-records')"), null);
-    await click('[data-tab=profile]');
-    await waitFor("document.querySelector('[data-action=open-setting][data-section=ai]')");
-    await click('[data-action=open-setting][data-section=ai]');
+    await click('[data-action=open-history-ai]');
     await fill('#week-date', WEEK);
     await click('#report-profile > summary');
     assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
@@ -359,8 +357,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-section=equipment]');
     assert.equal(await evaluate("document.querySelectorAll('#plate-inventory [data-plate]').length"), 7);
     assert.equal(await reachable('#plate-inventory [data-plate]:last-child'), true);
-    await click('#settings-back');
-    await click('[data-section=ai]');
+    await click('[data-tab=history]');
+    await click('[data-action=open-history-ai]');
     await click('#report-profile > summary');
     assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
     assert.equal(await evaluate("document.querySelector('#bodyweight-records, [data-action=add-bodyweight]')"), null);

@@ -145,7 +145,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     legacy.rows[0] = updateRow(legacy.rows[0], { value:8, weight:15 }, true);
     legacy.ended = true;
     await load(saveSession(fixture, legacy));
-    await click('[data-tab=history]'); await click('#history-list summary');
+    await click('[data-tab=history]'); await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
     await click('#history-list [data-action=open-session]');
     assert.equal(await evaluate(`document.querySelector('${bodyCard} [data-bodyweight-reference]')`), null);
     assert.equal(await evaluate(`document.querySelector('${bodyCard} [data-actual=weight]')`), null);

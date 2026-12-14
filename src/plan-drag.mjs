@@ -25,7 +25,9 @@ export function enablePlanDrag(main, onDrop, { listSelector = '.plan-page', item
     const viewportTop = viewport?.offsetTop ?? 0;
     const bounds = scroller?.getBoundingClientRect();
     const top = Math.max(viewportTop, bounds?.top ?? viewportTop);
-    const bottom = Math.min(bounds?.bottom ?? footer.getBoundingClientRect().top, viewportTop + (viewport?.height ?? window.innerHeight));
+    // 沒有修改時儲存列隱藏（P307），改以底部導覽列為下緣。
+    const fixedBottom = (footer && !footer.hidden ? footer : document.querySelector('.bottom-nav'))?.getBoundingClientRect().top ?? Infinity;
+    const bottom = Math.min(bounds?.bottom ?? fixedBottom, viewportTop + (viewport?.height ?? window.innerHeight));
     const edge = 55;
     const up = Math.max(0, top + edge - y);
     const down = Math.max(0, y - (bottom - edge));

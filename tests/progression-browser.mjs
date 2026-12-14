@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { initializeActivePlan, createState, currentProgram, currentProgression, exportWeekly, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { initializeActivePlan, createState, currentProgram, currentProgression, exportWeekly, reviseProgram, saveSession, sessionSummary, startSession, updateRow } from '../src/core.mjs';
 import { bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
 
@@ -1062,8 +1062,8 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(trigger('confirm-row')); await saved();
       await evaluate("window.confirm = text => { window.endPrompt = text; return false; }");
       await click(trigger('end-session'));
-      const expectedMissing = startSession(configured, 1, '2026-11-03').rows.filter(row => !row.warmup && !row.added).length - 1;
-      assert.ok((await evaluate('window.endPrompt')).includes(`${expectedMissing} 筆正式組未確認`));
+      const expectedMissing = sessionSummary(startSession(configured, 1, '2026-11-03')).planned - 1;
+      assert.ok((await evaluate('window.endPrompt')).includes(`${expectedMissing} 組未完成`));
       assert.equal((await readState()).sessions[0].ended, false);
       await evaluate("window.confirm = () => true");
       await click(trigger('end-session'));

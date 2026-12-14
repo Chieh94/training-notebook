@@ -56,7 +56,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
       ['cloud', 'check-update', 'language', 'backups', 'author'],
-      ['ai', 'personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut'],
+      ['personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
     assert.equal(await text('[data-section=equipment] > span'), '器材與重量');
@@ -86,14 +86,16 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual((await readState()).programs, fixture.programs);
     await click('[data-tab=profile]');
   });
-  await check('器材設定、兩種本週訓練報告入口、週報內容與空週返回', async () => {
+  await check('器材設定、本週訓練報告只從紀錄頁進入、週報內容與空週返回', async () => {
     await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
       ['空槓', '槓片', '特殊槓空槓重', '啞鈴（單顆）', '壺鈴庫存（單顆）']);
     await click('#settings-back');
-    assert.equal(await text('[data-section=ai] > span'), '本週訓練報告');
-    await click('[data-section=ai]');
+    assert.equal(await evaluate("document.querySelector('[data-section=ai]')"), null);
+    await click('[data-tab=history]');
+    await fill('#week-date', lastWeek);
+    await click('[data-action=open-history-ai]');
     assert.equal(await text('#page-title'), '本週訓練報告');
     assert.equal(weekStart(await value('#week-date')), lastWeek);
     assert.equal(await text('#week-export > summary'), '預覽週報');

@@ -588,7 +588,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     assert.deepEqual(schedules().at(-1).body, round);
     assert.equal(await deadline(), Date.parse(round.p_deadline));
     const sideCard = '[data-item-id="' + sideId + '"]';
-    assert.equal(await evaluate(`document.querySelector('${sideCard} [data-action=edit-side-rest]').textContent`), '換邊 0:00');
+    assert.equal(await evaluate(`document.querySelector('${sideCard} [data-action=edit-side-rest]')`), null);
     assert.equal(await evaluate(`document.querySelectorAll('${sideCard} [data-action=confirm-row]').length`), 2);
     const beforeSide = schedules().length;
     await confirm(sideCard);
