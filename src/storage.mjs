@@ -6,7 +6,7 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
@@ -549,6 +549,7 @@ function cleanState(state) {
     snapshot.exercises = appendGripExercises(snapshot.exercises);
     snapshot.schemaVersion = 5;
   }
+  if (snapshot.schemaVersion >= COMPACT_ROWS_VERSION) expandRows(snapshot);
   validateState(snapshot);
   if (!Object.hasOwn(snapshot.profile, 'trainingGoal')) snapshot.profile.trainingGoal = '';
   // 同格式舊客戶端可能把上次的公斤帶進本列，或只改本場體重。快照內的來源仍可還原。
@@ -560,9 +561,38 @@ function cleanState(state) {
   rememberLibraryHistory(snapshot);
   return snapshot;
 }
-export function exportJSON(state) {
+// P302：組的動作快照和同場課表項目完全相同時省略，讀取時由 expandRows 補回同一份內容。
+function compactRows(snapshot) {
+  let compacted = false;
+  for (const session of snapshot.sessions) {
+    const planned = new Map(session.plannedItems.map(item => [item.id, JSON.stringify(item.exercise)]));
+    for (const row of session.rows) {
+      if (planned.get(row.itemId) !== JSON.stringify(row.exercise)) continue;
+      delete row.exercise;
+      compacted = true;
+    }
+  }
+  if (compacted) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, COMPACT_ROWS_VERSION);
+}
+function expandRows(snapshot) {
+  if (!Array.isArray(snapshot.sessions)) return;
+  for (const session of snapshot.sessions) {
+    if (!Array.isArray(session?.rows) || !Array.isArray(session.plannedItems)) continue;
+    session.rows = session.rows.map(row => {
+      if (!row || typeof row !== 'object' || Object.hasOwn(row, 'exercise')) return row;
+      const item = session.plannedItems.find(entry => entry?.id === row.itemId);
+      if (!item?.exercise) return row;
+      // 補回原本的欄位位置，讓前後兩份資料逐字相同。
+      const { id, itemId, setId, ...rest } = row;
+      return { id, itemId, setId, exercise: structuredClone(item.exercise), ...rest };
+    });
+  }
+}
+// compact 用於雲端上傳與下載備份檔（P302）；不帶參數時輸出完整快照，保持既有格式版本。
+export function exportJSON(state, { compact = false } = {}) {
   const snapshot = cleanState(state);
   snapshot.meta = { updatedAt: snapshot.meta.updatedAt };
+  if (compact) compactRows(snapshot);
   return JSON.stringify(snapshot, null, 2);
 }
 

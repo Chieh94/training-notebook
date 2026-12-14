@@ -62,3 +62,36 @@ test('訓練中只能移除還沒確認過的加做組，單側左右一起移�
   const planned = session.rows[0];
   assert.equal(removeExtraSet(session, planned.id), session);
 });
+
+test('P302 備份省略與課表項目相同的組動作快照，讀回逐字相同，舊格式缺快照仍拒絕', async () => {
+  const { SCHEMA_VERSION } = await import('../src/core.mjs');
+  let state = createState('2026-12-01');
+  for (const day of [1, 2]) {
+    const session = startSession(state, day, `2026-12-0${day + 1}`);
+    session.rows = session.rows.map(row => updateRow(row, { value: 5, weight: 20 }, true));
+    session.ended = true;
+    state = saveSession(state, session);
+  }
+  const full = JSON.parse(exportJSON(state, { compact: true }));
+  assert.ok(JSON.parse(exportJSON(state)).sessions[0].rows[0].exercise, '不壓縮時保留完整快照');
+  const rows = full.sessions.flatMap(session => session.rows);
+  assert.equal(full.schemaVersion, SCHEMA_VERSION);
+  assert.ok(rows.length > 10 && rows.every(row => !Object.hasOwn(row, 'exercise')));
+  const parsed = parseBackup(JSON.stringify(full));
+  assert.equal(JSON.stringify(parsed.sessions), JSON.stringify(state.sessions));
+  assert.equal(exportJSON(parsed, { compact: true }), exportJSON(state, { compact: true }));
+  // 和課表項目不同的組快照保留原樣。
+  parsed.sessions[0].rows[0].exercise.note = '今天換槓';
+  parsed.sessions[0].rows[0].exercise = { ...parsed.sessions[0].rows[0].exercise };
+  const kept = JSON.parse(exportJSON(parsed, { compact: true })).sessions[0].rows[0];
+  assert.equal(kept.exercise?.note, '今天換槓');
+  // 舊格式（22）不得省略快照。
+  const old = structuredClone(full); old.schemaVersion = 22;
+  assert.throws(() => parseBackup(JSON.stringify(old)));
+  // 舊格式完整資料照常讀取。
+  const legacy = structuredClone(full); legacy.schemaVersion = 22;
+  legacy.sessions = structuredClone(state.sessions);
+  assert.equal(JSON.stringify(parseBackup(JSON.stringify(legacy)).sessions), JSON.stringify(state.sessions));
+  const before = JSON.stringify(legacy.sessions).length, after = JSON.stringify(full.sessions).length;
+  assert.ok(after < before * 0.8, `${after} / ${before}`);
+});

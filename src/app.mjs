@@ -2645,7 +2645,7 @@ document.addEventListener('click', async event => {
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
-    if (action === 'export-json') download(exportJSON(state), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
+    if (action === 'export-json') download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
     if (action === 'export-login-log') download(JSON.stringify(loginDiagnostics(localStorage), null, 2), 'login-diagnostics.json', 'application/json');
     if (action === 'refresh-backups') { backups = await store.listBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
     if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }

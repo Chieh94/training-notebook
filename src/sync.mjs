@@ -161,7 +161,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     const marked = await store.atomicSync({ editSeq: bundle.sync.editSeq, accountId: bundle.sync.accountId, baseRevision: bundle.sync.baseRevision }, { sync: { accountId: token.accountId, inFlight: { uploadId, editSeq: bundle.sync.editSeq } } }, guard(token));
     if (!current(token)) return false;
     if (!marked) return true;
-    const response = await api.upload(baseRevision, JSON.parse(exportJSON(marked.state)), uploadId, device);
+    const response = await api.upload(baseRevision, JSON.parse(exportJSON(marked.state, { compact: true })), uploadId, device);
     if (!current(token)) return false;
     if (response?.status === 'conflict') {
       const cloud = await readCloud(token);
@@ -327,7 +327,7 @@ export function createSyncController({ store, api, createDefaultState, supported
           if (await upload(bundle, cloud.revision, token)) { clearConflict(); rerun = true; }
         } else {
           // 驗證已在 readCloud 完成；先寫衝突副本，再以同交易核對序號與存恢復副本。
-          const copy = await api.saveConflict(cloud.revision, JSON.parse(exportJSON(bundle.state)));
+          const copy = await api.saveConflict(cloud.revision, JSON.parse(exportJSON(bundle.state, { compact: true })));
           if (!current(token)) return;
           if (copy?.status !== 'ok' && copy?.status !== 'conflict') throw new SyncRequestError('衝突副本保存失敗，本機資料未被取代。');
           const latestCloud = await readCloud(token);

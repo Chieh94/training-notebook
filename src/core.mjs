@@ -26,7 +26,9 @@ export const ASSISTED_CARD_VERSION = 14;
 export const CONFIRMED_ASSISTANCE_VERSION = 15;
 export const PROGRESSION_ROLES_VERSION = 19;
 export const AUTO_PROGRESSION_VERSION = 22;
-export const SCHEMA_VERSION = AUTO_PROGRESSION_VERSION;
+// 格式 23（P302）：備份與上傳時，和同場課表項目相同的組動作快照可省略，讀取時補回。
+export const COMPACT_ROWS_VERSION = 23;
+export const SCHEMA_VERSION = COMPACT_ROWS_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
