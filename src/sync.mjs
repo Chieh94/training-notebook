@@ -25,6 +25,17 @@ function readCloudData(row, formatError, supportedVersion) {
   try { return parseBackup(JSON.stringify(row.data)); }
   catch { throw new SyncRequestError(formatError); }
 }
+// P314：同步先只讀版本資訊，確定要下載或比對時才讀整份資料。
+const META_KEYS = ['revision', 'upload_id', 'updated_at', 'session_count', 'schema_version'];
+function checkedMeta(row, supportedVersion) {
+  if (!row) return null;
+  if (row.schema_version > supportedVersion) throw new SyncRequestError('請重新開啟 App 以更新。', 'APP_UPDATE');
+  if (!Number.isSafeInteger(row.revision) || row.revision < 1 || !Number.isInteger(row.schema_version)
+      || typeof row.updated_at !== 'string' || typeof row.upload_id !== 'string'
+      || !Number.isInteger(row.session_count) || row.session_count < 0) throw new SyncRequestError('雲端資料格式不正確，本機資料未被取代。');
+  return Object.fromEntries(META_KEYS.map(key => [key, row[key]]));
+}
+const META_ACTIONS = new Set(['idle', 'upload', 'acknowledge', 'empty', 'invalid-revision']);
 function checkedCloud(row, supportedVersion) {
   if (!row) return null;
   const data = readCloudData(row, '雲端資料格式不正確，本機資料未被取代。', supportedVersion);
@@ -115,6 +126,11 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (!current(token)) throw new StaleRequestError();
     return checkedCloud(cloud, supportedVersion);
   }
+  async function readCloudMeta(token) {
+    const meta = await (api.readCloudMeta ? api.readCloudMeta() : api.readCloud());
+    if (!current(token)) throw new StaleRequestError();
+    return checkedMeta(meta, supportedVersion);
+  }
   function presentConflict(bundle, cloud, token) {
     if (!current(token)) return;
     conflict = { token, cloud, localSeq: bundle.sync.editSeq };
@@ -195,10 +211,15 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (bundle.sync.accountId && bundle.sync.accountId !== token.accountId && pendingChanges(bundle.sync)) {
       presentSwitch(bundle, null, token); return false;
     }
-    const cloud = await readCloud(token);
+    let cloud = await readCloudMeta(token);
     if (!current(token)) return false;
+    let action = decideSync(bundle.sync, cloud, token.accountId);
+    if (!META_ACTIONS.has(action)) {
+      cloud = await readCloud(token);
+      if (!current(token)) return false;
+      action = decideSync(bundle.sync, cloud, token.accountId);
+    }
     token.login?.task.advance(60, 90);
-    const action = decideSync(bundle.sync, cloud, token.accountId);
     switch (action) {
       case 'blocked-account': case 'switch-account': presentSwitch(bundle, cloud, token); return false;
       case 'acknowledge': return acknowledge(bundle, cloud, token);

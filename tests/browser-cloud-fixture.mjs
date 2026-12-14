@@ -13,6 +13,7 @@ export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
   };
   const rows = new Map();
   const history = [];
+  const documentReads = [];
   const uploads = [];
   const authCodes = new Map();
   const calls = [];
@@ -51,7 +52,7 @@ export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
     return clone(row);
   }
 
-  const fixture = { accounts, rows, history, uploads, calls, faults, seed, online: true, googleAccount: 'a' };
+  const fixture = { accounts, rows, history, uploads, calls, documentReads, faults, seed, online: true, googleAccount: 'a' };
   fixture.failNext = (pathname, status = 503) => faults.push({ pathname, status });
   fixture.response = request => {
     const url = new URL(request.url);
@@ -153,7 +154,9 @@ export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
     if (url.pathname === '/rest/v1/training_documents' && method === 'GET') {
       const wanted = url.searchParams.get('user_id');
       const row = (!wanted || wanted === `eq.${user.id}`) ? rows.get(user.id) : null;
-      return send(200, row ? [row] : []);
+      const fields = url.searchParams.get('select');
+      documentReads.push(fields || '*');
+      return send(200, row ? [!fields || fields === '*' ? row : Object.fromEntries(fields.split(',').map(key => [key, row[key]]))] : []);
     }
     if (url.pathname === '/rest/v1/training_history' && method === 'GET') {
       const id = url.searchParams.get('id');

@@ -39,7 +39,7 @@ function memoryStore(label = 'local', metadata = {}) {
 function fakeServer() {
   const documents = new Map(), histories = new Map();
   let nextId = 1;
-  const calls = { upload: [], copy: [], read: 0 };
+  const calls = { upload: [], copy: [], read: 0, meta: 0 };
   const history = (id, document, kind) => {
     const values = histories.get(id) || [];
     values.push({ ...clone(document), id: String(nextId++), kind, created_at: time });
@@ -56,6 +56,15 @@ function fakeServer() {
         async requestOTP() {},
         async verifyOTP(email, token) { if (token !== '123456') throw new SyncRequestError('驗證碼錯誤或已過期'); session = { user: { id: email[0], email } }; return clone(session); },
         async signOut() { session = null; },
+        async readCloudMeta() {
+          const id = session?.user.id; if (!id) throw new SyncRequestError('expired', 'AUTH_EXPIRED');
+          calls.meta++; if (server.beforeRead) await server.beforeRead(id);
+          const result = clone(documents.get(id) || null);
+          if (server.afterRead) await server.afterRead(id, result);
+          if (!result) return null;
+          const { data, ...meta } = result;
+          return meta;
+        },
         async readCloud() {
           const id = session?.user.id; if (!id) throw new SyncRequestError('expired', 'AUTH_EXPIRED');
           calls.read++; if (server.beforeRead) await server.beforeRead(id);
@@ -916,7 +925,7 @@ for (const hasCloud of [true, false]) for (const accept of [true, false]) test(`
 });
 
 test('登入過期顯示重新登入，驗證碼錯誤不動本機', async () => {
-  const a = setup(); a.api.readCloud = async () => { a.api.clearSession(); throw new SyncRequestError('expired', 'AUTH_EXPIRED'); };
+  const a = setup(); a.api.readCloud = a.api.readCloudMeta = async () => { a.api.clearSession(); throw new SyncRequestError('expired', 'AUTH_EXPIRED'); };
   const before = await a.store.loadBundle(); await a.controller.sync();
   assert.equal(a.controller.getSnapshot().status, '需重新登入');
   await assert.rejects(a.controller.verifyOTP('a@example.test', '000000'));
@@ -965,4 +974,19 @@ test('第 21 次上傳後保留 20 版，衝突副本另外保留 20 版（假�
   for (let n = 0; n < 21; n++) await a.api.saveConflict(22, state(`conflict${n}`));
   assert.equal(a.server.histories.get('a').filter(value => value.kind === 'normal').length, 20);
   assert.equal(a.server.histories.get('a').filter(value => value.kind === 'conflict').length, 20);
+});
+
+test('P314：雲端沒有變動時只讀版本資訊，不下載整份資料', async () => {
+  const a = setup(); await a.controller.start();
+  const server = a.server;
+  assert.ok(server.documents.get('a'), '第一次上傳完成');
+  const reads = server.calls.read, metas = server.calls.meta;
+  await a.controller.sync(); await a.controller.sync();
+  assert.equal(server.calls.read, reads, '沒有變動不應下載整份');
+  assert.ok(server.calls.meta >= metas + 2);
+  await a.store.save(state('second')); await a.controller.sync();
+  assert.equal(server.calls.read, reads, '只有本機修改時直接上傳，不需下載整份');
+  const b = setup({ store: memoryStore('default'), server }); await b.controller.start();
+  assert.equal((await b.store.loadBundle()).state.profile.background, 'second');
+  assert.ok(server.calls.read > reads, '另一台裝置需要下載時才讀整份');
 });

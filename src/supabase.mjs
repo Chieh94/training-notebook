@@ -349,6 +349,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       clearSession();
       if (token) await request('/auth/v1/logout?scope=local', { method: 'POST', token, auth: true });
     },
+    readCloudMeta() { return readOne(`/rest/v1/training_documents?user_id=eq.${encodeURIComponent(session?.user.id || '')}&select=revision,upload_id,updated_at,session_count,schema_version`); },
     readCloud() { return readOne(`/rest/v1/training_documents?user_id=eq.${encodeURIComponent(session?.user.id || '')}&select=*`); },
     readRestPush(deviceId) {
       return readOne(`/rest/v1/rest_push_subscriptions?user_id=eq.${encodeURIComponent(session?.user.id || '')}&device_id=eq.${encodeURIComponent(deviceId)}&select=active,last_version`);
