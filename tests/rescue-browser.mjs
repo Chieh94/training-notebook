@@ -170,22 +170,30 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
   const notice = () => evaluate("document.querySelector('#notice').hidden ? '' : document.querySelector('#notice').textContent");
   const type = (selector, value) => evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(String(value))};input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
   const signIn = () => evaluate(`localStorage.setItem('training-notebook-auth-v1', ${JSON.stringify(JSON.stringify({ access_token: 'access-a', refresh_token: 'refresh-a', expires_at: 9999999999, user: fixture.accounts.a }))})`);
+  // 登入後重新整理會先讀一次雲端；等讀完再做下一步，避免請求被下一次重新整理打斷。
+  const reloadSynced = async selector => {
+    const calls = fixture.documentReads.length + fixture.calls.length;
+    await reload(selector);
+    await waitFor(() => fixture.documentReads.length + fixture.calls.length > calls);
+    await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
+    await new Promise(resolve => setTimeout(resolve, 200));
+  };
   const draftKeys = () => evaluate("Object.keys(localStorage).filter(name=>name.startsWith('training-notebook-draft-v1:')).length");
 
   await check('R6 訓練填了數字未確認就重新整理：內容回來、不計次、雲端沒有上傳', () => fresh(async () => {
     fixture.rows.clear();
     await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
     await signIn();
-    await reload('#start-form');
+    await reloadSynced('#start-form');
     await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
     const uploads = fixture.uploads.length;
     await start();
-    await reload('#start-form');
+    await reloadSynced('#start-form');
     assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null, '只開啟、沒有輸入的訓練不會接回');
     await start();
     await type('.session-row [data-actual=weight]', 82.5);
     await type('[data-session-field=notes]', '右肩緊');
-    await reload('.session-toolbar');
+    await reloadSynced('.session-toolbar');
     assert.match(await notice(), /已接回上次還沒確認的訓練/);
     assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '82.5');
     assert.equal(await evaluate("document.querySelector('[data-session-field=notes]').value"), '右肩緊');
@@ -198,7 +206,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
     assert.equal((await readState()).sessions.length, 3);
     await waitFor(async () => await draftKeys() === 0);
-    await reload('#start-form');
+    await reloadSynced('#start-form');
     assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null);
   }));
 
@@ -206,18 +214,18 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     fixture.rows.clear();
     await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
     await signIn();
-    await reload('#start-form');
+    await reloadSynced('#start-form');
     await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
     await start();
     await type('.session-row [data-actual=weight]', 77);
     fixture.seed('a', JSON.parse(exportJSON(trainedState(0, 5))));
-    await reload('.session-toolbar');
+    await reloadSynced('.session-toolbar');
     await waitFor(async () => (await readState()).sessions.length === 5);
     await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
     assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '77');
     await click('[data-action=leave-session]');
     await waitFor(async () => await draftKeys() === 0);
-    await reload('#start-form');
+    await reloadSynced('#start-form');
     assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null);
     fixture.rows.clear();
   }));
