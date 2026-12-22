@@ -1006,7 +1006,10 @@ test('R4 兩個分頁同時同步 20 次：假衝突 0 次，內容只上傳一�
   const store = memoryStore('local', { editSeq: 1 }), server = fakeServer();
   // 兩個分頁的上傳編號不同，和真實情況一樣。
   const [a, b] = ['a', 'b'].map(tab => { let n = 0; return setup({ store, server, lock, newUploadId: () => `${tab}-${++n}` }); });
-  server.beforeRead = server.afterUpload = nextTurn;
+  // 每次往返的等待長短不一，兩頁的步驟會以各種順序交錯。
+  let step = 0;
+  const wander = async () => { for (let n = step++ * 7 % 5; n > 0; n--) await nextTurn(); };
+  server.beforeRead = server.afterRead = server.beforeUpload = server.afterUpload = store.beforeAtomic = wander;
   for (let i = 0; i < 20; i++) {
     await store.save(state(`第 ${i} 次`));
     await Promise.all([a.controller.sync(), b.controller.sync()]);

@@ -234,6 +234,7 @@ export async function checkTabSafety({ check, fresh, secondWindow, evaluate, sen
       await pause(); await type('甲的版本'); await waitFor(asking);
       assert.match(await evaluate("document.querySelector('#tab-conflict').innerText"), /另一個分頁也改了這場訓練/);
       assert.equal(await noteOf('past-1'), '乙的版本', '選擇前資料不動');
+      await send('Page.bringToFront');
       await screenshot('tab-conflict-375.png');
       await choose('mine');
     });
