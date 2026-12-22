@@ -53,7 +53,7 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     const secondRow = group(pullId) + ' .session-row:last-of-type';
     await fill(secondRow + ' [data-actual=weight]', '');
     await click(secondRow + ' [data-action=confirm-row]'); await saved();
-    assert.equal(await evaluate(`document.querySelector('${secondRow} .row-status').textContent`), '重量未填，無法判定');
+    assert.equal(await evaluate(`document.querySelector('${secondRow} .row-status').textContent`), '重量未填，徒手請填 0');
     await click(group(rowId) + ' [data-action=confirm-row]'); await saved();
     await click(group(bodyId) + ' [data-action=confirm-row]'); await saved();
 

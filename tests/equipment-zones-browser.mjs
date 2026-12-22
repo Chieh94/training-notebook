@@ -124,8 +124,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await click('[data-action=end-session]');
     await waitFor("document.querySelector('#session-summary').open");
     const summary = await content('#session-summary');
-    assert.match(summary, /上斜啞鈴臥推.*25 lb/);
-    assert.doesNotMatch(summary, /胸靠划船/, '25 lb 與 12 kg 各是該分區的第一筆，不能跨分區標 PR');
+    assert.doesNotMatch(summary, /上斜啞鈴臥推|胸靠划船/, '第一次練的那場只建立基準，不標 PR');
     await click('[data-action=close-summary]');
     await click('[data-tab=plan]');
     await click('[data-item="incline48"] .plan-menu summary');

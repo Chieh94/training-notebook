@@ -346,4 +346,137 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await start(1);
     assert.deepEqual((await row(2)).slice(1), ['70', '9'], '遞減段帶入上次同一段');
   }));
+
+  // 只留指定的卡；cards：[動作名稱, 組, 其他欄位]。
+  const withCards = cards => {
+    const state = trainedState(0, 1), day = state.programs[0].days[0], base = day.items[0];
+    day.items = cards.map(([name, sets, extra = {}], i) => {
+      const card = { ...structuredClone(base), id: 'card' + i, exerciseId: state.exercises.find(move => move.name === name).id,
+        sets: sets.map((set, n) => ({ id: `c${i}-${n}`, rpe: null, warmup: false, ...set })), progression: { role: 'accessory', overrides: {} } };
+      for (const key of ['weightBasis', 'loadEquipment', 'group', 'externalUnit']) delete card[key];
+      return Object.assign(card, extra);
+    });
+    state.sessions = []; state.progress = { lastDay: null, lastSessionId: null };
+    return state;
+  };
+  const rowIds = () => evaluate("[...document.querySelectorAll('.session-row')].map(row => row.dataset.row)");
+  const setRow = async (id, values = {}) => {
+    for (const [key, value] of Object.entries(values)) await fill(`[data-row="${id}"] [data-actual=${key}]`, value);
+    await click(`[data-row="${id}"] [data-action=confirm-row]`); await idle();
+  };
+  const status = id => evaluate(`document.querySelector('[data-row="${id}"] .row-status').textContent`);
+  const done = id => evaluate(`document.querySelector('[data-row="${id}"]').classList.contains('done')`);
+
+  await check('P352／P353 課表 10 kg×10，第 2、3 組做到 15 kg×15：課表提示 15 kg，套用後下次帶入 15 kg×12', () => fresh(async () => {
+    await load(withCards([['腿推', [10, 10, 10].map(value => ({ value, weight: 10 }))]]));
+    await start(1);
+    const ids = await rowIds();
+    await setRow(ids[0], { weight: 10, value: 12, rpe: 6 });
+    await setRow(ids[1], { weight: 15, value: 15, rpe: 7 });
+    await setRow(ids[2], { weight: 15, value: 15, rpe: 8 });
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=summary-plan]'); await waitFor("document.querySelector('.plan-suggestion')");
+    assert.match(await evaluate("document.querySelector('.plan-suggestion').textContent"), /15 kg/);
+    await screenshot('phase-three-raised.png');
+    await click('[data-plan-suggestion] button'); await waitFor("document.querySelector('#progression-apply-form')");
+    await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    await click('[data-tab=training]'); await start(1);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].map(row => ['weight','value'].map(key => row.querySelector('[data-actual='+key+']').value))"),
+      [['15', '12'], ['15', '12'], ['15', '12']]);
+  }));
+
+  await check('U3／U4 調整規則寫出沒有建議的原因與高次數提示，課表卡不多文字', () => fresh(async () => {
+    await load(withCards([['腿推', [20, 20, 20].map(value => ({ value, weight: 100 }))], ['腿伸展', [40, 30, 30].map(weight => ({ value: 10, weight }))]]));
+    await start(1);
+    for (const id of await rowIds()) await setRow(id, { rpe: 8 });
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=close-summary]'); await click('[data-tab=plan]'); await waitFor("document.querySelector('.plan-item')");
+    assert.doesNotMatch(await evaluate("document.querySelector('#main').textContent"), /次數高於區間|各組重量不同/);
+    const rules = async id => {
+      await click(`[data-item="${id}"] .plan-menu [data-action=progression-item]`); await waitFor("document.querySelector('#progression-form')");
+      const text = await evaluate("document.querySelector('dialog[open]').textContent"); await click('dialog[open] [data-action=close-dialog]');
+      return text;
+    };
+    assert.match(await rules('card0'), /課表次數高於區間 8–12 下，加重後會回到 8 下/);
+    const mixed = await rules('card1');
+    assert.match(mixed, /目前沒有建議：各組重量不同，不自動建議升降重/);
+    assert.doesNotMatch(mixed, /次數高於區間/);
+  }));
+
+  await check('U13 不接遞減也能開始休息；U14 分頁關掉再開接續倒數，略過後不再出現', () => fresh(async () => {
+    await load(withCards([['腿推', [{ value: 12, weight: 100, dropCount: 1 }, { value: 12, weight: 100 }], { restSeconds: 120 }]]));
+    await start(1);
+    const [main] = await rowIds();
+    await setRow(main);
+    assert.equal(await rest(), null, '等著接遞減，先不倒數');
+    await click('[data-action=skip-drops]'); await idle();
+    const endsAt = await rest();
+    assert.ok(endsAt > Date.now());
+    assert.equal(await evaluate("document.querySelector('[data-action=skip-drops]')"), null);
+    // 關掉 App：分頁自己的紀錄消失，裝置上的還在。
+    const reopen = async () => { await evaluate("sessionStorage.removeItem('fitness.active-rest')"); await send('Page.reload'); await waitFor("document.querySelector('.session-toolbar, #start-form')"); await idle(); };
+    await reopen();
+    assert.equal(await rest(), endsAt);
+    await click('#rest-bar [data-action=skip-rest], #rest-skip');
+    assert.equal(await rest(), null);
+    await reopen();
+    assert.equal(await rest(), null);
+  }));
+
+  await check('U16 重量超過 2 倍勾選時問一次；次數不收小數；U17 已勾的組輸入負數會恢復原值', () => fresh(async () => {
+    await load(withCards([['腿推', [{ value: 10, weight: 60 }, { value: 10, weight: 60 }]]]));
+    await start(1);
+    await evaluate("window.asked=[];window.confirm=message=>{window.asked.push(message);return window.answer}; window.answer=false");
+    const [first, second] = await rowIds();
+    await setRow(first, { weight: 1000 });
+    assert.equal(await done(first), false, '說打錯了就不勾');
+    assert.match((await evaluate('window.asked'))[0], /1000 kg 超過上次的 2 倍/);
+    await evaluate('window.answer=true');
+    await setRow(first); assert.equal(await done(first), true);
+    await setRow(second, { weight: 1000 }); assert.equal(await done(second), true);
+    assert.equal((await evaluate('window.asked')).length, 2, '答應過的重量不再問');
+    await fill(`[data-row="${first}"] [data-actual=weight]`, -20); await idle();
+    assert.equal(await evaluate(`document.querySelector('[data-row="${first}"] [data-actual=weight]').value`), '1000');
+    assert.match(await evaluate("document.querySelector('#notice').textContent"), /已恢復成原本的數字/);
+    assert.equal(await done(first), true);
+    await fill(`[data-row="${first}"] [data-actual=value]`, 5.5); await idle();
+    assert.equal(await evaluate(`document.querySelector('[data-row="${first}"] [data-actual=value]').value`), '10');
+    assert.equal((await lastRows()).find(row => row.id === first).actual.weight, 1000);
+  }));
+
+  await check('U20 徒手請填 0；U22 循環顯示第幾輪；U24 勾選後下面的組不移動', () => fresh(async () => {
+    const sets = weight => [{ value: 8, weight }, { value: 8, weight }];
+    const state = withCards([['引體向上', sets(null)], ['腿推', sets(60)], ['腿伸展', sets(30)]]);
+    await load(state);
+    await click('[data-tab=plan]'); await waitFor("document.querySelector('.plan-item')");
+    await click('[data-item="card1"] .plan-menu [data-action=link-next]'); await idle();
+    await click('[data-action=save-plan]'); await idle();
+    await click('[data-tab=training]'); await start(1);
+    const ids = await rowIds();
+    const top = id => evaluate(`document.querySelector('[data-row="${id}"]').offsetTop`);
+    const before = await top(ids[1]);
+    await setRow(ids[0], { weight: '' });
+    assert.equal(await status(ids[0]), '重量未填，徒手請填 0');
+    assert.equal(await top(ids[1]), before);
+    const heading = () => evaluate("document.querySelector('.group-heading').textContent");
+    assert.match(await heading(), /第 1／2 輪/);
+    await setRow(ids[2]); assert.match(await heading(), /第 1／2 輪/);
+    await setRow(ids[4]); assert.match(await heading(), /第 2／2 輪/);
+  }));
+
+  await check('U21 橫放時休息條只佔一行；320 寬看得到完整的「上次」', () => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    await click('[data-action=confirm-row]'); await waitFor("document.querySelector('.session-row.done')"); await idle();
+    await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
+    const bar = await evaluate("document.querySelector('#rest-bar').getBoundingClientRect().height");
+    assert.ok(bar > 0 && bar <= 64, `休息條 ${bar}`);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot('phase-three-landscape.png');
+    await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
+    const cut = await evaluate("[...document.querySelectorAll('.session-row .col-previous button')].filter(button => button.scrollWidth > button.clientWidth + 1).map(button => button.textContent)");
+    assert.deepEqual(cut, []);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot('phase-three-320.png');
+  }));
 }

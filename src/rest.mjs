@@ -2,6 +2,7 @@ import { t } from './i18n.mjs';
 import { rowStatus } from './core.mjs';
 
 const storageKey = 'fitness.active-rest';
+const recoverKey = 'fitness.last-rest';
 const finishedDisplayMs = 4000;
 
 export function restClock(seconds) {
@@ -17,7 +18,7 @@ export function shortcutURL(name, seconds) {
 }
 
 // 每個分頁保留自己的截止時刻。重新載入時只讀取此短期狀態，不放入訓練資料或備份。
-export function createRestTimer({ storage, sourceStorage, now = Date.now, onElapsed = () => {} } = {}) {
+export function createRestTimer({ storage, sourceStorage, recoverStorage, now = Date.now, onElapsed = () => {} } = {}) {
   let active = null;
   let sourceRowId;
   const sourcePrefix = 'fitness.rest-source.';
@@ -35,7 +36,25 @@ export function createRestTimer({ storage, sourceStorage, now = Date.now, onElap
     }
   } catch { /* 儲存無法使用時，頁面內仍可計時。 */ }
 
+  function saveRecovery() {
+    try {
+      if (active) recoverStorage?.setItem(recoverKey, JSON.stringify({ ...active, sourceRowId }));
+    } catch { /* 關掉重開時不接續，頁面內仍可計時。 */ }
+  }
+  // 關掉 App 再開：接續上次還沒到的倒數，過期就不顯示。
+  function recover() {
+    if (active) return false;
+    try {
+      const saved = JSON.parse(recoverStorage?.getItem(recoverKey) ?? 'null');
+      if (!Number.isFinite(saved?.endsAt) || typeof saved.notified !== 'boolean' || saved.endsAt <= now()) return false;
+      ({ sourceRowId, ...active } = saved);
+    } catch { return false; }
+    persist();
+    return true;
+  }
+
   function persist() {
+    saveRecovery();
     if (active?.sourceKey && sourceRowId) {
       try { sourceStorage?.setItem(active.sourceKey, JSON.stringify({ sourceRowId, endsAt: active.endsAt })); } catch { /* Keep the in-memory source. */ }
     }
@@ -49,6 +68,9 @@ export function createRestTimer({ storage, sourceStorage, now = Date.now, onElap
     if (active?.sourceKey?.startsWith(sourcePrefix)) {
       try { sourceStorage?.removeItem(active.sourceKey); } catch { /* Keep the per-tab reset. */ }
     }
+    try {
+      if (active && JSON.parse(recoverStorage?.getItem(recoverKey) ?? 'null')?.endsAt === active.endsAt) recoverStorage.removeItem(recoverKey);
+    } catch { /* 留著也會因過期而不顯示。 */ }
     active = null;
     sourceRowId = undefined;
     persist();
@@ -104,7 +126,7 @@ export function createRestTimer({ storage, sourceStorage, now = Date.now, onElap
       persist();
     }
   }
-  return { start, add30, skip, read, restoreSessionId,
+  return { start, add30, skip, read, recover, restoreSessionId,
     owns(sessionId, rowId, endsAt) {
       return !!active && active.sessionId === sessionId && sourceRowId === rowId && active.endsAt === endsAt && endsAt > now();
     },

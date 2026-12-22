@@ -1178,7 +1178,7 @@ function recordBestSet(best, row, groupForRow) {
     if (worseLoad || (effectiveWeight === previous.weight && row.actual.value <= previous.row.actual.value)) return false;
   }
   best.set(key, { exerciseId, name, mode, weightBasis, side: row.side, loadKind, row, weight: effectiveWeight });
-  return Boolean(previous);
+  return previous ? key : null;
 }
 
 export function bestResults(rows, groupForRow) {
@@ -1195,8 +1195,11 @@ export function personalRecords(sessions, seeds = []) {
   const ordered = sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
   for (const session of ordered) {
     const marked = new Set();
+    // P346：第一次練的那場只建立基準，不標 PR。
+    const known = new Set(best.keys());
     for (const row of session.rows) {
-      if (recordBestSet(best, interpretedRow(row))) marked.add(row.id);
+      const key = recordBestSet(best, interpretedRow(row));
+      if (key && known.has(key)) marked.add(row.id);
     }
     records.set(session.id, marked);
   }
@@ -1596,7 +1599,8 @@ function progressionResultText(item, result) {
     const manual = choice.manual && choice.oversized ? '（手選）' : '';
     return text + manual + (choice.workSummary ? ' ' + choice.workSummary : '');
   });
-  return `最高 RPE ${rpe}（${result.rpeCount}／${result.expectedRows} 筆），連續達標 ${result.successes ?? '—'} 次、未完成 ${result.failures ?? '—'} 次${baseline}。規則結果：${markdownText(result.reason)}${result.bodyweightNotice ? ' ' + markdownText(result.bodyweightNotice) : ''}${choices.length ? '。可選處方：' + markdownText(choices.join('；')) : ''}。`;
+  const text = `最高 RPE ${rpe}（${result.rpeCount}／${result.expectedRows} 筆），連續達標 ${result.successes ?? '—'} 次、未完成 ${result.failures ?? '—'} 次${baseline}。規則結果：${markdownText(result.reason)}${result.bodyweightNotice ? ' ' + markdownText(result.bodyweightNotice) : ''}${choices.length ? '。可選處方：' + markdownText(choices.join('；')) : ''}`;
+  return text.replace(/。+(?=。)/g, '').replace(/。*$/, '。');
 }
 
 function weeklyProgression(state, summary) {

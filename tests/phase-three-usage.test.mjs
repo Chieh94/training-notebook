@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createPlanItem, createState, currentProgram, exportWeekly, personalRecords, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { evaluateProgression, makeProgressionSnapshot, progressionDefaults } from '../src/progression.mjs';
+import { createRestTimer } from '../src/rest.mjs';
+
+function attempt({ role = 'accessory', kind = 'machine', target = [10, 10, 10], load = 10, actual, done, rpes = [8, 8, 8], unilateral = false, overrides = {} }) {
+  const exercise = { id: 'lift', name: '測試', unilateral, mode: 'reps', weightBasis: kind };
+  const progression = makeProgressionSnapshot(progressionDefaults(), { role, overrides }, exercise, { barWeight: 20, plates: [{ weight: 1.25, pairs: 4 }, { weight: 20, pairs: 4 }] });
+  const loads = Array.isArray(load) ? load : target.map(() => load);
+  const sets = target.map((value, i) => ({ id: 's' + i, value, weight: loads[i], rpe: null, warmup: false }));
+  const pick = (value, side) => Array.isArray(value) ? value[side] : value;
+  const rows = sets.flatMap((set, i) => (unilateral ? ['left', 'right'] : [null]).map((side, j) => ({
+    itemId: 'slot', setId: set.id, exercise, target: { ...set }, actual: { value: pick(done[i], j), weight: pick(actual[i], j), rpe: rpes[i] },
+    side, confirmed: true, added: false, warmup: false, plannedWarmup: false,
+  })));
+  const session = { id: 'one', date: '2026-12-22', day: 1, ended: true, counted: true, plannedItems: [{ id: 'slot', exercise, sets, progression, progressionSince: 'p' }], rows };
+  return evaluateProgression([session], session, 'slot');
+}
+const plan = result => [result.action, result.choices[0]?.sets.map(set => [set.weight, set.value])];
+
+test('P352／P353 課表 10 kg×10，實做 15 kg×15 且 RPE 不超過 8：更新成 15 kg，次數用實際的、最多到上限', () => {
+  assert.deepEqual(plan(attempt({ actual: [15, 15, 15], done: [15, 15, 15] })), ['matchActual', [[15, 12], [15, 12], [15, 12]]]);
+  assert.deepEqual(plan(attempt({ actual: [15, 15, 15], done: [11, 10, 10] })), ['matchActual', [[15, 11], [15, 10], [15, 10]]]);
+  assert.deepEqual(plan(attempt({ actual: [10, 15, 15], done: [12, 15, 11] })), ['matchActual', [[15, 11], [15, 12], [15, 11]]], '沒用新重量做的組取較少的次數');
+  assert.deepEqual(plan(attempt({ actual: [10, 15, 15], done: [10, 12, 12] }))[0], 'matchActual');
+});
+
+test('P352 只有 1 組較重、RPE 超過 8、RPE 沒填或有組沒達標，都不提示更新', () => {
+  assert.equal(attempt({ actual: [10, 10, 15], done: [10, 10, 15] }).action, 'insufficient');
+  assert.equal(attempt({ actual: [10, 12.5, 15], done: [10, 10, 15] }).action, 'insufficient', '兩組較重但重量不同');
+  assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, 8, 8.5] }).action, 'insufficient');
+  assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, null, 8] }).action, 'insufficient');
+  assert.notEqual(attempt({ actual: [10, 15, 15], done: [10, 15, 9] }).action, 'matchActual');
+  assert.notEqual(attempt({ actual: [7.5, 15, 15], done: [15, 15, 15] }).action, 'matchActual', '有組比課表輕');
+});
+
+test('P352 主項保留課表次數；單側兩邊都要做到；輔助機往較少輔助採認', () => {
+  assert.deepEqual(plan(attempt({ role: 'main', kind: 'barbell', load: 60, target: [5, 5, 5], actual: [60, 80, 80], done: [5, 8, 8] })),
+    ['matchActual', [[80, 5], [80, 5], [80, 5]]]);
+  assert.equal(attempt({ unilateral: true, actual: [[15, 15], [15, 10], [10, 10]], done: [12, 12, 12] }).action, 'insufficient');
+  assert.deepEqual(plan(attempt({ unilateral: true, actual: [[15, 15], [15, 15], [10, 10]], done: [[12, 11], [12, 12], 12] })),
+    ['matchActual', [[15, 11], [15, 12], [15, 11]]], '次數看較弱的一側');
+  assert.deepEqual(plan(attempt({ kind: 'assisted', load: 40, actual: [40, 30, 30], done: [10, 10, 10] })),
+    ['matchActual', [[30, 10], [30, 10], [30, 10]]]);
+});
+
+test('U4 課表各組重量不同時，說明不自動建議的原因', () => {
+  const result = attempt({ load: [20, 15, 15], actual: [20, 15, 15], done: [10, 10, 10] });
+  assert.deepEqual([result.action, result.reason], ['insufficient', '各組重量不同，不自動建議升降重。']);
+});
+
+const date = '2026-12-01';
+test('U18 第一天遞增 60→80→100 不標 PR，隔次超過才標；U23 週報沒有連續句號', () => {
+  const base = createState(date);
+  const days = structuredClone(currentProgram(base).days);
+  const card = createPlanItem(base.exercises.find(move => move.name === '槓鈴臥推'), 'card', base);
+  card.sets = [60, 80, 100].map((weight, i) => ({ id: 's' + i, value: 5, weight, rpe: null, warmup: false }));
+  days[0].items = [card];
+  let state = reviseProgram(base, days, date);
+  const first = startSession(state, 1, date, 'one');
+  first.rows = first.rows.map(row => updateRow(row, { rpe: 8 }, true));
+  first.ended = first.counted = true;
+  assert.equal(personalRecords([first]).get('one').size, 0);
+  const second = { ...structuredClone(first), id: 'two', date: '2026-12-03' };
+  second.rows[2] = updateRow(second.rows[2], { weight: 102.5 });
+  assert.deepEqual([...personalRecords([first, second]).get('two')], [second.rows[2].id]);
+  state = saveSession(state, first);
+  const text = exportWeekly(state, date, date);
+  assert.match(text, /規則結果：/);
+  assert.doesNotMatch(text, /。。/);
+});
+
+test('U14 關掉 App 再開接續倒數；過期、按過略過就不顯示，其他分頁的倒數不受影響', () => {
+  const store = () => { const map = new Map(); return { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, String(value)), removeItem: key => map.delete(key) }; };
+  let now = 1_000_000;
+  const shared = store();
+  const open = () => createRestTimer({ storage: store(), sourceStorage: shared, recoverStorage: shared, now: () => now });
+  const position = { kind: 'set', rowId: 'row', nextRowId: 'next' };
+  open().start(180, now, 'session', position);
+  now += 60_000;
+  const again = open();
+  assert.equal(again.read(), null, '沒有明確接續前不顯示');
+  assert.equal(again.recover(), true);
+  assert.deepEqual([again.read().remaining, again.sessionId, again.nextRowId], [120, 'session', 'next']);
+  now += 121_000;
+  assert.equal(open().recover(), false, '過期不顯示');
+
+  const first = open(); first.start(90, now, 'session', position);
+  const second = open(); second.start(60, now, 'session', position);
+  first.skip();
+  assert.equal(open().recover(), true, '另一頁較新的倒數還在');
+  second.skip();
+  assert.equal(open().recover(), false);
+});

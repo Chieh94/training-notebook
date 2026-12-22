@@ -70,7 +70,7 @@ test('輔助先逐組加次數、達頂才選重量；只有超幅首格時預�
   assert.deepEqual(evaluation([custom]).choices.map(c=>[c.load,c.steps,c.sets[0].value]),[[105,2,8],[102,1,8],[107.5,3,8]]);
 });
 
-test('同重實做高於處方時只採認實績，保留熱身；混重、缺 RPE 或未達次數跳過', () => {
+test('同重實做高於處方時只採認實績，保留熱身；2 組同一較重重量也採認，缺 RPE 或未達次數跳過', () => {
   const options = {actual:[65,65,65],rpes:[6,6,6]};
   const entry = attempt('heavy',options);
   const item = entry.plannedItems[0];
@@ -79,7 +79,9 @@ test('同重實做高於處方時只採認實績，保留熱身；混重、缺 R
   assert.equal(result.action,'matchActual');
   assert.deepEqual(result.choices.map(c=>c.sets.map(s=>s.weight)),[[20,65,65,65]]);
   assert.deepEqual(item.sets.map(s=>s.weight),[20,60,60,60]);
-  assert.equal(evaluation([attempt('mixed',{...options,actual:[65,65,60]})]).action,'insufficient');
+  const mixed = evaluation([attempt('mixed',{...options,actual:[65,65,60]})]);
+  assert.deepEqual([mixed.action, mixed.choices[0].load],['matchActual',65]);
+  assert.equal(evaluation([attempt('once',{...options,actual:[60,60,65]})]).action,'insufficient');
   assert.equal(evaluation([attempt('missing',{...options,rpes:[6,6,null]})]).action,'insufficient');
   assert.equal(evaluation([attempt('miss',{...options,done:[4,4,3]})]).action,'incomplete');
   const assist = evaluation([attempt('pull',{...options,kind:'assisted',actual:[50,50,50]})]);

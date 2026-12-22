@@ -69,7 +69,12 @@ test('上斜啞鈴臥推的目標、實際、最佳與 PR 按當時分區顯示�
   assert.equal(report(state), text);
   assert.match(text, /單顆啞鈴（lb） \| 雙側 \| 25 lb × 5 下 \| 27\.01 lb × 5 下＠ \| 達標/);
   assert.match(text, /### 最佳結果\n[^\n]*\n.*單顆啞鈴（lb）.*27\.01 lb × 5 下/);
-  assert.match(prLines(text)[0], /27\.01 lb × 5 下/);
+  assert.equal(prLines(text).length, 0, '第一次練的那場只建立基準');
+  const withPast = structuredClone(state);
+  const past = structuredClone(withPast.sessions[0]);
+  Object.assign(past, { id: 'past', date: '2026-11-20', rows: past.rows.slice(0, 1) });
+  withPast.sessions.unshift(past);
+  assert.match(prLines(report(withPast))[0], /27\.01 lb × 5 下/);
   assert.match(text, /訓練二：本週沒做[\s\S]*?單顆啞鈴（kg） \| 雙側 \| 100 kg/);
   assert.equal(state.sessions[0].rows[0].actual.weight, 11.34);
   const legacy = structuredClone(first.rows[0]);

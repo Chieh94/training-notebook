@@ -20,11 +20,13 @@ for (const [weight, value, marked] of [[142.5, 3, true], [140, 6, true], [140, 5
   });
 }
 
-test('未確認、熱身、重量未知跳過；第一次可比較的正式組建立基準', () => {
+test('未確認、熱身、重量未知跳過；第一次練的那場只建立基準、不標 PR', () => {
   const rows = [set(200, 10, { confirmed: false }), set(200, 10, { warmup: true }),
     set(null, 99), set(100, 5), set(null, 50), set(105, 3)];
   const records = personalRecords([session('本場', rows)]);
-  assert.deepEqual([...records.get('本場')], [rows[5].id]);
+  assert.deepEqual([...records.get('本場')], []);
+  const next = personalRecords([session('本場', rows), session('下一場', [set(107.5, 3, { id: '更重' })], '2026-11-30')]);
+  assert.deepEqual([...next.get('下一場')], ['更重']);
 });
 
 test('同一場第 1 組超越 135×5；第 2 組平第 1 組 140×5', () => {
@@ -66,6 +68,6 @@ test('增減重量依輔助、徒手及負重分線；失敗組以完成下數�
   const rows = [[-20, 8], [-10, 8], [null, 6], [5, 3]].map(([weight, value]) => set(weight, value, { exercise }));
   rows[3].failed = true;
   rows.push(set(5, 3, { exercise }));
-  assert.deepEqual([...personalRecords([session('本次', rows)]).get('本次')], [rows[1].id]);
+  assert.deepEqual([...personalRecords([session('上次', [rows[0]]), session('本次', rows.slice(1))]).get('本次')], [rows[1].id]);
   assert.equal(statistics([rowSession(rows)]).best[0].row.id, rows[3].id);
 });

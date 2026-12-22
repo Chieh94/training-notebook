@@ -84,7 +84,7 @@ let bindingReady;
 const googleBinding = googleExchange && new Promise(resolve => { bindingReady = resolve; });
 const restPush = createRestPush({ api: cloudApi, onChange: refreshPushSettings });
 const restAlarm = createRestAlarm();
-const restTimer = createRestTimer({ storage: timerStorage, sourceStorage: timerSourceStorage, onElapsed: ringIfUnscheduled });
+const restTimer = createRestTimer({ storage: timerStorage, sourceStorage: timerSourceStorage, recoverStorage: timerSourceStorage, onElapsed: ringIfUnscheduled });
 
 function armUpcomingRest() {
   const endsAt = restTimer.endsAt, now = Date.now();
@@ -394,7 +394,9 @@ function uid(prefix) { return `${prefix}-${crypto.randomUUID()}`; }
 function program() { return activeProgressionProgram(core.currentProgram(state)); }
 function exercise(id) { return state.exercises.find(item => item.id === id); }
 function field(label, name, value, options = '') { return `<label class="field"><span>${esc(t(label))}</span><input name="${esc(name)}" value="${esc(value)}" ${options}></label>`; }
-function numeric(label, name, value, options = '') { return field(label, name, value, `type="number" inputmode="decimal" min="0" step="any" ${options}`); }
+function numeric(label, name, value, options = '') { return field(label, name, value, `type="number" inputmode="decimal" min="0" ${options.includes('step=') ? '' : 'step="any"'} ${options}`); }
+// 次數只收整數；舊資料若有小數仍可照常儲存。
+const countStep = (mode, value) => mode === 'reps' && (value == null || Number.isInteger(value)) ? 'step="1"' : 'step="any"';
 function weightField(label, value, move, attributes, editable = true) {
   const manual = field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
   return manual;
@@ -964,6 +966,7 @@ function renderSession() {
     const primary = rows.filter(isMainRow);
     const formal = primary.filter(row => !row.warmup);
     const setIds = [...new Set(formal.map(row => row.setId))];
+    const skippable = skippableDrops(itemId);
     const fillable = !activeSession.ended && rows.some(row => blankFromPrevious(row, previous?.byRowId.get(row.id)));
     const headers = `<div class="set-grid set-columns">
       <span class="col-set">${t('組')}</span>${fillable ? `<button type="button" class="col-previous measure-heading" data-action="use-previous-all" data-id="${esc(itemId)}" aria-label="${esc(t('{move} 空白的組全部帶入上次', {move:displayExerciseName(move)}))}">${t('上次')} <span aria-hidden="true">↓</span></button>` : `<span class="col-previous">${t('上次')}</span>`}
@@ -979,9 +982,9 @@ function renderSession() {
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('增減重量')}</button>` : ''}
         <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:displayExerciseName(move)}))}">⋯</button></div></div>
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
-      ${primary.flatMap(parent => [parent, ...(drops.get(parent.id) ?? [])]).map(row => row.warmup && formal.length
+      ${primary.flatMap(parent => [parent, ...(drops.get(parent.id) ?? [])]).map(row => (row.id === skippable?.firstDropId ? skippable.button : '') + (row.warmup && formal.length
         ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t))}</p>` : '')
-        : renderSessionRow(row, row.warmup ? t('熱身') : setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), nativeUnit)).join('')}
+        : renderSessionRow(row, row.warmup ? t('熱身') : setIds.indexOf(row.setId) + 1, weightLabel, previous?.byRowId.get(row.id), records?.has(row.id), nativeUnit))).join('')}
       <footer class="session-card-footer">
         <button type="button" class="add-session-set" data-action="add-session-set" data-id="${esc(itemId)}">${t('＋ 加一組')}</button>
         ${move.weightBasis === 'barbell' && !unknownBarWeight(move, state) && weightLabel ? renderPlateButton(itemId, formal) : ''}
@@ -1014,7 +1017,19 @@ function refreshSessionTotals() {
   if (activeSession && totals) totals.innerHTML = renderSessionTotals();
 }
 function statusLabel(row,result) {
+  if (result.status === 'unknown-weight' && ['assisted', 'weighted'].includes(row.exercise.weightBasis)) return t('重量未填，徒手請填 0');
   return t(isWalk(row.exercise.mode) && result.status === 'no-target' ? '已記錄・此記法沒有目標' : STATUSES[result.status]);
+}
+// 剛做完主組、後面還有沒做的遞減段時，可以直接開始休息。
+const restedParents = new Set();
+function skippableDrops(itemId) {
+  if (activeSession.ended) return null;
+  const latest = activeSession.rows.filter(row => row.confirmedAt && row.confirmed).sort((a, b) => a.confirmedAt.localeCompare(b.confirmedAt)).at(-1);
+  if (!latest || latest.itemId !== itemId) return null;
+  const parentId = latest.dropOf ?? latest.id;
+  const pending = dropsOf(activeSession.rows, parentId).find(row => !core.rowStatus(row).done);
+  if (!pending || restedParents.has(parentId)) return null;
+  return { firstDropId: pending.id, button: `<button type="button" class="skip-drops" data-action="skip-drops" data-id="${esc(parentId)}">${t('不接遞減，開始休息')}</button>` };
 }
 const removableExtra = row => row.added && isMainRow(row) && row.side !== 'right' && !activeSession.ended &&
   activeSession.rows.every(entry => entry.itemId !== row.itemId || entry.setId !== row.setId || !(entry.confirmed || entry.confirmedAt || entry.confirmedBeforeTracking));
@@ -1047,7 +1062,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
   return `<div class="set-grid session-row ${drop ? 'drop-row' : ''} ${result.done ? 'done' : ''}" data-row="${id}">
     ${numberCell}
     <div class="col-previous">${previousCell}</div>${weight}
-    <div class="col-value">${numeric(measureLabel(row.exercise, state) ?? sessionUnits[row.exercise.mode], 'value', row.actual.value, 'data-actual="value"')}${isWalk(row.exercise.mode) && (row.confirmed || activeSession.ended) ? `<small>${t(sessionUnits[rowMode(row)])}</small>` : ''}</div>
+    <div class="col-value">${numeric(measureLabel(row.exercise, state) ?? sessionUnits[row.exercise.mode], 'value', row.actual.value, `data-actual="value" ${countStep(row.exercise.mode, row.actual.value)}`)}${isWalk(row.exercise.mode) && (row.confirmed || activeSession.ended) ? `<small>${t(sessionUnits[rowMode(row)])}</small>` : ''}</div>
     <div class="col-rpe">${drop ? '' : field('RPE', 'rpe', row.actual.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-actual="rpe"')}</div>
     <div class="col-confirm"><button type="button" class="confirm" aria-label="${esc(t('第 {set} 組{action}', {set:setLabel,action:t(!result.done ? '確認' : editedRows.has(row.id) ? '更新' : '取消')}))}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : ''}</button></div>
     ${rack ? `<button type="button" class="set-rack-button" data-action="edit-set-rack" data-id="${id}" data-set-label="${esc(setLabel)}" aria-haspopup="dialog" aria-label="${esc(t('第 {set} 組，{rack}', { set: setLabel, rack }))}">${esc(rack)}</button>` : ''}
@@ -1102,13 +1117,25 @@ function loadEquipmentSummary(spec) {
 function groupClass(group,id) {
   return 'group-member '+(group.head.id === id ? 'group-start' : 'group-continue')+(group.members.at(-1).id === id ? ' group-end' : '');
 }
+// 還沒做完的第一輪；全部做完就停在最後一輪。
+function groupRound(group) {
+  const rounds = [];
+  for (const member of group.members) {
+    const rows = activeSession.rows.filter(row => row.itemId === member.id && isMainRow(row) && !row.warmup);
+    [...new Set(rows.map(row => row.setId))].forEach((setId, index) => (rounds[index] ??= []).push(...rows.filter(row => row.setId === setId)));
+  }
+  if (!rounds.length) return null;
+  const current = rounds.findIndex(rows => rows.some(row => !core.rowStatus(row).done));
+  return { round: current < 0 ? rounds.length : current + 1, total: rounds.length };
+}
 function renderGroupHeading(group, id, editable) {
   if (!group || group.head.id !== id) return '';
   const clocks = [['transitionSeconds', '組內'], ['roundRestSeconds', '輪間']].map(([key, label]) => {
     const value = t(label) + ' ' + restClock(group.head[key]);
     return editable ? `<button type="button" data-action="edit-group-rest" data-key="${key}" data-id="${esc(id)}" aria-haspopup="dialog">${value}</button>` : `<span>${value}</span>`;
   }).join('');
-  return `<div class="group-heading"><strong>${t(group.name)} ${group.letter}</strong>${clocks}</div>`;
+  const round = editable ? null : groupRound(group);
+  return `<div class="group-heading"><strong>${t(group.name)} ${group.letter}</strong>${round ? `<span>${esc(t('第 {round}／{total} 輪', round))}</span>` : ''}${clocks}</div>`;
 }
 function renderPlanItem(item, index, items, group) {
   const original = draftExercise(item.exerciseId), id = esc(item.id);
@@ -1180,7 +1207,7 @@ function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
   const weightCell = `<div class="plan-weight-cell">${rack && hasWeight ? measureHeading(move,esc(item.id),'plan','weightUnit',weightUnit,weightHeading(move,weightUnit)) : ''}${hasWeight ? field+originalHint(move,set,weightUnit) : ''}</div>`;
   return `<div class="plan-grid set-editor" data-set="${esc(set.id)}"><span>${position}${move.unilateral ? `<small class="shared-sides">${t('左右共用')}</small>` : ''}${set.dropCount ? `<small class="drop-count">${t('接 {count} 段',{count:set.dropCount})}</small>` : ''}</span>
     ${rack ? `<label class="field set-hole"><span>${t('槓位（孔）')}</span><input type="number" min="0" max="${Number.MAX_SAFE_INTEGER}" step="1" inputmode="numeric" data-plan-field="rackPosition" aria-label="${esc(t('{set} 槓位（孔）',{set:label}))}" value="${esc(set.rackPosition)}"></label>` : ''}
-    ${numeric(t('{set} 目標{unit}',{set:label,unit:t(measureLabel(move,state) ?? UNITS[move.mode])}),'value',set.value,'data-plan-field="value"')}
+    ${numeric(t('{set} 目標{unit}',{set:label,unit:t(measureLabel(move,state) ?? UNITS[move.mode])}),'value',set.value,`data-plan-field="value" ${countStep(move.mode, set.value)}`)}
     ${!rack ? weightCell : ''}<button type="button" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}',{set:label}))}">✕</button>${rack && hasWeight ? weightCell : ''}</div>`;
 }
 
@@ -1872,6 +1899,19 @@ function selectProgressionPath(form, path) {
   updateAutomaticControl(form);
 }
 
+// P342：課表次數高於區間時，加重後會回到下限，提醒可以自訂。
+function highRepsNote(card) {
+  const rule = card.progression && effectiveProgression(progressionDraft, card.progression);
+  if (rule?.role !== 'accessory' || !card.sets.some(set => !set.warmup && set.value > rule.maxReps)) return '';
+  return `<p class="hint">${esc(t('課表次數高於區間 {min}–{max} 下，加重後會回到 {min} 下。要維持高次數，請在調整規則自訂區間。', { min: rule.minReps, max: rule.maxReps }))}</p>`;
+}
+// P343：沒有建議的原因只寫在這裡，不佔課表卡。
+function ruleNotes(day, card) {
+  if (!card.progression || progressionDraft?.enabled === false) return '';
+  const { choices, reason } = progressionPreview(day, card.id);
+  return (choices.length || !reason ? '' : `<p>${esc(t('目前沒有建議：{reason}', { reason }))}</p>`) + highRepsNote(card);
+}
+
 function showProgressionPreview(day, id) {
   const preview = progressionPreview(day, id);
   modalContext = { type: 'progression-preview', id, day, preview, stamp: previewStamp(preview) };
@@ -1882,6 +1922,7 @@ function showProgressionPreview(day, id) {
   const chooseMachineUnit = item?.bodyweightPolicy?.availableAssistance && choices.some(choice => choice.kind === 'machineAssistance' && !choice.unit);
   const draft = planItem(planDraft, day, id);
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(displayExerciseName(exercise(draft.exerciseId)))} · ${t(choices.length ? '套用升降重' : '升降重結果')}</h2>
+    ${choices.some(choice => choice.load != null) && result.action === 'increase' ? highRepsNote(draft) : ''}
     ${result?.bodyweightNotice ? `<p>${esc(result.bodyweightNotice)}</p>` : !choices.length ? `<p>${esc(result ? t('維持目前處方') : reason)}</p>` : ''}
     <button type="button" class="rule-line" data-action="progression-item" data-id="${esc(id)}">${t('調整規則')} ›</button>
     <form id="progression-apply-form" class="stack">
@@ -2374,6 +2415,19 @@ function fillFromPrevious(rows, itemId) {
     return fields ? core.updateRow(entry, fields, false) : entry;
   });
 }
+// U16：超過上次重量 2 倍多半是打錯，勾選時問一次；同一個重量答應過就不再問。
+const acceptedWeights = new Set();
+function acceptUnusualWeight(row) {
+  const weight = row.actual.weight;
+  if (!(weight > 0) || ['assisted', 'bodyweight'].includes(row.exercise.weightBasis) || !core.rowStatus(row).done) return true;
+  const previous = core.previousExercise(state.sessions, activeSession, row.exercise)?.rows ?? [];
+  const known = Math.max(...previous.map(entry => interpretedRow(entry).actual.weight ?? 0), row.target.weight ?? 0);
+  const key = `${activeSession.id}|${row.itemId}|${weight}`;
+  if (!(known > 0) || weight <= known * 2 || acceptedWeights.has(key)) return true;
+  if (!confirm(t('{weight} 超過上次的 2 倍，確定沒打錯嗎？', { weight: originalWeight(row.exercise, row.actual) }))) return false;
+  acceptedWeights.add(key);
+  return true;
+}
 // 遞減段沒有課表目標，直接帶入上次同一段。
 function fillDropsFromPrevious(session, onlyId = null) {
   const sources = new Map();
@@ -2418,6 +2472,17 @@ async function saveActualInput(input) {
   if (row.confirmed && !sameActual(row, updated)) editedRows.add(row.id);
   activeSession.rows = activeSession.rows.map(item => item.id === row.id ? updated : item);
   await saveActive();
+}
+// U17：已勾的組輸入不合格的數字時，說明後恢復成存檔的數字。
+let rejectedEdit = null;
+function restoreInvalidEdit(input, event) {
+  const row = activeSession.rows.find(item => item.id === input.closest('[data-row]')?.dataset.row);
+  if (input.validity.valid || !row?.confirmed) return false;
+  const saved = input.dataset.actual === 'weight' && input.dataset.unit ? displayDumbbell(row.actual, input.dataset.unit) : row.actual[input.dataset.actual];
+  input.value = saved ?? '';
+  rejectedEdit = { id: row.id, at: event.timeStamp };
+  notify('這個數字不能用，已恢復成原本的數字。', true);
+  return true;
 }
 const sameActual = (a, b) => JSON.stringify(a.actual) === JSON.stringify(b.actual);
 function refreshEditedRow(input) {
@@ -2735,6 +2800,7 @@ document.addEventListener('click', async event => {
         modalContext = { type: 'progression-rule', item };
         const move = item ? core.planExercise(exercise(item.exerciseId), item, state) : null;
         dialog.innerHTML = ruleEditor(progressionDraft, item, esc(displayExerciseName(move)), move, tab === 'profile', state);
+        if (item) dialog.querySelector('h2').insertAdjacentHTML('afterend', ruleNotes(selectedPlanDay, item));
         dialog.showModal();
       }
       return;
@@ -2908,6 +2974,21 @@ document.addEventListener('click', async event => {
       } finally { dialog.inert = false; }
       return;
     }
+    if (action === 'skip-drops') {
+      const session = activeSession, parent = session.rows.find(row => row.id === id);
+      const rows = session.rows.filter(row => row.dropOf !== id || core.rowStatus(row).done);
+      const position = restAfterRow({ ...session, rows }, rows.findLast(row => row.dropOf === id) ?? parent);
+      restedParents.add(id);
+      if (position) {
+        const pushOwner = cloudApi.getSession()?.user.id;
+        const soundReady = position.seconds > 0 || position.kind === 'set' ? prepareRestTone() : null;
+        if (position.seconds > 0) void prepareRestPush(pushOwner, true);
+        startRestAfterSave({ confirmedAt: new Date().toISOString() }, session.id, position, soundReady, pushOwner);
+      }
+      render();
+      if (position) revealWorkoutRow(position.nextRowId);
+      return;
+    }
     if (action === 'edit-rack' || action === 'edit-set-rack') {
       if (!valid(main, invalidSessionFields)) return;
       const perSet = action === 'edit-set-rack';
@@ -2945,6 +3026,8 @@ document.addEventListener('click', async event => {
       render();
     }
     if (action === 'confirm-row') {
+      // 剛把錯誤的數字恢復成原值時，同一下點擊不能算成取消。
+      if (rejectedEdit?.id === id && event.timeStamp - rejectedEdit.at < repeatTapMs) { rejectedEdit = null; return; }
       const element = button.closest('[data-row]'); if (!valid(element)) return;
       const sessionId = activeSession.id;
       const row = activeSession.rows.find(item => item.id === id);
@@ -2958,6 +3041,13 @@ document.addEventListener('click', async event => {
         await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === id ? core.unconfirmRow(row, activeSession.ended) : item) });
         if (restTimer.owns(sessionId, row.dropOf ?? id, restTimer.endsAt)) skipRest();
         render(); return;
+      }
+      if (!acceptUnusualWeight(updated)) {
+        if (wasDone) {
+          await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === id ? core.unconfirmRow(updated, activeSession.ended) : item) });
+          render();
+        }
+        return;
       }
       const beginRest = firstEffectiveConfirmation(row, updated);
       const next = { ...activeSession, rows: carryWeight(activeSession.rows.map(item => item.id === id ? updated : item), updated) };
@@ -3381,7 +3471,7 @@ document.addEventListener('change', async event => {
       await saveActive();
       return;
     }
-    if (input.dataset.actual && activeSession) refreshEditedRow(input);
+    if (input.dataset.actual && activeSession && !restoreInvalidEdit(input, event)) refreshEditedRow(input);
     if (input.form?.id === 'exercise-form' && input.name === 'mode') {
       const basis = input.form.elements.weightBasis;
       basis.innerHTML = weightBasisOptions(input.value, basis.value, exercise(modalContext.id));
@@ -3510,6 +3600,15 @@ async function readReturnedData(userId) {
   return true;
 }
 
+async function onlyOpenTab(locks = navigator.locks) {
+  if (!locks?.query) return true;
+  const name = 'training-notebook-open-tab';
+  try {
+    const { held } = await locks.query();
+    void locks.request(name, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {});
+    return !held.some(lock => lock.name === name);
+  } catch { return true; }
+}
 async function initialize() {
   let firstLogin;
   let syncResult = 'interrupted', choice = false;
@@ -3521,8 +3620,11 @@ async function initialize() {
     const initial = await store.initialize(core.createState(localDate()));
     startup?.mark('database');
     state = base = initial.state;
+    // 還有其他分頁開著時，倒數由那一頁負責，不重複接續。
+    const recovered = await onlyOpenTab() && restTimer.recover();
     restTimer.restoreSessionId(state.sessions);
     stopRestIfSessionRemoved();
+    if (recovered) refreshRest();
     savedProfile = state.profile;
     if (googleExchange) {
       tab = 'profile'; settingsPage = 'cloud';

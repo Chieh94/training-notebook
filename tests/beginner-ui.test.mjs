@@ -126,9 +126,12 @@ test('舊增減重量的 0 與留白共用徒手圖表、個人紀錄及上次�
   const original = structuredClone(history);
   const series = historyCharts([history])[0].series.find(line => line.weightBasis === 'bodyweight');
   assert.equal(series.points[0].row.id, rows[1].id);
-  assert.equal(series.points[0].isPR, true);
+  assert.equal(series.points[0].isPR, false);
   assert.equal(series.points[0].value, 13);
-  assert.deepEqual([...personalRecords([history]).get(history.id)], [rows[1].id]);
+  assert.deepEqual([...personalRecords([history]).get(history.id)], []);
+  const better = makeRow({exercise:{weightBasis:'added'},actual:{weight:null,value:8},confirmed:true});
+  const later = {...rowSession([better]), id:'later', date:'2099-01-01'};
+  assert.deepEqual([...personalRecords([history, later]).get('later')], [better.id]);
   const bodyweightRows = rows.slice(0,2).map(() => makeRow({exercise:{weightBasis:'bodyweight'}}));
   const next = {...rowSession(bodyweightRows, date), id:'next'};
   const previous = previousExercise([history], next, bodyweightRows[0].exercise);
