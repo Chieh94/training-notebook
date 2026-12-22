@@ -15,6 +15,8 @@ export class SyncRequestError extends Error {
     this.messageKey = messageKey;
     this.code = code;
     this.status = status;
+    // 伺服器忙線、逾時或連不上，過一會再試可能就好。
+    this.transient = status >= 500 || status === 408 || status === 429;
   }
 }
 export class StaleRequestError extends SyncRequestError {
@@ -152,7 +154,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       return data;
     } catch (error) {
       if (error instanceof SyncRequestError) throw error;
-      throw new SyncRequestError(abort.signal.aborted ? '連線逾時，請稍後再試。' : '無法連線，資料仍保留在這台裝置。');
+      throw Object.assign(new SyncRequestError(abort.signal.aborted ? '連線逾時，請稍後再試。' : '無法連線，資料仍保留在這台裝置。'), { transient: true });
     } finally { clearTimeout(timer); }
   }
   async function accessToken() {

@@ -862,7 +862,56 @@ export async function openStore(name = DB_NAME, today = localDate) {
   function loadBundle() {
     return transact(previous => previous);
   }
+  // R5：資料讀不進來時的救援。先看原始內容，不經過 cleanState。
+  const usable = raw => { try { return cleanState(raw); } catch { return null; } };
+  async function inspectDamage() {
+    const [raw, backups] = await Promise.all([read('documents', 'current'), read('backups')]);
+    if (!raw) return { damaged: false, raw: null, newer: false, choices: [] };
+    const state = usable(raw.state);
+    let syncValid = true;
+    try { if (raw.sync) validSync(structuredClone(raw.sync)); } catch { syncValid = false; }
+    const damaged = !state || !syncValid;
+    const newer = Number(raw.state?.schemaVersion) > SCHEMA_VERSION;
+    const choices = [];
+    if (damaged && !newer) {
+      // 訓練內容完好、只有同步資訊壞掉時，優先保留目前內容。
+      if (state) choices.push({ kind: 'current', createdAt: state.meta.updatedAt, state });
+      for (const backup of backups.sort((a, b) => b.id - a.id)) {
+        const copy = usable(backup.state);
+        if (copy) { choices.push({ kind: 'backup', createdAt: backup.createdAt, state: copy }); break; }
+      }
+    }
+    return { damaged, raw, newer, choices };
+  }
+  // 用救回的內容取代壞掉的資料。壞掉的原始內容在同一筆交易另存，之後仍可下載。
+  // 沒有帶同步資訊時一律視為尚未同步，雲端已有資料就會請使用者選，不會直接蓋掉雲端。
+  function replaceDamaged(state, cloud = null) {
+    const snapshot = cleanState(state);
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('documents', 'readwrite', { durability: 'strict' });
+      const documents = transaction.objectStore('documents');
+      let operationError = null;
+      documents.get('current').onsuccess = event => {
+        try {
+          const raw = event.target.result;
+          let healthy = false;
+          try { healthy = Boolean(raw && cleanState(raw.state) && validSync(structuredClone(raw.sync))); } catch { /* 確定壞掉才取代。 */ }
+          if (healthy) throw new Error(t('本機資料已經可以開啟，請重新整理。'));
+          if (raw) documents.put({ ...raw, key: 'damaged', savedAt: new Date().toISOString() });
+          const accountId = typeof raw?.sync?.accountId === 'string' && raw.sync.accountId ? raw.sync.accountId : null;
+          const sync = validSync({ ...initialSync(snapshot, !cloud), accountId, ...cloud });
+          const bundle = cloud ? adoptBundle({ state: snapshot, sync }, today()) : { state: initializeActivePlan(snapshot, today()), sync };
+          documents.put({ key: 'current', ...bundle });
+        } catch (error) { operationError = error; transaction.abort(); }
+      };
+      transaction.oncomplete = () => { announce(true); resolve(); };
+      transaction.onabort = () => reject(operationError || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。')));
+      transaction.onerror = () => {};
+    });
+  }
   return {
+    inspectDamage, replaceDamaged,
+    async damagedCopy() { return (await read('documents', 'damaged')) ?? null; },
     async load() { const result = await loadBundle(); return result?.state ?? null; },
     loadBundle,
     initialize(defaultState) {

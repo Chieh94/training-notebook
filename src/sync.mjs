@@ -36,7 +36,7 @@ function checkedMeta(row, supportedVersion) {
   return Object.fromEntries(META_KEYS.map(key => [key, row[key]]));
 }
 const META_ACTIONS = new Set(['idle', 'upload', 'acknowledge', 'empty', 'invalid-revision']);
-function checkedCloud(row, supportedVersion) {
+export function checkedCloud(row, supportedVersion = SCHEMA_VERSION) {
   if (!row) return null;
   const data = readCloudData(row, '雲端資料格式不正確，本機資料未被取代。', supportedVersion);
   if (!Number.isSafeInteger(row.revision) || row.revision < 1
@@ -60,8 +60,11 @@ export async function withSyncLock(operation, locks = globalThis.navigator?.lock
 }
 const localStatus = sync => sync.baseRevision > 0 && !pendingChanges(sync) ? '已同步' : '待同步';
 
-export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onFirstLogin, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false, lock = withSyncLock } = {}) {
-  let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false;
+// 暫時連不上時自動再試的間隔；用完後等下一次存檔、連網或手動同步。
+export const RETRY_DELAYS = [10_000, 30_000, 120_000];
+
+export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onFirstLogin, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false, lock = withSyncLock, visible = () => !globalThis.document?.hidden } = {}) {
+  let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false, retries = 0;
   let conflict = null, accountSwitch = null;
   let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
   const accountId = () => api.getSession()?.user.id ?? null;
@@ -134,6 +137,14 @@ export function createSyncController({ store, api, createDefaultState, supported
     });
     operationQueue = result;
     return result;
+  }
+  function retryLater(error, token) {
+    if (!error.transient || !current(token) || retries >= RETRY_DELAYS.length) return;
+    debounce = timers.setTimeout(() => {
+      debounce = null;
+      // 背景不重試；回到前景時會重新核對雲端。
+      if (visible()) void sync({ retry: true });
+    }, RETRY_DELAYS[retries++]);
   }
   async function readCloud(token) {
     const cloud = await api.readCloud();
@@ -263,14 +274,17 @@ export function createSyncController({ store, api, createDefaultState, supported
       }
     }
   }
-  function sync() {
+  function sync({ retry = false } = {}) {
     cancelTimer();
+    if (!retry) retries = 0;
     if (syncPromise) { rerun = true; return syncPromise; }
     const result = exclusive(async token => {
       if (confirmedLogin && current(confirmedLogin)) token.login = confirmedLogin;
       let again = true, iterations = 0;
       while (current(token) && (again || rerun) && iterations++ < 20) {
-        rerun = false; again = await step(token);
+        rerun = false;
+        try { again = await step(token); }
+        catch (error) { retryLater(error, token); throw error; }
         if (conflict || accountSwitch) break;
       }
       if (again && current(token) && !conflict && !accountSwitch) debounce = timers.setTimeout(() => { debounce = null; void sync(); }, 3000);

@@ -24,6 +24,7 @@ import { sameData } from './merge.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
+import { damagedFile, showRescue } from './rescue.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
 import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
@@ -351,7 +352,7 @@ window.addEventListener('pagehide', pauseRestAudio);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
 let savedProfile, settingsPage = null, aiView = null;
-let tab = 'training', exerciseList = null, noticeTimer, backups = [], weekDate = localDate();
+let tab = 'training', exerciseList = null, noticeTimer, backups = [], damagedCopy = null, weekDate = localDate();
 let saveQueue = Promise.resolve();
 // base 是這一頁所依據、最後一次和資料庫一致的資料；behind 表示其他分頁有更新但畫面還有未存輸入。
 let base, behind = false, saveFailed = false, viewGeneration = 0, draftOutdated = false;
@@ -1466,9 +1467,15 @@ function renderPersistence() {
     'not-persisted': '這個瀏覽器可能在空間不足時清除本機資料。建議登入雲端同步，或定期匯出 JSON。' }[persistence];
   return `<p id="persistence-status" class="hint"${text ? '' : ' hidden'}>${text ? t(text) : ''}</p>`;
 }
+async function loadBackups() { [backups, damagedCopy] = await Promise.all([store.listBackups(), store.damagedCopy()]); }
+function renderDamagedCopy() {
+  if (!damagedCopy) return '';
+  return `<div class="backup-item"><div><p>${esc(new Date(damagedCopy.savedAt).toLocaleString(getLanguage()))}</p><small>${t('救援前讀不出來的原始資料')}</small></div>
+    <button type="button" class="small" data-action="export-damaged">${t('下載')}</button></div>`;
+}
 function renderBackups() {
-  if (!backups.length) return `<p class="hint">${t('目前沒有取代前的自動備份。')}</p>`;
-  return backups.map(backup => {
+  if (!backups.length) return `${renderDamagedCopy()}<p class="hint">${t('目前沒有取代前的自動備份。')}</p>`;
+  return renderDamagedCopy() + backups.map(backup => {
     const created = new Date(backup.createdAt).toLocaleString(getLanguage());
     const summary = t('{sessions} 次訓練 · {plans} 個課表版本', { sessions: backup.state.sessions.length, plans: backup.state.programs.length });
     return `<div class="backup-item"><div><p>${esc(created)}</p><small>${esc(summary)}</small></div>
@@ -2379,7 +2386,7 @@ document.addEventListener('click', async event => {
       notify('請先儲存目前的修改，再用 Google 登入。', true); return;
     }
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') backups = await store.listBackups(); render(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') await loadBackups(); render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (button.dataset.progressionPath) {
       if (button.getAttribute('aria-pressed') !== 'true') selectProgressionPath(button.form, button.dataset.progressionPath);
@@ -2426,7 +2433,7 @@ document.addEventListener('click', async event => {
       aiView = settingsPage === 'ai' ? { date: defaultAiWeek(localDate()), fromHistory: false, drafts: {} } : null;
       if (settingsPage === 'exercises') startExerciseList();
       if (closingLibrary) exerciseList = null;
-      if (settingsPage === 'backups') backups = await store.listBackups();
+      if (settingsPage === 'backups') await loadBackups();
       render(); window.scrollTo(0, 0);
       if (closingLibrary) main.querySelector('[data-section=exercises]').focus({ preventScroll: true });
       return;
@@ -2788,9 +2795,10 @@ document.addEventListener('click', async event => {
     if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
     if (action === 'export-json') download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
+    if (action === 'export-damaged') download(damagedFile(damagedCopy), 'training-notebook-original.json', 'application/json');
     if (action === 'export-login-log') download(JSON.stringify(loginDiagnostics(localStorage), null, 2), 'login-diagnostics.json', 'application/json');
-    if (action === 'refresh-backups') { backups = await store.listBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
-    if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
+    if (action === 'refresh-backups') { await loadBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
+    if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); await loadBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
   } catch (error) { notify(error.message, true); }
 });
 
@@ -3042,7 +3050,7 @@ document.addEventListener('submit', async event => {
       }
       showSaved(form.querySelector('[type="submit"]')); notify('已儲存');
     }
-    if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); backups = await store.listBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
+    if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); await loadBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
   } catch (error) {
     const message = form.querySelector('[data-dialog-error]');
     if (message) { message.hidden = false; message.textContent = error.message; }
@@ -3362,7 +3370,7 @@ async function initialize() {
     }
     catch (error) { loginReturn?.mark('syncError'); notify(error.message, true); }
     finally { if (googleExchange) cloudUI.setLoginState(false, loginError); }
-  } catch (error) { startup?.fail('databaseError'); main.innerHTML = `<section class="card"><h1>${t('暫時無法開啟本機資料')}</h1><p>${esc(t(error.message))}</p><p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p></section>`; setSaveStatus('讀取失敗', true); }
+  } catch (error) { startup?.fail('databaseError'); setSaveStatus('讀取失敗', true); await showRescue(main, { error, store, api: cloudApi, download }); }
   finally {
     bindingReady?.(); firstLogin?.close();
     if (googleExchange) {

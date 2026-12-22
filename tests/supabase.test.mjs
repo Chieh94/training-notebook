@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
+import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, SyncRequestError, hasGoogleCallback, PROJECT_URL, PUBLISHABLE_KEY } from '../src/supabase.mjs';
 
 const storage = () => {
   const values = new Map();
@@ -364,4 +364,10 @@ test('已知離線時不呼叫 fetch', async () => {
   const client = createSupabaseClient({ storage: storage(), online: () => false, fetchImpl: () => { requests++; throw new Error('unexpected fetch'); } });
   await assert.rejects(client.requestOTP('a@example.test'), /目前離線/);
   assert.equal(requests, 0);
+});
+
+test('R8 只有伺服器忙線、逾時與連不上算暫時錯誤', () => {
+  const temporary = status => new SyncRequestError('雲端請求失敗，請稍後再試。', 'REQUEST_FAILED', status).transient;
+  assert.deepEqual([500, 503, 408, 429].map(temporary), [true, true, true, true]);
+  assert.deepEqual([0, 400, 401, 403, 409].map(temporary), [false, false, false, false, false]);
 });

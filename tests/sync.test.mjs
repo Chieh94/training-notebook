@@ -109,7 +109,7 @@ function fakeServer() {
 function setup({ store = memoryStore('local', { editSeq: 1 }), server = fakeServer(), user = 'a', ...options } = {}) {
   let uploads = 0;
   const events = { conflicts: [], switches: [], data: [], statuses: [] };
-  const timers = { entries: new Map(), sequence: 0, setTimeout(callback) { const id = ++this.sequence; this.entries.set(id, callback); return id; }, clearTimeout(id) { this.entries.delete(id); }, flush() { const callbacks = [...this.entries.values()]; this.entries.clear(); callbacks.forEach(callback => callback()); } };
+  const timers = { entries: new Map(), sequence: 0, delays: [], setTimeout(callback, delay) { const id = ++this.sequence; this.delays.push(delay); this.entries.set(id, callback); return id; }, clearTimeout(id) { this.entries.delete(id); }, flush() { const callbacks = [...this.entries.values()]; this.entries.clear(); callbacks.forEach(callback => callback()); } };
   const api = server.client(user);
   const controller = createSyncController({ store, api, timers, now: () => time, newUploadId: () => `id-${++uploads}`, createDefaultState: () => state('default'), onConflict: value => events.conflicts.push(value), onAccountSwitch: value => events.switches.push(value), onData: value => events.data.push(value), onStatus: value => events.statuses.push(value), ...options });
   return { controller, store, server, api, events, timers };
@@ -1053,4 +1053,70 @@ test('R4 沒有 Web Locks 或等不到鎖時照常同步一次', async t => {
   // 拿到鎖之後的錯誤要照原樣丟出，不能再做第二次。
   await assert.rejects(withSyncLock(async () => { runs++; throw new Error('同步錯誤'); }, fakeLocks()), /同步錯誤/);
   assert.equal(runs, 3);
+});
+
+const serverBusy = () => new SyncRequestError('雲端請求失敗，請稍後再試。', 'REQUEST_FAILED', 503);
+async function runRetry(a) { a.timers.flush(); await a.controller.sync({ retry: true }); }
+
+test('R8 前兩次伺服器錯誤、第三次成功時最後顯示已同步', async () => {
+  const a = setup();
+  let failures = 2;
+  a.server.beforeRead = () => { if (failures-- > 0) throw serverBusy(); };
+  await a.controller.start();
+  assert.equal(a.controller.getSnapshot().status, '失敗');
+  assert.deepEqual(a.timers.delays, [10_000]);
+  await runRetry(a);
+  assert.equal(a.controller.getSnapshot().status, '失敗');
+  assert.deepEqual(a.timers.delays, [10_000, 30_000]);
+  await runRetry(a);
+  assert.equal(a.controller.getSnapshot().status, '已同步');
+  assert.equal(a.timers.entries.size, 0);
+  assert.equal(a.server.calls.upload.length, 1);
+});
+test('R8 持續失敗最多自動重試三次，手動同步後重新計算', async () => {
+  const a = setup();
+  a.server.beforeRead = () => { throw serverBusy(); };
+  await a.controller.start();
+  for (let n = 0; n < 3; n++) await runRetry(a);
+  assert.deepEqual(a.timers.delays, [10_000, 30_000, 120_000]);
+  assert.equal(a.server.calls.meta, 4);
+  assert.equal(a.timers.entries.size, 0);
+  await a.controller.sync();
+  assert.deepEqual(a.timers.delays, [10_000, 30_000, 120_000, 10_000]);
+  assert.equal((await a.store.loadBundle()).sync.editSeq, 1);
+});
+test('R8 上傳回應遺失後重試，不會重複上傳', async () => {
+  const a = setup();
+  a.server.afterUpload = () => { a.server.afterUpload = null; throw serverBusy(); };
+  await a.controller.start();
+  assert.equal(a.controller.getSnapshot().status, '失敗');
+  await runRetry(a);
+  assert.equal(a.controller.getSnapshot().status, '已同步');
+  assert.equal(a.server.calls.upload.length, 1);
+});
+test('R8 登入過期、容量已滿、格式不符不自動重試；登出後取消重試', async () => {
+  for (const error of [
+    new SyncRequestError('expired', 'AUTH_EXPIRED', 401),
+    new SyncRequestError('滿了', 'DATA_TOO_LARGE', 400),
+    new SyncRequestError('雲端回應無法讀取，請稍後再試。'),
+  ]) {
+    const a = setup();
+    a.server.beforeRead = () => { throw error; };
+    await a.controller.start();
+    assert.equal(a.timers.entries.size, 0);
+  }
+  const a = setup();
+  a.server.beforeRead = () => { throw serverBusy(); };
+  await a.controller.start();
+  assert.equal(a.timers.entries.size, 1);
+  await a.controller.logout(true);
+  assert.equal(a.timers.entries.size, 0);
+});
+test('R8 在背景時不重試', async () => {
+  const a = setup({ visible: () => false });
+  a.server.beforeRead = () => { throw serverBusy(); };
+  await a.controller.start();
+  const reads = a.server.calls.meta;
+  a.timers.flush(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(a.server.calls.meta, reads);
 });
