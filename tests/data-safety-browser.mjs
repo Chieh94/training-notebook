@@ -1,6 +1,6 @@
 // 第一階段資料安全驗收：封存（P318）。
 import assert from 'node:assert/strict';
-import { addDays, createState, localDate, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
+import { addDays, createState, currentProgram, localDate, reviseProgram, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 
 // count 場超過一年、recent 場在一年內；每場都已結束且有體重。
@@ -75,6 +75,34 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
     const restored = await readState();
     assert.deepEqual(restored.sessions, list[0].state.sessions);
     assert.equal(restored.archive, undefined);
+  }));
+
+  await check('P325 封存時清理一年前沒用到的課表版本：完整備份還在，現用課表與訓練不變', () => fresh(async () => {
+    let state = trainedState(0, 12);
+    // 一年多前連續改了六次課表，沒有任何訓練用到這些版本；4 場舊訓練用第一版。
+    const [first] = state.programs, old = trainedState(4, 0), dates = Array.from({ length: 6 }, (_, i) => addDays(today, -500 + i));
+    first.effectiveDate = old.programs[0].effectiveDate = addDays(today, -520);
+    let plans = { ...old, sessions: [] };
+    dates.forEach((date, i) => {
+      const days = structuredClone(currentProgram(plans).days);
+      days[0].items[0].sets.forEach(set => { set.weight = 60 + i; });
+      plans = reviseProgram(plans, days, date);
+    });
+    state = parseBackup(exportJSON({ ...plans, sessions: [...old.sessions, ...state.sessions.map(session => ({ ...session, id: `recent-${session.id}` }))],
+      progress: { ...state.progress, lastSessionId: `recent-${state.progress.lastSessionId}` } }));
+    await load(state);
+    await startAndConfirm();
+    await waitFor(async () => (await readState()).archive);
+    const after = await readState(), [backup] = await backups();
+    assert.equal(state.programs.length, 7);
+    assert.ok(after.programs.length < state.programs.length);
+    assert.deepEqual(currentProgram(after), currentProgram(state));
+    assert.deepEqual(after.sessions.slice(0, 12), state.sessions.slice(4));
+    assert.deepEqual(backup.state.programs, state.programs, '備份含全部舊版本');
+    await send('Page.reload');
+    await waitFor("document.querySelector('#start-form')");
+    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.restoreBackup(${backup.id});s.close()})()`);
+    assert.deepEqual((await readState()).programs, state.programs);
   }));
 
   await check('P318 超過五場先詢問：取消時訓練照存、舊紀錄不動；同意才備份並封存', () => fresh(async () => {

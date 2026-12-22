@@ -88,6 +88,12 @@ export function id(prefix, existingIds = []) {
   return `${prefix}-${sequence}`;
 }
 
+// 舊課表版本會被清理，編號一律接在最大的後面，不沿用空出來的號碼。
+export function nextProgramId(programs) {
+  const numbers = programs.map(program => Number(/^program-(\d{1,9})$/.exec(program.id)?.[1] ?? 0));
+  return `program-${Math.max(0, ...numbers) + 1}`;
+}
+
 export function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -266,7 +272,7 @@ export function initializeProgressionRoles(state, date) {
   if (source.days.every(day => day.items.every(card => card.progression))) return marked;
   const program = clone(source);
   delete program.autoClearedRpe;
-  program.id = id('program', state.programs.map(entry => entry.id));
+  program.id = nextProgramId(state.programs);
   program.effectiveDate = assertDate(date);
   program.progressionDefaults ??= progressionDefaults();
   fillProgressionRoles(state, program.days, program.id);
@@ -278,7 +284,7 @@ export function initializeActivePlan(state, date) {
   const initialized = initializeProgressionRoles(state, date);
   const previous = currentProgram(initialized);
   const moves = new Map(state.exercises.map(move => [move.id, move]));
-  const programId = previous.id === state.currentProgramId ? id('program', state.programs.map(program => program.id)) : previous.id;
+  const programId = previous.id === state.currentProgramId ? nextProgramId(state.programs) : previous.id;
   let changed = false;
   const days = previous.days.map(day => ({ ...day, items: day.items.map(card => {
     if (card.loadEquipment) return card;
@@ -477,7 +483,7 @@ export function reviseProgram(state, days, date, defaults) {
   const stored = currentProgram(state);
   const previous = activeProgressionProgram(stored);
   if (defaults === undefined) defaults = previous.progressionDefaults;
-  const programId = id('program', state.programs.map(entry => entry.id));
+  const programId = nextProgramId(state.programs);
   // Saving an individual rule for the first time also freezes its inherited defaults.
   if (defaults === undefined && days.some(day => day.items.some(item => item.progression))) defaults = progressionDefaults();
   if (defaults !== undefined) validateProgressionDefaults(defaults);
@@ -751,6 +757,10 @@ function plannedItemSnapshot(state, program, item) {
   return snapshot;
 }
 
+// 去掉目標 RPE 後的課表內容，用來找「自動清 RPE 的副本」是從哪一版來的。
+export const clearedProgram = program => ({ defaults: program.progressionDefaults, days: program.days.map(d => ({ ...d,
+  items: d.items.map(card => ({ ...card, sets: card.sets.map(set => ({ ...set, rpe: null })) })) })) });
+
 function programsBeforeActivation(programs, day, plan) {
   if (!plan.progression) return null;
   const index = programs.findIndex(program => program.id === plan.progressionSince);
@@ -763,12 +773,10 @@ function programsBeforeActivation(programs, day, plan) {
   const older = new Set(programs.slice(0, index).map(program => program.id));
   // A workout opened before activation can be saved later as an RPE-cleared copy.
   // Only attribute such a copy to the old plan if every possible original predates activation.
-  const cleared = program => ({ defaults: program.progressionDefaults, days: program.days.map(d => ({ ...d,
-    items: d.items.map(card => ({ ...card, sets: card.sets.map(set => ({ ...set, rpe: null })) })) })) });
   for (let i = index + 1; i < programs.length; i++) {
     if (!programs[i].autoClearedRpe) continue;
-    const copy = cleared(programs[i]);
-    const originals = programs.slice(0, i).filter(p => !p.autoClearedRpe && sameProgressionConfig(cleared(p), copy));
+    const copy = clearedProgram(programs[i]);
+    const originals = programs.slice(0, i).filter(p => !p.autoClearedRpe && sameProgressionConfig(clearedProgram(p), copy));
     if (originals.length && originals.every(p => older.has(p.id))) older.add(programs[i].id);
   }
   return older;
@@ -931,7 +939,7 @@ export function saveSession(state, session) {
     if (programSets(source).some(set => filled(set.rpe))) {
       // 既有版本仍被歷史引用；另存新版本讓舊客戶端也能逐組核對本場快照。
       const program = clone(source);
-      program.id = id('program', programs.map(entry => entry.id));
+      program.id = nextProgramId(programs);
       program.effectiveDate = session.date;
       program.autoClearedRpe = true;
       for (const set of programSets(program)) set.rpe = null;

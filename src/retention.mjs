@@ -1,6 +1,9 @@
 // P312／P316：逐組紀錄保留最近 52 週（加上本週），更早且已結束的訓練壓成每週摘要。
 // 本機與雲端是同一份資料，所以裁切後兩邊一致；完整舊資料請用「下載備份檔」自行保存。
-import { ARCHIVE_VERSION, addDays, recordRows, personalRecords, weekStart } from './core.mjs';
+// P325：封存時一併清理沒有任何現存資料會用到的舊課表版本。
+import { ARCHIVE_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, recordRows, personalRecords, weekStart } from './core.mjs';
+import { sameProgressionConfig } from './progression.mjs';
+import { groupFields } from './training-groups.mjs';
 import { sessionChartPoints } from './history.mjs';
 import { expandArchive, packArchive } from './archive.mjs';
 
@@ -29,6 +32,50 @@ export function archivableSessions(state, today) {
     && session.id !== state.progress.lastSessionId);
 }
 
+// 只留第一張卡、不帶升降重；讓較新版本的「從哪一版起算」仍指得到。
+function anchorOnly(program) {
+  if (program.days.length === 1 && program.days[0].items.length === 1 && !program.progressionDefaults) return program;
+  const { progression, progressionSince, autoProgression, autoProgressionSession, ...card } = program.days[0].items[0];
+  for (const key of Object.keys(groupFields(card))) delete card[key];
+  const { progressionDefaults, ...rest } = program;
+  return { ...rest, days: [{ ...program.days[0], items: [card] }] };
+}
+
+// 只處理一年前就被下一版取代、而且現存訓練、升降重判斷與週報都用不到的版本：
+// 沒有任何版本指到它就移除；仍被當作起算版本編號時，只留編號、日期與第一張卡。
+export function prunePrograms(state, before) {
+  const { programs } = state;
+  const index = new Map(programs.map((program, i) => [program.id, i]));
+  const full = new Set();
+  const visit = i => {
+    if (i === undefined || i < 0 || full.has(i)) return;
+    full.add(i);
+    // 自動清 RPE 的副本要靠內容相同的原版判斷屬於啟用前或啟用後。
+    if (programs[i].autoClearedRpe) {
+      const copy = clearedProgram(programs[i]);
+      programs.slice(0, i).forEach((program, j) => { if (sameProgressionConfig(clearedProgram(program), copy)) visit(j); });
+    }
+  };
+  // 第一版是週報判斷「有沒有改課表」的起點。
+  visit(0);
+  visit(index.get(state.currentProgramId));
+  // 目前課表每張卡的升降重從哪一版起算，要看那一版與它的前一版。
+  for (const day of currentProgram(state).days) for (const item of day.items) {
+    const i = index.get(item.progressionSince);
+    if (i === undefined) continue;
+    visit(i);
+    visit(programs.slice(0, i).findLastIndex(program => !program.autoClearedRpe));
+  }
+  programs.forEach((program, i) => {
+    const replaced = programs[i + 1]?.effectiveDate;
+    if (!(program.effectiveDate < before && replaced < before)) visit(i);
+  });
+  for (const session of state.sessions) visit(index.get(session.programId));
+  const anchors = new Set([...full].flatMap(i => programs[i].days.flatMap(day => day.items.map(item => item.progressionSince))));
+  const result = programs.flatMap((program, i) => full.has(i) ? [program] : anchors.has(program.id) ? [anchorOnly(program)] : []);
+  return result.length === programs.length && result.every((program, i) => program === programs[i]) ? programs : result;
+}
+
 export function archiveOldSessions(state, today) {
   const before = archiveBefore(today);
   const old = archivableSessions(state, today);
@@ -52,8 +99,30 @@ export function archiveOldSessions(state, today) {
     points, records: recordRows(old, previous.records),
     bodyweights: [...bodyweights.values()].sort((a, b) => a.date.localeCompare(b.date)),
   });
-  return { ...state, schemaVersion: Math.max(state.schemaVersion, ARCHIVE_VERSION),
+  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ARCHIVE_VERSION),
     sessions: state.sessions.filter(session => !archived.has(session.id)), archive };
+  return { ...next, programs: prunePrograms(next, before) };
+}
+
+// 清理前後，現存訓練的課表、每張卡的升降重結果與一年內每週週報都必須相同。
+function verifyPrograms(previous, next, today) {
+  const check = (valid, reason) => {
+    if (!valid) throw Object.assign(new Error(`Archive check failed: ${reason}`), { code: 'ARCHIVE_CHECK_FAILED' });
+  };
+  const before = archiveBefore(today);
+  const full = { ...next, programs: previous.programs };
+  check(JSON.stringify(next.programs) === JSON.stringify(prunePrograms(full, before)), 'programs');
+  if (JSON.stringify(next.programs) === JSON.stringify(previous.programs)) return;
+  const kept = new Set(next.programs.map(program => program.id));
+  check(kept.has(next.currentProgramId) && next.sessions.every(session => kept.has(session.programId)), 'program references');
+  const used = new Set([next.currentProgramId, ...next.sessions.map(session => session.programId)]);
+  const content = programs => JSON.stringify(programs.filter(program => used.has(program.id)));
+  check(content(next.programs) === content(previous.programs), 'used programs');
+  const results = state => JSON.stringify(currentProgram(state).days.map(day => day.items.map(item => currentProgression(state, day.day, item.id, today))));
+  check(results(full) === results(next), 'progression');
+  for (let week = before; week <= today; week = addDays(week, 7)) {
+    check(exportWeekly(full, week, today) === exportWeekly(next, week, today), 'weekly report');
+  }
 }
 
 // 封存寫入前的核對：場次、逐組紀錄與摘要都要對得起來，任何一項不符就丟出錯誤，由呼叫端整筆回滾。
@@ -68,8 +137,9 @@ export function verifyArchive(previous, next, today) {
   check(next.sessions.length === previous.sessions.length - removed.length, 'session count');
   check(rowCount(next.sessions) === rowCount(previous.sessions) - rowCount(removed), 'set count');
   check(same(next.sessions, previous.sessions.filter(session => !removedIds.has(session.id))), 'kept sessions');
-  const rest = ({ sessions, archive, schemaVersion, ...others }) => others;
+  const rest = ({ sessions, archive, schemaVersion, programs, ...others }) => others;
   check(same(rest(next), rest(previous)), 'other data');
+  verifyPrograms(previous, next, today);
 
   const before = expandArchive(previous.archive), after = expandArchive(next.archive);
   const weekKey = entry => JSON.stringify([entry.exerciseId, entry.line.key, weekStart(entry.point.date)]);
