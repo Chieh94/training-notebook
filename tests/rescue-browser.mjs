@@ -172,11 +172,16 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
   const signIn = () => evaluate(`localStorage.setItem('training-notebook-auth-v1', ${JSON.stringify(JSON.stringify({ access_token: 'access-a', refresh_token: 'refresh-a', expires_at: 9999999999, user: fixture.accounts.a }))})`);
   // 登入後重新整理會先讀一次雲端；等讀完再做下一步，避免請求被下一次重新整理打斷。
   const reloadSynced = async selector => {
-    const calls = fixture.documentReads.length + fixture.calls.length;
+    const quiet = async () => {
+      let count;
+      do { count = fixture.calls.length; await new Promise(resolve => setTimeout(resolve, 400)); } while (fixture.calls.length !== count);
+    };
+    await quiet();
+    const reads = () => fixture.calls.filter(call => call.method === 'GET' && call.pathname === RETRY_URL).length, before = reads();
     await reload(selector);
-    await waitFor(() => fixture.documentReads.length + fixture.calls.length > calls);
+    await waitFor(() => reads() > before);
     await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await quiet();
   };
   const draftKeys = () => evaluate("Object.keys(localStorage).filter(name=>name.startsWith('training-notebook-draft-v1:')).length");
 
