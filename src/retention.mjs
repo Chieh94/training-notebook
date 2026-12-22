@@ -5,6 +5,8 @@ import { sessionChartPoints } from './history.mjs';
 import { expandArchive, packArchive } from './archive.mjs';
 
 export const RETENTION_WEEKS = 52;
+// P318：一次最多自動封存這麼多場；超過就停下來問，避免手機日期錯誤時大量封存。
+export const AUTO_ARCHIVE_LIMIT = 5;
 
 export function archiveBefore(today) {
   return addDays(weekStart(today), -7 * RETENTION_WEEKS);
@@ -20,10 +22,16 @@ function better(candidate, current, line) {
   return candidate.point.date >= current.point.date;
 }
 
+// today 必須是裝置的實際今天，不可傳使用者選的訓練日期（P318）。
+export function archivableSessions(state, today) {
+  const before = archiveBefore(today);
+  return state.sessions.filter(session => session.counted && session.ended && session.date < before
+    && session.id !== state.progress.lastSessionId);
+}
+
 export function archiveOldSessions(state, today) {
   const before = archiveBefore(today);
-  const old = state.sessions.filter(session => session.counted && session.ended && session.date < before
-    && session.id !== state.progress.lastSessionId);
+  const old = archivableSessions(state, today);
   if (!old.length) return state;
   const previous = expandArchive(state.archive);
   const records = personalRecords(old, previous.records);
@@ -46,4 +54,37 @@ export function archiveOldSessions(state, today) {
   });
   return { ...state, schemaVersion: Math.max(state.schemaVersion, ARCHIVE_VERSION),
     sessions: state.sessions.filter(session => !archived.has(session.id)), archive };
+}
+
+// 封存寫入前的核對：場次、逐組紀錄與摘要都要對得起來，任何一項不符就丟出錯誤，由呼叫端整筆回滾。
+export function verifyArchive(previous, next, today) {
+  const check = (valid, reason) => {
+    if (!valid) throw Object.assign(new Error(`Archive check failed: ${reason}`), { code: 'ARCHIVE_CHECK_FAILED' });
+  };
+  const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  const removed = archivableSessions(previous, today);
+  const removedIds = new Set(removed.map(session => session.id));
+  const rowCount = sessions => sessions.reduce((sum, session) => sum + session.rows.length, 0);
+  check(next.sessions.length === previous.sessions.length - removed.length, 'session count');
+  check(rowCount(next.sessions) === rowCount(previous.sessions) - rowCount(removed), 'set count');
+  check(same(next.sessions, previous.sessions.filter(session => !removedIds.has(session.id))), 'kept sessions');
+  const rest = ({ sessions, archive, schemaVersion, ...others }) => others;
+  check(same(rest(next), rest(previous)), 'other data');
+
+  const before = expandArchive(previous.archive), after = expandArchive(next.archive);
+  const weekKey = entry => JSON.stringify([entry.exerciseId, entry.line.key, weekStart(entry.point.date)]);
+  const summaries = new Map(after.points.map(entry => [weekKey(entry), entry]));
+  check(summaries.size === after.points.length, 'duplicate summary');
+  const sources = [...before.points, ...sessionChartPoints(removed, personalRecords(removed, before.records))];
+  for (const entry of sources) {
+    const kept = summaries.get(weekKey(entry));
+    check(kept && (same(kept.point.value, entry.point.value) || better(kept, entry, entry.line)), 'weekly summary');
+  }
+  check(summaries.size === new Set(sources.map(weekKey)).size, 'summary count');
+  const best = state => recordRows(state.sessions, expandArchive(state.archive).records).map(({ exercise, side, actual }) =>
+    JSON.stringify([exercise.id, exercise.mode, exercise.weightBasis, side ?? null, actual.weight, actual.weightLb ?? null, actual.value])).sort();
+  check(same(best(previous), best(next)), 'personal records');
+  const weights = new Set(after.bodyweights.map(entry => weekStart(entry.date)));
+  const weighed = [...before.bodyweights, ...removed.filter(session => session.bodyweight != null)];
+  check(weighed.every(entry => weights.has(weekStart(entry.date))), 'bodyweights');
 }

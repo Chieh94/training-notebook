@@ -4,7 +4,7 @@ import { addDays, createState, exerciseInUse, personalRecords, saveSession, star
 import { exportJSON, parseBackup, validateState } from '../src/storage.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { archivedRecordRows } from '../src/archive.mjs';
-import { archiveBefore, archiveOldSessions } from '../src/retention.mjs';
+import { archivableSessions, archiveBefore, archiveOldSessions, AUTO_ARCHIVE_LIMIT, verifyArchive } from '../src/retention.mjs';
 
 // 兩年、每週四練；第 10 週做出一次很重的深蹲（歷來最佳），之後都比它輕。
 function twoYears(count = 416, start = '2024-12-02') {
@@ -123,4 +123,40 @@ test('P312：摘要資料被竄改或格式版本不足時整份拒絕', () => {
     const copy = structuredClone(result); change(copy);
     assert.throws(() => parseBackup(JSON.stringify(copy)), String(change));
   }
+});
+
+test('P318：封存後核對場次、逐組與摘要都相符才算成功，連續封存也成立', () => {
+  const { state, today } = twoYears();
+  const first = archiveOldSessions(state, addDays(today, -70));
+  verifyArchive(state, first, addDays(today, -70));
+  verifyArchive(first, archiveOldSessions(first, today), today);
+});
+
+test('P318：核對能抓到少一場、少一組、改到保留紀錄、摘要遺漏、摘要變差、PR 與體重遺失', () => {
+  const { state, today } = twoYears();
+  const good = archiveOldSessions(state, today);
+  const broken = {
+    '少一場': value => { value.sessions.shift(); },
+    '少一組': value => { value.sessions[0].rows.pop(); },
+    '改到保留紀錄': value => { value.sessions[0].rows[0].actual.weight += 1; },
+    '改到課表': value => { value.programs[0].days[0].items.pop(); },
+    '摘要遺漏': value => { value.archive.points.pop(); },
+    '摘要變差': value => { value.archive.points.find(point => point.value > 0).value = 0; },
+    'PR 遺失': value => { value.archive.records = []; },
+    '體重遺失': value => { value.archive.bodyweights.shift(); },
+  };
+  for (const [name, change] of Object.entries(broken)) {
+    const copy = structuredClone(good); change(copy);
+    assert.throws(() => verifyArchive(state, copy, today), { code: 'ARCHIVE_CHECK_FAILED' }, name);
+  }
+});
+
+test('P318：封存只看傳入的實際今天；補登舊日期或已有未來日期的紀錄都不影響範圍', () => {
+  const { state, today } = twoYears(8, '2026-11-30');
+  const future = { ...startSession(state, 1, '2027-12-22', 'future'), ended: true };
+  future.rows[0] = updateRow(future.rows[0], { value: 5, weight: 60 }, true);
+  const saved = saveSession(state, future);
+  assert.equal(archivableSessions(saved, today).length, 0);
+  assert.equal(archiveOldSessions(saved, today), saved);
+  assert.ok(archivableSessions(saved, '2027-12-22').length > AUTO_ARCHIVE_LIMIT, '手機日期跳一年會超過自動上限');
 });

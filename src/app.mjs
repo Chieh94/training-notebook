@@ -18,7 +18,6 @@ import { activeProgressionProgram, effectiveProgression } from './progression.mj
 import { exerciseFigure } from './exercise-figures.mjs';
 import { featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
 import { archivedRecordRows } from './archive.mjs';
-import { archiveOldSessions } from './retention.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
@@ -639,7 +638,7 @@ function renderTraining() {
   const today = localDate();
   const [latest, ...older] = state.sessions.filter(session => !session.ended).reverse().sort((a, b) => b.date.localeCompare(a.date));
   const homeDay = days[next - 1];
-  const start = `<form id="start-form">${datePill(t('訓練日期'), trainingDateCaption(today), today, 'name="date"')}
+  const start = `<form id="start-form">${datePill(t('訓練日期'), trainingDateCaption(today), today, `name="date" max="${today}"`)}
     <div class="home-choices"><h2>${dayName(next)}</h2><label class="picker-pill change-training"><span class="pill-face">⇄ ${t('換訓練日')}</span>
       <select name="day" aria-label="${t('換訓練日')}">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${dayName(day.day)}</option>`).join('')}</select></label></div>
     <details class="home-preview"><summary>${homeOverview(homeDay)}</summary><p class="muted home-exercises">${esc(dayExercises(homeDay))}</p></details>
@@ -2041,12 +2040,13 @@ async function addByName(name, context) {
 async function saveActive() {
   if (!activeSession) return;
   const snapshot = clone(activeSession);
-  let next = core.saveSession(state, snapshot);
-  // P312：新一場訓練第一次計次時，把一年前的訓練壓成每週摘要。
-  if (next !== state && !state.sessions.some(item => item.id === snapshot.id)) next = archiveOldSessions(next, snapshot.date);
+  const next = core.saveSession(state, snapshot);
+  const firstSave = next !== state && !state.sessions.some(item => item.id === snapshot.id);
   const saved = next.sessions.find(item => item.id === snapshot.id);
   if (saved) {
     await persist(next);
+    // P312／P318：新一場訓練先存好，再另外封存一年前的訓練；封存失敗不影響這場。
+    if (firstSave) void archiveHistory();
     if (activeSession?.id !== saved.id) return;
     activeSession.counted = true;
     activeSession.programId = saved.programId;
@@ -2054,6 +2054,31 @@ async function saveActive() {
     const button = main.querySelector('[data-action=delete-session]');
     if (button) button.hidden = false;
   }
+}
+async function archiveHistory(limit) {
+  const waiting = saveQueue;
+  const run = waiting.then(async () => {
+    const version = localEditVersion;
+    const result = await store.archiveOld({ limit });
+    // 封存期間又有新修改時，保留畫面資料；下一次開始訓練再封存。
+    if (result.status === 'done' && version === localEditVersion) {
+      state = result.state;
+      syncController?.saved().catch(error => notify(error.message, true));
+    }
+    return result;
+  });
+  // 封存失敗不算存檔失敗；前一筆存檔的失敗仍要讓後續流程看得到。
+  saveQueue = waiting.then(() => run.then(() => {}, () => {}));
+  let result;
+  try { result = await run; }
+  catch {
+    if (await waiting.then(() => true, () => false)) notify('舊紀錄沒有封存，原始資料完整保留。', true);
+    return;
+  }
+  if (result.status !== 'confirm') return;
+  const message = t('有 {count} 場一年前的訓練（{from}–{to}）可壓成每週摘要，逐組紀錄會移除。\n\n這台裝置的今天是 {today}。日期不對請按「取消」。\n\n封存前會先留一份完整備份。要封存嗎？',
+    { count: result.count, from: formatDate(result.from), to: formatDate(result.to), today: formatDate(result.today) });
+  if (confirm(message)) await archiveHistory(result.count);
 }
 async function deleteActiveSession() {
   const session = activeSession;
@@ -2745,7 +2770,10 @@ document.addEventListener('submit', async event => {
       } finally { dumbbellDialog.inert=false; }
       return;
     }
-    if (form.id === 'start-form') { weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
+    if (form.id === 'start-form') {
+      // P318：訓練日期最晚是實際今天，直接塞值也擋下。
+      if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
+      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'exercise-match-form') {
       const submit = form.querySelector('[type=submit]');
@@ -2916,6 +2944,14 @@ main.addEventListener('toggle', event => {
   else openMuscles.delete(group.dataset.muscle);
 }, true);
 
+// 畫面開著跨過午夜時，日期上限跟著更新。
+function refreshTrainingDateLimit() {
+  const input = main.querySelector('#start-form [name=date]');
+  if (input) input.max = localDate();
+}
+document.addEventListener('pointerdown', refreshTrainingDateLimit, { capture: true, passive: true });
+document.addEventListener('focusin', refreshTrainingDateLimit);
+
 document.addEventListener('input', event => {
   const input = event.target;
   if (input.form?.dataset.section === 'personal' && input.name) {
@@ -3085,6 +3121,10 @@ document.addEventListener('change', async event => {
     }
     if (input.form?.id === 'start-form') {
       const caption = input.closest('.picker-pill')?.querySelector('.pill-caption');
+      if (input.name === 'date' && input.value > localDate()) {
+        input.value = localDate();
+        notify('訓練日期不能晚於今天。', true);
+      }
       if (input.name === 'date') caption.textContent = trainingDateCaption(input.value);
       if (input.name === 'day') {
         const day = Number(input.value), data = program().days[day - 1];
@@ -3294,6 +3334,8 @@ export async function waitForFirstLogin() {
   await syncController?.waitForFirstLogin();
   await progress.waitForLogin();
 }
+// 等目前排隊的存檔與封存完成。
+export function whenIdle() { return saveQueue.catch(() => {}); }
 export async function prepareForUpdate() {
   await waitForFirstLogin();
   try { await saveQueue; }

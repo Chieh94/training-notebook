@@ -10,6 +10,7 @@ import { ARCHIVE_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGH
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
+import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, verifyArchive } from './retention.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -746,12 +747,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
           if (backup && previous) {
             // 取代前的自動備份只留最近 MAX_BACKUPS 份，與雲端歷史相同。
             const backups = transaction.objectStore('backups');
-            backups.add({ createdAt: new Date().toISOString(), state: previous.state }).onsuccess = () => {
-              backups.getAllKeys().onsuccess = event => {
-                const keys = event.target.result;
-                for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BACKUPS))) backups.delete(key);
-              };
-            };
+            backups.add({ createdAt: new Date().toISOString(), state: previous.state }).onsuccess = () => trimBackups(backups);
           }
           const put = documents.put({ key: 'current', ...result });
           put.onsuccess = () => { if (!guard()) { cancelled = true; transaction.abort(); } };
@@ -759,6 +755,61 @@ export async function openStore(name = DB_NAME, today = localDate) {
       };
       transaction.oncomplete = () => resolve(guard() ? structuredClone(result) : null);
       transaction.onabort = () => cancelled ? resolve(null) : reject(operationError || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。')));
+      transaction.onerror = () => {};
+    });
+  }
+  function trimBackups(backups) {
+    backups.getAllKeys().onsuccess = event => {
+      const keys = event.target.result;
+      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BACKUPS))) backups.delete(key);
+    };
+  }
+  // P318：封存前先寫入完整備份並讀回核對，封存後再核對場次、逐組與摘要。
+  // 全部在同一筆交易；任何一步失敗都整筆回滾，原始資料不變。
+  function archiveOld({ limit = AUTO_ARCHIVE_LIMIT } = {}) {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(['documents', 'backups'], 'readwrite', { durability: 'strict' });
+      const documents = transaction.objectStore('documents'), backups = transaction.objectStore('backups');
+      let result = { status: 'none' }, operationError = null;
+      const step = operation => event => {
+        try { operation(event.target.result); }
+        catch (error) { operationError = error; transaction.abort(); }
+      };
+      const same = (left, right) => {
+        if (JSON.stringify(left) !== JSON.stringify(right)) throw Object.assign(new Error('Archive check failed: stored copy'), { code: 'ARCHIVE_CHECK_FAILED' });
+      };
+      documents.get('current').onsuccess = step(record => {
+        if (!record) return;
+        const previous = cleanState(record.state), date = today();
+        const old = archivableSessions(previous, date);
+        if (!old.length) return;
+        if (old.length > limit) {
+          const dates = old.map(session => session.date).sort();
+          result = { status: 'confirm', count: old.length, from: dates[0], to: dates.at(-1), today: date };
+          return;
+        }
+        backups.add({ createdAt: new Date().toISOString(), state: previous }).onsuccess = step(id => {
+          backups.get(id).onsuccess = step(backup => {
+            same(backup?.state, previous);
+            const archived = archiveOldSessions(previous, date);
+            verifyArchive(previous, archived, date);
+            const state = cleanState(archived);
+            const sync = validSync(structuredClone(record.sync ?? initialSync(record.state, true)));
+            delete sync.progressionBackfillOnly;
+            Object.assign(sync, { editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() });
+            documents.put({ key: 'current', state, sync }).onsuccess = step(() => {
+              documents.get('current').onsuccess = step(saved => {
+                same(saved.state, state);
+                verifyArchive(previous, saved.state, date);
+                trimBackups(backups);
+                result = { status: 'done', count: old.length, state };
+              });
+            });
+          });
+        });
+      });
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(operationError || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。')));
       transaction.onerror = () => {};
     });
   }
@@ -802,6 +853,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
       }, Boolean(change.backup), guard);
     },
     save(state, { expectedState } = {}) { return write(state, false, expectedState); },
+    archiveOld,
     importJSON(text) { return write(parseBackup(text), true); },
     async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },
     async restoreBackup(id) {

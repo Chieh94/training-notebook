@@ -30,6 +30,7 @@ import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
 import { checkBackfill } from '../tests/progression-backfill-browser.mjs';
 import { checkProgressFlows, createUpdateFixture } from '../tests/progress-browser.mjs';
+import { checkArchiveSafety } from '../tests/data-safety-browser.mjs';
 import { checkGoogleReturns } from '../tests/google-return-browser.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -283,6 +284,8 @@ try {
     }
   }
   cloudFixture = createCloudFixture(origin + '/');
+  await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
+  if (process.env.BROWSER_CHECK_ONLY === 'data-safety') { assert.deepEqual(errors, []); console.log(`證據：${output}`); browser.kill(); server.close(); process.exit(0); }
   await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
   cloudFixture = createCloudFixture(origin + '/');
