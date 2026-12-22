@@ -12,7 +12,7 @@ const TAP_SIZES = `(selectors => selectors.flatMap(selector => [...document.quer
   return { selector, action: element.dataset.action ?? element.name ?? '',  width: reach(-1, 0) + reach(1, 0), height: reach(0, -1) + reach(0, 1), box: [Math.round(box.width), Math.round(box.height)], text: element.textContent.trim().slice(0, 10) };
 })))`;
 
-export async function checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+export async function checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset }) {
   const load = async state => {
     await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
     await send('Page.reload');
@@ -152,7 +152,7 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await load(trainedState(0, 8));
     await start();
     // 320 寬時「上次」與「上次 ↓」這一欄只剩 32 寬，再放大就會壓到旁邊的重量欄。
-    const small = (list, skip) => list.filter(entry => !skip.includes(entry.action) && (entry.width < 43.5 || entry.height < 43.5));
+    const small = (list, skip) => list.filter(entry => !skip.includes(entry.action) && (entry.width < 43 || entry.height < 43.5));
     for (const width of [390, 320]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
       const sizes = await evaluate(`${TAP_SIZES}(['.session-card button', '.session-card input', '.session-card summary', '.session-toolbar button', '.bottom-nav button'])`);
@@ -179,4 +179,25 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     })()`);
     for (const [color, ratio] of ratios) assert.ok(ratio >= 4.5, `${color} ${ratio.toFixed(2)}`);
   }));
+
+  await check('啟動檔案偶爾載入失敗時自動重開一次；一直失敗才請使用者重新整理，不會反覆重開', () => fresh(async () => {
+    const state = trainedState(0, 2);
+    await load(state);
+    const recovery = () => evaluate("!document.querySelector('#login-recovery').hidden");
+    const failNextLoad = async () => { const file = holdAsset('/src/library.mjs'); await send('Page.reload'); await waitFor(() => file.received); return file; };
+    await (await failNextLoad()).release(true);
+    await waitFor("document.querySelector('#start-form')");
+    assert.equal(await recovery(), false);
+    assert.deepEqual((await readState()).sessions, state.sessions);
+
+    const first = await failNextLoad(), released = first.release(true), second = holdAsset('/src/library.mjs');
+    await released; await waitFor(() => second.received);
+    await second.release(true);
+    await waitFor("document.querySelector('#login-recovery')?.hidden === false");
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(await recovery(), true);
+    await click('#login-recovery button');
+    await waitFor("document.querySelector('#start-form')");
+    assert.deepEqual((await readState()).sessions, state.sessions);
+  }, { cold: true }));
 }

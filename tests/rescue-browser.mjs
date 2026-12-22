@@ -100,9 +100,10 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
   await check('R8 雲端短暫忙線後自動重試，不用再按同步', () => fresh(async () => {
     fixture.rows.clear();
     await send('Page.addScriptToEvaluateOnNewDocument', { source: "window.retryDelays=[];const realTimeout=window.setTimeout;window.setTimeout=(fn,delay,...rest)=>{if(delay===10000||delay===30000){window.retryDelays.push(delay);delay=50}return realTimeout(fn,delay,...rest)};" });
+    // 忙線只加在重新整理後的頁面；舊頁面離開時的最後一次同步不會先用掉。
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.busyReplies=2;const realFetch=window.fetch;window.fetch=(url,...rest)=>String(url?.url??url).includes('${RETRY_URL}')&&window.busyReplies-->0?Promise.resolve(new Response('{}',{status:503,headers:{'Content-Type':'application/json'}})):realFetch(url,...rest)` });
     await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
     await evaluate(`localStorage.setItem('training-notebook-auth-v1', ${JSON.stringify(JSON.stringify({ access_token: 'access-a', refresh_token: 'refresh-a', expires_at: 9999999999, user: fixture.accounts.a }))})`);
-    fixture.failNext(RETRY_URL); fixture.failNext(RETRY_URL);
     await reload('#start-form');
     await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
     assert.deepEqual(await evaluate("window.retryDelays.filter((delay,index)=>index<2)"), [10000, 30000]);

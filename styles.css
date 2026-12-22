@@ -1029,7 +1029,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .session-tools button::before { inset: -5px; }
 .session-title .rest-setting { overflow: visible; }
 .session-title .rest-setting::before { inset: -8px -1px; }
-.set-columns button::before { inset: -5px -2px; }
+.set-columns button::before { inset: -5px 0; }
 .session-row .set-number::before { inset: 0 0 0 -10px; }
 .session-row .field::before { inset: -3px -1.5px; }
 .session-row button.confirm::before { inset: -8px; }

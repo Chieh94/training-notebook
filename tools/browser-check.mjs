@@ -320,7 +320,7 @@ try {
   if (runs('rescue')) await checkRescue({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin, fixture: cloudFixture });
   if (runs('speed')) await checkSaveSpeed({ check, fresh, evaluate, send, click, waitFor, readState });
   keepDrafts = false;
-  if (runs('usability')) await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+  if (runs('usability')) await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset });
   if (runs('cards')) {
   await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
