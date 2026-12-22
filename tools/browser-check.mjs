@@ -242,6 +242,10 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `${origin}/` });
   await waitFor("document.querySelector('#start-form') !== null");
+  // 既有檢查用重新整理當作「回到乾淨畫面」，所以開頁前先清掉上一步留下的草稿；草稿接回由 rescue 部分專門檢查。
+  const clearDrafts = () => send('Page.addScriptToEvaluateOnNewDocument', { source: `try { for (const name of Object.keys(localStorage)) if (name.startsWith('training-notebook-draft-v1:')) localStorage.removeItem(name); } catch { /* about:blank 沒有儲存空間。 */ }` });
+  let keepDrafts = false;
+  await clearDrafts();
   const fresh = async (operation, { cold = false } = {}) => {
     const previous = sessionId;
     const { browserContextId } = await send('Target.createBrowserContext', {}, null);
@@ -249,6 +253,7 @@ try {
       const { targetId } = await send('Target.createTarget', { browserContextId, url:'about:blank' }, null);
       ({ sessionId } = await send('Target.attachToTarget', {targetId, flatten:true}, null));
       await send('Page.enable'); await send('Runtime.enable');
+      if (!keepDrafts) await clearDrafts();
       await send('Fetch.enable', { patterns:[{urlPattern:'*'}] });
       if (cold) {
         await send('Network.enable');
@@ -300,7 +305,9 @@ try {
   cloudFixture = createCloudFixture(origin + '/');
   if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
   if (runs('tabs')) await checkTabSafety({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin });
+  keepDrafts = true;
   if (runs('rescue')) await checkRescue({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin, fixture: cloudFixture });
+  keepDrafts = false;
   if (runs('cards')) {
   await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });

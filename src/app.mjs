@@ -2950,7 +2950,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'start-form') {
       // P318：訓練日期最晚是實際今天，直接塞值也擋下。
       if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
-      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); render(); }
+      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); startedAs = JSON.stringify(activeSession); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'exercise-match-form') {
       const submit = form.querySelector('[type=submit]');
@@ -3446,17 +3446,12 @@ async function initialize() {
 }
 // R6：還沒計次的訓練與還沒儲存的課表。內容只存在這台裝置，重新整理或 App 被關閉後接回。
 const drafts = createDrafts({ storage: timerSourceStorage, tabStorage: timerStorage });
-let draftsReady = false, draftTimer, attachedDrafts = null;
-function sessionHasInput(session) {
-  return Boolean(session && !session.counted && (session.rows.some(row => row.actual.value != null || row.actual.rpe != null
-    || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row)))
-    || session.notes || session.bodyweight != null || Object.keys(session.rackPositions).length));
-}
-// 自動帶入的建議每次打開課表都會重新算，不算使用者的修改。
-function planWithoutSuggestions() {
+let draftsReady = false, draftTimer, attachedDrafts = null, startedAs = null; // startedAs：剛開始、還沒動過的訓練內容。
+// 自動帶入的建議每次打開課表都會重新算，不算使用者的修改。keepUndone 保留使用者按過的「還原這次調整」。
+function planWithoutSuggestions(keepUndone) {
   return planDraft.map(day => ({ ...day, items: day.items.map(card => {
     const pending = automaticDrafts.get(card);
-    if (!pending || pending.undone || JSON.stringify(card.sets) !== pending.stagedSets) return card;
+    if (!pending || pending.undone && keepUndone || JSON.stringify(card.sets) !== (pending.undone ? JSON.stringify(pending.before) : pending.stagedSets)) return card;
     const original = { ...card, sets: pending.before };
     if (pending.previousSession) original.autoProgressionSession = pending.previousSession;
     else delete original.autoProgressionSession;
@@ -3465,11 +3460,10 @@ function planWithoutSuggestions() {
 }
 function currentDrafts() {
   const owner = { schemaVersion: core.SCHEMA_VERSION, accountId: store.accountOf(base) };
-  const session = sessionHasInput(activeSession) ? { ...owner, session: activeSession } : null;
+  const session = activeSession && !activeSession.counted && JSON.stringify(activeSession) !== startedAs ? { ...owner, session: activeSession } : null;
   if (!planDraft) return { session, plan: null };
-  const days = planWithoutSuggestions();
-  const edited = machineDraft.size || planFingerprint(days, progressionDraft) !== savedPlan;
-  return { session, plan: edited ? { ...owner, base: savedPlan, days, defaults: progressionDraft ?? null, machines: [...machineDraft], day: selectedPlanDay } : null };
+  const edited = machineDraft.size || planFingerprint(planWithoutSuggestions(false), progressionDraft) !== savedPlan;
+  return { session, plan: edited ? { ...owner, base: savedPlan, days: planWithoutSuggestions(true), defaults: progressionDraft ?? null, machines: [...machineDraft], day: selectedPlanDay } : null };
 }
 function storeDrafts() {
   clearTimeout(draftTimer);
@@ -3622,7 +3616,7 @@ export async function prepareForUpdate() {
   if (planHasEdits()) {
     notify('課表還有未儲存的變更，請先到課表頁儲存，再套用更新。'); return false;
   }
-  if (sessionHasInput(activeSession)) {
+  if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.rpe != null || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row))) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {
     notify('這次訓練還沒計次，請先確認已做的組，或返回離開這次訓練，再套用更新。'); return false;
   }
   if (historyChartDialog.open || profileHasEdits()) {

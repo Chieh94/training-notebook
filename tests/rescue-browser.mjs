@@ -180,6 +180,9 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
     const uploads = fixture.uploads.length;
     await start();
+    await reload('#start-form');
+    assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null, '只開啟、沒有輸入的訓練不會接回');
+    await start();
     await type('.session-row [data-actual=weight]', 82.5);
     await type('[data-session-field=notes]', '右肩緊');
     await reload('.session-toolbar');
@@ -250,7 +253,6 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await click('[data-tab=plan]');
     await waitFor(`document.querySelector('${field}')`);
     await type(field, 9);
-    await send('Page.navigate', { url: 'about:blank' });
     await send('Page.navigate', { url: origin + '/tests/fixtures.mjs' });
     await waitFor("document.readyState === 'complete' && location.pathname.endsWith('fixtures.mjs')");
     await evaluate(`(async()=>{const s=await (await import('${origin}/src/storage.mjs')).openStore();const core=await import('${origin}/src/core.mjs');const state=await s.load();const days=structuredClone(core.currentProgram(state).days);days[0].items[0].sets[0].value=7;await s.save(core.reviseProgram(state,days,core.localDate()));s.close()})()`);
