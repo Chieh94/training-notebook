@@ -59,7 +59,32 @@ begin
 end;
 $policies$;
 
--- Trigger 只由主表更新觸發。使用者自己的兩種歷史各自保留最後 5 份（P313）。
+-- P319：一般歷史最多 5 份＝最近 2 份，加上另外 3 個最近日期各自的最後 1 份。
+-- 日期以台灣時間切日；最近 2 份所在的日期不重複計算。只刪不符規則的舊版，不動主表與衝突副本。
+create or replace function public.prune_training_history(p_user_id uuid)
+returns void
+language sql security definer set search_path = ''
+as $function$
+  delete from public.training_history
+    where user_id = p_user_id and kind = 'normal' and id not in (
+      with versions as (
+        select id, (created_at at time zone 'Asia/Taipei')::date as day,
+            row_number() over (order by id desc) as position
+          from public.training_history where user_id = p_user_id and kind = 'normal'
+      ), recent as (
+        select id, day from versions where position <= 2
+      ), daily as (
+        select max(id) as id from versions
+          where day not in (select day from recent)
+          group by day order by day desc limit 3
+      )
+      select id from recent union all select id from daily
+    );
+$function$;
+
+revoke all on function public.prune_training_history(uuid) from public, anon, authenticated;
+
+-- Trigger 只由主表更新觸發，存下被取代的版本後依 P319 整理。
 create or replace function public.archive_training_document()
 returns trigger
 language plpgsql security definer set search_path = ''
@@ -67,10 +92,7 @@ as $function$
 begin
   insert into public.training_history (user_id, data, schema_version, revision, created_at, session_count, kind)
     values (old.user_id, old.data, old.schema_version, old.revision, old.updated_at, old.session_count, 'normal');
-  delete from public.training_history
-    where user_id = old.user_id and kind = 'normal'
-      and id in (select id from public.training_history
-        where user_id = old.user_id and kind = 'normal' order by id desc offset 5);
+  perform public.prune_training_history(old.user_id);
   return new;
 end;
 $function$;
@@ -206,7 +228,8 @@ alter table public.training_history
   drop constraint if exists training_history_data_size,
   add constraint training_history_data_size check (octet_length(data::text) <= 10485760);
 
--- P313：既有超過 5 份的雲端歷史立即清掉（兩種各留最新 5 份）；可重貼。
+-- P313：衝突副本仍各留最新 5 份。一般歷史由上面的 trigger 在下次上傳時依 P319 整理，
+-- 這裡只清掉超過 5 份的舊資料，不會因重貼本檔就先刪掉仍在上限內的版本。可重貼。
 delete from public.training_history
   where id in (select id from (select id, row_number() over (partition by user_id, kind order by id desc) as position
     from public.training_history) ranked where ranked.position > 5);

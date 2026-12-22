@@ -41,12 +41,12 @@ test('SQL：兩個 API 函式自取 auth.uid、拒絕匿名、使用相同交易
   assert.match(sql, /if v_current\.upload_id = p_upload_id then[\s\S]*?return jsonb_build_object\('status', 'ok'/);
 });
 
-test('SQL：舊主表由 trigger 存一般歷史，兩種歷史各留最近 5 份（P313）', () => {
+test('SQL：舊主表由 trigger 存一般歷史；一般歷史依 P319 整理，衝突副本留最近 5 份', () => {
   assert.match(sql, /before update on public\.training_documents/);
   assert.match(sql, /values \(old\.user_id, old\.data, old\.schema_version, old\.revision, old\.updated_at, old\.session_count, 'normal'\)/);
-  for (const kind of ['normal', 'conflict']) {
-    assert.match(sql, new RegExp(`kind = '${kind}' order by id desc offset 5`));
-  }
+  assert.match(sql, /kind = 'conflict' order by id desc offset 5/);
+  const trigger = sql.match(/create or replace function public\.archive_training_document\(\)[\s\S]*?\$function\$;/)[0];
+  assert.ok(trigger.indexOf('insert into public.training_history') < trigger.indexOf('perform public.prune_training_history(old.user_id)'));
   const conflict = sql.slice(sql.indexOf('create or replace function public.save_training_conflict'));
   assert.doesNotMatch(conflict, /(?:insert into|update) public\.training_documents/);
 });
@@ -90,9 +90,21 @@ test('P315 SQL：主表與歷史表單份資料上限 10 MB，可重貼', () => 
   assert.ok(sql.indexOf('training_history_data_size') < sql.indexOf('commit;'));
 });
 
-test('P313 SQL：兩種雲端歷史各留最新 5 份，既有多出的也清掉', () => {
-  assert.equal((sql.match(/order by id desc offset 5\)/g) || []).length, 2);
+test('P313／P319 SQL：衝突副本留最新 5 份，兩種歷史既有多出 5 份的都清掉', () => {
+  assert.equal((sql.match(/order by id desc offset 5\)/g) || []).length, 1);
   assert.doesNotMatch(sql, /offset 20/);
   assert.match(sql, /partition by user_id, kind order by id desc\) as position[\s\S]*ranked\.position > 5/);
   assert.ok(sql.indexOf('ranked.position > 5') < sql.indexOf('commit;'));
+});
+
+test('P319 SQL：最近 2 份加另外 3 個日期各最後 1 份，只整理本人的一般歷史，App 不能直接呼叫', () => {
+  const body = sql.match(/create or replace function public\.prune_training_history\(p_user_id uuid\)[\s\S]*?\$function\$;/)[0];
+  assert.match(body, /security definer set search_path = ''/);
+  assert.match(body, /delete from public\.training_history\s+where user_id = p_user_id and kind = 'normal' and id not in/);
+  assert.match(body, /position <= 2/);
+  assert.match(body, /at time zone 'Asia\/Taipei'\)::date/);
+  assert.match(body, /day not in \(select day from recent\)\s+group by day order by day desc limit 3/);
+  assert.match(sql, /revoke all on function public\.prune_training_history\(uuid\) from public, anon, authenticated;/);
+  assert.doesNotMatch(sql, /grant execute on function public\.prune_training_history/);
+  assert.doesNotMatch(body, /training_documents/);
 });
