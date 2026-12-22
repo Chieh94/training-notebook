@@ -275,8 +275,29 @@ export function displayExerciseName(move, translate = t) {
 
 const normalizeSearch = name => name.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").trim();
 
+// 常見的其他說法只用來搜尋；判斷同名動作時不算，仍可自訂同名動作。
+const aliasGroups = [
+  ['二頭彎舉', move => move.muscle === '二頭' && move.name.endsWith('彎舉')],
+  ['三頭下壓', move => ['直槓滑輪下壓', '繩索下壓', '單手滑輪下壓'].includes(move.name)],
+  ['RDL', move => move.name.includes('羅馬尼亞硬舉')],
+];
+const aliases = {
+  '槓鈴臥推': '平板臥推 平躺臥推', '啞鈴臥推': '平板啞鈴臥推', '蝴蝶機夾胸': '蝴蝶機 夾胸機', '機械坐姿推胸': '胸推機 推胸機',
+  '滑輪下拉': '高位下拉 背闊肌下拉', '坐姿滑輪划船': '坐姿划船', '胸靠划船': '胸托划船', '單手啞鈴划船': '單臂划船',
+  '槓鈴站姿肩推': 'OHP 軍式推舉', '啞鈴側平舉': '側舉', '反向蝴蝶機': '後三角飛鳥', '臉拉': '面拉',
+  '錘式彎舉': '槌式彎舉', '牧師椅彎舉': '牧師凳彎舉', '低背槓深蹲': '槓鈴深蹲', '高背槓深蹲': '槓鈴深蹲', '前蹲舉': '前蹲 前深蹲',
+  '腿推': '腿舉', '腿伸展': '腿屈伸 腿部伸展 腿伸屈', '腿彎舉': '腿後勾', '坐姿腿彎舉': '腿後勾', '俯臥腿彎舉': '腿後勾',
+  '啞鈴保加利亞分腿蹲': '保加利亞深蹲', '走路弓箭步': '弓步 跨步蹲', '高腳杯深蹲': '酒杯深蹲', '六角槓硬舉': '六角槓硬拉',
+  '硬舉': '硬拉', '髖外展機': '臀外展', '棒式': '平板支撐', '健腹輪': '滾輪', '站姿提踵機': '小腿提踵', '坐姿提踵': '小腿提踵',
+};
+
 export function matchesExerciseName(move, query, exact = false) {
-  const names = hasCatalogueName(move) ? [move.name, ...exerciseNames[move.name]] : [move.name];
+  const catalogue = hasCatalogueName(move);
+  const names = catalogue ? [move.name, ...exerciseNames[move.name]] : [move.name];
+  if (!exact && catalogue) {
+    if (aliases[move.name]) names.push(...aliases[move.name].split(' '));
+    names.push(...aliasGroups.filter(([, applies]) => applies(move)).flatMap(([words]) => words.split(' ')));
+  }
   const target = normalizeSearch(query);
   return names.some(name => exact ? normalizeSearch(name) === target : normalizeSearch(name).includes(target));
 }

@@ -301,7 +301,7 @@ test('P341 剛越過大格就失敗先退回加重前的處方，減組後仍可
   assert.deepEqual(latest(fewer).choices.map(c => [c.sets[0].weightLb, counts(c)]), [[15,[12,12]],[20,[8]]]);
   // 退回後重新達標，連續未完成從頭算起。
   const back = latest(train(apply(failed, choices[0]), { rpe:8 }));
-  assert.deepEqual([back.failures, back.choices[0].load], [0, 20]);
+  assert.deepEqual([back.failures, back.choices.length], [0, 0]);
   // 加重前那場沒做滿，就沒有可退回的處方。
   const unfinished = train(raise, { done:7 });
   const forced = apply(unfinished, latest(good).choices[0]);
@@ -310,6 +310,23 @@ test('P341 剛越過大格就失敗先退回加重前的處方，減組後仍可
   const small = train(plan('腿推', { load:100, count:3, reps:12, machineStep:2.5, role:'accessory' }), { rpe:8 });
   const next = apply(small, latest(small).choices[0]);
   assert.deepEqual(loads(latest(train(train(next, { done:5 }), { done:5 }))).every(load => load >= 92 && load < 102.5), true);
+});
+
+test('P349 退回後連續兩次達標才再建議同一大格；中斷要重算，再失敗一次仍可退回', () => {
+  const raise = plan('啞鈴側平舉', { load:15, count:3, reps:12, weights:[15,20,25] });
+  const good = train(raise, { rpe:8 });
+  assert.equal(latest(good).choices[0].load, 20, '第一次試大格不受影響');
+  const failed = train(train(apply(good, latest(good).choices[0]), { done:5 }), { done:5 });
+  const once = train(apply(failed, latest(failed).choices[0]), { rpe:8 });
+  assert.equal(latest(once).action, 'hold');
+  assert.match(latest(once).reason, /1／2/);
+  const twice = train(once, { rpe:8 });
+  assert.equal(latest(twice).choices[0].load, 20);
+  assert.equal(latest(train(train(once, { done:9 }), { rpe:8 })).choices.length, 0, '中間沒達標就從頭算');
+  const again = train(train(apply(twice, latest(twice).choices[0]), { done:5 }), { done:5 });
+  assert.equal(latest(again).choices[0].sets[0].weightLb, 15);
+  const backAgain = train(apply(again, latest(again).choices[0]), { rpe:8 });
+  assert.equal(latest(backAgain).choices.length, 0);
 });
 
 test('#33–#35 重排接固定組、主項大格只手選、輔助高 RPE 擋加重', () => {

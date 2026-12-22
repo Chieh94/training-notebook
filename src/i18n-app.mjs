@@ -264,6 +264,8 @@ export const appStrings = {
   "本次備註": ["Session notes", "今回のメモ"],
   "刪除這次訓練": ["Delete this workout", "このトレーニングを削除"],
   "已改用另一個分頁的資料。": ["Now using the data from the other tab.", "別のタブのデータに切り替えました。"],
+  "按「編輯圖表」選擇要看的動作。": ["Tap “Edit charts” to choose exercises.", "「グラフを編集」で表示する種目を選んでください。"],
+  "{count} 個動作可調整": ["Exercises to adjust: {count}", "調整できる種目：{count}"],
   "已記 {count} 組": ["{count} sets logged", "{count}セット記録済み"],
   "已刪除": ["Deleted", "削除済み"],
   "另一個分頁也改了這場訓練": ["Another tab also changed this workout", "別のタブでもこのトレーニングが変更されました"],

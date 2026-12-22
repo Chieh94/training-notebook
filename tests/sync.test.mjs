@@ -765,6 +765,7 @@ for (const change of ['none', 'remote', 'local-reopen']) test(`回應遺失後�
   await a.controller.sync();
   assert.equal(server.documents.get('a').revision, 8);
   assert.equal(a.controller.getSnapshot().status, '失敗');
+  assert.equal(a.controller.getSnapshot().willRetry, false);
   assert.ok((await a.store.loadBundle()).sync.inFlight);
   server.afterUpload = null;
   let controller = a.controller;

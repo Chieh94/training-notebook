@@ -846,6 +846,11 @@ function extraSetRows(rows, exercise, itemId, reference, bodyweight) {
   return makeRows(exercise, itemId, set, true, rows.map(row => row.id), reference, bodyweight);
 }
 
+function repeatedValues(row, last) {
+  const keys = usesBodyweightReference(row) ? ['value'] : ['value', 'weight', 'weightLb', 'weightUnit', 'inputWeightBasis', 'stockUnit'];
+  return Object.fromEntries(keys.filter(key => last.actual[key] != null).map(key => [key, last.actual[key]]));
+}
+
 export function addSetToItem(session, itemId, state = { sessions: [] }) {
   const rows = session.rows;
   const plannedItems = session.plannedItems ?? [];
@@ -862,9 +867,13 @@ export function addSetToItem(session, itemId, state = { sessions: [] }) {
     insertAt = next < 0 ? rows.length : next;
   }
   const reference = extraBodyweightReference(session, exercise, state);
-  const added = extraSetRows(rows, exercise, itemId, reference, session.bodyweight);
   const mode = session.cardMeasures?.[itemId]?.walkMode;
-  if (mode) for (const row of added) row.actual.walkMode = mode;
+  const added = extraSetRows(rows, exercise, itemId, reference, session.bodyweight).map(row => {
+    if (mode) row.actual.walkMode = mode;
+    // 帶入同一張卡、同一側上一組的重量與次數；RPE 留空。
+    const last = rows.findLast(entry => entry.itemId === itemId && entry.side === row.side && isMainRow(entry) && !entry.warmup && !entry.plannedWarmup);
+    return last && rowMode(last) === rowMode(row) ? updateRow(row, repeatedValues(row, last), false) : row;
+  });
   return { ...session, rows: [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)] };
 }
 

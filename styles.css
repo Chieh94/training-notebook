@@ -1039,3 +1039,11 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .plan-grid [data-action=remove-set]::before { inset: -2px -8px -2px -2px; }
 .plan-grid .field::before { inset: -2px 0; }
 .home-preview summary::before, [data-action=open-home-guide]::before { inset: -3px 0; }
+
+.difference-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.difference-list li { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 25%, transparent); }
+.difference-list span { overflow-wrap: anywhere; }
+#tab-conflict { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.cloud-comparison > div > p { margin-block: 6px; }
+.cloud-comparison + h3 { margin-top: 18px; }
+#session-summary .rule-line { padding-inline: 0; }

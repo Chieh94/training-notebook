@@ -283,4 +283,67 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await waitFor("document.querySelector('#start-form')");
     assert.deepEqual((await readState()).sessions, state.sessions);
   }, { cold: true }));
+
+  await check('第二階段：搜尋常用說法、新動作預設 3 組、填第一組帶入其他空白組', () => fresh(async () => {
+    const state = trainedState(0, 1);
+    state.programs[0].days[0].items = []; state.sessions = []; state.progress = { lastDay: null, lastSessionId: null };
+    await load(state);
+    await click('[data-tab=plan]');
+    await click('[data-action=choose-plan-exercise]');
+    await fill('#exercise-search', '坐姿划船');
+    const results = await evaluate("[...document.querySelectorAll('#exercise-groups .exercise-button')].map(button => button.dataset.action)");
+    assert.deepEqual(results, ['pick-exercise', 'create-plan-exercise'], '自訂排在結果最後');
+    await click('[data-action=pick-exercise]');
+    const values = field => evaluate(`[...document.querySelectorAll('.plan-item [data-plan-field=${field}]')].map(input => input.value)`);
+    assert.deepEqual(await values('value'), ['', '', '']);
+    const set = (index, field, value) => evaluate(`(()=>{const input=document.querySelectorAll('.plan-item [data-plan-field=${field}]')[${index}];input.value='${value}';for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}))})()`);
+    await set(0, 'value', 1); await set(0, 'value', 12);
+    assert.deepEqual(await values('value'), ['12', '12', '12'], '改正第一組，還沒動過的組一起改');
+    await set(1, 'value', 10); await set(0, 'value', 8);
+    assert.deepEqual(await values('value'), ['8', '10', '8'], '自己改過的組不再跟');
+    await set(0, 'weight', 40);
+    assert.deepEqual(await values('weight'), ['40', '40', '40']);
+    await click('[data-action=save-plan]'); await idle();
+    const saved = await readState();
+    const sets = saved.programs.find(program => program.id === saved.currentProgramId).days[0].items[0].sets;
+    assert.deepEqual(sets.map(entry => [entry.value, entry.weight]), [[8, 40], [10, 40], [8, 40]]);
+  }));
+
+  await check('第二階段：加一組帶入上一組、遞減段帶入上次、結束摘要連到可調整的那一天、圖表空白文字', () => fresh(async () => {
+    const state = trainedState(0, 1), day = state.programs[0].days[0];
+    const move = state.exercises.find(entry => entry.name === '腿推');
+    const card = { ...structuredClone(day.items[0]), id: 'press', exerciseId: move.id, progression: { role: 'accessory', overrides: {} },
+      sets: [0, 1].map(i => ({ id: 'p' + i, value: 12, weight: 100, rpe: null, warmup: false, ...(i ? { dropCount: 1 } : {}) })) };
+    for (const key of ['weightBasis', 'loadEquipment', 'group', 'externalUnit']) delete card[key];
+    day.items = [card];
+    state.sessions = []; state.progress = { lastDay: null, lastSessionId: null };
+    await load(state);
+    const row = index => evaluate(`(()=>{const row=document.querySelectorAll('.session-row')[${index}];return [row.dataset.row,...['weight','value'].map(key=>row.querySelector('[data-actual='+key+']').value)]})()`);
+    const confirm = async (index, values = {}) => {
+      const [id] = await row(index);
+      for (const [key, value] of Object.entries(values)) await fill(`[data-row="${id}"] [data-actual=${key}]`, value);
+      await click(`[data-row="${id}"] [data-action=confirm-row]`);
+      await waitFor(`document.querySelector('[data-row="${id}"]').classList.contains('done')`); await idle();
+    };
+    await start(1);
+    assert.deepEqual((await row(2)).slice(1), ['', ''], '第一次沒有上次可帶');
+    await confirm(0, { rpe: 8 }); await confirm(1, { rpe: 8 }); await confirm(2, { weight: 70, value: 9 });
+    await click('[data-action=add-session-set]');
+    await waitFor("document.querySelectorAll('.session-row').length === 4");
+    assert.deepEqual((await row(3)).slice(1), ['100', '12']);
+    await click('[data-row="' + (await row(3))[0] + '"] .remove-extra, .remove-extra'); await idle();
+    await click('[data-action=end-session]');
+    await waitFor("document.querySelector('#session-summary')?.open");
+    assert.match(await evaluate("document.querySelector('[data-action=summary-plan]').textContent"), /1 個動作可調整 ›/);
+    await screenshot('phase-two-summary.png');
+    await click('[data-action=summary-plan]');
+    await waitFor("document.querySelector('.plan-suggestion')");
+    assert.equal(await evaluate("document.querySelector('[data-tab=plan]').classList.contains('active')"), true);
+    assert.equal(await evaluate("document.querySelector('[data-action=select-plan-day][data-day=\"1\"]').getAttribute('aria-pressed') ?? 'true'"), 'true');
+    await click('[data-tab=history]');
+    assert.match(await evaluate("document.querySelector('.history-charts').textContent"), /按「編輯圖表」選擇要看的動作/);
+    await click('[data-tab=training]');
+    await start(1);
+    assert.deepEqual((await row(2)).slice(1), ['70', '9'], '遞減段帶入上次同一段');
+  }));
 }

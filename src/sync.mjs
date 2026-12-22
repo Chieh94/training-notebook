@@ -1,5 +1,6 @@
 import { parseBackup, exportJSON } from './storage.mjs';
 import { SCHEMA_VERSION } from './core.mjs';
+import { compareStates } from './differences.mjs';
 import { SyncRequestError, StaleRequestError } from './supabase.mjs';
 
 export const pendingChanges = sync => sync.editSeq > sync.syncedSeq;
@@ -124,7 +125,7 @@ export function createSyncController({ store, api, createDefaultState, supported
       closeLogin();
       epoch++; api.clearSession(); clearConflict(); clearSwitch();
       emit({ status: '需重新登入', error: '登入已過期，請重新登入。', busy: false });
-    } else if (current(token)) emit({ status: error.code === 'APP_UPDATE' ? '請更新 App' : '失敗', error: error instanceof SyncRequestError ? error.messageKey : '同步失敗，本機資料仍保留，請稍後再試。' });
+    } else if (current(token)) emit({ status: error.code === 'APP_UPDATE' ? '請更新 App' : '失敗', willRetry: Boolean(error.transient), error: error instanceof SyncRequestError ? error.messageKey : '同步失敗，本機資料仍保留，請稍後再試。' });
   }
   function exclusive(operation) {
     const token = capture();
@@ -160,7 +161,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (!current(token)) return;
     conflict = { token, cloud, localSeq: bundle.sync.editSeq };
     emit({ status: '衝突', error: null, lastSyncedAt: bundle.sync.lastSyncedAt });
-    onConflict({ local: { modifiedAt: bundle.sync.modifiedAt, sessionCount: sessionCount(bundle.state) }, cloud: structuredClone(cloud) });
+    onConflict({ local: { modifiedAt: bundle.sync.modifiedAt, sessionCount: sessionCount(bundle.state) }, cloud: structuredClone(cloud), differences: compareStates(bundle.state, cloud.data) });
   }
   function presentSwitch(bundle, cloud, token) {
     if (!current(token)) return;

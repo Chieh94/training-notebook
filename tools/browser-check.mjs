@@ -693,7 +693,7 @@ try {
     assert.equal(move.restSeconds, 180);
     assert.equal(state.exercises.find(e => e.name === '更名深蹲').restSeconds, 135);
     assert.equal(items.length, 2); assert.notEqual(items[0].id, items[1].id);
-    assert.deepEqual(items.map(item => item.sets.length), [3, 0]);
+    assert.deepEqual(items.map(item => item.sets.length), [6, 3]);
     await screenshot('desktop-plan.png');
     await click('[data-tab="training"]'); await fill('#start-form [name="day"]', '1');
     await evaluate("document.querySelector('#start-form').requestSubmit()");

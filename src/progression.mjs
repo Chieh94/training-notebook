@@ -755,8 +755,12 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   const immediate = rule.role === 'main' && r.maxRpe <= rule.easyRpe;
   if (policy?.rack && data.hole == null)
     return finish('insufficient', '請補記全數正式組的同一孔位，再比較難度。');
-  if (!immediate && r.successes < rule.successCount) {
-    return finish('hold', '連續達標 {count}／{total} 次，維持處方', { count: r.successes, total: rule.successCount });
+  // P349：退回原處方後，再試同一大格前要連續兩次達標。
+  const retry = rule.role === 'accessory' && data.failedRaise != null && canAdjustLoad &&
+    increaseChoices(item, data, translate, currentItem)[0]?.load === data.failedRaise;
+  const needed = retry ? Math.max(2, rule.successCount) : rule.successCount;
+  if (!immediate && r.successes < needed) {
+    return finish('hold', '連續達標 {count}／{total} 次，維持處方', { count: r.successes, total: needed });
   }
   const unloaded = equipment.kind === 'bodyweight' || zeroAssistance ||
     (['added','weighted'].includes(equipment.kind) && data.explicitZero);
@@ -890,7 +894,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     .sort((a, b) => a.date.localeCompare(b.date));
   let priorIdentity = null, priorActual = null, successes = 0, failures = 0;
   let priorRegressionLoad = null, regressionCount = 0;
-  let priorLoad = null, raisedFrom = null;
+  let priorLoad = null, raisedFrom = null, failedRaise = null;
   const tracksMachine = options.pull || options.configurableAssistance;
   const original = tracksMachine && (catalog?.exercises ?? catalog)?.find(move => move.id === current.exercise.id && move.weightBasis === 'assisted');
   let machine = original && (original.machineUnit || original.machineStep != null)
@@ -902,7 +906,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     if (!item?.progression || item.exercise.id !== current.exercise.id) {
       priorIdentity = null; priorActual = null; successes = 0; failures = 0;
       regressionCount = 0; priorRegressionLoad = null;
-      priorLoad = null; raisedFrom = null;
+      priorLoad = null; raisedFrom = null; failedRaise = null;
       continue;
     }
     if (isWalk(item.exercise.mode) && !entry.rows.some(row => row.itemId === itemId && isMainRow(row) && !row.added && !row.warmup && confirmedResult(row) && rowMode(row) === item.exercise.mode && row.target.value != null)) {
@@ -911,6 +915,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     }
     const data = evidence(entry, item, previewPolicy === undefined ? item.bodyweightPolicy : previewPolicy, options);
     const identity = [planIdentity(item, false, catalog), data.rackSignature];
+    const priorFailures = failures;
     if (!same(identity, priorIdentity)) { successes = 0; failures = 0; priorActual = null; regressionCount = 0; }
     if (priorActual != null && data.actualSignature != null && priorActual !== data.actualSignature) {
       successes = 0;
@@ -923,10 +928,12 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
       const oversized = priorLoad?.complete && ordinaryLoad(item, priorLoad.load) && r.baseWeight > priorLoad.load &&
         equipment.kind === priorLoad.equipment.kind && equipment.unit === priorLoad.equipment.unit &&
         increasePercent(priorLoad.load, r.baseWeight) > data.rule.maxIncreasePct;
+      failedRaise = raisedFrom && priorFailures > 0 && r.baseWeight === raisedFrom.load ? priorLoad.load : null;
       raisedFrom = oversized ? { load: priorLoad.load, reps: priorLoad.reps } : null;
     }
     priorLoad = { load: r.baseWeight, equipment, complete: data.complete, reps: new Map(data.sets.map(set => [set.id, set.value])) };
     data.raisedFrom = raisedFrom;
+    data.failedRaise = failedRaise;
     // chronological 中的同課表日場次均早於本場；只有本場需要找截止日前的下一場。
     const ended = entry !== session || isProgressionSessionEnded(sessions, session, asOf);
     const final = ended && hasProgressionRecord(entry);

@@ -561,7 +561,8 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     await click('[data-action=pick-exercise][data-id="' + splitSquat.id + '"]');
     const sideId = await evaluate('document.activeElement.dataset.item');
     const planSideCard = '[data-item="' + sideId + '"]';
-    await click(planSideCard + ' [data-action=add-set]'); await fill(planSideCard + ' [data-plan-field=value]', 8);
+    for (let extra = 0; extra < 2; extra++) await click(planSideCard + ' [data-action=remove-set]');
+    await fill(planSideCard + ' [data-plan-field=value]', 8);
     await click('[data-action=save-plan]'); await saved();
     await click('[data-tab=training]'); await fill('#start-form [name=day]', 1);
     await evaluate("document.querySelector('#start-form').requestSubmit()");

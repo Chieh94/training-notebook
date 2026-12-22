@@ -1,4 +1,5 @@
 import { displayExerciseName, hasCatalogueName, matchesExerciseName } from './library.mjs';
+import { compareSessions, differenceList, sideDetails } from './differences.mjs';
 import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
 import { convertedStep, inputWeightUnit, interpretedRow, isWalk, originalWeight, physicalStock, rowMode, selectableWeight, sessionMeasure, switchPlanWalk, switchSessionMeasure, walkTarget } from './card-measures.mjs';
 import { editSessionGroup, planSessionDrops, remainingDropSets, writebackDays, writebackOptions } from './session-card-settings.mjs';
@@ -559,12 +560,13 @@ async function saveOverBase(snapshot, expectedState) {
 function askTabConflict(conflicts) {
   const box = document.querySelector('#tab-conflict');
   const session = conflicts.find(entry => entry.kind === 'session');
-  const recorded = value => value ? t('已記 {count} 組', { count: core.sessionSummary(value).actual }) : t('已刪除');
+  const differences = session && compareSessions(...[session.mine, session.theirs].map(value => value ? [value] : []));
+  const side = (value, summary) => value ? sideDetails(summary) : `<p>${t('已刪除')}</p>`;
   const kinds = { session: '訓練', program: '課表', exercise: '動作', bodyweight: '體重', profile: '設定', archive: '紀錄' };
   const known = session && (session.mine ?? session.theirs);
   box.innerHTML = `<h2 id="tab-conflict-title">${t(session ? '另一個分頁也改了這場訓練' : '另一個分頁也改了同一筆資料')}</h2>
     <p>${esc(session ? `${shortDate(known.date)} · ${dayName(known.day)}` : [...new Set(conflicts.map(entry => t(kinds[entry.kind])))].join('、'))}</p>
-    ${session ? `<div class="cloud-comparison"><div><h3>${t('這一頁')}</h3><p>${esc(recorded(session.mine))}</p></div><div><h3>${t('另一個分頁')}</h3><p>${esc(recorded(session.theirs))}</p></div></div>` : ''}
+    ${session ? `<div class="cloud-comparison"><div><h3>${t('這一頁')}</h3>${side(session.mine, differences.mine)}</div><div><h3>${t('另一個分頁')}</h3>${side(session.theirs, differences.theirs)}</div></div>${session.mine && session.theirs ? differenceList(differences, t('這一頁'), t('另一個分頁')) : ''}` : ''}
     <p class="hint">${t('請選一份保留。其他沒有衝突的資料，兩邊都會留下。')}</p>
     <div class="actions end"><button type="button" value="theirs">${t('用另一個分頁的')}</button><button type="button" value="mine">${t('用這一頁的')}</button></div>`;
   setSaveStatus('等你選擇');
@@ -1203,7 +1205,7 @@ function exerciseGroups() {
   const name = exerciseSearch.trim();
   const create = exerciseList.selecting && name && !state.exercises.some(move => matchesExerciseName(move, name, true))
     ? `<button type="button" class="exercise-button" data-action="create-plan-exercise">${esc(t('＋ 新增「{name}」', { name }))}</button>` : '';
-  return (create + groups) || `<p class="empty">${t(query ? '找不到符合的動作。' : '動作清單目前是空的。')}</p>`;
+  return (groups + create) || `<p class="empty">${t(query ? '找不到符合的動作。' : '動作清單目前是空的。')}</p>`;
 }
 function startExerciseList(selecting = false) {
   exerciseList = { selecting, detailId: null };
@@ -1238,7 +1240,7 @@ function renderExerciseDetail(move) {
 }
 function historyChartCards() {
   displayedCharts = featuredHistoryCharts(state, chartCandidates);
-  return displayedCharts.map(renderHistoryChart).join('') || `<p class="card empty">${t('記下第一組後，這裡就有動作紀錄。')}</p>`;
+  return displayedCharts.map(renderHistoryChart).join('') || `<p class="card empty">${t(chartCandidates.size ? '按「編輯圖表」選擇要看的動作。' : '記下第一組後，這裡就有動作紀錄。')}</p>`;
 }
 async function saveHistoryChartIds(historyChartIds) {
   try {
@@ -1310,6 +1312,8 @@ async function chooseStockWeight(value) {
     delete values.weightUnit; delete values.inputWeightBasis;
     Object.assign(values,fields);
     item.independentWeightUnits = true;
+    stopFollowing(values, 'weight');
+    fillBlankSets(item, values, 'weight');
   } else {
     const updated = core.updateRow(row,fields,row.confirmed);
     if (row.confirmed && !sameActual(row, updated)) editedRows.add(row.id);
@@ -2139,9 +2143,28 @@ async function saveSessionWithSettings(next, session) {
   }
   activeSession = session;
 }
+function blankPlanSet() { return { id: uid('set'), value: null, weight: null, rpe: null, warmup: false }; }
+// 填第一組時，其他空白組跟著同一個數字；自己改過的組不再跟。
+const followingSets = new WeakMap();
+const planWeightKeys = ['weight', 'weightLb', 'weightUnit', 'inputWeightBasis', 'stockUnit'];
+function stopFollowing(set, field) { followingSets.get(set)?.delete(field); }
+function fillBlankSets(item, source, field) {
+  const formal = item.sets.filter(set => !set.warmup);
+  if (formal[0] !== source) return [];
+  const filled = formal.slice(1).filter(set => (set[field] == null && source[field] != null) || followingSets.get(set)?.has(field));
+  for (const set of filled) {
+    for (const key of field === 'weight' ? planWeightKeys : [field]) {
+      if (Object.hasOwn(source, key)) set[key] = source[key]; else delete set[key];
+    }
+    if (!followingSets.has(set)) followingSets.set(set, new Set());
+    followingSets.get(set).add(field);
+  }
+  return filled;
+}
 function addPlanItem(move) {
   ensureDraft();
   const item = core.createPlanItem(move, uid('item'), state);
+  item.sets = Array.from({ length: 3 }, blankPlanSet);
   expandedCards.add(item.id);
   for (const [index, items] of editableItemOrders().entries()) items.push(index ? { ...item } : item);
   exerciseList = null;
@@ -2293,7 +2316,18 @@ async function applySessionEdit(next) {
   }
 }
 function durationText(minutes) { return minutes == null ? '—' : t('{minutes} 分',{minutes}); }
+// 只算這一場剛產生、課表頁看得到的調整。
+function adjustableCount(session) {
+  const active = program();
+  if (active.progressionDefaults?.enabled === false) return 0;
+  return (active.days.find(day => day.day === session.day)?.items ?? []).filter(card => {
+    if (!card.progression) return false;
+    const { item, session: source, result, choices } = savedProgressionPreview(session.day, card.id);
+    return source?.id === session.id && choices.length && planSuggestion(item, result, choices, state);
+  }).length;
+}
 function showSessionSummary(summary) {
+  const adjustable = adjustableCount(activeSession);
   const records = summary.prRows.map(row =>
     `<li>${esc(core.recordSetLabel(activeSession, row, t))} · ${esc(core.formatRow(row, false, t))}</li>`);
   summaryDialog.innerHTML = `<h2 id="summary-title">${dayName(activeSession.day)} · ${t('結束摘要')}</h2>
@@ -2303,6 +2337,7 @@ function showSessionSummary(summary) {
     <p>${t('未完成 {incomplete} 組　未達標 {unmet} 組　加做 {added} 組',summary)}</p>
     ${records.length ? `<h3>${t('本次 PR')}</h3><ul>${records.join('')}</ul>` : ''}
     ${summary.bodyweight == null ? '' : `<p>${t('體重 {value} kg',{value:summary.bodyweight})}</p>`}
+    ${adjustable ? `<button type="button" class="rule-line" data-action="summary-plan">${esc(t('{count} 個動作可調整', { count: adjustable }))} ›</button>` : ''}
     <div class="actions end"><button type="button" class="primary" data-action="close-summary">${t('好')}</button></div>`;
   if (!summaryDialog.open) summaryDialog.showModal();
 }
@@ -2337,6 +2372,16 @@ function fillFromPrevious(rows, itemId) {
   return rows.map(entry => {
     const fields = entry.itemId === itemId && blankFromPrevious(entry, byRowId.get(entry.id));
     return fields ? core.updateRow(entry, fields, false) : entry;
+  });
+}
+// 遞減段沒有課表目標，直接帶入上次同一段。
+function fillDropsFromPrevious(session, onlyId = null) {
+  const sources = new Map();
+  return session.rows.map(row => {
+    if (isMainRow(row) || (onlyId && row.id !== onlyId)) return row;
+    if (!sources.has(row.itemId)) sources.set(row.itemId, core.previousExercise(state.sessions, session, row.exercise)?.byRowId);
+    const fields = blankFromPrevious(row, sources.get(row.itemId)?.get(row.id));
+    return fields ? core.updateRow(row, fields, false) : row;
   });
 }
 function carryWeight(rows, updated) {
@@ -2718,7 +2763,7 @@ document.addEventListener('click', async event => {
       changePlanEquipment(item, basis, patch);
       return;
     }
-    if (action === 'add-set') { planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === id).sets.push({ id: uid('set'), value: null, weight: null, rpe: null, warmup: false }); render(); }
+    if (action === 'add-set') { planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === id).sets.push(blankPlanSet()); render(); }
     if (action === 'link-next' || action === 'unlink-card') {
       const [current, previous] = editableItemOrders();
       const following = current[current.findIndex(item => item.id === id) + 1];
@@ -2855,6 +2900,7 @@ document.addEventListener('click', async event => {
       dialog.inert = true;
       try {
         const next = core.appendDrop(activeSession, id);
+        next.rows = fillDropsFromPrevious(next, dropsOf(next.rows, id).at(-1).id);
         await applySessionEdit(next);
         if (restTimer.owns(sessionId, id, endsAt)) skipRest();
         dialog.close(); render();
@@ -2942,13 +2988,16 @@ document.addEventListener('click', async event => {
       if (summary) { showSessionSummary(summary); return; }
       activeSession = null; render();
     }
-    if (action === 'leave-session' || action === 'close-summary') {
-      if (action === 'close-summary') {
+    if (['leave-session', 'close-summary', 'summary-plan'].includes(action)) {
+      const { day } = activeSession;
+      if (action !== 'leave-session') {
         if (!valid(summaryDialog)) return;
         await saveQueue;
         summaryDialog.close();
       }
-      activeSession = null; tab = 'training'; render(); window.scrollTo({ top: 0 });
+      activeSession = null; tab = 'training';
+      if (action === 'summary-plan') { tab = 'plan'; exerciseList = null; selectedPlanDay = day; }
+      render(); window.scrollTo({ top: 0 });
     }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'open-history-ai') openAiFromHistory();
@@ -3053,7 +3102,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'start-form') {
       // P318：訓練日期最晚是實際今天，直接塞值也擋下。
       if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
-      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); startedAs = JSON.stringify(activeSession); render(); }
+      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); activeSession.rows = fillDropsFromPrevious(activeSession); startedAs = JSON.stringify(activeSession); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'exercise-match-form') {
       const submit = form.querySelector('[type=submit]');
@@ -3278,6 +3327,7 @@ document.addEventListener('input', event => {
       delete set.inputWeightBasis;
       if (weights.weightUnit) Object.assign(set, { weightUnit: weights.weightUnit, inputWeightBasis: weights.inputWeightBasis });
     } else set[input.dataset.planField] = number(input.value);
+    stopFollowing(set, input.dataset.planField);
     const hint = card.querySelector('.old-weight-hint');
     if (input.dataset.planField === 'weight' && hint) {
       const hasWeight = item.sets.some(set => !set.warmup && set.weight != null);
@@ -3386,6 +3436,17 @@ document.addEventListener('change', async event => {
         throw error;
       } finally { picker.inert = false; }
       return;
+    }
+    if (['value', 'weight'].includes(input.dataset.planField) && input.validity.valid) {
+      const card = input.closest('[data-item]');
+      const item = planItem(planDraft, selectedPlanDay, card.dataset.item);
+      const source = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
+      const filled = fillBlankSets(item, source, input.dataset.planField);
+      for (const set of filled) {
+        const target = card.querySelector(`[data-set="${CSS.escape(set.id)}"] [data-plan-field="${input.dataset.planField}"]`);
+        if (target) target.value = input.value;
+      }
+      if (filled.length) { updatePlanSuggestion(card, item); updatePlanSaveNote(); }
     }
     if (input.dataset.planField === 'weight' && input.value === '' && input.closest('.plan-item').querySelector('.old-weight-hint')) {
       const spacer = document.createElement('span');

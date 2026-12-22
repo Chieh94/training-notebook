@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { differenceList, sideDetails } from './differences.mjs';
 
 // 同步區獨立更新，網路回應不重新繪製正在輸入的課表或訓練。
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -23,7 +24,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const busy = snapshot.busy || !!authAction;
     const localCount = conflict.local.sessionCount, cloudCount = conflict.cloud.session_count;
     const recommended = `<span class="cloud-recommendation">${t('建議')}</span>`;
-    return `<section id="cloud-conflict" class="card cloud-attention" tabindex="-1" aria-labelledby="cloud-conflict-title"><h2 id="cloud-conflict-title">${t('兩台資料不同，請選一份')}</h2><div class="cloud-comparison"><div><h3>${t('這台')} ${localCount > cloudCount ? recommended : ''}</h3><p>${esc(dateText(conflict.local.modifiedAt))}</p><p>${esc(t('{count} 筆訓練', { count: localCount }))}</p></div><div><h3>${t('雲端')} ${cloudCount > localCount ? recommended : ''}</h3><p>${esc(dateText(conflict.cloud.updated_at))}</p><p>${esc(t('{count} 筆訓練', { count: cloudCount }))}</p></div></div><div class="actions">${action('local', '使用這台', busy)}${action('remote', '使用雲端', busy)}${action('cancel', '取消', busy)}</div></section>`;
+    return `<section id="cloud-conflict" class="card cloud-attention" tabindex="-1" aria-labelledby="cloud-conflict-title"><h2 id="cloud-conflict-title">${t('兩台資料不同，請選一份')}</h2><div class="cloud-comparison"><div><h3>${t('這台')} ${localCount > cloudCount ? recommended : ''}</h3><p>${esc(dateText(conflict.local.modifiedAt))}</p><p>${esc(t('{count} 筆訓練', { count: localCount }))}</p>${sideDetails(conflict.differences.mine)}</div><div><h3>${t('雲端')} ${cloudCount > localCount ? recommended : ''}</h3><p>${esc(dateText(conflict.cloud.updated_at))}</p><p>${esc(t('{count} 筆訓練', { count: cloudCount }))}</p>${sideDetails(conflict.differences.theirs)}</div></div>${differenceList(conflict.differences, t('這台'), t('雲端'))}<div class="actions">${action('local', '使用這台', busy)}${action('remote', '使用雲端', busy)}${action('cancel', '取消', busy)}</div></section>`;
   }
   function scrollToConflict() {
     const card = document.querySelector('#cloud-conflict');
@@ -61,6 +62,11 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const label = needsAttention ? t('需要處理') : snapshot.account ? t('已登入 · {status}', { status: t(snapshot.status) }) : t('未登入');
     return `<small id="settings-cloud-status" class="${needsAttention ? 'cloud-error' : ''}">${esc(label)}</small>`;
   }
+  function alertText() {
+    if (snapshot.status === '衝突') return '兩台資料不同，請選一份';
+    if (snapshot.status !== '失敗') return snapshot.status;
+    return snapshot.willRetry ? '雲端同步失敗，紀錄已存在這台，會自動重試' : '雲端同步失敗，紀錄已存在這台';
+  }
   function paint() {
     const note = document.querySelector('#settings-cloud-status');
     if (note) note.outerHTML = cloudNote();
@@ -86,7 +92,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const alert = document.querySelector('#sync-alert');
     if (alert) {
       alert.hidden = !!loginSyncPending() || !['失敗', '衝突', '需重新登入', '請更新 App'].includes(snapshot.status);
-      alert.textContent = t(snapshot.status);
+      alert.textContent = t(alertText());
     }
   }
   window.addEventListener('ui-language-change', paint);
