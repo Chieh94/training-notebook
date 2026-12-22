@@ -5,7 +5,7 @@ import { trainedState } from './data-safety-browser.mjs';
 
 const RETRY_URL = '/rest/v1/training_documents';
 
-export async function checkRescue({ check, fresh, evaluate, send, click, waitFor, readState, screenshot, fixture }) {
+export async function checkRescue({ check, fresh, secondWindow, origin, evaluate, send, click, waitFor, readState, screenshot, fixture }) {
   const store = body => evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();try{${body}}finally{s.close()}})()`);
   // 直接改 IndexedDB 裡的原始內容，模擬一筆讀不進來的資料。
   const corrupt = body => evaluate(`new Promise((resolve,reject)=>{const open=indexedDB.open('personal-strength');open.onsuccess=()=>{const db=open.result,tx=db.transaction('documents','readwrite'),docs=tx.objectStore('documents');docs.get('current').onsuccess=event=>{const record=event.target.result;(${body})(record);docs.put(record)};tx.oncomplete=()=>{db.close();resolve(true)};tx.onabort=()=>reject(tx.error)}})`);
@@ -161,5 +161,129 @@ export async function checkRescue({ check, fresh, evaluate, send, click, waitFor
     await click('[data-action=undo-removal]');
     await waitFor("document.querySelector('#notice').textContent === '內容已再改過，沒有復原。'");
     assert.deepEqual(await plan(), edited);
+  }));
+
+  const start = async () => {
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor("document.querySelector('.session-toolbar')");
+  };
+  const notice = () => evaluate("document.querySelector('#notice').hidden ? '' : document.querySelector('#notice').textContent");
+  const type = (selector, value) => evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(String(value))};input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  const signIn = () => evaluate(`localStorage.setItem('training-notebook-auth-v1', ${JSON.stringify(JSON.stringify({ access_token: 'access-a', refresh_token: 'refresh-a', expires_at: 9999999999, user: fixture.accounts.a }))})`);
+  const draftKeys = () => evaluate("Object.keys(localStorage).filter(name=>name.startsWith('training-notebook-draft-v1:')).length");
+
+  await check('R6 訓練填了數字未確認就重新整理：內容回來、不計次、雲端沒有上傳', () => fresh(async () => {
+    fixture.rows.clear();
+    await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
+    await signIn();
+    await reload('#start-form');
+    await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
+    const uploads = fixture.uploads.length;
+    await start();
+    await type('.session-row [data-actual=weight]', 82.5);
+    await type('[data-session-field=notes]', '右肩緊');
+    await reload('.session-toolbar');
+    assert.match(await notice(), /已接回上次還沒確認的訓練/);
+    assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '82.5');
+    assert.equal(await evaluate("document.querySelector('[data-session-field=notes]').value"), '右肩緊');
+    assert.equal((await readState()).sessions.length, 2);
+    assert.equal(await evaluate("document.querySelector('.session-row.done')"), null);
+    assert.equal(fixture.uploads.length, uploads);
+    await screenshot('draft-session.png');
+    await click('[data-action=confirm-row]');
+    await waitFor("document.querySelector('.session-row.done')");
+    await evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
+    assert.equal((await readState()).sessions.length, 3);
+    await waitFor(async () => await draftKeys() === 0);
+    await reload('#start-form');
+    assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null);
+  }));
+
+  await check('R6 接回的訓練不擋住下載雲端新資料，下載後草稿仍在；返回離開後不再出現', () => fresh(async () => {
+    fixture.rows.clear();
+    await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
+    await signIn();
+    await reload('#start-form');
+    await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
+    await start();
+    await type('.session-row [data-actual=weight]', 77);
+    fixture.seed('a', JSON.parse(exportJSON(trainedState(0, 5))));
+    await reload('.session-toolbar');
+    await waitFor(async () => (await readState()).sessions.length === 5);
+    await waitFor("document.querySelector('#header-cloud-status').textContent === '已同步'");
+    assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '77');
+    await click('[data-action=leave-session]');
+    await waitFor(async () => await draftKeys() === 0);
+    await reload('#start-form');
+    assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null);
+    fixture.rows.clear();
+  }));
+
+  await check('R6 沒儲存的課表重新整理後回來並顯示儲存列；放棄修改後不再出現', () => fresh(async () => {
+    const field = '[data-plan-field=value]';
+    await click('[data-tab=plan]');
+    await waitFor(`document.querySelector('${field}')`);
+    const original = await evaluate(`document.querySelector('${field}').value`);
+    await type(field, 9);
+    await reload('#start-form');
+    assert.match(await notice(), /已接回上次沒儲存的課表修改/);
+    assert.notEqual((await readState()).programs.at(-1).days[0].items[0].sets[0].value, 9);
+    await click('[data-tab=plan]');
+    assert.equal(await evaluate(`document.querySelector('${field}').value`), '9');
+    assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), false);
+    await screenshot('draft-plan.png');
+    await click('[data-action=discard-plan]');
+    assert.equal(await evaluate(`document.querySelector('${field}').value`), original);
+    assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), true);
+    await waitFor(async () => await draftKeys() === 0);
+    await type(field, 8);
+    await reload('#start-form');
+    await click('[data-tab=plan]');
+    await click('[data-action=save-plan]');
+    await waitFor("document.querySelector('.plan-save').hidden");
+    assert.equal((await readState()).programs.at(-1).days[0].items[0].sets[0].value, 8);
+    await waitFor(async () => await draftKeys() === 0);
+  }));
+
+  await check('R6 課表在別處更新後，草稿保留但不能蓋掉新版', () => fresh(async () => {
+    const field = '[data-plan-field=value]';
+    await click('[data-tab=plan]');
+    await waitFor(`document.querySelector('${field}')`);
+    await type(field, 9);
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: origin + '/tests/fixtures.mjs' });
+    await waitFor("document.readyState === 'complete' && location.pathname.endsWith('fixtures.mjs')");
+    await evaluate(`(async()=>{const s=await (await import('${origin}/src/storage.mjs')).openStore();const core=await import('${origin}/src/core.mjs');const state=await s.load();const days=structuredClone(core.currentProgram(state).days);days[0].items[0].sets[0].value=7;await s.save(core.reviseProgram(state,days,core.localDate()));s.close()})()`);
+    await send('Page.navigate', { url: origin + '/' });
+    await waitFor("document.querySelector('#start-form')");
+    assert.match(await notice(), /課表在別處更新過/);
+    await click('[data-tab=plan]');
+    assert.equal(await evaluate(`document.querySelector('${field}').value`), '9');
+    await click('[data-action=save-plan]');
+    await waitFor("document.querySelector('#notice').textContent.includes('從「課表工具」放棄修改')");
+    assert.equal((await readState()).programs.at(-1).days[0].items[0].sets[0].value, 7);
+    await click('[data-action=discard-plan]');
+    assert.equal(await evaluate(`document.querySelector('${field}').value`), '7');
+  }));
+
+  await check('R6 兩個分頁各留自己的草稿，不會互相拿走', () => fresh(async () => {
+    await start();
+    await type('.session-row [data-actual=weight]', 61);
+    await waitFor(async () => await draftKeys() === 1);
+    await secondWindow(origin + '/', async inFirst => {
+      await waitFor("document.querySelector('#start-form')");
+      assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null);
+      await start();
+      await type('.session-row [data-actual=weight]', 62);
+      await waitFor(async () => await draftKeys() === 2);
+      await inFirst(async () => {
+        await send('Page.bringToFront');
+        await reload('.session-toolbar');
+        assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '61');
+      });
+      await send('Page.bringToFront');
+      await reload('.session-toolbar');
+      assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '62');
+    });
   }));
 }

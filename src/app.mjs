@@ -24,6 +24,7 @@ import { sameData } from './merge.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
+import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
@@ -658,6 +659,7 @@ function render() {
   }
   if (settingsPage === 'shortcut') refreshPushSettings();
   updatePlanSaveNote();
+  scheduleDrafts();
 }
 function rpeGuide() { return `<details class="rpe-guide"><summary>${t('RPE 對照說明')}</summary><p>${t('10：無法再做　9：還能做 1 下　8：還能做 2 下　7：還能做 3 下　6：還能做 4 下。可用 0.5 表達兩級之間的感受；也可留白。步數、秒數與距離型動作，填寫主觀吃力程度。')}</p></details>`; }
 function actualText(row) {
@@ -1031,7 +1033,8 @@ function renderPlan() {
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
       <details class="plan-tools"><summary>⋯ ${t('課表工具')}</summary><div><button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
-      <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button></div></details></div>
+      <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button>
+      <button type="button" data-action="discard-plan">${t('放棄未儲存的修改')}</button></div></details></div>
     ${exportPreview('plan', '')}
     <div class="plan-save" hidden><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
       <button type="button" class="primary" data-action="save-plan"><span aria-hidden="true">✓ </span>${t('儲存課表')}</button></div></div>`;
@@ -1990,7 +1993,7 @@ async function refreshConflictedPlan() {
   if (dirty && savedPlan !== planFingerprint(latestPlan.days, latestPlan.progressionDefaults)) {
     // A competing plan edit can overlap a draft. Keep the editable draft and
     // block writes against its stale base so neither version is overwritten.
-    throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。'));
+    throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
   }
   const days = planDraft, defaults = progressionDraft, units = new Map(machineDraft);
   const session = activeSession;
@@ -2661,6 +2664,14 @@ document.addEventListener('click', async event => {
     if (action === 'remove-item') removeFromPlan('已移除這個動作', orders => {
       for (const items of orders) removeGroupMember(items, items.findIndex(item => item.id === id), true);
     });
+    if (action === 'discard-plan') {
+      if (!planHasEdits()) { notify('課表沒有未儲存的修改。'); return; }
+      if (!confirm(t('要放棄課表所有未儲存的修改嗎？'))) return;
+      planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); closeUndo();
+      ensureDraft();
+      selectedPlanDay = Math.min(selectedPlanDay, planDraft.length);
+      render(); notify('已放棄未儲存的修改');
+    }
     if (action === 'undo-removal') {
       const restore = undoRemoval;
       closeUndo();
@@ -2681,7 +2692,7 @@ document.addEventListener('click', async event => {
           undoAutomaticSuggestion(card); render(); notify('資料已變更，請重新核對課表。', true); return;
         }
       }
-      if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。'));
+      if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
       const previous = state;
       let source = state;
       for (const [id,patch] of machineDraft) source = core.updateExercise(source,id,patch,planDraft);
@@ -3356,7 +3367,9 @@ async function initialize() {
       else loginReturn?.finish();
     }
     bindingReady?.();
+    const draftNotice = await claimDrafts();
     setSaveStatus('本機已存'); render();
+    if (draftNotice) notify(draftNotice);
     startup?.pageReady?.();
     let loginError = await googleExchange;
     if (loginError) {
@@ -3387,7 +3400,12 @@ async function initialize() {
       },
       onConflict: value => { if (starting && value) { choice = true; loginReturn?.mark('conflict'); } cloudUI.onConflict(value); },
       onAccountSwitch: value => { if (starting && value) { choice = true; loginReturn?.mark('accountChoice'); } cloudUI.onAccountSwitch(value); },
-      onData: next => { resetViewAfterImport(next); backups = []; render(); },
+      onData: next => {
+        const kept = draftsUntouched() ? currentDrafts() : null;
+        resetViewAfterImport(next); backups = [];
+        if (kept) attachDrafts(kept);
+        render();
+      },
     });
     try {
       let syncCloud = !loginError && !loginReturn?.failed;
@@ -3426,13 +3444,102 @@ async function initialize() {
     if (readSharedData) scheduleResume(false, true);
   }
 }
+// R6：還沒計次的訓練與還沒儲存的課表。內容只存在這台裝置，重新整理或 App 被關閉後接回。
+const drafts = createDrafts({ storage: timerSourceStorage, tabStorage: timerStorage });
+let draftsReady = false, draftTimer, attachedDrafts = null;
+function sessionHasInput(session) {
+  return Boolean(session && !session.counted && (session.rows.some(row => row.actual.value != null || row.actual.rpe != null
+    || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row)))
+    || session.notes || session.bodyweight != null || Object.keys(session.rackPositions).length));
+}
+// 自動帶入的建議每次打開課表都會重新算，不算使用者的修改。
+function planWithoutSuggestions() {
+  return planDraft.map(day => ({ ...day, items: day.items.map(card => {
+    const pending = automaticDrafts.get(card);
+    if (!pending || pending.undone || JSON.stringify(card.sets) !== pending.stagedSets) return card;
+    const original = { ...card, sets: pending.before };
+    if (pending.previousSession) original.autoProgressionSession = pending.previousSession;
+    else delete original.autoProgressionSession;
+    return original;
+  }) }));
+}
+function currentDrafts() {
+  const owner = { schemaVersion: core.SCHEMA_VERSION, accountId: store.accountOf(base) };
+  const session = sessionHasInput(activeSession) ? { ...owner, session: activeSession } : null;
+  if (!planDraft) return { session, plan: null };
+  const days = planWithoutSuggestions();
+  const edited = machineDraft.size || planFingerprint(days, progressionDraft) !== savedPlan;
+  return { session, plan: edited ? { ...owner, base: savedPlan, days, defaults: progressionDraft ?? null, machines: [...machineDraft], day: selectedPlanDay } : null };
+}
+function storeDrafts() {
+  clearTimeout(draftTimer);
+  if (!draftsReady || !state) return;
+  for (const [kind, value] of Object.entries(currentDrafts())) drafts.save(kind, value);
+}
+function scheduleDrafts() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(storeDrafts, 300);
+}
+for (const type of ['input', 'change', 'click', 'close']) document.addEventListener(type, scheduleDrafts, true);
+window.addEventListener('pagehide', storeDrafts);
+// 換過帳號或格式的草稿不接回，避免把別人的內容放進這份紀錄。
+function draftFits(draft) {
+  return draft?.schemaVersion === core.SCHEMA_VERSION && (draft.accountId === null || draft.accountId === store.accountOf(base));
+}
+function attachSession(draft) {
+  if (!draftFits(draft) || state.sessions.some(session => session.id === draft.session.id)) return false;
+  activeSession = draft.session;
+  return true;
+}
+function attachPlan(draft) {
+  if (!draftFits(draft)) return false;
+  const known = new Set(state.exercises.map(move => move.id));
+  if (!draft.days.every(day => day.items.every(item => known.has(item.exerciseId))) || !draft.machines.every(([id]) => known.has(id))) return false;
+  planDraft = null; ensureDraft();
+  if (planFingerprint(draft.days, draft.defaults) === savedPlan && !draft.machines.length) return false;
+  draftOutdated = draft.base !== savedPlan;
+  planDraft = clone(draft.days); progressionDraft = draft.defaults ?? undefined;
+  machineDraft.clear();
+  for (const [id, patch] of draft.machines) machineDraft.set(id, patch);
+  selectedPlanDay = Math.min(draft.day, planDraft.length);
+  return true;
+}
+function attachDrafts({ session, plan }) {
+  const attached = { session: Boolean(session) && attachSession(session), plan: Boolean(plan) && attachPlan(plan) };
+  attachedDrafts = attached.session || attached.plan ? JSON.stringify(currentDrafts()) : null;
+  return attached;
+}
+// 接回後還沒再動過的草稿不擋同步；換上雲端資料後會重新接回。
+const draftsUntouched = () => attachedDrafts !== null && JSON.stringify(currentDrafts()) === attachedDrafts;
+async function claimDrafts() {
+  try {
+    await drafts.open();
+    const session = await drafts.claim('session'), plan = await drafts.claim('plan');
+    const attached = attachDrafts({ session, plan });
+    draftsReady = true;
+    const mismatch = [session, plan].some(draft => draft && !draftFits(draft)) || plan && !attached.plan && plan.base !== savedPlan;
+    storeDrafts();
+    return attached.plan && draftOutdated ? '課表在別處更新過。上次沒儲存的修改仍保留，請先核對。'
+      : attached.session && attached.plan ? '已接回上次沒確認的訓練與沒儲存的課表。'
+      : attached.session ? '已接回上次還沒確認的訓練，確認一組後才會計次。'
+      : attached.plan ? '已接回上次沒儲存的課表修改，請到課表頁儲存。'
+      : mismatch ? '上次沒存的內容和目前的資料不符，沒有接回。' : '';
+  } catch {
+    // 草稿壞掉不影響開啟；清掉後照常使用。
+    activeSession = null; planDraft = null; progressionDraft = undefined; machineDraft.clear(); attachedDrafts = null;
+    draftsReady = true;
+    storeDrafts();
+    return '';
+  }
+}
 function pendingInputMessage() {
   if (summaryDialog.open) return t('請先完成訓練摘要，再立即同步。');
   if (dialog.open || dumbbellDialog.open || plateDialog.open) return t('請先完成動作編輯，再立即同步。');
   if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return t('請先修正訓練中的輸入，再立即同步。');
-  if (planHasEdits()) return t('請先儲存課表，再立即同步。');
+  const untouched = draftsUntouched();
+  if (!untouched && planHasEdits()) return t('請先儲存課表，再立即同步。');
   if (historyChartDialog.open || profileHasEdits()) return t('請先儲存這一頁');
-  if (activeSession && !activeSession.counted) return t('請先確認已做的組，或離開這次訓練，再立即同步。');
+  if (!untouched && activeSession && !activeSession.counted) return t('請先確認已做的組，或離開這次訓練，再立即同步。');
   return '';
 }
 document.querySelector('#sync-alert').addEventListener('click', async () => {
@@ -3478,7 +3585,7 @@ window.addEventListener('storage', event => {
   else scheduleResume(false, true);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearTimeout(restRefresh); pauseRestAudio(); }
+  if (document.hidden) { storeDrafts(); clearTimeout(restRefresh); pauseRestAudio(); }
   else {
     // A rest that ended while locked already belongs to the system notification.
     const endsAt = restTimer.endsAt;
@@ -3515,7 +3622,7 @@ export async function prepareForUpdate() {
   if (planHasEdits()) {
     notify('課表還有未儲存的變更，請先到課表頁儲存，再套用更新。'); return false;
   }
-  if (activeSession && !activeSession.counted && (activeSession.rows.some(row => row.actual.value != null || row.actual.rpe != null || Object.hasOwn(row.actual, 'rackPosition') || (row.actual.weight != null && !core.usesBodyweightReference(row))) || activeSession.notes || activeSession.bodyweight != null || Object.keys(activeSession.rackPositions).length)) {
+  if (sessionHasInput(activeSession)) {
     notify('這次訓練還沒計次，請先確認已做的組，或返回離開這次訓練，再套用更新。'); return false;
   }
   if (historyChartDialog.open || profileHasEdits()) {

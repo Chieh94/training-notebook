@@ -270,7 +270,7 @@ export const planStrings = {
   '連續達標 {success} 次，未完成 {failure} 次。': ['Consecutive successes: {success}. Consecutive misses: {failure}.', '連続達成 {success} 回、連続未達 {failure} 回。'],
   '確認僅儲存本項調整，其他草稿會保留。': ['Confirming saves this item and keeps other draft edits.', '確定するとこの項目だけ保存し、他の下書きは保持します。'],
   '資料已變更，請重新核對課表。': ['The data has changed. Review the plan again.', 'データが更新されました。プランをもう一度確認してください。'],
-  '資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。': ['The data has changed. Your draft is still here. Copy it before reloading the latest plan.', 'データが更新されました。下書きをコピーしてから、最新のプランを再読み込みしてください。'],
+  '資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。': ['The data has changed. Your draft is still here. Copy it, then discard your changes from Plan tools to load the latest plan.', 'データが更新されました。下書きは残っています。下書きをコピーしてから「メニューのツール」で変更を破棄し、最新のメニューを読み込んでください。'],
   '本機資料已更新': ['Local data updated', '端末データが更新されました'],
   '還有 {count} 組未完成，要結束訓練嗎？': ['{count} sets are not done yet. End session?', '未完了のセットが {count} 件あります。終了しますか？'],
   '升降重規則欄位不完整': ['Progression rule fields are incomplete.', '負荷調整ルールの項目が足りません。'],

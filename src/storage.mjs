@@ -934,6 +934,8 @@ export async function openStore(name = DB_NAME, today = localDate) {
     save(state, options) { return write(state, false, options); },
     // 畫面持有的資料是否就是 latest 這一版。
     isCurrent(state, latest) { const known = versions.get(state); return Boolean(known) && known.key === versions.get(latest)?.key; },
+    // 這份資料屬於哪個帳號；還沒綁定時為 null。
+    accountOf(state) { return versions.get(state)?.accountId ?? null; },
     // 存檔時合併過其他分頁的更新，畫面還沒換上。
     isBehind(state) { return versions.get(state)?.key === null; },
     // 其他分頁寫入後通知；不支援 BroadcastChannel 時由回到畫面時重讀補上。

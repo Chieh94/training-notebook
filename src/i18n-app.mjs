@@ -395,4 +395,13 @@ export const appStrings = {
   "已刪除這一組": ["Set deleted", "セットを削除しました"],
   "已移除這個動作": ["Exercise removed", "種目を削除しました"],
   "內容已再改過，沒有復原。": ["This was changed again, so nothing was restored.", "内容がさらに変更されたため、元に戻していません。"],
+  "放棄未儲存的修改": ["Discard unsaved changes", "未保存の変更を破棄"],
+  "課表沒有未儲存的修改。": ["The plan has no unsaved changes.", "メニューに未保存の変更はありません。"],
+  "要放棄課表所有未儲存的修改嗎？": ["Discard all unsaved changes to the plan?", "メニューの未保存の変更をすべて破棄しますか？"],
+  "已放棄未儲存的修改": ["Unsaved changes discarded", "未保存の変更を破棄しました"],
+  "課表在別處更新過。上次沒儲存的修改仍保留，請先核對。": ["The plan was updated elsewhere. Your unsaved changes are still here. Review them first.", "メニューは別の場所で更新されています。未保存の変更は残っています。先に確認してください。"],
+  "已接回上次沒確認的訓練與沒儲存的課表。": ["Your unconfirmed workout and unsaved plan changes are back.", "未確定のトレーニングと未保存のメニューを復元しました。"],
+  "已接回上次還沒確認的訓練，確認一組後才會計次。": ["Your unconfirmed workout is back. It counts after you confirm a set.", "未確定のトレーニングを復元しました。1セット確定すると記録されます。"],
+  "已接回上次沒儲存的課表修改，請到課表頁儲存。": ["Your unsaved plan changes are back. Save them on the Plan page.", "未保存のメニュー変更を復元しました。メニューページで保存してください。"],
+  "上次沒存的內容和目前的資料不符，沒有接回。": ["Unsaved content from last time does not match the current data, so it was not brought back.", "前回の未保存の内容は現在のデータと合わないため、復元していません。"],
 };
