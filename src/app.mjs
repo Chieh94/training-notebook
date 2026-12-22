@@ -13,7 +13,7 @@ import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.m
 import { createRestPush } from './rest-push.mjs';
 import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, matchesDumbbellKg, plateInventory, dumbbellWeights, kettlebellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
-import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, usesProgressionPaths, choicePath, progressionChoiceLabel, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
+import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, suggestionKey, usesProgressionPaths, choicePath, progressionChoiceLabel, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
 import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
@@ -1755,6 +1755,25 @@ function savedProgressionPreview(day, id) {
   return { item, session, result, choices, reason };
 }
 
+const isSkipped = (id, preview) => Boolean(preview.choices.length) && state.profile.skippedSuggestions?.[id] === suggestionKey(preview);
+async function skipSuggestion() {
+  const { day, id, stamp } = modalContext;
+  dialog.inert = true;
+  try {
+    await saveQueue;
+    const preview = progressionPreview(day, id);
+    if (preview.choices.length && previewStamp(preview) === stamp) {
+      const cards = new Set(program().days.flatMap(entry => entry.items.map(item => item.id)));
+      const kept = Object.entries(state.profile.skippedSuggestions ?? {}).filter(([card]) => cards.has(card));
+      await persist(state, { profilePatch: { skippedSuggestions: { ...Object.fromEntries(kept), [id]: suggestionKey(preview) } }, expectedState: state });
+    }
+    dialog.close(); render();
+  } catch (error) {
+    if (error.code !== 'STALE_DOCUMENT') throw error;
+    await refreshConflictedPlan();
+  } finally { dialog.inert = false; }
+}
+
 function pathName(path) { return t(path === 'reps' ? '加反覆' : '加重'); }
 
 function withCurrentDrops(sets, card) {
@@ -1769,7 +1788,7 @@ function withCurrentDrops(sets, card) {
 function stageAutomaticSuggestion(day, card) {
   if (!card.autoProgression || !card.progression || progressionDraft?.enabled === false || automaticDrafts.has(card)) return;
   const preview = progressionPreview(day, card.id);
-  if (!usesProgressionPaths(preview.item, preview.result, preview.choices) || card.autoProgressionSession === preview.session.id) return;
+  if (!usesProgressionPaths(preview.item, preview.result, preview.choices) || card.autoProgressionSession === preview.session.id || isSkipped(card.id, preview)) return;
   const choice = preview.choices.find(option => !option.manual && !option.oversized && choicePath(option) === card.autoProgression);
   if (!choice) return;
   const sets = withCurrentDrops(choice.sets, card);
@@ -1823,8 +1842,8 @@ function renderPlanSuggestion(draft) {
     return `<button type="button" class="plan-suggestion" data-action="undo-auto-progression" data-id="${esc(draft.id)}"><strong>${esc(t('已帶入{path}', {path: pathName(draft.autoProgression)}))}</strong><span>${t('還原這次調整')}</span></button>`;
   }
   if (!draft.progression || progressionDraft?.enabled === false) return '';
-  const { item, result, choices } = progressionPreview(selectedPlanDay, draft.id);
-  if (!choices.length) return '';
+  const preview = progressionPreview(selectedPlanDay, draft.id), { item, result, choices } = preview;
+  if (!choices.length || isSkipped(draft.id, preview)) return '';
   const suggestion = planSuggestion(item, result, choices, state);
   if (!suggestion) return '';
   return `<button type="button" class="plan-suggestion${suggestion.reduction ? ' reduce' : ''}" data-action="progression-preview" data-id="${esc(draft.id)}" aria-haspopup="dialog" aria-label="${esc(t('預覽調整：{name}', { name: displayExerciseName(item.exercise) }))}">
@@ -1908,7 +1927,8 @@ function highRepsNote(card) {
 // P343：沒有建議的原因只寫在這裡，不佔課表卡。
 function ruleNotes(day, card) {
   if (!card.progression || progressionDraft?.enabled === false) return '';
-  const { choices, reason } = progressionPreview(day, card.id);
+  const preview = progressionPreview(day, card.id), { choices, reason } = preview;
+  if (isSkipped(card.id, preview)) return `<button type="button" class="rule-line" data-action="progression-preview" data-id="${esc(card.id)}">${t('已略過這次建議，重新查看')} ›</button>` + highRepsNote(card);
   return (choices.length || !reason ? '' : `<p>${esc(t('目前沒有建議：{reason}', { reason }))}</p>`) + highRepsNote(card);
 }
 
@@ -1937,7 +1957,7 @@ function showProgressionPreview(day, id) {
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
     ${(transition && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
-    <div class="actions end"><button type="button" data-action="close-dialog">${t(transition ? (result.action === 'deload' || item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : choices.length ? '這次略過' : '關閉')}</button>
+    <div class="actions end"><button type="button" data-action="${choices.length ? 'skip-suggestion' : 'close-dialog'}">${t(transition ? (result.action === 'deload' || item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : choices.length ? '這次略過' : '關閉')}</button>
     ${choices.length ? `<button type="submit" class="primary" ${manual ? 'disabled' : ''}>${t('確認套用至課表')}</button>` : ''}</div></form>`;
   const form = dialog.querySelector('form');
   if (paths) selectProgressionPath(form, choices.some(choice => choicePath(choice) === draft.autoProgression) ? draft.autoProgression : choicePath(choices[0]));
@@ -2363,8 +2383,8 @@ function adjustableCount(session) {
   if (active.progressionDefaults?.enabled === false) return 0;
   return (active.days.find(day => day.day === session.day)?.items ?? []).filter(card => {
     if (!card.progression) return false;
-    const { item, session: source, result, choices } = savedProgressionPreview(session.day, card.id);
-    return source?.id === session.id && choices.length && planSuggestion(item, result, choices, state);
+    const preview = savedProgressionPreview(session.day, card.id), { item, session: source, result, choices } = preview;
+    return source?.id === session.id && choices.length && !isSkipped(card.id, preview) && planSuggestion(item, result, choices, state);
   }).length;
 }
 function showSessionSummary(summary) {
@@ -2810,6 +2830,7 @@ document.addEventListener('click', async event => {
       button.form.querySelector('[data-dialog-error]').hidden = true;
       return;
     }
+    if (action === 'skip-suggestion') { await skipSuggestion(); return; }
     if (action === 'mute-load-prompt') { await applyProgressionPreview(button.form, true); return; }
     if (action === 'convert-card-equipment' && validPlan()) {
       showCardEquipment(planItem(planDraft, selectedPlanDay, button.closest('[data-item]').dataset.item));

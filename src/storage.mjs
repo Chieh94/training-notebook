@@ -243,6 +243,10 @@ function validateDocument(state, version) {
     for (const id of ids) string(id, '歷史圖表');
     if (new Set(ids).size !== ids.length) fail('歷史圖表');
   }
+  if (Object.hasOwn(state.profile, 'skippedSuggestions')) {
+    object(state.profile.skippedSuggestions, '個人資料');
+    for (const key of Object.values(state.profile.skippedSuggestions)) string(key, '個人資料');
+  }
   if (Object.hasOwn(state.profile, 'progressionRolesInitialized')) {
     if (version < PROGRESSION_ROLES_VERSION) fail('不支援的資料格式版本');
     if (state.profile.progressionRolesInitialized !== true) fail('個人資料');

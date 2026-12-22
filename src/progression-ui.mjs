@@ -13,6 +13,9 @@ export function usesProgressionPaths(item, result, choices) {
     !item.bodyweightPolicy?.rack && !choices.some(choice => choice.kind);
 }
 
+// 略過只對這一次的建議有效：換一場訓練、改了紀錄或課表，建議內容不同就會再出現。
+export const suggestionKey = ({ session, result, choices }) => [session.id, result.action,
+  ...choices.map(choice => choice.sets?.map(set => `${set.weight ?? ''}x${set.value ?? ''}`).join(',') ?? choice.kind)].join('|');
 export const choicePath = choice => choice.repScheme || choice.load == null ? 'reps' : 'weight';
 
 export function progressionChoiceLabel(choice, result) {

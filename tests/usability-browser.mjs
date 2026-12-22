@@ -479,4 +479,45 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('phase-three-320.png');
   }));
+
+  await check('P356 這次略過後，課表與結束摘要不再出現同一個建議；可從調整規則找回，下次練完重新判斷', () => fresh(async () => {
+    await load(withCards([['腿推', [12, 12].map(value => ({ value, weight: 100 }))], ['腿伸展', [10, 10].map(value => ({ value, weight: 30 }))]]));
+    const shownIn = id => evaluate(`Boolean(document.querySelector('[data-item="${id}"] .plan-suggestion'))`);
+    const train = async (values, date) => {
+      await click('[data-tab=training]');
+      if (date) await fill('#start-form [name=date]', date);
+      await start(1);
+      for (const [i, id] of (await rowIds()).entries()) await setRow(id, i < 2 ? values : { rpe: 8 });
+      await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    };
+    const openPlan = async () => { await click('[data-tab=plan]'); await waitFor("document.querySelector('.plan-item')"); };
+    await train({ rpe: 7 });
+    await click('[data-action=close-summary]'); await openPlan();
+    assert.deepEqual([await shownIn('card0'), await shownIn('card1')], [true, true]);
+    const programs = (await readState()).programs;
+    await click('[data-item="card0"] .plan-suggestion'); await waitFor("document.querySelector('#progression-apply-form')");
+    await evaluate("document.querySelector('#exercise-dialog').close()");
+    assert.equal(await shownIn('card0'), true, '只是關掉不算略過');
+    await click('[data-item="card0"] .plan-suggestion'); await waitFor("document.querySelector('#progression-apply-form')");
+    await click('[data-action=skip-suggestion]'); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    assert.deepEqual([await shownIn('card0'), await shownIn('card1')], [false, true], '只略過這張卡');
+    assert.deepEqual((await readState()).programs, programs, '課表與版本不變');
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')"); await openPlan();
+    assert.equal(await shownIn('card0'), false, '重新開啟仍記得');
+    await screenshot('skip-suggestion.png');
+    await click('[data-item="card0"] .plan-menu [data-action=progression-item]'); await waitFor("document.querySelector('#progression-form')");
+    await click('dialog[open] [data-action=progression-preview]'); await waitFor("document.querySelector('#progression-apply-form')");
+    await evaluate("document.querySelector('#exercise-dialog').close()");
+    // 下一場又達標：重新判斷，建議再出現；降重也能略過。
+    await train({ rpe: 7 });
+    assert.match(await evaluate("document.querySelector('[data-action=summary-plan]').textContent"), /2 個動作可調整/);
+    await click('[data-action=close-summary]'); await openPlan();
+    assert.equal(await shownIn('card0'), true);
+    for (let i = 0; i < 2; i++) { await train({ value: 5, rpe: 10 }); await click('[data-action=close-summary]'); }
+    await openPlan();
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-item=card0] .plan-suggestion.reduce'))"), true);
+    await click('[data-item="card0"] .plan-suggestion'); await waitFor("document.querySelector('#progression-apply-form')");
+    await click('[data-action=skip-suggestion]'); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    assert.equal(await shownIn('card0'), false);
+  }));
 }

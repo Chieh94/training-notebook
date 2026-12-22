@@ -4,6 +4,7 @@ export const planStrings = {
   '這張課表卡自動套用': ['Apply automatically to this card', 'このカードに自動適用'],
   '每次有建議時，由你選擇是否套用。': ['Choose whether to apply each suggestion.', '提案ごとに適用するか選びます。'],
   '下次編輯時，先把{path}帶入草稿。儲存課表後生效。': ['When you next edit, {path} is filled into the draft. Save the plan to keep it.', '次回編集時に「{path}」を下書きに反映します。プランの保存で確定します。'],
+  '已略過這次建議，重新查看': ['Skipped this suggestion. View again', '今回の提案はスキップ済み。もう一度見る'],
   '這次略過': ['Skip this time', '今回はスキップ'],
   '已帶入{path}': ['{path} added to draft', '「{path}」を下書きに反映'],
   '還原這次調整': ['Undo adjustment', '今回の調整を戻す'],
