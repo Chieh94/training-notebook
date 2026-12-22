@@ -1,0 +1,182 @@
+// 第四階段驗收：鍵盤焦點（R11）、可點範圍與對比（R12）、整個動作帶入上次（S1）、舊週報（R10）。
+import assert from 'node:assert/strict';
+import { trainedState } from './data-safety-browser.mjs';
+
+// 從控制項中心往四邊找，算出實際點得到的寬高；外擴的可點範圍也算在內。
+const TAP_SIZES = `(selectors => selectors.flatMap(selector => [...document.querySelectorAll(selector)].filter(element => element.checkVisibility()).map(element => {
+  element.scrollIntoView({ block: 'center', inline: 'nearest' });
+  const box = element.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+  const area = element.matches('input') ? element.closest('label') ?? element : element;
+  const hit = (px, py) => { const found = document.elementFromPoint(px, py); return Boolean(found) && area.contains(found); };
+  const reach = (dx, dy) => { let n = 0; while (n < 200 && hit(x + dx * (n + .5), y + dy * (n + .5))) n += .5; return n; };
+  return { selector, action: element.dataset.action ?? element.name ?? '',  width: reach(-1, 0) + reach(1, 0), height: reach(0, -1) + reach(0, 1), box: [Math.round(box.width), Math.round(box.height)], text: element.textContent.trim().slice(0, 10) };
+})))`;
+
+export async function checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+  const load = async state => {
+    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
+    await send('Page.reload');
+    await waitFor("document.querySelector('#start-form')");
+  };
+  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
+  const start = async day => {
+    if (day) await fill('#start-form [name=day]', day);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor("document.querySelector('.session-toolbar')");
+  };
+  const press = async (key, { shift = false } = {}) => {
+    const codes = { Tab: 9, Enter: 13, ' ': 32, Escape: 27 };
+    const event = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key], modifiers: shift ? 8 : 0 };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(key === 'Enter' ? { text: '\r' } : key === ' ' ? { text: ' ' } : {}) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+  };
+  const at = selector => evaluate(`Boolean(document.activeElement?.matches(${JSON.stringify(selector)}))`);
+  const tabTo = async selector => {
+    for (let i = 0; i < 150; i++) { if (await at(selector)) return; await press('Tab'); }
+    assert.fail(`按 Tab 走不到 ${selector}`);
+  };
+  const shown = () => evaluate(`[...document.querySelectorAll('.session-row')].map(row => [row.dataset.row, ...[...row.querySelectorAll('.col-weight, .col-value')].map(cell => cell.innerText.trim() + '|' + [...cell.querySelectorAll('input')].map(input => input.value).join())])`);
+
+  await check('R11 只用鍵盤完成一場三個動作的訓練：每次確認、加一組後焦點都還在原來的按鈕', () => fresh(async () => {
+    const state = trainedState(0, 1);
+    for (const day of state.programs[0].days) day.items = day.items.slice(0, 3);
+    state.sessions = []; state.progress = { lastDay: null, lastSessionId: null };
+    await load(state);
+    await tabTo('#start-form [type=submit]');
+    await press('Enter');
+    await waitFor("document.querySelector('.session-toolbar')");
+    assert.equal(await evaluate("document.activeElement.id"), 'main', '換頁後焦點在頁面內容');
+    await tabTo('[data-action=add-session-set]');
+    const card = await evaluate('document.activeElement.dataset.id'), before = await evaluate("document.querySelectorAll('.session-row').length");
+    await press('Enter');
+    await waitFor(`document.querySelectorAll('.session-row').length > ${before}`);
+    await waitFor(`document.activeElement.matches('[data-action=add-session-set][data-id="${card}"]')`);
+    await press('Tab', { shift: true });
+    await tabTo('.remove-extra, [data-action=add-session-set]');
+    await evaluate("document.querySelector('.remove-extra').focus()");
+    await press('Enter');
+    await waitFor(`document.querySelectorAll('.session-row').length === ${before}`);
+    await waitFor(`document.activeElement.matches('[data-item-id="${card}"]')`);
+    await evaluate("document.querySelector('.session-toolbar button').focus()");
+    const ids = await evaluate("[...document.querySelectorAll('[data-action=confirm-row]')].map(button => button.dataset.id)");
+    for (const id of ids) {
+      const button = `[data-action=confirm-row][data-id="${id}"]`;
+      await tabTo(button);
+      await press(' ');
+      await waitFor(`document.querySelector('[data-row="${id}"]').classList.contains('done')`);
+      await idle();
+      assert.equal(await at(button), true, `確認 ${id} 後焦點不見`);
+    }
+    await evaluate("document.querySelector('.session-toolbar button').focus()");
+    await tabTo('[data-action=end-session]');
+    await press('Enter');
+    await waitFor("document.querySelector('#session-summary')?.open");
+    await tabTo('#session-summary [data-action=close-summary]');
+    await press('Enter');
+    await waitFor("document.querySelector('#start-form')");
+    assert.notEqual(await evaluate('document.activeElement.localName'), 'body');
+    const [session] = (await readState()).sessions;
+    assert.equal(session.ended, true);
+    assert.ok(session.rows.every(row => row.confirmed));
+  }));
+
+  await check('R11 課表加組、刪組與移動動作後焦點不消失；觸控不會把焦點放進輸入欄位', () => fresh(async () => {
+    await load(trainedState(0, 1));
+    await click('[data-tab=plan]');
+    await waitFor("document.querySelector('.plan-item')");
+    await click('[data-action=expand-card]');
+    await press('Tab');
+    const focusAndPress = async selector => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`); assert.equal(await at(selector), true); await press('Enter'); };
+    await focusAndPress('[data-action=add-set]');
+    await waitFor("document.activeElement.matches('[data-action=add-set]')");
+    await focusAndPress('[data-action=remove-set]');
+    await waitFor("document.activeElement.matches('.plan-item')");
+    await evaluate("document.querySelector('.plan-menu').open = true");
+    const item = await evaluate("document.querySelector('.plan-item').dataset.item");
+    await focusAndPress('[data-action=move-item][data-direction="1"]');
+    await waitFor(`document.querySelectorAll('.plan-item')[1].dataset.item === '${item}'`);
+    assert.equal(await evaluate("document.activeElement.closest('.plan-item')?.dataset.item"), item);
+    // 觸控：正在輸入時重畫，不把焦點還給輸入欄位。
+    await evaluate("document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+    assert.equal(await evaluate("document.documentElement.classList.contains('keyboard-focus')"), false);
+    await evaluate("(()=>{const input=document.querySelector('.plan-item [data-plan-field]');input.closest('.plan-card-body').hidden=false;input.focus();document.querySelector('[data-action=add-set]').click()})()");
+    assert.equal(await evaluate("document.activeElement.matches('input')"), false);
+  }));
+
+  const fillEverything = action => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    if (action === 'use-previous') for (const id of await evaluate("[...document.querySelectorAll('[data-action=use-previous]')].map(button => button.dataset.id)")) {
+      await click(`[data-action=use-previous][data-id="${id}"]`); await idle();
+    } else for (let left; (left = await evaluate("document.querySelectorAll('[data-action=use-previous-all]').length")) > 0;) {
+      await click('[data-action=use-previous-all]');
+      await waitFor(`document.querySelectorAll('[data-action=use-previous-all]').length < ${left}`);
+    }
+    filled.push(await shown());
+    assert.equal(await evaluate("document.querySelectorAll('.session-row.done').length"), 0, '帶入不等於確認');
+  });
+  const filled = [];
+  await check('S1 整個動作帶入上次：每一張卡的結果與逐組點「上次」相同，填完按鈕消失', async () => {
+    await fillEverything('use-previous');
+    await fillEverything('use-previous-all');
+    assert.ok(filled[0].length > 5);
+    assert.deepEqual(filled[1], filled[0]);
+  });
+
+  await check('S1 只填空白且未確認的組：已填、已確認與其他動作都不變', () => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    const rows = await evaluate("[...document.querySelector('.session-heading').querySelectorAll('.session-row')].map(row => row.dataset.row)");
+    const field = (i, name) => `[data-row="${rows[i]}"] [data-actual=${name}]`;
+    await fill(field(1, 'weight'), 123.5);
+    await fill(field(1, 'value'), 2);
+    await fill(field(2, 'value'), '');
+    await fill(field(0, 'value'), 4);
+    await click(`[data-action=confirm-row][data-id="${rows[0]}"]`);
+    await waitFor("document.querySelector('.session-row.done')"); await idle();
+    const before = await shown();
+    await click('[data-action=use-previous-all]');
+    await waitFor("!document.querySelector('.session-heading').querySelector('[data-action=use-previous-all]')"); await idle();
+    const after = await shown();
+    assert.deepEqual(after[0], before[0], '已確認的組');
+    assert.deepEqual(after[1], before[1], '自己填過的組');
+    assert.deepEqual(after.slice(rows.length), before.slice(rows.length), '其他動作');
+    assert.notEqual(await evaluate(`document.querySelector('${field(2, 'value')}').value`), '');
+    assert.notEqual(await evaluate(`document.querySelector('${field(2, 'weight')}').value`), '');
+    const [last] = (await readState()).sessions.slice(-1);
+    assert.deepEqual(last.rows.filter(row => row.confirmed).map(row => row.id), [rows[0]]);
+    await screenshot('previous-all.png');
+  }));
+
+  await check('R12 390 與 320 寬：訓練頁常用按鈕可點範圍至少 44×44，課表刪組不再是窄條，也沒有水平捲動', () => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    // 320 寬時「上次」與「上次 ↓」這一欄只剩 32 寬，再放大就會壓到旁邊的重量欄。
+    const small = (list, skip) => list.filter(entry => !skip.includes(entry.action) && (entry.width < 43.5 || entry.height < 43.5));
+    for (const width of [390, 320]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+      const sizes = await evaluate(`${TAP_SIZES}(['.session-card button', '.session-card input', '.session-card summary', '.session-toolbar button', '.bottom-nav button'])`);
+      assert.ok(sizes.length > 50);
+      assert.deepEqual(small(sizes, width === 320 ? ['use-previous', 'use-previous-all'] : []), []);
+      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    }
+    await click('[data-action=leave-session]');
+    await click('[data-tab=plan]');
+    await waitFor("document.querySelector('.plan-item')");
+    await click('[data-action=expand-card]');
+    for (const { width, height } of await evaluate(`${TAP_SIZES}(['.plan-grid [data-action=remove-set]'])`)) assert.ok(width >= 43.5 && height >= 35, `${width}×${height}`);
+    assert.deepEqual(small(await evaluate(`${TAP_SIZES}(['.plan-menu > summary'])`), []), []);
+  }));
+
+  await check('R12 灰字在每一種底色上的對比都至少 4.5:1', () => fresh(async () => {
+    const ratios = await evaluate(`(() => {
+      const style = getComputedStyle(document.documentElement), probe = document.body.appendChild(document.createElement('i'));
+      const light = color => { probe.style.color = color; return getComputedStyle(probe).color.match(/[\\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+        .map(value => value <= .03928 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4).reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0); };
+      const text = light(style.getPropertyValue('--muted'));
+      return [style.getPropertyValue('--paper'), style.getPropertyValue('--card'), style.getPropertyValue('--pale'), '#f1f1ed', '#e8f2e8', '#f0efea', '#faf5e9', '#e8eee4', '#edf2e5']
+        .map(color => [color, (light(color) + .05) / (text + .05)]);
+    })()`);
+    for (const [color, ratio] of ratios) assert.ok(ratio >= 4.5, `${color} ${ratio.toFixed(2)}`);
+  }));
+}

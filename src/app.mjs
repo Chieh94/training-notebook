@@ -639,7 +639,39 @@ function renderPageHeader(detail) {
     delete action.dataset.action;
   }
 }
+const FOCUS_KEYS = ['id', 'name', 'type', 'data-action', 'data-id', 'data-item-id', 'data-day', 'data-direction', 'data-basis', 'data-key', 'data-measure', 'data-metric',
+  'data-section', 'data-actual', 'data-plan-field', 'data-session-field'];
+const FOCUS_SCOPES = ['id', 'data-row', 'data-set', 'data-item', 'data-item-id'];
+const attributeSelector = (element, names) => names.filter(name => element.hasAttribute(name)).map(name => `[${name}="${CSS.escape(element.getAttribute(name))}"]`).join('');
+// 整頁重畫前記下焦點在哪個控制項，重畫後還給同一個。觸控時不還給輸入欄位，避免鍵盤彈出。
+function rememberFocus() {
+  const element = document.activeElement;
+  const keyboard = document.documentElement.classList.contains('keyboard-focus');
+  // 按鈕暫停使用時瀏覽器會先收走焦點，重畫後從頁面內容接續。
+  if (keyboard && (!element || element === document.body)) return { keyboard };
+  if (!element || element === main || !main.contains(element)) return null;
+  if (!keyboard && element.matches('textarea, select, input:not([type=checkbox], [type=radio])')) return null;
+  const scopes = [];
+  for (let parent = element.parentElement; parent && parent !== main; parent = parent.parentElement) {
+    const selector = attributeSelector(parent, FOCUS_SCOPES);
+    if (selector) scopes.unshift(selector);
+  }
+  const selector = [...scopes, element.localName + attributeSelector(element, FOCUS_KEYS)].join(' ');
+  const card = element.parentElement.closest('[data-item], [data-item-id]');
+  return { keyboard, selector, index: [...main.querySelectorAll(selector)].indexOf(element), card: card && attributeSelector(card, FOCUS_SCOPES) };
+}
+function returnFocus(spot) {
+  if (!spot) return;
+  const focus = element => { element?.focus({ preventScroll: true }); return Boolean(element) && document.activeElement === element; };
+  const target = spot.selector && main.querySelectorAll(spot.selector)[spot.index];
+  if (focus(target) || !spot.keyboard) return;
+  // 收合的選單裡不能放焦點，改放在選單按鈕；控制項已消失時放在同一張卡，卡也不在就放在頁面內容。
+  if (focus(target?.closest('details:not([open])')?.querySelector('summary'))) return;
+  if (spot.card && focus(main.querySelector(spot.card))) return;
+  focus(main);
+}
 function render() {
+  const focused = rememberFocus();
   if (settingsPage !== 'shortcut') stopSoundPreview?.();
   if (tab !== 'plan') discardDragOrders();
   const inExerciseLibrary = tab === 'plan' || (tab === 'profile' && settingsPage === 'exercises');
@@ -661,6 +693,7 @@ function render() {
   if (settingsPage === 'shortcut') refreshPushSettings();
   updatePlanSaveNote();
   scheduleDrafts();
+  returnFocus(focused);
 }
 function rpeGuide() { return `<details class="rpe-guide"><summary>${t('RPE 對照說明')}</summary><p>${t('10：無法再做　9：還能做 1 下　8：還能做 2 下　7：還能做 3 下　6：還能做 4 下。可用 0.5 表達兩級之間的感受；也可留白。步數、秒數與距離型動作，填寫主觀吃力程度。')}</p></details>`; }
 function actualText(row) {
@@ -925,12 +958,13 @@ function renderSession() {
     const primary = rows.filter(isMainRow);
     const formal = primary.filter(row => !row.warmup);
     const setIds = [...new Set(formal.map(row => row.setId))];
+    const fillable = !activeSession.ended && rows.some(row => blankFromPrevious(row, previous?.byRowId.get(row.id)));
     const headers = `<div class="set-grid set-columns">
-      <span class="col-set">${t('組')}</span><span class="col-previous">${t('上次')}</span>
+      <span class="col-set">${t('組')}</span>${fillable ? `<button type="button" class="col-previous measure-heading" data-action="use-previous-all" data-id="${esc(itemId)}" aria-label="${esc(t('{move} 空白的組全部帶入上次', {move:displayExerciseName(move)}))}">${t('上次')} <span aria-hidden="true">↓</span></button>` : `<span class="col-previous">${t('上次')}</span>`}
       ${weightLabel ? `<span class="col-weight">${measureHeading(move,esc(itemId),'session','weightUnit',nativeUnit,weightLabel)}</span>` : ''}
       <span class="col-value">${measureHeading(move,esc(itemId),'session','walkMode',measures.walkMode)}</span><button class="col-rpe rpe-help" data-action="rpe-help" aria-label="${t('RPE 對照說明')}">RPE <span class="rpe-question" aria-hidden="true">?</span></button><span class="col-confirm">✓</span>
     </div>`;
-    return `<section class="card session-heading ${group ? groupClass(group,itemId) : ''} ${weightLabel ? 'with-weight' : 'no-weight'}" data-item-id="${esc(itemId)}">
+    return `<section class="card session-heading ${group ? groupClass(group,itemId) : ''} ${weightLabel ? 'with-weight' : 'no-weight'}" data-item-id="${esc(itemId)}" tabindex="-1">
       ${renderGroupHeading(group, itemId, false)}
       <div class="session-title"><div class="session-name-rest"><h2>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h2>
         <span class="rest-pills">${group ? '' : `<button type="button" class="rest-setting" data-action="edit-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('休 {time}', { time: restClock(move.restSeconds) })}</button>`}
@@ -2272,6 +2306,34 @@ summaryDialog.addEventListener('cancel', event => {
   summaryDialog.querySelector('[data-action=close-summary]').click();
 });
 // P303：確認一組後，同動作後面還沒填重量、也還沒確認的正式組帶入同重量，之後可再改。
+function previousActual(row, previous) {
+  const view = interpretedRow(previous);
+  const actual = { ...previous.actual };
+  if (row.exercise.weightBasis === 'added' && previous.exercise.weightBasis !== 'added') actual.weight = view.exercise.weightBasis === 'assisted' ? -view.actual.weight : view.exercise.weightBasis === 'bodyweight' ? null : view.actual.weight;
+  else if (row.exercise.weightBasis !== 'added') actual.weight = view.actual.weight;
+  delete actual.rpe; delete actual.rackPosition; delete actual.walkMode;
+  if (physicalStock(row.exercise) && actual.weight != null) actual.stockUnit = inputWeightUnit(previous.exercise,previous.actual);
+  return actual;
+}
+// 只給還沒確認的組，而且只列空白欄位；課表帶入或自己填過的數字一律不動。
+function blankFromPrevious(row, previous) {
+  if (!previous || row.confirmed || row.confirmedAt || row.confirmedBeforeTracking) return null;
+  const { value, ...load } = previousActual(row, previous);
+  const fields = {
+    ...(row.actual.value == null && value != null ? { value } : {}),
+    ...(row.actual.weight == null && load.weight != null && row.exercise.mode !== 'time' && !core.usesBodyweightReference(row) ? load : {}),
+  };
+  return Object.keys(fields).length ? fields : null;
+}
+function fillFromPrevious(rows, itemId) {
+  const row = rows.find(entry => entry.itemId === itemId);
+  const byRowId = row && core.previousExercise(state.sessions, activeSession, row.exercise)?.byRowId;
+  if (!byRowId) return rows;
+  return rows.map(entry => {
+    const fields = entry.itemId === itemId && blankFromPrevious(entry, byRowId.get(entry.id));
+    return fields ? core.updateRow(entry, fields, false) : entry;
+  });
+}
 function carryWeight(rows, updated) {
   if (updated.actual.weight == null || !core.rowStatus(updated).done || !isMainRow(updated) || (updated.plannedWarmup ?? updated.warmup) || core.usesBodyweightReference(updated)) return rows;
   const fields = Object.fromEntries(['weight','weightLb','weightUnit','inputWeightBasis','stockUnit'].filter(key => Object.hasOwn(updated.actual, key)).map(key => [key, updated.actual[key]]));
@@ -2809,19 +2871,19 @@ document.addEventListener('click', async event => {
     }
     if (action === 'close-dialog' && !dialogBusy()) dialog.close();
     if (action === 'open-session') openSavedSession(id);
+    if (action === 'use-previous-all') {
+      if (!valid(main, invalidSessionFields)) return;
+      activeSession.rows = fillFromPrevious(activeSession.rows, id);
+      await saveActive();
+      render();
+    }
     if (action === 'use-previous' || action === 'toggle-failed') {
       const index = activeSession.rows.findIndex(row => row.id === id);
       const row = activeSession.rows[index];
       if (action === 'use-previous') {
         const previous = core.previousExercise(state.sessions, activeSession, row.exercise)?.byRowId.get(id);
         if (!previous) return;
-        const view = interpretedRow(previous);
-        const actual = { ...previous.actual };
-        if (row.exercise.weightBasis === 'added' && previous.exercise.weightBasis !== 'added') actual.weight = view.exercise.weightBasis === 'assisted' ? -view.actual.weight : view.exercise.weightBasis === 'bodyweight' ? null : view.actual.weight;
-        else if (row.exercise.weightBasis !== 'added') actual.weight = view.actual.weight;
-        delete actual.rpe; delete actual.rackPosition; delete actual.walkMode;
-        if (physicalStock(row.exercise) && actual.weight != null) actual.stockUnit = inputWeightUnit(previous.exercise,previous.actual);
-        activeSession.rows[index] = core.updateRow(row, actual, false);
+        activeSession.rows[index] = core.updateRow(row, previousActual(row, previous), false);
       } else {
         activeSession.rows[index] = { ...row, failed: !row.failed };
       }

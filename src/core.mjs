@@ -1262,18 +1262,25 @@ export function muscleIntervals(sessions) {
   });
 }
 
+// 過去的週用那一週結束時的課表；本週、以及早於封存界線（舊版本已清理）的週用目前課表。
+function weekProgram(state, end, asOf) {
+  if (asOf <= end || state.archive && end < state.archive.before) return currentProgram(state);
+  const own = state.programs.filter(program => !program.autoClearedRpe);
+  return own.findLast(program => program.effectiveDate <= end) ?? own[0] ?? currentProgram(state);
+}
+
 export function weeklySummary(state, date, asOf) {
   assertDate(asOf);
   const start = weekStart(date);
   const end = addDays(start, 6);
-  const program = currentProgram(state);
+  const program = weekProgram(state, end, asOf);
   const sessions = state.sessions.filter(session => session.counted && session.date >= start && session.date <= end && session.date <= asOf)
     .map((session, index) => ({ session, index }))
     .sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
     .map(({ session }) => session);
   const doneDays = new Set(sessions.map(session => session.day));
   const missingDays = program.days.filter(day => !doneDays.has(day.day)).map(day => day.day);
-  const missingSessions = missingDays.map(day => startSession(state, day, start, `missing-day-${day}`));
+  const missingSessions = missingDays.map(day => startSession({ ...state, currentProgramId: program.id }, day, start, `missing-day-${day}`));
   const totals = [...sessions, ...missingSessions].map(sessionSummary).reduce((total, entry) => {
     for (const key of ['planned', 'actual', 'incomplete', 'unmet', 'added']) total[key] += entry[key];
     return total;
@@ -1662,7 +1669,7 @@ export function exportWeekly(state, date, asOf) {
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];
-  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate))].join('、')}。已做訓練保留當時目標，沒做日使用匯出當下課表。`, '');
+  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate))].join('、')}。已做訓練保留當時目標，${asOf > summary.end ? '沒做日使用該週結束時的課表' : '沒做日使用匯出當下課表'}。`, '');
   lines.push('## 每次訓練：計畫與實際', '');
   if (!summary.sessions.length) lines.push('本週沒有已計次訓練。', '');
   for (const session of summary.sessions) {

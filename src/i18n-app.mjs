@@ -404,4 +404,5 @@ export const appStrings = {
   "已接回上次還沒確認的訓練，確認一組後才會計次。": ["Your unconfirmed workout is back. It counts after you confirm a set.", "未確定のトレーニングを復元しました。1セット確定すると記録されます。"],
   "已接回上次沒儲存的課表修改，請到課表頁儲存。": ["Your unsaved plan changes are back. Save them on the Plan page.", "未保存のメニュー変更を復元しました。メニューページで保存してください。"],
   "上次沒存的內容和目前的資料不符，沒有接回。": ["Unsaved content from last time does not match the current data, so it was not brought back.", "前回の未保存の内容は現在のデータと合わないため、復元していません。"],
+  "{move} 空白的組全部帶入上次": ["{move}: fill blank sets with last time", "{move}：空欄のセットに前回の記録を入力"],
 };
