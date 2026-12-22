@@ -495,7 +495,8 @@ function persist(next, { profilePatch, expectedState } = {}) {
   const editVersion = ++localEditVersion, generation = viewGeneration;
   const nextState = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
   if (!profilePatch && !expectedState) state = nextState;
-  const snapshot = clone(nextState);
+  // state 只會整份換新，不會就地修改；儲存層檢查時會自己複製，這裡只換最外層。
+  const snapshot = { ...nextState };
   setSaveStatus('正在保存…');
   const saving = saveQueue.catch(() => {}).then(async () => {
     if (generation !== viewGeneration) throw replacedByOtherTab();

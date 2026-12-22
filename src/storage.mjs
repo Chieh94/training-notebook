@@ -721,6 +721,22 @@ export async function openStore(name = DB_NAME, today = localDate) {
   const versions = new WeakMap();
   const versionKey = sync => [sync.editSeq, sync.modifiedAt, sync.accountId].join('|');
   const remember = (state, sync, key = versionKey(sync)) => { versions.set(state, { key, accountId: sync.accountId }); return state; };
+  // R7：這個 store 檢查過的內容不重複檢查。只收 cleanState 產生、沒有交給外面的物件，所以不會被改動。
+  const checked = new WeakSet();
+  const check = state => {
+    if (checked.has(state)) return state;
+    const clean = cleanState(state);
+    checked.add(clean);
+    return clean;
+  };
+  // 最近一次讀到或寫入的那一版；資料庫仍是同一版時直接沿用，其他分頁寫過就重新檢查。
+  let latest = null;
+  function readRecord(record) {
+    const sync = validSync(structuredClone(record.sync ?? initialSync(record.state, true)));
+    const key = versionKey(sync);
+    const state = record.sync && latest?.key === key ? latest.state : check(record.state);
+    return { state, sync, key };
+  }
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(`training-notebook:${name}`) : null;
   channel?.unref?.();
   const announce = value => { if (value) channel?.postMessage('changed'); return value; };
@@ -745,13 +761,10 @@ export async function openStore(name = DB_NAME, today = localDate) {
       current.onsuccess = () => {
         try {
           if (!guard()) { cancelled = true; transaction.abort(); return; }
-          const previous = current.result ? {
-            state: cleanState(current.result.state),
-            sync: validSync(structuredClone(current.result.sync ?? initialSync(current.result.state, true))),
-          } : null;
+          const previous = current.result ? readRecord(current.result) : null;
           const next = operation(previous);
           if (!next) return;
-          result = { state: cleanState(next.state), sync: validSync(structuredClone(next.sync)) };
+          result = { state: check(next.state), sync: validSync(structuredClone(next.sync)) };
           if (backup && previous) {
             // 取代前的自動備份只留最近 MAX_BACKUPS 份，與雲端歷史相同。
             const backups = transaction.objectStore('backups');
@@ -762,6 +775,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
         } catch (error) { operationError = error; transaction.abort(); }
       };
       transaction.oncomplete = () => {
+        if (result) latest = { key: versionKey(result.sync), state: result.state };
         const value = guard() ? structuredClone(result) : null;
         if (value) remember(value.state, value.sync);
         resolve(value);
@@ -833,12 +847,12 @@ export async function openStore(name = DB_NAME, today = localDate) {
     if (known.accountId && known.accountId !== previous.sync.accountId) throw tabError('另一個分頁已切換帳號，這一筆沒有存進去。請先記下來，再重新開啟這一頁。', 'TAB_ACCOUNT');
     const { state, conflicts } = mergeStates(base, previous.state, snapshot, accepted);
     if (conflicts.length) throw tabError('另一個分頁也改了同一筆資料。', 'TAB_CONFLICT', { conflicts });
-    try { return cleanState(state); }
+    try { return check(state); }
     catch { throw tabError('這一筆和另一個分頁的資料無法合併，沒有存進去。請先記下來，再重新開啟這一頁。', 'TAB_UNMERGEABLE'); }
   }
   // base 是呼叫端上次從這個 store 拿到的資料。其他分頁先寫入時會合併，不會整份蓋掉。
   async function write(state, backup, { expectedState, base, accepted } = {}) {
-    const snapshot = cleanState(state);
+    const snapshot = check(state);
     const expected = expectedState && cleanState(expectedState);
     let merged = false;
     const bundle = await transact(previous => {
@@ -859,8 +873,14 @@ export async function openStore(name = DB_NAME, today = localDate) {
     // 有合併時仍回傳這一頁送出的內容，排隊中的下一筆才能以它為底繼續合併；畫面再另外讀取最新資料。
     return merged ? remember(snapshot, bundle.sync, null) : bundle.state;
   }
-  function loadBundle() {
-    return transact(previous => previous);
+  // 純讀取，不寫回。多數呼叫只看同步資訊，用到 state 時才複製一份。
+  async function loadBundle() {
+    const record = await read('documents', 'current');
+    if (!record) return null;
+    const { state, sync, key } = readRecord(record);
+    latest = { key, state };
+    let copy;
+    return { sync, get state() { return copy ??= remember(structuredClone(state), sync); } };
   }
   // R5：資料讀不進來時的救援。先看原始內容，不經過 cleanState。
   const usable = raw => { try { return cleanState(raw); } catch { return null; } };
@@ -916,10 +936,10 @@ export async function openStore(name = DB_NAME, today = localDate) {
     loadBundle,
     initialize(defaultState) {
       const snapshot = cleanState(defaultState);
-      return transact(previous => adoptBundle(previous ?? { state: snapshot, sync: initialSync(snapshot) }, today()));
+      return transact(previous => adoptBundle(previous && { state: previous.state, sync: previous.sync } || { state: snapshot, sync: initialSync(snapshot) }, today()));
     },
     atomicSync(expected, change, guard = () => true) {
-      const snapshot = Object.hasOwn(change, 'state') ? cleanState(change.state) : undefined;
+      const snapshot = Object.hasOwn(change, 'state') ? check(change.state) : undefined;
       const syncChange = structuredClone(change.sync ?? {});
       return transact(previous => {
         if (!previous || !matchesSync(previous.sync, expected)) return null;
