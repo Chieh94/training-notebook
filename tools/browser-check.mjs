@@ -76,6 +76,7 @@ let cloudFixture = null;
 let workerRegistrationId;
 // 檢查結束時由框架自己關掉的頁面；之後才送達的回應沒有對象，不算 App 錯誤。
 const closedSessions = new Set();
+const pageLoads = new Map();
 const heldCloudRequests = [];
 const heldAssets = new Map();
 function holdAsset(pathname) {
@@ -121,6 +122,8 @@ try {
     if (message.id) {
       const request = pending.get(message.id);
       if (request) { clearTimeout(request.timeout); pending.delete(message.id); message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result); }
+    } else if (message.method === 'Page.frameNavigated' && !message.params.frame.parentId) {
+      pageLoads.set(message.sessionId, (pageLoads.get(message.sessionId) ?? 0) + 1);
     } else if (message.method === 'Runtime.exceptionThrown') {
       errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     } else if (message.method === 'ServiceWorker.workerErrorReported') {
@@ -133,7 +136,13 @@ try {
       const { requestId, request } = message.params;
       const url = new URL(request.url);
       const operation = checkName;
-      const interceptionError = error => closedSessions.has(message.sessionId) || errors.push(`${operation} · ${request.method} ${url.pathname} · ${error.message}`);
+      // 重新整理會取消還沒回覆的請求，回覆時已沒有對象；頁面沒換過才算錯誤。
+      const loads = pageLoads.get(message.sessionId) ?? 0;
+      const interceptionError = async error => {
+        if (error.message === 'Invalid InterceptionId.') await new Promise(resolve => setTimeout(resolve, 500));
+        const replaced = error.message === 'Invalid InterceptionId.' && (pageLoads.get(message.sessionId) ?? 0) > loads;
+        if (!closedSessions.has(message.sessionId) && !replaced) errors.push(`${operation} · ${request.method} ${url.pathname} · ${error.message}`);
+      };
       const gate = url.origin === origin && heldAssets.get(url.pathname);
       if (gate) {
         gate.received = true;
