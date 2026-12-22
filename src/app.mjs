@@ -20,6 +20,7 @@ import { featuredHistoryCharts, historyChartCandidates, metricSeries } from './h
 import { archivedRecordRows } from './archive.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
+import { sameData } from './merge.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
@@ -352,6 +353,8 @@ let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, m
 let savedProfile, settingsPage = null, aiView = null;
 let tab = 'training', exerciseList = null, noticeTimer, backups = [], weekDate = localDate();
 let saveQueue = Promise.resolve();
+// base 是這一頁所依據、最後一次和資料庫一致的資料；behind 表示其他分頁有更新但畫面還有未存輸入。
+let base, behind = false, saveFailed = false, viewGeneration = 0, draftOutdated = false;
 let persistence = null, persistenceAsked = false;
 let exerciseSearch = '';
 const openMuscles = new Set();
@@ -379,6 +382,7 @@ const cloudUI = createCloudUI({
 function esc(value) { return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
 function number(value) { return value === '' || value == null ? null : Number(value); }
 function clone(value) { return structuredClone(value); }
+// 兩個分頁會各自新增，編號不能照順序取，否則不同的場次或動作會撞成同一筆。
 function uid(prefix) { return `${prefix}-${crypto.randomUUID()}`; }
 function program() { return activeProgressionProgram(core.currentProgram(state)); }
 function exercise(id) { return state.exercises.find(item => item.id === id); }
@@ -455,18 +459,20 @@ function validPlan() {
   return true;
 }
 function persist(next, { profilePatch, expectedState } = {}) {
-  const editVersion = ++localEditVersion;
+  const editVersion = ++localEditVersion, generation = viewGeneration;
   const nextState = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
   if (!profilePatch && !expectedState) state = nextState;
   const snapshot = clone(nextState);
   setSaveStatus('正在保存…');
   const saving = saveQueue.catch(() => {}).then(async () => {
+    if (generation !== viewGeneration) throw replacedByOtherTab();
     // 分頁只合併最後成功寫入的欄位，連續儲存也不會帶回被丟棄的草稿。
     snapshot.profile = profilePatch ? { ...savedProfile, ...profilePatch } : savedProfile;
     if (Object.hasOwn(snapshot.profile, 'specialBarWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, BAR_AND_ORIGIN_VERSION);
     if (Object.hasOwn(snapshot.profile, 'kettlebellWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, KETTLEBELL_VERSION);
     snapshot.bodyweights = state.bodyweights;
-    const saved = await store.save(snapshot, { expectedState });
+    const saved = await saveOverBase(snapshot, expectedState);
+    base = saved; saveFailed = false;
     requestPersistence();
     if (expectedState) state = nextState;
     savedProfile = saved.profile;
@@ -478,21 +484,67 @@ function persist(next, { profilePatch, expectedState } = {}) {
     if (editVersion === localEditVersion) {
       setSaveStatus('本機已存');
     }
+    if (store.isBehind(saved)) void readOtherTabs();
   }).catch(error => {
+    if (error.code === 'TAB_REPLACED') { notify(error.message, true); throw error; }
     if (error.code === 'STALE_DOCUMENT') {
       setSaveStatus('本機資料已更新');
       throw error;
     }
+    saveFailed = true;
     setSaveStatus('保存失敗', true);
     notify('本機保存失敗，輸入仍保留在畫面。請先匯出 JSON 備份：{error}', true, {error: error.message});
     throw error;
   });
   // 設定寫入失敗時，只有表單保留草稿。離開後可以直接使用已存資料。
-  saveQueue = profilePatch || expectedState ? saving.catch(() => {}) : saving;
+  saveQueue = saving.catch(error => { if (!profilePatch && !expectedState && error.code !== 'TAB_REPLACED') throw error; });
+  saveQueue.catch(() => {});
   return saving;
+}
+const replacedByOtherTab = () => Object.assign(new Error(t('已改用另一個分頁的資料。')), { code: 'TAB_REPLACED' });
+// 其他分頁也改了同一筆時停下來讓使用者選；選之前兩邊的資料都不動。
+async function saveOverBase(snapshot, expectedState) {
+  let accepted;
+  while (true) {
+    try { return await store.save(snapshot, { expectedState, base, accepted }); }
+    catch (error) {
+      if (error.code !== 'TAB_CONFLICT') throw error;
+      if (await askTabConflict(error.conflicts) === 'mine') { accepted = error.conflicts; continue; }
+      // 這一頁排隊中的存檔都建立在被放棄的內容上，一起作廢。
+      const latest = await store.load();
+      localEditVersion++; viewGeneration++;
+      showLatest(latest);
+      throw replacedByOtherTab();
+    }
+  }
+}
+function askTabConflict(conflicts) {
+  const box = document.querySelector('#tab-conflict');
+  const session = conflicts.find(entry => entry.kind === 'session');
+  const recorded = value => value ? t('已記 {count} 組', { count: core.sessionSummary(value).actual }) : t('已刪除');
+  const kinds = { session: '訓練', program: '課表', exercise: '動作', bodyweight: '體重', profile: '設定', archive: '紀錄' };
+  const known = session && (session.mine ?? session.theirs);
+  box.innerHTML = `<h2 id="tab-conflict-title">${t(session ? '另一個分頁也改了這場訓練' : '另一個分頁也改了同一筆資料')}</h2>
+    <p>${esc(session ? `${shortDate(known.date)} · ${dayName(known.day)}` : [...new Set(conflicts.map(entry => t(kinds[entry.kind])))].join('、'))}</p>
+    ${session ? `<div class="cloud-comparison"><div><h3>${t('這一頁')}</h3><p>${esc(recorded(session.mine))}</p></div><div><h3>${t('另一個分頁')}</h3><p>${esc(recorded(session.theirs))}</p></div></div>` : ''}
+    <p class="hint">${t('請選一份保留。其他沒有衝突的資料，兩邊都會留下。')}</p>
+    <div class="actions end"><button type="button" value="theirs">${t('用另一個分頁的')}</button><button type="button" value="mine">${t('用這一頁的')}</button></div>`;
+  setSaveStatus('等你選擇');
+  return new Promise(resolve => {
+    box.oncancel = event => event.preventDefault();
+    box.onclick = event => {
+      const choice = event.target.closest('button')?.value;
+      if (!choice) return;
+      box.close();
+      setSaveStatus('正在保存…');
+      resolve(choice);
+    };
+    box.showModal();
+  });
 }
 function ensureDraft() {
   if (planDraft) return;
+  draftOutdated = false;
   const active = program();
   planDraft = clone(active.days);
   progressionDraft = clone(active.progressionDefaults);
@@ -757,7 +809,7 @@ function sessionItemExercise(itemId) {
   return activeSession.plannedItems.find(item => item.id === itemId)?.exercise
     ?? activeSession.rows.find(row => row.itemId === itemId)?.exercise;
 }
-function openSavedSession(id) {
+function loadSavedSession(id) {
   activeSession = clone(state.sessions.find(session => session.id === id));
   if (!activeSession.ended) {
     for (const entry of [...activeSession.plannedItems,...activeSession.rows]) {
@@ -769,6 +821,9 @@ function openSavedSession(id) {
       move.equipmentZone = unit;
     }
   }
+}
+function openSavedSession(id) {
+  loadSavedSession(id);
   weightColumns.clear();
   tab = 'training';
   render();
@@ -1116,7 +1171,8 @@ async function saveHistoryChartIds(historyChartIds) {
     await persist(state, { profilePatch: { historyChartIds }, expectedState: state });
   } catch (error) {
     if (error.code !== 'STALE_DOCUMENT') throw error;
-    resetViewAfterImport(await store.load());
+    const session = activeSession;
+    resetViewAfterImport(await store.load()); keepSession(session);
     render();
     notify('資料已更新，請重新編輯紀錄圖表。', true);
     return;
@@ -1883,6 +1939,11 @@ async function applyProgressionPreview(form, mute = false) {
   } finally { dialog.inert = false; }
 }
 
+// 重新載入資料後，正在記的訓練留在原處；已存的那場改用最新內容。
+function keepSession(session) {
+  if (session && !session.counted) activeSession = session;
+  else if (session && state.sessions.some(entry => entry.id === session.id)) loadSavedSession(session.id);
+}
 async function refreshConflictedPlan() {
   const latest = await store.load();
   const latestPlan = latest && activeProgressionProgram(core.currentProgram(latest));
@@ -1894,7 +1955,8 @@ async function refreshConflictedPlan() {
     throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。'));
   }
   const days = planDraft, defaults = progressionDraft, units = new Map(machineDraft);
-  resetViewAfterImport(latest); ensureDraft();
+  const session = activeSession;
+  resetViewAfterImport(latest); ensureDraft(); keepSession(session);
   if (dirty) { planDraft = days; progressionDraft = defaults; for (const [id,patch] of units) machineDraft.set(id,patch); }
   if (dialog.open) dialog.close();
   render(); notify('資料已變更，請重新核對課表。', true);
@@ -2058,13 +2120,8 @@ async function saveActive() {
 async function archiveHistory(limit) {
   const waiting = saveQueue;
   const run = waiting.then(async () => {
-    const version = localEditVersion;
     const result = await store.archiveOld({ limit });
-    // 封存期間又有新修改時，保留畫面資料；下一次開始訓練再封存。
-    if (result.status === 'done' && version === localEditVersion) {
-      state = result.state;
-      syncController?.saved().catch(error => notify(error.message, true));
-    }
+    if (result.status === 'done') syncController?.saved().catch(error => notify(error.message, true));
     return result;
   });
   // 封存失敗不算存檔失敗；前一筆存檔的失敗仍要讓後續流程看得到。
@@ -2075,6 +2132,8 @@ async function archiveHistory(limit) {
     if (await waiting.then(() => true, () => false)) notify('舊紀錄沒有封存，原始資料完整保留。', true);
     return;
   }
+  // 封存後的內容和其他分頁的更新一樣，等畫面沒有未存輸入再換上；期間的存檔會合併，不會把舊場次寫回。
+  if (result.status === 'done') await readOtherTabs();
   if (result.status !== 'confirm') return;
   const message = t('有 {count} 場一年前的訓練（{from}–{to}）可壓成每週摘要，逐組紀錄會移除。\n\n這台裝置的今天是 {today}。日期不對請按「取消」。\n\n封存前會先留一份完整備份。要封存嗎？',
     { count: result.count, from: formatDate(result.from), to: formatDate(result.to), today: formatDate(result.today) });
@@ -2096,10 +2155,10 @@ async function deleteActiveSession() {
     const previous = state;
     const next = core.deleteSession(previous, session.id);
     if (next === previous) return;
-    const saving = persist(next);
+    const saving = persist(next), version = localEditVersion;
     saveQueue = saving.catch(() => {});
     try { await saving; }
-    catch (error) { state = previous; throw error; }
+    catch (error) { if (version === localEditVersion) state = previous; throw error; }
     stopRestIfSessionRemoved();
     activeSession = null;
     tab = 'training';
@@ -2213,10 +2272,63 @@ function resetViewAfterImport(next) {
       delete aiView.drafts[field];
     }
   }
-  state = next; stopRestIfSessionRemoved(); savedProfile = next.profile;
+  state = next; stopRestIfSessionRemoved(); savedProfile = next.profile; base = next; behind = saveFailed = false;
   machineDraft.clear(); expandedCards.clear(); chartMetrics.clear();
   activeSession = null; planDraft = null; progressionDraft = undefined; savedPlan = null; selectedPlanDay = 1;
   setSaveStatus('本機已存');
+}
+
+// P320：把其他分頁存好的資料換到畫面上，保留正在看的頁面、開著的訓練與未存的課表草稿。
+function showLatest(next) {
+  const before = state, draft = planHasEdits(), plan = planFingerprint(program().days, program().progressionDefaults);
+  state = next; savedProfile = next.profile; base = next; behind = saveFailed = false;
+  stopRestIfSessionRemoved();
+  if (!draft) { planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); }
+  else if (plan !== planFingerprint(program().days, program().progressionDefaults)) draftOutdated = true;
+  if (!draft && selectedPlanDay > program().days.length) selectedPlanDay = 1;
+  if (exerciseList?.detailId && !exercise(exerciseList.detailId)) exerciseList.detailId = null;
+  setSaveStatus('本機已存');
+  let redraw = !sameData({ ...before, meta: null }, { ...next, meta: null });
+  if (activeSession?.counted) {
+    const { id } = activeSession, find = source => source.sessions.find(session => session.id === id);
+    if (!find(next)) {
+      activeSession = null; redraw = true;
+      notify('這場訓練已在另一個分頁刪除或封存。', true);
+    } else if (!sameData(find(before), find(next))) loadSavedSession(id);
+    else if (tab === 'training') redraw = false;
+  }
+  if (!redraw) return;
+  const top = window.scrollY;
+  render();
+  window.scrollTo({ top, behavior: 'instant' });
+}
+// 有任何還沒存的輸入就先不換畫面，等離開欄位、儲存或關閉視窗後再試。
+function screenReady() {
+  if (saveFailed || pendingInputMessage() || document.querySelector('dialog[open]')) return false;
+  if (document.activeElement?.matches('textarea, select, input:not([type=checkbox], [type=radio])')) return false;
+  return ![...main.querySelectorAll('form:not(#profile-form) :is(input, textarea, select)')].some(input =>
+    input.type === 'file' ? input.files.length
+      : input.matches('select') ? input.selectedIndex !== Math.max(0, [...input.options].findIndex(option => option.defaultSelected))
+      : input.value !== input.defaultValue);
+}
+let readingOtherTabs = null, readAgain = false;
+function readOtherTabs() {
+  readAgain = true;
+  readingOtherTabs ??= (async () => {
+    while (readAgain && store && base) {
+      readAgain = false;
+      await saveQueue.catch(() => {});
+      const version = localEditVersion, latest = await store.load();
+      if (version !== localEditVersion) { readAgain = true; continue; }
+      if (store.isCurrent(base, latest)) behind = false;
+      else if (screenReady()) showLatest(latest);
+      else behind = true;
+    }
+  })().catch(error => notify(error.message, true)).finally(() => { readingOtherTabs = null; });
+  return readingOtherTabs;
+}
+for (const type of ['focusout', 'click', 'close']) {
+  document.addEventListener(type, () => setTimeout(() => { if (behind && screenReady()) void readOtherTabs(); }), true);
 }
 
 document.addEventListener('keydown', event => {
@@ -2517,10 +2629,11 @@ document.addEventListener('click', async event => {
           undoAutomaticSuggestion(card); render(); notify('資料已變更，請重新核對課表。', true); return;
         }
       }
+      if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再重新載入最新版課表。'));
       const previous = state;
-      let base = state;
-      for (const [id,patch] of machineDraft) base = core.updateExercise(base,id,patch,planDraft);
-      const next = core.saveProgramDraft(base, planDraft, localDate(), progressionDraft);
+      let source = state;
+      for (const [id,patch] of machineDraft) source = core.updateExercise(source,id,patch,planDraft);
+      const next = core.saveProgramDraft(source, planDraft, localDate(), progressionDraft);
       for (const day of core.currentProgram(next).days) for (const item of day.items) {
         if (machineDraft.has(item.exerciseId) && item.progression && !item.loadEquipment && ['machine','assisted'].includes(item.weightBasis ?? exercise(item.exerciseId).weightBasis)) item.progressionSince = next.currentProgramId;
       }
@@ -2773,7 +2886,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'start-form') {
       // P318：訓練日期最晚是實際今天，直接塞值也擋下。
       if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
-      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date'))); render(); }
+      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'exercise-match-form') {
       const submit = form.querySelector('[type=submit]');
@@ -2896,7 +3009,7 @@ document.addEventListener('submit', async event => {
       }
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
-      const next = existing ? core.updateExercise(state, id, data, planDraft) : core.addExercise(state, data);
+      const next = existing ? core.updateExercise(state, id, data, planDraft) : core.addExercise(state, { ...data, id: uid('exercise') });
       if (existing && !confirm(t('要更新這個動作的共用設定嗎？各訓練日會沿用新設定，已在課表卡上指定的器材或休息時間優先。'))) return;
       submit.disabled = true;
       try {
@@ -3165,9 +3278,7 @@ async function readReturnedData(userId) {
   const version = localEditVersion;
   const bundle = await store.loadBundle();
   if (bundle.sync.accountId !== userId || !cloudApi.matchesStoredAccount(userId)) return false;
-  if (version === localEditVersion && !pendingInputMessage() && JSON.stringify(state) !== JSON.stringify(bundle.state)) {
-    resetViewAfterImport(bundle.state); backups = []; render();
-  }
+  if (version === localEditVersion && screenReady() && !store.isCurrent(base, bundle.state)) { backups = []; showLatest(bundle.state); }
   return true;
 }
 
@@ -3176,10 +3287,12 @@ async function initialize() {
   let syncResult = 'interrupted', choice = false;
   try {
     store = await openStore();
+    // 在背景的分頁也先換上最新資料；同步狀態等回到這一頁再更新。
+    store.subscribe(() => { if (!starting) void readOtherTabs(); scheduleResume(false, true); });
     storagePersistence().then(updatePersistence);
     const initial = await store.initialize(core.createState(localDate()));
     startup?.mark('database');
-    state = initial.state;
+    state = base = initial.state;
     restTimer.restoreSessionId(state.sessions);
     stopRestIfSessionRemoved();
     savedProfile = state.profile;
@@ -3299,7 +3412,7 @@ function scheduleResume(remote = false, shared = false) {
     try {
       cloudUI.resumeLogin();
       await syncController.resume(check);
-      if (read && !cloudApi.pendingGoogleSync()) await readReturnedData(cloudApi.getSession()?.user.id);
+      if (read && !cloudApi.pendingGoogleSync()) await readOtherTabs();
     } catch (error) { notify(error.message, true); }
     finally { resuming = false; if (checkRemote || readSharedData) scheduleResume(); }
   }, 75);

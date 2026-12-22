@@ -11,6 +11,7 @@ import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, va
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, verifyArchive } from './retention.mjs';
+import { mergeStates, sameData } from './merge.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
 const DB_NAME = 'personal-strength';
@@ -716,6 +717,13 @@ export async function openStore(name = DB_NAME, today = localDate) {
     request.onblocked = () => reject(new Error(t('資料庫更新被其他分頁阻擋，請關閉其他 App 分頁後重開。')));
   });
   db.onversionchange = () => db.close();
+  // P320：記住交給畫面的每份資料對應資料庫的哪一版，存檔時才知道其他分頁有沒有先寫入。
+  const versions = new WeakMap();
+  const versionKey = sync => [sync.editSeq, sync.modifiedAt, sync.accountId].join('|');
+  const remember = (state, sync, key = versionKey(sync)) => { versions.set(state, { key, accountId: sync.accountId }); return state; };
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(`training-notebook:${name}`) : null;
+  channel?.unref?.();
+  const announce = value => { if (value) channel?.postMessage('changed'); return value; };
   function read(storeName, key) {
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(storeName, 'readonly');
@@ -753,7 +761,11 @@ export async function openStore(name = DB_NAME, today = localDate) {
           put.onsuccess = () => { if (!guard()) { cancelled = true; transaction.abort(); } };
         } catch (error) { operationError = error; transaction.abort(); }
       };
-      transaction.oncomplete = () => resolve(guard() ? structuredClone(result) : null);
+      transaction.oncomplete = () => {
+        const value = guard() ? structuredClone(result) : null;
+        if (value) remember(value.state, value.sync);
+        resolve(value);
+      };
       transaction.onabort = () => cancelled ? resolve(null) : reject(operationError || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。')));
       transaction.onerror = () => {};
     });
@@ -802,21 +814,34 @@ export async function openStore(name = DB_NAME, today = localDate) {
                 same(saved.state, state);
                 verifyArchive(previous, saved.state, date);
                 trimBackups(backups);
-                result = { status: 'done', count: old.length, state };
+                result = { status: 'done', count: old.length, state: remember(state, sync) };
               });
             });
           });
         });
       });
-      transaction.oncomplete = () => resolve(result);
+      transaction.oncomplete = () => { announce(result.status === 'done'); resolve(result); };
       transaction.onabort = () => reject(operationError || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。')));
       transaction.onerror = () => {};
     });
   }
-  function write(state, backup, expectedState) {
+  const tabError = (message, code, details) => Object.assign(new Error(t(message)), { code, ...details });
+  function mergeWith(previous, base, snapshot, accepted) {
+    const known = versions.get(base);
+    if (!known || known.key === versionKey(previous.sync)) return snapshot;
+    // 另一個分頁已換成別的帳號，這一頁的資料不能混進去。
+    if (known.accountId && known.accountId !== previous.sync.accountId) throw tabError('另一個分頁已切換帳號，這一筆沒有存進去。請先記下來，再重新開啟這一頁。', 'TAB_ACCOUNT');
+    const { state, conflicts } = mergeStates(base, previous.state, snapshot, accepted);
+    if (conflicts.length) throw tabError('另一個分頁也改了同一筆資料。', 'TAB_CONFLICT', { conflicts });
+    try { return cleanState(state); }
+    catch { throw tabError('這一筆和另一個分頁的資料無法合併，沒有存進去。請先記下來，再重新開啟這一頁。', 'TAB_UNMERGEABLE'); }
+  }
+  // base 是呼叫端上次從這個 store 拿到的資料。其他分頁先寫入時會合併，不會整份蓋掉。
+  async function write(state, backup, { expectedState, base, accepted } = {}) {
     const snapshot = cleanState(state);
     const expected = expectedState && cleanState(expectedState);
-    return transact(previous => {
+    let merged = false;
+    const bundle = await transact(previous => {
       // A confirmed recommendation must apply to the same document the user reviewed.
       if (expected && (!previous || JSON.stringify({ ...previous.state, meta: null }) !== JSON.stringify({ ...expected, meta: null }))) {
         const error = new Error(t('資料已變更，請重新核對課表。'));
@@ -825,9 +850,14 @@ export async function openStore(name = DB_NAME, today = localDate) {
       }
       const sync = { ...(previous?.sync ?? initialSync(snapshot)) };
       delete sync.progressionBackfillOnly;
-      const state = backup ? initializeActivePlan(snapshot, today()) : snapshot;
+      const next = previous && base && !expected ? mergeWith(previous, base, snapshot, accepted) : snapshot;
+      merged = next !== snapshot && !sameData({ ...next, meta: null }, { ...snapshot, meta: null });
+      const state = backup ? initializeActivePlan(snapshot, today()) : next;
       return { state, sync: { ...sync, editSeq: sync.editSeq + 1, modifiedAt: new Date().toISOString() } };
-    }, backup).then(bundle => bundle.state);
+    }, backup);
+    announce(bundle);
+    // 有合併時仍回傳這一頁送出的內容，排隊中的下一筆才能以它為底繼續合併；畫面再另外讀取最新資料。
+    return merged ? remember(snapshot, bundle.sync, null) : bundle.state;
   }
   function loadBundle() {
     return transact(previous => previous);
@@ -850,9 +880,15 @@ export async function openStore(name = DB_NAME, today = localDate) {
         // 下載採用雲端修訂作基底。手動歷史還原的同步序號已由呼叫端增加一次。
         if (Object.hasOwn(syncChange, 'syncedSeq')) return adoptBundle({ state: snapshot, sync }, today());
         return { state: initializeActivePlan(snapshot, today()), sync };
-      }, Boolean(change.backup), guard);
+      }, Boolean(change.backup), guard).then(announce);
     },
-    save(state, { expectedState } = {}) { return write(state, false, expectedState); },
+    save(state, options) { return write(state, false, options); },
+    // 畫面持有的資料是否就是 latest 這一版。
+    isCurrent(state, latest) { const known = versions.get(state); return Boolean(known) && known.key === versions.get(latest)?.key; },
+    // 存檔時合併過其他分頁的更新，畫面還沒換上。
+    isBehind(state) { return versions.get(state)?.key === null; },
+    // 其他分頁寫入後通知；不支援 BroadcastChannel 時由回到畫面時重讀補上。
+    subscribe(listener) { channel?.addEventListener('message', () => listener()); },
     archiveOld,
     importJSON(text) { return write(parseBackup(text), true); },
     async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },
@@ -861,6 +897,6 @@ export async function openStore(name = DB_NAME, today = localDate) {
       if (!backup) throw new Error(t('找不到這份恢復副本。'));
       return write(backup.state, true);
     },
-    close() { db.close(); },
+    close() { channel?.close(); db.close(); },
   };
 }

@@ -44,9 +44,23 @@ function checkedCloud(row, supportedVersion) {
       || !Number.isInteger(row.session_count) || row.session_count < 0) throw new SyncRequestError('雲端資料格式不正確，本機資料未被取代。');
   return { ...row, data };
 }
+// 同一瀏覽器一次只讓一個分頁和雲端同步，避免兩分頁搶同一個修訂號而誤判成跨裝置衝突。
+// 等太久（例如另一頁被系統凍結）就照常進行；雲端的修訂號檢查仍會擋下真正的衝突。
+const LOCK_WAIT = 20000;
+export async function withSyncLock(operation, locks = globalThis.navigator?.locks) {
+  if (!locks?.request) return operation();
+  let started = false;
+  const waiting = new AbortController(), timer = setTimeout(() => waiting.abort(), LOCK_WAIT);
+  try {
+    return await locks.request('training-notebook-sync', { signal: waiting.signal }, () => { started = true; clearTimeout(timer); return operation(); });
+  } catch (error) {
+    if (started) throw error;
+    return operation();
+  } finally { clearTimeout(timer); }
+}
 const localStatus = sync => sync.baseRevision > 0 && !pendingChanges(sync) ? '已同步' : '待同步';
 
-export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onFirstLogin, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false } = {}) {
+export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onFirstLogin, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false, lock = withSyncLock } = {}) {
   let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false;
   let conflict = null, accountSwitch = null;
   let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
@@ -114,7 +128,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     const result = operationQueue.catch(() => {}).then(async () => {
       if (!current(token)) return null;
       emit({ busy: true });
-      try { return await operation(token); }
+      try { return await lock(() => current(token) ? operation(token) : null); }
       catch (error) { fail(error, token); return null; }
       finally { if (token.epoch === epoch && !disposed) emit({ busy: false }); }
     });
@@ -183,6 +197,8 @@ export function createSyncController({ store, api, createDefaultState, supported
       const cloud = await readCloud(token);
       const latest = await store.loadBundle();
       if (!cloud) throw new SyncRequestError('雲端修訂號不一致，本機資料仍保留。');
+      // 另一個分頁剛完成同步時本機基底已前進，重新判斷即可。
+      if (latest.sync.baseRevision !== marked.sync.baseRevision) return true;
       if (latest.sync.progressionBackfillOnly && decideSync(latest.sync, cloud, token.accountId) === 'download') return true;
       presentConflict(latest, cloud, token); return false;
     }
@@ -225,7 +241,11 @@ export function createSyncController({ store, api, createDefaultState, supported
       case 'acknowledge': return acknowledge(bundle, cloud, token);
       case 'download': return replace(bundle, cloud, token);
       case 'upload': return upload(bundle, bundle.sync.baseRevision, token);
-      case 'conflict': presentConflict(await store.loadBundle(), cloud, token); return false;
+      case 'conflict': {
+        const latest = await store.loadBundle();
+        if (latest.sync.baseRevision !== bundle.sync.baseRevision) return true;
+        presentConflict(latest, cloud, token); return false;
+      }
       case 'invalid-revision': throw new SyncRequestError('雲端修訂號比這台裝置舊，本機資料仍保留。');
       case 'empty': {
         const result = await store.atomicSync({ editSeq: 0, accountId: null }, { sync: { accountId: token.accountId } }, guard(token));
@@ -285,6 +305,11 @@ export function createSyncController({ store, api, createDefaultState, supported
         await operationQueue.catch(() => {});
       }
       if (syncPromise || loginTask || view.busy) return;
+      if (conflict) {
+        // 這個衝突已由另一個分頁選好時，收起這一頁的選項。
+        const { sync: latest } = await store.loadBundle();
+        if (conflict && latest.accountId === accountId() && latest.baseRevision >= conflict.cloud.revision) { clearConflict(); emit({ status: localStatus(latest), error: null }); }
+      }
       if (conflict || accountSwitch) { emit(); return; }
       await showLocalStatus(true);
       if ((changed || checkCloud) && accountId() && online() && !api.pendingGoogleSync() && !syncPromise) return sync();

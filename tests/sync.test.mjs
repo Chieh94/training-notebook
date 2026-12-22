@@ -5,7 +5,7 @@ import { currentProgram, reviseProgram, startSession, updateExercise, updateRow,
 import { legacyEquipmentRevision, asFormat2Backup, asFormat3Backup, asFormat4Backup, asV6Backup, bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { initialSync, matchesSync, parseBackup, exportJSON } from '../src/storage.mjs';
 import { dumbbellWeightFields, nativeWeightFields } from '../src/plates.mjs';
-import { createSyncController, decideSync } from '../src/sync.mjs';
+import { createSyncController, decideSync, withSyncLock } from '../src/sync.mjs';
 import { SyncRequestError } from '../src/supabase.mjs';
 import { createProgress } from '../src/progress.mjs';
 
@@ -989,4 +989,65 @@ test('P314：雲端沒有變動時只讀版本資訊，不下載整份資料', a
   const b = setup({ store: memoryStore('default'), server }); await b.controller.start();
   assert.equal((await b.store.loadBundle()).state.profile.background, 'second');
   assert.ok(server.calls.read > reads, '另一台裝置需要下載時才讀整份');
+});
+
+// 行為和瀏覽器的 Web Locks 相同：同名的鎖一次只給一個，其餘依序等。
+function fakeLocks() {
+  let queue = Promise.resolve();
+  return { request(name, options, operation) {
+    const run = queue.then(() => { options.signal.throwIfAborted(); return operation(); });
+    queue = run.catch(() => {});
+    return run;
+  } };
+}
+
+test('R4 兩個分頁同時同步 20 次：假衝突 0 次，內容只上傳一次', async () => {
+  const locks = fakeLocks(), lock = operation => withSyncLock(operation, locks);
+  const store = memoryStore('local', { editSeq: 1 }), server = fakeServer();
+  // 兩個分頁的上傳編號不同，和真實情況一樣。
+  const [a, b] = ['a', 'b'].map(tab => { let n = 0; return setup({ store, server, lock, newUploadId: () => `${tab}-${++n}` }); });
+  server.beforeRead = server.afterUpload = nextTurn;
+  for (let i = 0; i < 20; i++) {
+    await store.save(state(`第 ${i} 次`));
+    await Promise.all([a.controller.sync(), b.controller.sync()]);
+    assert.equal(server.documents.get('a').data.profile.background, `第 ${i} 次`);
+  }
+  for (const tab of [a, b]) {
+    assert.deepEqual(tab.events.conflicts.filter(Boolean), []);
+    assert.equal(tab.controller.getSnapshot().status, '已同步');
+  }
+  assert.equal(server.calls.upload.length, 20);
+  assert.equal(server.documents.get('a').revision, 20);
+});
+
+test('R4 有同步鎖時，其他裝置先上傳仍要二選一；一頁選好後另一頁收起選項', async () => {
+  const locks = fakeLocks(), lock = operation => withSyncLock(operation, locks);
+  const store = memoryStore('local', { editSeq: 1 }), server = fakeServer();
+  server.publish('a', '另一台裝置', 1);
+  const [a, b] = ['a', 'b'].map(tab => { let n = 0; return setup({ store, server, lock, newUploadId: () => `${tab}-${++n}` }); });
+  await Promise.all([a.controller.sync(), b.controller.sync()]);
+  for (const tab of [a, b]) {
+    assert.equal(tab.controller.getSnapshot().status, '衝突');
+    assert.ok(tab.events.conflicts.at(-1));
+  }
+  assert.equal(server.documents.get('a').data.profile.background, '另一台裝置', '選擇前雲端不變');
+  await a.controller.resolveConflict('local');
+  assert.equal(server.documents.get('a').data.profile.background, 'local');
+  Object.assign(b.api, { reloadSession: () => false, pendingGoogleSync: () => false });
+  await b.controller.resume(false);
+  assert.equal(b.events.conflicts.at(-1), null);
+  assert.equal(b.controller.getSnapshot().status, '已同步');
+});
+
+test('R4 沒有 Web Locks 或等不到鎖時照常同步一次', async t => {
+  let runs = 0;
+  assert.equal(await withSyncLock(async () => ++runs, undefined), 1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stuck = { request: (name, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))) };
+  const waiting = withSyncLock(async () => ++runs, stuck);
+  t.mock.timers.tick(20000);
+  assert.equal(await waiting, 2);
+  // 拿到鎖之後的錯誤要照原樣丟出，不能再做第二次。
+  await assert.rejects(withSyncLock(async () => { runs++; throw new Error('同步錯誤'); }, fakeLocks()), /同步錯誤/);
+  assert.equal(runs, 3);
 });

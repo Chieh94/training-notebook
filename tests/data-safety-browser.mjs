@@ -152,3 +152,163 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
     assert.deepEqual((await readState()).sessions, state.sessions.slice(0, 13));
   }));
 }
+
+// P320：兩個分頁同時開著時，不互相覆蓋、不清掉未存輸入，同一場兩邊都改就詢問。
+export async function checkTabSafety({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin }) {
+  const today = localDate();
+  const notes = '[data-session-field=notes]';
+  const asking = "document.querySelector('#tab-conflict').open";
+  const open = async id => {
+    await click('[data-tab=history]');
+    await evaluate("document.querySelector('#history-list')?.setAttribute('open','')");
+    await waitFor(`document.querySelector('[data-action=open-session][data-id="${id}"]')`);
+    await click(`[data-action=open-session][data-id="${id}"]`);
+    await waitFor("document.querySelector('.session-toolbar')");
+  };
+  // 每打一個字就會存檔；游標還在欄位裡時不換畫面，所以 hold 之後對方的更新還沒進到這一頁。
+  const hold = () => evaluate(`document.querySelector('${notes}').focus()`);
+  const type = value => evaluate(`(()=>{const el=document.querySelector('${notes}');el.focus();el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  const leave = () => evaluate(`document.querySelector('${notes}').blur()`);
+  const typed = () => evaluate(`document.querySelector('${notes}')?.value`);
+  const noteOf = async id => (await readState()).sessions.find(session => session.id === id)?.notes;
+  const pause = () => new Promise(resolve => setTimeout(resolve, 400));
+  const choose = async value => { await click(`#tab-conflict button[value=${value}]`); await saved(); };
+  const twoTabs = operation => fresh(async () => {
+    const state = trainedState(0, 6);
+    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
+    await send('Page.reload');
+    await waitFor("document.querySelector('#start-form')");
+    await secondWindow(origin + '/', async inFirst => {
+      await waitFor("document.querySelector('#start-form')");
+      await operation(inFirst, state);
+    });
+  });
+
+  await check('P320 兩分頁輪流記同一場：另一頁自動更新，甲兩組乙一組都在', () => twoTabs(async first => {
+    const confirm = async n => { await evaluate(`(()=>{const row=document.querySelectorAll('.session-row')[${n}];row.querySelector('[data-actual=weight]').value=60;row.querySelector('[data-action=confirm-row]').click()})()`); await saved(); };
+    const done = "document.querySelectorAll('.session-row.done').length";
+    await first(async () => {
+      await evaluate("document.querySelector('#start-form').requestSubmit()");
+      await waitFor("document.querySelector('.session-toolbar')");
+      await confirm(0); await confirm(1);
+    });
+    const { id } = (await readState()).sessions.at(-1);
+    await waitFor(async () => { await click('[data-tab=history]'); return evaluate(`Boolean(document.querySelector('[data-action=open-session][data-id="${id}"]'))`); });
+    await open(id);
+    assert.equal(await evaluate(done), 2);
+    await confirm(2);
+    await first(async () => { await waitFor(`${done} === 3`); await confirm(3); });
+    await waitFor(`${done} === 4`);
+    const session = (await readState()).sessions.at(-1);
+    assert.equal(session.rows.filter(row => row.confirmed).length, 4);
+    assert.equal((await readState()).sessions.length, 7);
+  }));
+
+  await check('P320 不同場次：對方存檔時不清掉正在打的字，兩邊修改都保留', () => twoTabs(async (first, state) => {
+    const rpe = '.session-row [data-actual=rpe]';
+    await first(async () => {
+      await open('past-1'); await type('甲打到一半'); await saved(); await leave();
+      // 不合格的值還沒存，屬於未保存的輸入。
+      await evaluate(`(()=>{const el=document.querySelector('${rpe}');el.value='11';el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    });
+    await open('past-2'); await type('乙的備註'); await saved(); await leave();
+    await first(async () => {
+      await pause();
+      assert.equal(await typed(), '甲打到一半');
+      assert.equal(await evaluate(`document.querySelector('${rpe}').value`), '11', '未存的輸入留在畫面');
+      await type('甲打完了'); await saved();
+      assert.equal(await evaluate(asking), false, '不同場次不詢問');
+    });
+    assert.equal(await noteOf('past-1'), '甲打完了');
+    assert.equal(await noteOf('past-2'), '乙的備註');
+    // 甲離開欄位後畫面也換成最新，再存一次不會把乙的備註蓋回去。
+    await first(async () => { await evaluate(`(()=>{const el=document.querySelector('${rpe}');el.value='8';el.dispatchEvent(new Event('input',{bubbles:true}))})()`); await saved(); await leave(); await open('past-2'); assert.equal(await typed(), '乙的備註'); await open('past-3'); await type('甲第二筆'); await saved(); });
+    assert.equal(await noteOf('past-2'), '乙的備註');
+    assert.deepEqual((await readState()).sessions.map(session => session.id), state.sessions.map(session => session.id));
+  }));
+
+  await check('P320 同一場兩邊都改：明確提示，選這一頁只取代這一場', () => twoTabs(async first => {
+    await first(async () => { await open('past-1'); await hold(); });
+    await open('past-1'); await type('乙的版本'); await saved(); await leave();
+    await first(async () => {
+      await pause(); await type('甲的版本'); await waitFor(asking);
+      assert.match(await evaluate("document.querySelector('#tab-conflict').innerText"), /另一個分頁也改了這場訓練/);
+      assert.equal(await noteOf('past-1'), '乙的版本', '選擇前資料不動');
+      await screenshot('tab-conflict-375.png');
+      await choose('mine');
+    });
+    assert.equal(await noteOf('past-1'), '甲的版本');
+    await waitFor(`document.querySelector('${notes}').value === '甲的版本'`);
+  }));
+
+  await check('P320 同一場兩邊都改：選另一個分頁，畫面換成對方內容，之後可正常存檔', () => twoTabs(async first => {
+    await first(async () => { await open('past-1'); await hold(); });
+    await open('past-1'); await type('乙的版本'); await saved(); await leave();
+    await first(async () => {
+      await type('甲的版本'); await waitFor(asking); await choose('theirs');
+      await waitFor(`document.querySelector('${notes}').value === '乙的版本'`);
+      assert.equal(await noteOf('past-1'), '乙的版本');
+      await type('甲看過後再改'); await saved();
+      assert.equal(await evaluate(asking), false);
+    });
+    assert.equal(await noteOf('past-1'), '甲看過後再改');
+  }));
+
+  await check('P320 一頁刪除、另一頁正在編輯同一場：提示已刪除，可選擇保留', () => twoTabs(async first => {
+    await first(async () => { await open('past-1'); await hold(); });
+    await open('past-1'); await click('[data-action=delete-session]');
+    await waitFor(async () => !(await readState()).sessions.some(session => session.id === 'past-1'));
+    await first(async () => {
+      await pause(); await type('還要留著'); await waitFor(asking);
+      assert.match(await evaluate("document.querySelector('#tab-conflict').innerText"), /已刪除/);
+      await choose('mine');
+    });
+    assert.equal(await noteOf('past-1'), '還要留著');
+    assert.equal((await readState()).sessions.length, 6);
+  }));
+
+  await check('P320 課表草稿未存時，另一頁記訓練：草稿保留，兩邊都存得進去', () => twoTabs(async first => {
+    const value = '[data-plan-field=value]';
+    await first(async () => { await click('[data-tab=plan]'); await waitFor(`document.querySelector('${value}')`); await fill(value, 13); });
+    await open('past-2'); await type('乙的備註'); await saved(); await leave();
+    await first(async () => {
+      await pause(); assert.equal(await evaluate(`document.querySelector('${value}').value`), '13');
+      const programs = (await readState()).programs.length;
+      await waitFor(async () => {
+        if ((await readState()).programs.length > programs) return true;
+        await click('[data-action=save-plan]'); await pause(); return false;
+      });
+      await saved();
+    });
+    const state = await readState();
+    assert.equal(state.programs.find(program => program.id === state.currentProgramId).days[0].items[0].sets[0].value, 13);
+    assert.equal(await noteOf('past-2'), '乙的備註');
+  }));
+
+  await check('P320 兩頁各開一場新訓練：兩場都保存', () => twoTabs(async first => {
+    const start = async () => { await evaluate("document.querySelector('#start-form').requestSubmit()"); await waitFor("document.querySelector('.session-toolbar')"); };
+    const record = async weight => { await fill('.session-row [data-actual=weight]', weight); await click('[data-action=confirm-row]'); await saved(); };
+    await first(start); await start();
+    await first(() => record(61)); await fill('.session-row [data-actual=weight]', 62); await click('[data-action=confirm-row]'); await saved();
+    const state = await readState();
+    assert.deepEqual(state.sessions.slice(6).map(session => session.rows[0].actual.weight), [61, 62]);
+    assert.equal(state.progress.lastSessionId, state.sessions.at(-1).id);
+    assert.equal(state.sessions.at(-1).date, today);
+  }));
+
+  await check('P320 另一頁換了帳號：這一頁的資料不會混進去，輸入留在畫面', () => twoTabs(async first => {
+    const bind = (accountId, state) => evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const r=await s.atomicSync({}, {${state ? `state:${JSON.stringify(state)},` : ''}sync:{accountId:'${accountId}'${state ? ",modifiedAt:'2026-12-01T00:00:00.000Z'" : ''}}});s.close();return Boolean(r)})()`);
+    assert.ok(await bind('account-a'));
+    await first(async () => { await send('Page.reload'); await waitFor("document.querySelector('#start-form')"); await open('past-1'); await hold(); });
+    const other = trainedState(0, 2);
+    other.sessions.forEach(session => { session.notes = '乙帳號'; });
+    assert.ok(await bind('account-b', other));
+    await first(async () => {
+      await type('甲帳號的內容');
+      await waitFor("document.querySelector('#save-status').dataset.label === '保存失敗'");
+      assert.match(await evaluate("document.querySelector('#notice').textContent"), /已切換帳號/);
+      assert.equal(await typed(), '甲帳號的內容');
+    });
+    assert.deepEqual((await readState()).sessions.map(session => session.notes), ['乙帳號', '乙帳號']);
+  }));
+}

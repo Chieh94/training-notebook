@@ -30,7 +30,7 @@ import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
 import { checkBackfill } from '../tests/progression-backfill-browser.mjs';
 import { checkProgressFlows, createUpdateFixture } from '../tests/progress-browser.mjs';
-import { checkArchiveSafety } from '../tests/data-safety-browser.mjs';
+import { checkArchiveSafety, checkTabSafety } from '../tests/data-safety-browser.mjs';
 import { checkGoogleReturns } from '../tests/google-return-browser.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -72,6 +72,8 @@ const results = [];
 let sessionId;
 let cloudFixture = null;
 let workerRegistrationId;
+// 檢查結束時由框架自己關掉的頁面；之後才送達的回應沒有對象，不算 App 錯誤。
+const closedSessions = new Set();
 const heldCloudRequests = [];
 const heldAssets = new Map();
 function holdAsset(pathname) {
@@ -129,7 +131,7 @@ try {
       const { requestId, request } = message.params;
       const url = new URL(request.url);
       const operation = checkName;
-      const interceptionError = error => errors.push(`${operation} · ${request.method} ${url.pathname} · ${error.message}`);
+      const interceptionError = error => closedSessions.has(message.sessionId) || errors.push(`${operation} · ${request.method} ${url.pathname} · ${error.message}`);
       const gate = url.origin === origin && heldAssets.get(url.pathname);
       if (gate) {
         gate.received = true;
@@ -262,6 +264,7 @@ try {
       await writeFile(path.join(output,'progress-failure.txt'), await evaluate('document.body.innerText'));
       throw error;
     } finally {
+      closedSessions.add(sessionId);
       sessionId = previous;
       await send('Target.disposeBrowserContext',{browserContextId},null);
     }
@@ -276,22 +279,31 @@ try {
       await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
       await send('Page.addScriptToEvaluateOnNewDocument', { source: "navigator.serviceWorker.register = () => new Promise(() => {});" });
       await send('Page.navigate', { url });
-      await operation();
+      // 參數可暫時切回第一個分頁操作，用來檢查兩分頁互動。
+      await operation(async inFirst => {
+        const second = sessionId;
+        sessionId = previous;
+        try { return await inFirst(); } finally { sessionId = second; }
+      });
       await waitFor("document.readyState === 'complete'");
     } finally {
+      closedSessions.add(sessionId);
       sessionId = previous;
       await send('Target.closeTarget', { targetId }, null);
     }
   }
-  // 不設 BROWSER_CHECK_PART 時全部依序執行；data-safety、fresh、main 三部分互不相依，可同時各跑一份。
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、cards、login、main 五部分互不相依，可同時各跑一份。
   const part = process.env.BROWSER_CHECK_PART;
-  if (part && !['data-safety', 'fresh', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  if (part && !['archive', 'tabs', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
   const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
-  if (runs('data-safety')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
-  if (runs('fresh')) {
+  if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
+  if (runs('tabs')) await checkTabSafety({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin });
+  if (runs('cards')) {
   await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
+  }
+  if (runs('login')) {
   cloudFixture = createCloudFixture(origin + '/');
   await checkGoogleReturns({ check, fresh, secondWindow, evaluate, click, send, waitFor, screenshot,
     hold: holdNextCloudRequest, holdAsset, fixture: cloudFixture, origin });
