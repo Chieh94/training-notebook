@@ -269,6 +269,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const totals = "document.querySelector('#session-totals').textContent";
     assert.match(await evaluate(totals), /1:32\s*・\s*完成/);
     assert.match(await evaluate(totals), /完成\s*3\s*／\s*4/);
+    await fill('[data-actual=rpe]', 8); await saved();
     await click('[data-action=confirm-row]'); await saved();
     assert.match(await evaluate(totals), /1:32\s*・\s*完成/);
     const finish = async () => {
@@ -703,7 +704,10 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.deepEqual(Object.fromEntries(url.searchParams), {name:state.profile.shortcutName,input:'text',text:'180'});
     await evaluate("window.restOffset = 60000; document.dispatchEvent(new Event('visibilitychange'))");
     await waitFor("/2:00|1:59/.test(document.querySelector('#rest-time').textContent)");
+    // P344：改過數字再點 ✓ 是更新，沿用首次時間與原倒數。
+    await fill('[data-actual=rpe]', 8);
     await confirm(); await saved();
+    assert.equal((await readState()).sessions[0].rows[0].confirmed, true);
     assert.equal(await evaluate("window.shortcutCalls.length"), 1);
     assert.equal(await evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)"), deadline);
     assert.equal((await readState()).sessions[0].rows[0].confirmedAt, first);

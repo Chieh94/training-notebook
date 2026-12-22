@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExtraRows, addSetToItem, currentProgram, exportWeekly, previousExercise, reviseProgram, rowRackPosition, rowStatus, saveSession, sessionSummary, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, currentProgram, exportWeekly, previousExercise, reviseProgram, rowRackPosition, rowStatus, saveSession, sessionSummary, unconfirmRow, setRowRackPosition, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { legacyEquipmentRevision, farmerRows, fixtureState, legacyState, makeRow, rowSession, WEEK } from './fixtures.mjs';
 
@@ -27,6 +27,20 @@ test('同一動作各訓練日使用各自的器材與休息，舊紀錄及加�
     assert.ok(extra.rows.every(row => row.exercise.weightBasis === basis && row.exercise.restSeconds === rest));
     assert.equal(Object.hasOwn(extra.rows.at(-1), 'bodyweightReference'), basis === 'bodyweight');
   }
+});
+
+test('P344 取消勾選保留數字；進行中重記時間，已結束與升版前的紀錄保留原樣', () => {
+  const session = startSession(fixtureState(), 1, WEEK);
+  const at = '2026-11-23T10:00:00.000Z', later = '2026-11-23T10:05:00.000Z';
+  const done = updateRow(session.rows[0], { value: 5, weight: 100, rpe: 8 }, true, at);
+  const undone = unconfirmRow(done, false);
+  assert.deepEqual([undone.confirmed, undone.confirmedAt, undone.actual], [false, null, done.actual]);
+  assert.equal(updateRow(undone, {}, true, later).confirmedAt, later);
+  const ended = unconfirmRow(done, true);
+  assert.deepEqual([ended.confirmed, ended.confirmedAt], [false, at]);
+  assert.equal(updateRow(ended, {}, true, later).confirmedAt, at);
+  const old = unconfirmRow({ ...done, confirmedAt: null }, false);
+  assert.deepEqual([old.confirmedBeforeTracking, updateRow(old, {}, true, later).confirmedAt], [true, null]);
 });
 
 test('儲存課表與匯入備份均拒絕無效的器材、休息秒數及有衝突的負重量', () => {

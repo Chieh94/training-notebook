@@ -219,6 +219,8 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
     await click(action(pullRows[0], 'use-previous')); await confirm(pullRows[0]);
     await click(action(hang, 'toggle-weight')); await click(action(pull, 'toggle-weight'));
     await fill(field(pullRows[1], 'value'), 8); await saved();
+    // 收起重量後再改 RPE 並更新，藏起來的 −20 仍要留著。
+    await fill(field(pullRows[0], 'rpe'), 8); await saved();
     await confirm(hangRows[1]); await confirm(pullRows[0]);
     assert.equal(await count(field(pull, 'weight')), 0); assert.equal(await count(field(hang, 'weight')), 0);
     const stored = (await readState()).sessions.at(-1);

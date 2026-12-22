@@ -196,7 +196,7 @@ test('#20–#23 採認實績優先，器械主項與組合、遞減的正式主�
   const drops = latest(train(leg,{rpe:7.5,dropReps:1}));
   assert.deepEqual([loads(drops),schemes(drops)],[[52.5],[]]);
   assert.equal(latest(train(leg,{done:[2,3,3,3,3],dropReps:10})).failures,1);
-  assert.equal(latest(train(plan('腿伸展',{load:50,machineStep:2.5,drop:true}))).failures,1);
+  assert.equal(latest(train(plan('腿伸展',{load:50,machineStep:2.5,drop:true}),{done:2,dropReps:10})).failures,1);
 });
 
 test('#24、P224 步數、秒數、純計時與自訂距離只列當次數字', () => {
@@ -254,14 +254,62 @@ test('#30–#32 輔助超幅首選、升後失敗降載、機台原生 lb 相鄰
   assert.deepEqual(heavier.map(c=>[c.load,c.percent,!!c.manual,counts(c)]),[[50,25,false,[8,8,8]]]);
   const next=apply(up,heavier[0]);
   const down=latest(train(train(next,{done:7}),{done:7})).choices;
-  assert.deepEqual(down.map(c=>[c.sets[0].weight,counts(c),!!c.manual]),[[50,[8,8],false],[40,[8,8,8],true]]);
-  assert.match(down[1].label,/−20%/);
-  assert.match(down[0].workSummary, /21 → 16.*1050 → 800 kg·下（-250，-23.81%）/);
+  assert.deepEqual(down.map(c=>[c.sets[0].weight,counts(c),!!c.manual]),[[40,[12,12,12],false],[50,[8,8],false]]);
+  assert.match(down[0].workSummary, /21 → 36.*1050 → 1440 kg·下/);
+  assert.match(down[1].workSummary, /21 → 16.*1050 → 800 kg·下（-250，-23.81%）/);
   const partial = train(train(next, { done: 7 }), { done: 7, unchecked: 0 });
   assert.ok(latest(partial).choices.every(choice => choice.workSummary == null));
   const machine=latest(train(curl({load:100,role:'main',reps:6,machineUnit:'lb',machineStep:2,overrides:{increment:5}})));
   assert.deepEqual(loads(machine),[104]);
   assert.equal(machine.choices[0].sets[0].weightLb,104);
+});
+
+test('P340 輔助課表次數低於下限時，做滿就是完成；沒做滿仍算未完成', () => {
+  const press = options => plan('腿推', { load:100, count:3, reps:6, machineStep:2.5, role:'accessory', ...options });
+  const once = train(press(), { rpe:7 }), twice = train(once, { rpe:7 });
+  for (const state of [once, twice]) {
+    const result = latest(state);
+    assert.deepEqual([result.action, result.failures, result.choices.map(counts)], ['reps', 0, [[7,7,7]]]);
+    assert.equal(result.choices[0].sets[0].weight, 100);
+  }
+  const short = latest(train(train(press(), { done:5 }), { done:5 }));
+  assert.deepEqual([short.action, short.failures], ['deload', 2]);
+  // 課表在區間內時照舊：低於處方但達到下限不算未完成。
+  assert.equal(latest(train(press({ reps:10 }), { done:9 })).failures, 0);
+  assert.equal(latest(train(press({ reps:10 }), { done:7 })).failures, 1);
+  // 一路照建議加到上限，才加重並回到下限。
+  let state = press();
+  for (const reps of [7,8,9,10,11,12]) { state = train(state, { rpe:8 }); const [choice] = latest(state).choices; assert.deepEqual(counts(choice), [reps,reps,reps]); state = apply(state, choice); }
+  const up = latest(train(state, { rpe:8 })).choices[0];
+  assert.deepEqual([up.load, counts(up)], [102.5, [8,8,8]]);
+  assert.match(exportWeekly(once, date, '2026-12-07'), /課表次數低於下限時以課表次數判斷/);
+  const session = structuredClone(twice.sessions[0]), old = session.plannedItems[0].progression;
+  old.version = 1;
+  old.rule = { role:'accessory', ...legacyProgressionDefaults().accessory };
+  assert.equal(evaluateProgression([session], session, slot).failures, 1, '舊版快照照當時的規則');
+});
+
+test('P341 剛越過大格就失敗先退回加重前的處方，減組後仍可退回；一般加重不受影響', () => {
+  const raise = plan('啞鈴側平舉', { load:15, count:3, reps:12, weights:[15,20,25] });
+  const good = train(raise, { rpe:8 });
+  const heavier = apply(good, latest(good).choices[0]);
+  assert.equal(latest(train(heavier, { done:5 })).choices.length, 0, '第一次失敗仍先維持');
+  const failed = train(train(heavier, { done:5 }), { done:5 });
+  const choices = latest(failed).choices;
+  assert.deepEqual(choices.map(c => [c.sets[0].weightLb, counts(c), !!c.manual]), [[15,[12,12,12],false],[20,[8,8],false]]);
+  const fewer = train(train(apply(failed, choices[1]), { done:5 }), { done:5 });
+  assert.deepEqual(latest(fewer).choices.map(c => [c.sets[0].weightLb, counts(c)]), [[15,[12,12]],[20,[8]]]);
+  // 退回後重新達標，連續未完成從頭算起。
+  const back = latest(train(apply(failed, choices[0]), { rpe:8 }));
+  assert.deepEqual([back.failures, back.choices[0].load], [0, 20]);
+  // 加重前那場沒做滿，就沒有可退回的處方。
+  const unfinished = train(raise, { done:7 });
+  const forced = apply(unfinished, latest(good).choices[0]);
+  assert.equal(latest(train(train(forced, { done:5 }), { done:5 })).choices[0].sets[0].weightLb, 20);
+  // 10% 以內的加重仍用原本的降重。
+  const small = train(plan('腿推', { load:100, count:3, reps:12, machineStep:2.5, role:'accessory' }), { rpe:8 });
+  const next = apply(small, latest(small).choices[0]);
+  assert.deepEqual(loads(latest(train(train(next, { done:5 }), { done:5 }))).every(load => load >= 92 && load < 102.5), true);
 });
 
 test('#33–#35 重排接固定組、主項大格只手選、輔助高 RPE 擋加重', () => {

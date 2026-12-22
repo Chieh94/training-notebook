@@ -638,6 +638,12 @@ export function updateRow(row, actual, confirmed = row.confirmed, at) {
   return updated;
 }
 
+// P344：取消誤勾，數字留著。進行中的訓練重新勾選時重記時間；已結束的訓練保留原時間。
+export function unconfirmRow(row, ended) {
+  const updated = updateRow(row, {}, false);
+  return ended ? updated : { ...updated, confirmedAt: null };
+}
+
 export function usesBodyweightReference(row) {
   return row.exercise.weightBasis === 'bodyweight' && Object.hasOwn(row, 'bodyweightReference');
 }
@@ -1529,7 +1535,7 @@ function ruleDescription(item, catalog) {
   if (item.exercise.mode !== 'reps') return '此記錄方式未設定次數進階規則。';
   let bands = rule.role === 'main'
     ? `主項。全數完成且最高 RPE ≤ ${rule.easyRpe} 即升重，超過 ${rule.easyRpe} 至 ${rule.repeatRpe} 需連續 ${rule.successCount} 次，超過 ${rule.repeatRpe} 至 ${rule.holdRpe} 維持，更高則暫緩`
-    : `輔助。每組 ${rule.minReps}–${rule.maxReps} 下，低於下限計未完成。全組完成且最高 RPE ≤ ${rule.topRpe} 時，同重逐組依實做加 1 至上限。全組達上限並符合 RPE 條件連續 ${rule.successCount} 次才升重並回下限，超過 RPE 上限維持處方`;
+    : `輔助。每組 ${rule.minReps}–${rule.maxReps} 下，低於下限計未完成${item.progression.version === 2 ? '，課表次數低於下限時以課表次數判斷' : ''}。全組完成且最高 RPE ≤ ${rule.topRpe} 時，同重逐組依實做加 1 至上限。全組達上限並符合 RPE 條件連續 ${rule.successCount} 次才升重並回下限，超過 RPE 上限維持處方`;
   if (item.progression.version === 2 && !['assisted', 'bodyweight'].includes(equipment.kind)) {
     if (rule.maxSteps > 1) bands += `。負重為正且達加重條件、最高 RPE ≤ ${rule.multiStepRpe}，可選最多 ${rule.maxSteps} 階，優先總增幅 ≤${rule.preferredIncreasePct}%，可選至 ${rule.maxIncreasePct}%`;
     else bands += '。每次按設定幅度加重一次';

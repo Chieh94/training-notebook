@@ -168,6 +168,89 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     assert.deepEqual(small(await evaluate(`${TAP_SIZES}(['.plan-menu > summary'])`), []), []);
   }));
 
+  const rest = () => evaluate("document.querySelector('#rest-bar').hidden ? null : Number(document.querySelector('#rest-bar').dataset.endsAt)");
+  const lastRows = async () => (await readState()).sessions.at(-1).rows;
+  const pause = () => new Promise(resolve => setTimeout(resolve, 900)); // 超過連點判定
+  await check('P344 誤勾再點一次就取消：數字留著、倒數停止，重新勾選會重記時間並倒數', () => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    const [first, second] = await evaluate("[...document.querySelectorAll('.session-row')].map(row => row.dataset.row)");
+    const tick = id => `[data-action=confirm-row][data-id="${id}"]`;
+    const label = id => evaluate(`document.querySelector('${tick(id)}').getAttribute('aria-label')`);
+    const row = async id => (await lastRows()).find(item => item.id === id);
+    // 連點五下仍只有一次勾選，不會變成取消。
+    for (let i = 0; i < 5; i++) await click(tick(first));
+    await waitFor("document.querySelector('.session-row.done')"); await idle();
+    const original = await row(first), values = await shown();
+    assert.equal(original.confirmed, true);
+    assert.match(await label(first), /取消/);
+    assert.ok(await rest());
+    await pause();
+    await click(tick(first)); await click(tick(first));
+    await waitFor("!document.querySelector('.session-row.done')"); await idle();
+    const undone = await row(first);
+    assert.deepEqual([undone.confirmed, undone.confirmedAt, undone.actual], [false, null, original.actual]);
+    assert.deepEqual((await shown()).map(item => item.slice(1)), values.map(item => item.slice(1)), '數字留著');
+    assert.equal(await rest(), null);
+    assert.match(await label(first), /確認/);
+    await pause();
+    await click(tick(first));
+    await waitFor("document.querySelector('.session-row.done')"); await idle();
+    const again = await row(first);
+    assert.ok(Date.parse(again.confirmedAt) > Date.parse(original.confirmedAt));
+    assert.equal(await rest(), Date.parse(again.confirmedAt) + again.exercise.restSeconds * 1000);
+    // 取消較早的一組，不影響後一組正在跑的倒數。
+    await click(tick(second)); await waitFor("document.querySelectorAll('.session-row.done').length === 2"); await idle();
+    const running = await rest();
+    await pause();
+    await click(tick(first)); await waitFor("document.querySelectorAll('.session-row.done').length === 1"); await idle();
+    assert.equal(await rest(), running);
+  }));
+
+  await check('P344 改過數字再點 ✓ 是更新；已結束的訓練取消再勾，保留原時間與時長', () => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    const [id] = await evaluate("[...document.querySelectorAll('.session-row')].map(row => row.dataset.row)");
+    const button = `[data-action=confirm-row][data-id="${id}"]`;
+    const row = async () => (await lastRows()).find(item => item.id === id);
+    await click(button); await waitFor("document.querySelector('.session-row.done')"); await idle();
+    const original = await row();
+    await pause();
+    await fill(`[data-row="${id}"] [data-actual=value]`, 2); await idle();
+    assert.match(await evaluate(`document.querySelector('${button}').getAttribute('aria-label')`), /更新/);
+    await click(button); await idle();
+    const updated = await row();
+    assert.deepEqual([updated.confirmed, updated.actual.value, updated.confirmedAt], [true, 2, original.confirmedAt]);
+    await evaluate('window.confirm = () => true');
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary').open");
+    await click('[data-action=close-summary]'); await waitFor("document.querySelector('#start-form')");
+    await click('[data-tab=history]');
+    await evaluate("[...document.querySelectorAll('details:not([open]) > summary')].forEach(item => item.click())");
+    await click(`[data-action=open-session][data-id="${(await readState()).sessions.at(-1).id}"]`);
+    await waitFor(`document.querySelector('${button}')`);
+    await pause();
+    await click(button); await waitFor(`!document.querySelector('[data-row="${id}"]').classList.contains('done')`); await idle();
+    assert.deepEqual([(await row()).confirmed, (await row()).confirmedAt], [false, original.confirmedAt]);
+    await pause();
+    await click(button); await waitFor(`document.querySelector('[data-row="${id}"]').classList.contains('done')`); await idle();
+    assert.equal((await row()).confirmedAt, original.confirmedAt);
+    assert.equal(await rest(), null);
+  }));
+
+  await check('結束訓練時休息倒數一律停止，重新整理後也不回來', () => fresh(async () => {
+    await load(trainedState(0, 8));
+    await start();
+    await click('[data-action=confirm-row]'); await waitFor("document.querySelector('.session-row.done')"); await idle();
+    assert.ok(await rest());
+    await evaluate('window.confirm = () => true');
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary').open");
+    assert.equal(await rest(), null);
+    await click('[data-action=close-summary]'); await click('[data-tab=history]');
+    assert.equal(await rest(), null);
+    await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
+    assert.equal(await rest(), null);
+  }));
+
   await check('R12 灰字在每一種底色上的對比都至少 4.5:1', () => fresh(async () => {
     const ratios = await evaluate(`(() => {
       const style = getComputedStyle(document.documentElement), probe = document.body.appendChild(document.createElement('i'));

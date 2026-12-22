@@ -233,7 +233,7 @@ function startRestAfterSave(row, sessionId, position, soundReady, pushOwner) {
 function stopRestIfSessionRemoved() {
   if (restTimer.sessionId) {
     const session = state.sessions.find(item => item.id === restTimer.sessionId);
-    if (!session || (session.ended && restPush.status().enabled)) skipRest();
+    if (!session || session.ended) skipRest();
   }
 }
 function skipRest() {
@@ -361,6 +361,10 @@ let persistence = null, persistenceAsked = false;
 let exerciseSearch = '';
 const openMuscles = new Set();
 const weightColumns = new Map();
+// 勾選後改過數字或失敗標記的組：下一次點 ✓ 是更新，不是取消。
+const editedRows = new Set();
+const repeatTapMs = 800;
+let lastTick = null;
 let localEditVersion = 0;
 let displayedCharts = [];
 let chartCandidates;
@@ -1043,7 +1047,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
     <div class="col-previous">${previousCell}</div>${weight}
     <div class="col-value">${numeric(measureLabel(row.exercise, state) ?? sessionUnits[row.exercise.mode], 'value', row.actual.value, 'data-actual="value"')}${isWalk(row.exercise.mode) && (row.confirmed || activeSession.ended) ? `<small>${t(sessionUnits[rowMode(row)])}</small>` : ''}</div>
     <div class="col-rpe">${drop ? '' : field('RPE', 'rpe', row.actual.rpe, 'type="number" inputmode="decimal" min="6" max="10" step="0.5" data-actual="rpe"')}</div>
-    <div class="col-confirm"><button type="button" class="confirm" aria-label="${esc(t('第 {set} 組{action}', {set:setLabel,action:t(result.done ? '更新' : '確認')}))}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : ''}</button></div>
+    <div class="col-confirm"><button type="button" class="confirm" aria-label="${esc(t('第 {set} 組{action}', {set:setLabel,action:t(!result.done ? '確認' : editedRows.has(row.id) ? '更新' : '取消')}))}" data-action="confirm-row" data-id="${id}">${result.done ? '✓' : ''}</button></div>
     ${rack ? `<button type="button" class="set-rack-button" data-action="edit-set-rack" data-id="${id}" data-set-label="${esc(setLabel)}" aria-haspopup="dialog" aria-label="${esc(t('第 {set} 組，{rack}', { set: setLabel, rack }))}">${esc(rack)}</button>` : ''}
     <small class="row-status">${!drop && result.done ? statusLabel(row,result) : removableExtra(row) ? `<button type="button" class="remove-extra" data-action="remove-session-set" data-id="${id}" aria-label="${esc(t('移除{set}',{set:setLabel}))}">✕</button>` : ''}</small>
   </div>`;
@@ -1308,6 +1312,7 @@ async function chooseStockWeight(value) {
     item.independentWeightUnits = true;
   } else {
     const updated = core.updateRow(row,fields,row.confirmed);
+    if (row.confirmed && !sameActual(row, updated)) editedRows.add(row.id);
     await applySessionEdit({...activeSession, rows:activeSession.rows.map(entry => entry.id === row.id ? updated : entry)});
   }
   dumbbellDialog.close();render();
@@ -2365,9 +2370,11 @@ async function saveActualInput(input) {
   if (element.querySelector('input:invalid')) return;
   const row = activeSession.rows.find(item => item.id === element.dataset.row);
   const updated = core.updateRow(row, readRowActual(element, row, input), row.confirmed);
+  if (row.confirmed && !sameActual(row, updated)) editedRows.add(row.id);
   activeSession.rows = activeSession.rows.map(item => item.id === row.id ? updated : item);
   await saveActive();
 }
+const sameActual = (a, b) => JSON.stringify(a.actual) === JSON.stringify(b.actual);
 function refreshEditedRow(input) {
   const element = input.closest('[data-row]');
   const row = activeSession.rows.find(item => item.id === element.dataset.row);
@@ -2886,6 +2893,7 @@ document.addEventListener('click', async event => {
         activeSession.rows[index] = core.updateRow(row, previousActual(row, previous), false);
       } else {
         activeSession.rows[index] = { ...row, failed: !row.failed };
+        if (row.confirmed) editedRows.add(id);
       }
       await saveActive();
       render();
@@ -2895,6 +2903,16 @@ document.addEventListener('click', async event => {
       const sessionId = activeSession.id;
       const row = activeSession.rows.find(item => item.id === id);
       const updated = core.updateRow(row, readRowActual(element, row), true);
+      const wasDone = core.rowStatus(row).done, repeated = lastTick?.id === id && event.timeStamp - lastTick.at < repeatTapMs;
+      const edited = editedRows.delete(id), undo = wasDone && !edited && sameActual(row, updated);
+      // 連點只算第一下，避免剛勾好又取消、剛取消又勾回。
+      if (repeated && (undo || lastTick.undo)) { lastTick.at = event.timeStamp; return; }
+      lastTick = { id, at: event.timeStamp, undo };
+      if (undo) {
+        await applySessionEdit({ ...activeSession, rows: activeSession.rows.map(item => item.id === id ? core.unconfirmRow(row, activeSession.ended) : item) });
+        if (restTimer.owns(sessionId, row.dropOf ?? id, restTimer.endsAt)) skipRest();
+        render(); return;
+      }
       const beginRest = firstEffectiveConfirmation(row, updated);
       const next = { ...activeSession, rows: carryWeight(activeSession.rows.map(item => item.id === id ? updated : item), updated) };
       const position = beginRest ? restAfterRow(next, updated) : null;
@@ -2918,7 +2936,7 @@ document.addEventListener('click', async event => {
       button.disabled = true;
       try { await applySessionEdit({ ...activeSession, ended: true }); }
       finally { button.disabled = false; }
-      if (restTimer.sessionId === id && restPush.status().enabled) skipRest();
+      if (restTimer.sessionId === id) skipRest();
       if (activeSession?.id !== id) return;
       const summary = core.endSummary(state.sessions, activeSession, archivedRecordRows(state));
       if (summary) { showSessionSummary(summary); return; }

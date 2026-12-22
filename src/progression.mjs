@@ -285,7 +285,9 @@ function evidence(session, item, policy, options) {
   let incomplete = rows.some(row => !confirmedResult(row) || row.warmup);
   let unknown = !expectedRows || rows.length !== expectedRows || item.exercise.mode !== 'reps';
   for (const row of done) {
-    const minimum = rule.role === 'accessory' ? rule.minReps : row.target.value;
+    // P340：課表次數比區間下限低時，做滿課表就算完成。舊版快照照當時的規則。
+    const minimum = rule.role !== 'accessory' ? row.target.value
+      : item.progression.version === 2 && row.target.value != null ? Math.min(rule.minReps, row.target.value) : rule.minReps;
     if (minimum == null) unknown = true;
     else if (row.actual.value < minimum) incomplete = true;
     if (row.target.weight != null && equipment.kind !== 'bodyweight') {
@@ -663,6 +665,13 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     }
     const specialRegression = rule.role === 'accessory' && (data.policy?.rack || data.options.pull);
     const outsideRange = knownLoad && ordinaryLoad(item, r.baseWeight) && !specialRegression && !r.choices.length;
+    // P341：剛越過一大格就連續失敗，先退回加重前做得到的處方。
+    const raisedFrom = outsideRange && rule.role === 'accessory' ? data.raisedFrom : null;
+    if (raisedFrom) {
+      const choice = loadChoice(item, raisedFrom.load, null, equipment, translate);
+      choice.sets = choice.sets.map(set => set.warmup ? set : { ...set, value: raisedFrom.reps.get(set.id) ?? set.value });
+      r.choices.push(choice);
+    }
     if (sets.length > 1) {
       r.choices.push({
         label: translate('減為 {count} 個正式組', { count: sets.length - 1 }),
@@ -678,7 +687,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
       else if (equipment.weights) lighter = equipment.weights.findLast(weight => weight < r.baseWeight);
       else lighter = roundLoad(r.baseWeight - (equipment.step ?? rule.step));
       lighter = directionalLoad(lighter, equipment, false);
-      if (Number.isFinite(lighter) && lighter >= 0 && lighter < r.baseWeight) {
+      if (Number.isFinite(lighter) && lighter >= 0 && lighter < r.baseWeight && lighter !== raisedFrom?.load) {
         const choice = loadChoice(item, lighter, null, equipment, translate);
         const percent = Number((-increasePercent(r.baseWeight, lighter)).toFixed(2));
         choice.manual = true;
@@ -881,6 +890,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     .sort((a, b) => a.date.localeCompare(b.date));
   let priorIdentity = null, priorActual = null, successes = 0, failures = 0;
   let priorRegressionLoad = null, regressionCount = 0;
+  let priorLoad = null, raisedFrom = null;
   const tracksMachine = options.pull || options.configurableAssistance;
   const original = tracksMachine && (catalog?.exercises ?? catalog)?.find(move => move.id === current.exercise.id && move.weightBasis === 'assisted');
   let machine = original && (original.machineUnit || original.machineStep != null)
@@ -892,6 +902,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     if (!item?.progression || item.exercise.id !== current.exercise.id) {
       priorIdentity = null; priorActual = null; successes = 0; failures = 0;
       regressionCount = 0; priorRegressionLoad = null;
+      priorLoad = null; raisedFrom = null;
       continue;
     }
     if (isWalk(item.exercise.mode) && !entry.rows.some(row => row.itemId === itemId && isMainRow(row) && !row.added && !row.warmup && confirmedResult(row) && rowMode(row) === item.exercise.mode && row.target.value != null)) {
@@ -906,6 +917,16 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
       if (data.result.baseSource !== 'plan') failures = 0;
     }
     const r = data.result;
+    const { equipment } = item.progression;
+    // 減組後重量沒變，仍記得加重前的處方。
+    if (r.baseWeight !== priorLoad?.load || equipment.kind !== priorLoad?.equipment.kind || equipment.unit !== priorLoad?.equipment.unit) {
+      const oversized = priorLoad?.complete && ordinaryLoad(item, priorLoad.load) && r.baseWeight > priorLoad.load &&
+        equipment.kind === priorLoad.equipment.kind && equipment.unit === priorLoad.equipment.unit &&
+        increasePercent(priorLoad.load, r.baseWeight) > data.rule.maxIncreasePct;
+      raisedFrom = oversized ? { load: priorLoad.load, reps: priorLoad.reps } : null;
+    }
+    priorLoad = { load: r.baseWeight, equipment, complete: data.complete, reps: new Map(data.sets.map(set => [set.id, set.value])) };
+    data.raisedFrom = raisedFrom;
     // chronological 中的同課表日場次均早於本場；只有本場需要找截止日前的下一場。
     const ended = entry !== session || isProgressionSessionEnded(sessions, session, asOf);
     const final = ended && hasProgressionRecord(entry);
