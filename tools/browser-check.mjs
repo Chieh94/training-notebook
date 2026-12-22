@@ -283,9 +283,13 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；data-safety、fresh、main 三部分互不相依，可同時各跑一份。
+  const part = process.env.BROWSER_CHECK_PART;
+  if (part && !['data-safety', 'fresh', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
-  await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
-  if (process.env.BROWSER_CHECK_ONLY === 'data-safety') { assert.deepEqual(errors, []); console.log(`證據：${output}`); browser.kill(); server.close(); process.exit(0); }
+  if (runs('data-safety')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
+  if (runs('fresh')) {
   await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
   cloudFixture = createCloudFixture(origin + '/');
@@ -294,7 +298,9 @@ try {
   cloudFixture = createCloudFixture(origin + '/');
   await checkProgressFlows({check, fresh, evaluate, click, fill, send, waitFor, screenshot, hold:holdNextCloudRequest,
     fixture:cloudFixture, worker:progressWorker});
+  }
   cloudFixture = null;
+  if (runs('main')) { // 這部分沿用同一份資料依序檢查，不能再拆。
   await check('全 App 限制雙指縮放並保留雙向捲動', async () => {
     const directives = await evaluate("document.querySelector('meta[name=viewport]').content.split(',').map(value => value.trim())");
     for (const directive of ['width=device-width', 'initial-scale=1', 'maximum-scale=1', 'user-scalable=no', 'viewport-fit=cover']) {
@@ -1448,6 +1454,7 @@ try {
   });
   await checkRestPush({ check, fresh, evaluate, waitFor, send, click, fill, saved, openSetting, login, synced,
     screenshot, readState, cloudFixture, origin, getRegistrationId: () => workerRegistrationId });
+  }
   assert.deepEqual(errors, [], '瀏覽器執行錯誤');
   assert.deepEqual(workerErrors, [], 'Service Worker 執行錯誤');
   await writeFile(path.join(output, 'results.json'), JSON.stringify({ origin, results, errors, workerErrors }, null, 2));

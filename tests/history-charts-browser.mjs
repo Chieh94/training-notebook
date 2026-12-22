@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { addDays, addExtraRows, createState, historyChartIds, nextDay, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { addDays, addExtraRows, createState, historyChartIds, localDate, nextDay, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { archiveBefore } from '../src/retention.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 function chartData(extraCharts = false) {
@@ -239,7 +240,9 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     assert.equal((await readState()).sessions.length, 120);
     await click('[data-tab=training]');
     await waitFor("document.querySelector('#start-form')");
-    await fill('#start-form [name=date]', '2026-12-14');
+    // P318：截止日只看裝置的今天，和選的訓練日期無關；這裡補登昨天的訓練。
+    const today = localDate(), before = archiveBefore(today);
+    await fill('#start-form [name=date]', addDays(today, -1));
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await waitFor("document.querySelector('.session-toolbar')");
     await click('[data-action=confirm-row]');
@@ -247,8 +250,8 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     let state;
     await waitFor(async () => (state = await readState()).archive);
     assert.equal(state.schemaVersion, 24);
-    assert.equal(state.archive.before, '2025-12-15');
-    assert.ok(state.sessions.every(session => session.date >= '2025-12-15' || session.id === state.progress.lastSessionId));
+    assert.equal(state.archive.before, before);
+    assert.ok(state.sessions.every(session => session.date >= before || session.id === state.progress.lastSessionId));
     assert.ok(state.sessions.length < 121 && state.archive.points.length > 0);
     await history();
     const point = await evaluate("(() => { const el = Array.from(document.querySelectorAll('.history-chart .chart-point')).find(p => /2025/.test(p.getAttribute('aria-label'))); return Boolean(el); })()");
