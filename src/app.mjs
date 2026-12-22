@@ -409,6 +409,37 @@ function notify(message, error = false, values) {
   element.hidden = false; element.textContent = t(noticeMessage.key, values); element.classList.toggle('error', error);
   if (!error) noticeTimer = setTimeout(() => { element.hidden = true; }, 6500);
 }
+// S2：刪除後短時間內可以復原。restore 回傳 false 代表內容已再改過，不再套用。
+const undoBar = document.querySelector('#undo-bar');
+const UNDO_MS = 10_000;
+let undoTimer, undoRemoval = null;
+function offerUndo(message, restore) {
+  clearTimeout(undoTimer);
+  undoRemoval = restore;
+  undoBar.querySelector('span').textContent = t(message);
+  undoBar.hidden = false;
+  undoTimer = setTimeout(closeUndo, UNDO_MS);
+}
+function closeUndo() { clearTimeout(undoTimer); undoRemoval = null; undoBar.hidden = true; }
+// 刪除課表的組或動作：先記下這一天原本的內容，之後沒有再改時才放回去。
+// 放回原本的物件（不是複本），自動帶入與拖曳前順序才對得上。
+function removeFromPlan(message, remove) {
+  const draft = planDraft, dayNumber = selectedPlanDay, day = draft.find(item => item.day === dayNumber);
+  const orders = editableItemOrders();
+  const before = orders.map(items => items.map(item => [item, { ...item }]));
+  remove(orders);
+  const after = JSON.stringify(orders);
+  render();
+  offerUndo(message, () => {
+    if (planDraft !== draft || day.items !== orders[0] || JSON.stringify(orders) !== after) return false;
+    before.forEach((entries, index) => orders[index].splice(0, orders[index].length, ...entries.map(([item, original]) => {
+      for (const key of Object.keys(item)) delete item[key];
+      return Object.assign(item, original);
+    })));
+    tab = 'plan'; exerciseList = null; settingsPage = null; selectedPlanDay = dayNumber;
+    render();
+  });
+}
 function showSaved(button) {
   if (!button) return;
   const previous = saveFeedback.get(button);
@@ -2149,7 +2180,7 @@ async function archiveHistory(limit) {
 async function deleteActiveSession() {
   const session = activeSession;
   if (!session?.counted) return;
-  const message = t('刪除 {date} · {day}（已記 {actual} 組）？刪除後無法復原。', {
+  const message = t('刪除 {date} · {day}（已記 {actual} 組）？刪除後 10 秒內可以復原。', {
     date: shortDate(session.date), day: dayName(session.day), actual: core.sessionSummary(session).actual,
   });
   if (!confirm(message)) return;
@@ -2172,6 +2203,14 @@ async function deleteActiveSession() {
     render();
     window.scrollTo({ top: 0 });
     notify('已刪除這次訓練');
+    offerUndo('已刪除這次訓練', async () => {
+      const current = state, restored = core.restoreSession(current, session, previous);
+      if (restored === current) return false;
+      const saving = persist(restored), version = localEditVersion;
+      try { await saving; }
+      catch (error) { if (version === localEditVersion) state = current; throw error; }
+      render();
+    });
   } finally { shell.inert = false; }
 }
 async function applySessionEdit(next) {
@@ -2274,6 +2313,7 @@ function download(text, filename, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function resetViewAfterImport(next) {
+  closeUndo();
   for (const [field, text] of Object.entries(aiView?.drafts ?? {})) {
     if ([savedProfile, next.profile].some(profile => text === String(profile[field] ?? '').replace(/\r\n?/g, '\n'))) {
       delete aiView.drafts[field];
@@ -2287,6 +2327,7 @@ function resetViewAfterImport(next) {
 
 // P320：把其他分頁存好的資料換到畫面上，保留正在看的頁面、開著的訓練與未存的課表草稿。
 function showLatest(next) {
+  closeUndo();
   const before = state, draft = planHasEdits(), plan = planFingerprint(program().days, program().progressionDefaults);
   state = next; savedProfile = next.profile; base = next; behind = saveFailed = false;
   stopRestIfSessionRemoved();
@@ -2613,13 +2654,17 @@ document.addEventListener('click', async event => {
       input.dispatchEvent(new Event('input', {bubbles:true}));
       return;
     }
-    if (action === 'remove-set') { const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === button.dataset.itemId); item.sets = item.sets.filter(set => set.id !== id); render(); }
-    if (action === 'remove-item') {
-      for (const items of editableItemOrders()) {
-        const index = items.findIndex(item => item.id === id);
-        removeGroupMember(items, index, true);
-      }
-      render();
+    if (action === 'remove-set') removeFromPlan('已刪除這一組', () => {
+      const item = planItem(planDraft, selectedPlanDay, button.dataset.itemId);
+      item.sets = item.sets.filter(set => set.id !== id);
+    });
+    if (action === 'remove-item') removeFromPlan('已移除這個動作', orders => {
+      for (const items of orders) removeGroupMember(items, items.findIndex(item => item.id === id), true);
+    });
+    if (action === 'undo-removal') {
+      const restore = undoRemoval;
+      closeUndo();
+      if (restore) notify(await restore() === false ? '內容已再改過，沒有復原。' : '已復原');
     }
     if (action === 'move-item') {
       for (const items of editableItemOrders()) {
@@ -2657,7 +2702,7 @@ document.addEventListener('click', async event => {
           if (error.code === 'STALE_DOCUMENT') { await refreshConflictedPlan(); return; }
           throw error;
         }
-        machineDraft.clear(); planDraft = null; ensureDraft();
+        machineDraft.clear(); planDraft = null; ensureDraft(); closeUndo();
         notify('已儲存'); render(); showSaved(main.querySelector('[data-action="save-plan"]'));
       } finally { shell.inert = false; button.disabled = false; }
     }

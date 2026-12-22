@@ -972,6 +972,21 @@ export function deleteSession(state, sessionId) {
   return { ...state, sessions, progress: { lastDay: last?.day ?? null, lastSessionId: last?.id ?? null } };
 }
 
+// 放回剛刪除的場次。before 是刪除前的資料，用來找回原本的順序與排程進度。
+export function restoreSession(state, session, before) {
+  if (state.sessions.some(entry => entry.id === session.id)) return state;
+  const index = before.sessions.findIndex(entry => entry.id === session.id);
+  const original = before.sessions[index];
+  if (!original) return state;
+  const earlier = new Set(before.sessions.slice(0, index).map(entry => entry.id));
+  const position = state.sessions.findLastIndex(entry => earlier.has(entry.id)) + 1;
+  const sessions = [...state.sessions.slice(0, position), original, ...state.sessions.slice(position)];
+  // 刪除後又完成別場時，排程進度以新的那場為準。
+  const removed = deleteSession(before, session.id);
+  const unchanged = JSON.stringify(state.progress) === JSON.stringify(removed.progress);
+  return { ...state, sessions, progress: unchanged ? before.progress : state.progress };
+}
+
 export function previousExercise(sessions, current, exercise) {
   const earlier = earlierSessions(sessions, current);
   const matches = row => isMainRow(row) && !row.warmup && row.exercise.id === exercise.id &&

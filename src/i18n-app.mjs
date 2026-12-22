@@ -281,7 +281,7 @@ export const appStrings = {
   "訓練日期不能晚於今天。": ["The workout date cannot be later than today.", "トレーニング日は今日より後にできません。"],
   "舊紀錄沒有封存，原始資料完整保留。": ["Older workouts were not archived. The original data is intact.", "古い記録は保管処理されませんでした。元のデータはそのまま残っています。"],
   "有 {count} 場一年前的訓練（{from}–{to}）可壓成每週摘要，逐組紀錄會移除。\n\n這台裝置的今天是 {today}。日期不對請按「取消」。\n\n封存前會先留一份完整備份。要封存嗎？": ["{count} workouts from over a year ago ({from}–{to}) can be condensed into weekly summaries. Their set-by-set records will be removed.\n\nToday on this device is {today}. If that is wrong, choose Cancel.\n\nA full backup is saved first. Archive them?", "1年以上前のトレーニング{count}件（{from}–{to}）を週ごとの要約にまとめられます。セットごとの記録は削除されます。\n\nこの端末の今日は{today}です。日付が違う場合は「キャンセル」を押してください。\n\n処理の前に完全なバックアップを保存します。まとめますか？"],
-  "刪除 {date} · {day}（已記 {actual} 組）？刪除後無法復原。": ["Delete {date} · {day} (sets logged: {actual})? This cannot be undone.", "{date} · {day}（記録済み：{actual}セット）を削除しますか？ この操作は取り消せません。"],
+  "刪除 {date} · {day}（已記 {actual} 組）？刪除後 10 秒內可以復原。": ["Delete {date} · {day} (sets logged: {actual})? You can undo this for 10 seconds.", "{date} · {day}（記録済み：{actual}セット）を削除しますか？ 削除後10秒間は元に戻せます。"],
   "已刪除這次訓練": ["Workout deleted", "トレーニングを削除しました"],
   "記下今天的感受": ["How did it feel?", "今日の感想を入力"],
   "個人紀錄": ["Personal record", "自己記録"],
@@ -390,4 +390,9 @@ export const appStrings = {
   "本機資料已經可以開啟，請重新整理。": ["The local data can be opened now. Reload the page.", "端末のデータを開けるようになりました。ページを再読み込みしてください。"],
   "救援前讀不出來的原始資料": ["Original unreadable data from before recovery", "復旧前の読み込めなかった元データ"],
   "下載": ["Download", "ダウンロード"],
+  "復原": ["Undo", "元に戻す"],
+  "已復原": ["Restored", "元に戻しました"],
+  "已刪除這一組": ["Set deleted", "セットを削除しました"],
+  "已移除這個動作": ["Exercise removed", "種目を削除しました"],
+  "內容已再改過，沒有復原。": ["This was changed again, so nothing was restored.", "内容がさらに変更されたため、元に戻していません。"],
 };

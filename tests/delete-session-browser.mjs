@@ -73,7 +73,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     await click(remove);
     await waitFor('Boolean(window.deletePrompt)');
     const message = await evaluate('window.deletePrompt');
-    assert.match(message, /刪除 (?:2026\/)?12\/2 · 訓練三（已記 1 組）？刪除後無法復原。/);
+    assert.match(message, /刪除 (?:2026\/)?12\/2 · 訓練三（已記 1 組）？刪除後 10 秒內可以復原。/);
     assert.deepEqual(await readState(), beforeCancel);
     assert.equal(await timerEnd(), endsAt);
     assert.equal(await evaluate("document.querySelector('.session-progress h1').textContent"), '訓練三');
@@ -139,8 +139,8 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
       await click(`[data-action=set-language][data-lang="${lang}"]`);
     };
     for (const [lang, buttonText, prompt, notice] of [
-      ['en', 'Delete this workout', /Delete Nov 30(?:, 2026)? · Day 2 \(sets logged: 1\)\? This cannot be undone\./, 'Workout deleted'],
-      ['ja', 'このトレーニングを削除', /(?:2026\/)?11\/30 · トレーニング2（記録済み：1セット）を削除しますか？ この操作は取り消せません。/, 'トレーニングを削除しました'],
+      ['en', 'Delete this workout', /Delete Nov 30(?:, 2026)? · Day 2 \(sets logged: 1\)\? You can undo this for 10 seconds\./, 'Workout deleted'],
+      ['ja', 'このトレーニングを削除', /(?:2026\/)?11\/30 · トレーニング2（記録済み：1セット）を削除しますか？ 削除後10秒間は元に戻せます。/, 'トレーニングを削除しました'],
     ]) {
       await load(baseline);
       await changeLanguage(lang);

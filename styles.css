@@ -330,6 +330,18 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 #rest-bar button:hover { filter: brightness(.94); }
 #rest-bar.finished button { color: #493108; background: #ffefc9; border-color: #b19446; }
 #rest-bar.finished { background: #f8e4ad; color: #493108; border-color: #b19446; }
+#undo-bar[hidden] { display: none; }
+#undo-bar {
+  position: fixed; z-index: 12; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + 8px);
+  width: min(calc(100% - 32px), 420px); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 6px 6px 16px; border-radius: 12px; background: #26352d; color: #fbfff4; box-shadow: 0 4px 16px #19382c40;
+}
+#undo-bar button { flex: none; border-color: #8ca99a; color: #fff; background: transparent; font-weight: 650; }
+body:has(.plan-save:not([hidden])) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + 68px); }
+body:has(#rest-bar:not([hidden])) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 8px); }
+body:has(#rest-bar:not([hidden])):has(.plan-save:not([hidden])) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 76px); }
+.training-keyboard #undo-bar, .soft-keyboard #undo-bar { bottom: calc(var(--keyboard-height, 0px) + 8px); }
 body:has(#rest-bar:not([hidden])) .bottom-nav { bottom: var(--viewport-bottom, 0px); }
 html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) .app-shell { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 24px); }
 html:not(.training-keyboard):has(#rest-bar:not([hidden])) { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 8px); }

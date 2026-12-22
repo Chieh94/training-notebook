@@ -21,6 +21,7 @@ export async function checkRescue({ check, fresh, evaluate, send, click, waitFor
     await reload('[data-rescue=restore]');
     assert.match(await evaluate("document.querySelector('#rescue').innerText"), /3 筆訓練/);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate("(()=>{const button=document.querySelector('[data-rescue=restore]');button.scrollIntoView({block:'center'});const box=button.getBoundingClientRect();return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button})()"), true, '按鈕沒有被其他提示蓋住');
     await screenshot('rescue.png');
     await captureDownload();
     await click('[data-rescue=download]');
@@ -107,5 +108,58 @@ export async function checkRescue({ check, fresh, evaluate, send, click, waitFor
     assert.deepEqual(await evaluate("window.retryDelays.filter((delay,index)=>index<2)"), [10000, 30000]);
     assert.equal([...fixture.rows.values()][0].session_count, 2);
     fixture.rows.clear();
+  }));
+
+  const undoVisible = () => evaluate("!document.querySelector('#undo-bar').hidden");
+  await check('S2 刪除訓練後可復原，逐組、備註、排程與刪除前一致', () => fresh(async () => {
+    const good = trainedState(0, 3);
+    good.sessions.at(-1).notes = '膝蓋有點緊';
+    await store(`await s.save(${JSON.stringify(good)});`);
+    await reload('#start-form');
+    const before = await readState(), last = before.sessions.at(-1);
+    assert.equal(last.notes, '膝蓋有點緊');
+    await click('[data-tab=history]');
+    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
+    await click(`#history-list [data-id="${last.id}"]`);
+    await waitFor("document.querySelector('[data-action=delete-session]')");
+    await click('[data-action=delete-session]');
+    await waitFor("document.querySelector('#start-form')");
+    assert.equal((await readState()).sessions.length, 2);
+    assert.equal(await undoVisible(), true);
+    assert.equal(await evaluate("(()=>{const button=document.querySelector('#undo-bar button'),box=button.getBoundingClientRect();return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button&&box.bottom<=document.querySelector('.bottom-nav').getBoundingClientRect().top})()"), true);
+    await screenshot('undo-session.png');
+    await click('[data-action=undo-removal]');
+    await waitFor("document.querySelector('#notice').textContent === '已復原'");
+    const after = await readState();
+    assert.deepEqual([after.sessions, after.progress], [before.sessions, before.progress]);
+    assert.equal(await undoVisible(), false);
+  }));
+
+  await check('S2 課表刪組、刪動作可復原；之後又改過就不套用', () => fresh(async () => {
+    const plan = () => evaluate("Array.from(document.querySelectorAll('[data-item]'),card=>[card.dataset.item,Array.from(card.querySelectorAll('[data-set]'),row=>row.dataset.set)])");
+    await click('[data-tab=plan]');
+    await waitFor("document.querySelector('[data-action=remove-set]')");
+    const before = await plan();
+    await click('[data-action=remove-set]');
+    assert.notDeepEqual(await plan(), before);
+    await screenshot('undo-set.png');
+    await click('[data-action=undo-removal]');
+    assert.deepEqual(await plan(), before);
+    assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), true, '完全復原後沒有未儲存的修改');
+    await click('[data-action=remove-item]');
+    assert.equal((await plan()).length, before.length - 1);
+    await click('[data-action=undo-removal]');
+    assert.deepEqual(await plan(), before);
+    await click('[data-action=remove-item]');
+    await click('[data-action=remove-set]');
+    const changed = await plan();
+    await click('[data-action=undo-removal]');
+    assert.notDeepEqual(await plan(), changed);
+    await click('[data-action=remove-set]');
+    await click('[data-action=add-set]');
+    const edited = await plan();
+    await click('[data-action=undo-removal]');
+    await waitFor("document.querySelector('#notice').textContent === '內容已再改過，沒有復原。'");
+    assert.deepEqual(await plan(), edited);
   }));
 }

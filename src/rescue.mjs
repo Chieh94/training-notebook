@@ -29,6 +29,8 @@ export async function showRescue(main, { error, store, api, download, reload = (
     : damage.damaged ? '' : `<p class="muted">${t('請確認瀏覽器允許這個網站使用本機儲存空間，再重新整理。')}</p>`}
     ${damage.raw ? `<p>${t('先下載一份原始資料留底。')}</p><button type="button" data-rescue="download">${t('下載原始資料')}</button>` : ''}
     ${repair}<p class="notice error" role="alert" data-rescue-error hidden></p></section>`;
+  // 有救援選項時收起蓋在上面的「請重新整理」提示。
+  if (damage.raw) document.querySelector('#login-recovery').hidden = true;
   const panel = main.querySelector('#rescue'), failure = panel.querySelector('[data-rescue-error]');
   const actions = {
     download() { download(damagedFile(damage.raw), 'training-notebook-original.json', 'application/json'); },
