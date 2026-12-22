@@ -515,7 +515,7 @@ function persist(next, { profilePatch, expectedState } = {}) {
     const shortcutActions = main.querySelector('#shortcut-actions');
     if (shortcutActions) shortcutActions.innerHTML = renderShortcutActions(savedProfile);
     syncController?.saved().catch(error => notify(error.message, true));
-    if (editVersion === localEditVersion) {
+    if (editVersion === localEditVersion && noteTimer === null) {
       setSaveStatus('本機已存');
     }
     if (store.isBehind(saved)) void readOtherTabs();
@@ -1502,7 +1502,7 @@ function renderPersistence() {
     'not-persisted': '這個瀏覽器可能在空間不足時清除本機資料。建議登入雲端同步，或定期匯出 JSON。' }[persistence];
   return `<p id="persistence-status" class="hint"${text ? '' : ' hidden'}>${text ? t(text) : ''}</p>`;
 }
-async function loadBackups() { [backups, damagedCopy] = await Promise.all([store.listBackups(), store.damagedCopy()]); }
+async function loadBackups() { [backups, damagedCopy] = await Promise.all([store.backupSummaries(), store.damagedCopy()]); }
 function renderDamagedCopy() {
   if (!damagedCopy) return '';
   return `<div class="backup-item"><div><p>${esc(new Date(damagedCopy.savedAt).toLocaleString(getLanguage()))}</p><small>${t('救援前讀不出來的原始資料')}</small></div>
@@ -1512,7 +1512,7 @@ function renderBackups() {
   if (!backups.length) return `${renderDamagedCopy()}<p class="hint">${t('目前沒有取代前的自動備份。')}</p>`;
   return renderDamagedCopy() + backups.map(backup => {
     const created = new Date(backup.createdAt).toLocaleString(getLanguage());
-    const summary = t('{sessions} 次訓練 · {plans} 個課表版本', { sessions: backup.state.sessions.length, plans: backup.state.programs.length });
+    const summary = t('{sessions} 次訓練 · {plans} 個課表版本', { sessions: backup.sessions, plans: backup.plans });
     return `<div class="backup-item"><div><p>${esc(created)}</p><small>${esc(summary)}</small></div>
       <button type="button" class="small" data-action="restore-backup" data-id="${esc(backup.id)}">${t('還原這份')}</button></div>`;
   }).join('');
@@ -2141,14 +2141,36 @@ async function addByName(name, context) {
   if (matches.length > 1) return showExerciseMatches(matches, clean, context);
   showExerciseDialog({ name: clean, muscle: '胸', mode: 'reps', weightBasis: 'barbell', unilateral: false }, context);
 }
+// R7：備註停止輸入後才寫入，連續輸入時最久 5 秒存一次。離開欄位、按任何按鈕或切到背景時立刻補存。
+// 補存若來不及完成（例如馬上重新整理），unsavedNote 會隨草稿留在這台裝置，下次開啟時補上。
+const NOTE_PAUSE = 800, NOTE_LIMIT = 5000;
+let noteTimer = null, noteSince = 0, unsavedNote = null;
+function changeNote(notes) {
+  const { id, counted } = activeSession;
+  activeSession.notes = notes;
+  if (!counted) return; // 還沒計次的內容由草稿保留。
+  unsavedNote = { id, before: unsavedNote?.id === id ? unsavedNote.before : state.sessions.find(session => session.id === id)?.notes, notes };
+  clearTimeout(noteTimer);
+  noteSince ||= Date.now();
+  setSaveStatus('正在保存…');
+  noteTimer = setTimeout(flushNote, Math.max(0, Math.min(NOTE_PAUSE, noteSince + NOTE_LIMIT - Date.now())));
+}
+function flushNote() { if (noteTimer !== null) saveActive().catch(() => {}); }
+function stopNoteTimer() { clearTimeout(noteTimer); noteTimer = null; noteSince = 0; }
+for (const type of ['click', 'submit', 'change']) document.addEventListener(type, flushNote, true);
 async function saveActive() {
   if (!activeSession) return;
+  stopNoteTimer(); // 這次存檔已包含最新備註。
   const snapshot = clone(activeSession);
   const next = core.saveSession(state, snapshot);
   const firstSave = next !== state && !state.sessions.some(item => item.id === snapshot.id);
   const saved = next.sessions.find(item => item.id === snapshot.id);
   if (saved) {
     await persist(next);
+    if (unsavedNote?.id === saved.id) {
+      unsavedNote = unsavedNote.notes === saved.notes ? null : { ...unsavedNote, before: saved.notes };
+      scheduleDrafts();
+    }
     // P312／P318：新一場訓練先存好，再另外封存一年前的訓練；封存失敗不影響這場。
     if (firstSave) void archiveHistory();
     if (activeSession?.id !== saved.id) return;
@@ -2356,7 +2378,7 @@ function showLatest(next) {
 }
 // 有任何還沒存的輸入就先不換畫面，等離開欄位、儲存或關閉視窗後再試。
 function screenReady() {
-  if (saveFailed || pendingInputMessage() || document.querySelector('dialog[open]')) return false;
+  if (saveFailed || noteTimer !== null || pendingInputMessage() || document.querySelector('dialog[open]')) return false;
   if (document.activeElement?.matches('textarea, select, input:not([type=checkbox], [type=radio])')) return false;
   return ![...main.querySelectorAll('form:not(#profile-form) :is(input, textarea, select)')].some(input =>
     input.type === 'file' ? input.files.length
@@ -2431,7 +2453,7 @@ document.addEventListener('click', async event => {
       notify('請先儲存目前的修改，再用 Google 登入。', true); return;
     }
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; if (tab === 'profile') await loadBackups(); render(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (button.dataset.progressionPath) {
       if (button.getAttribute('aria-pressed') !== 'true') selectProgressionPath(button.form, button.dataset.progressionPath);
@@ -3186,7 +3208,7 @@ document.addEventListener('input', event => {
     updatePlanSaveNote();
   }
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
-  if (input.dataset.sessionField === 'notes' && activeSession) { activeSession.notes = input.value; saveActive().catch(() => {}); }
+  if (input.dataset.sessionField === 'notes' && activeSession) changeNote(input.value);
   if (input.dataset.sessionField === 'bodyweight' && activeSession && input.validity.valid) {
     activeSession = core.updateSessionBodyweight(activeSession, number(input.value));
     const rows = new Map(activeSession.rows.map(row => [row.id, row]));
@@ -3384,6 +3406,7 @@ async function initialize() {
       onFirstLogin: () => progress.open('login'),
       beforeLogout: () => restPush.disable(),
       beforeReplace: async () => {
+        flushNote();
         await saveQueue;
         const message = pendingInputMessage();
         if (message) throw new Error(message);
@@ -3462,9 +3485,10 @@ function planWithoutSuggestions(keepUndone) {
 function currentDrafts() {
   const owner = { schemaVersion: core.SCHEMA_VERSION, accountId: store.accountOf(base) };
   const session = activeSession && !activeSession.counted && JSON.stringify(activeSession) !== startedAs ? { ...owner, session: activeSession } : null;
-  if (!planDraft) return { session, plan: null };
+  const note = unsavedNote && { ...owner, ...unsavedNote };
+  if (!planDraft) return { session, plan: null, note };
   const edited = machineDraft.size || planFingerprint(planWithoutSuggestions(false), progressionDraft) !== savedPlan;
-  return { session, plan: edited ? { ...owner, base: savedPlan, days: planWithoutSuggestions(true), defaults: progressionDraft ?? null, machines: [...machineDraft], day: selectedPlanDay } : null };
+  return { session, note, plan: edited ? { ...owner, base: savedPlan, days: planWithoutSuggestions(true), defaults: progressionDraft ?? null, machines: [...machineDraft], day: selectedPlanDay } : null };
 }
 function storeDrafts() {
   clearTimeout(draftTimer);
@@ -3476,7 +3500,7 @@ function scheduleDrafts() {
   draftTimer = setTimeout(storeDrafts, 300);
 }
 for (const type of ['input', 'change', 'click', 'close']) document.addEventListener(type, scheduleDrafts, true);
-window.addEventListener('pagehide', storeDrafts);
+window.addEventListener('pagehide', () => { flushNote(); storeDrafts(); });
 // 換過帳號或格式的草稿不接回，避免把別人的內容放進這份紀錄。
 function draftFits(draft) {
   return draft?.schemaVersion === core.SCHEMA_VERSION && (draft.accountId === null || draft.accountId === store.accountOf(base));
@@ -3506,9 +3530,17 @@ function attachDrafts({ session, plan }) {
 }
 // 接回後還沒再動過的草稿不擋同步；換上雲端資料後會重新接回。
 const draftsUntouched = () => attachedDrafts !== null && JSON.stringify(currentDrafts()) === attachedDrafts;
+// 上次沒來得及寫入的備註。那場的備註之後若已改過，就以改過的為準。
+async function attachNote(draft) {
+  const session = draftFits(draft) && state.sessions.find(entry => entry.id === draft.id);
+  if (!session || session.notes !== draft.before || draft.notes === draft.before) return;
+  try { await persist(core.saveSession(state, { ...session, notes: draft.notes })); }
+  catch { unsavedNote = { id: draft.id, before: draft.before, notes: draft.notes }; }
+}
 async function claimDrafts() {
   try {
     await drafts.open();
+    await attachNote(await drafts.claim('note'));
     const session = await drafts.claim('session'), plan = await drafts.claim('plan');
     const attached = attachDrafts({ session, plan });
     draftsReady = true;
@@ -3580,7 +3612,7 @@ window.addEventListener('storage', event => {
   else scheduleResume(false, true);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { storeDrafts(); clearTimeout(restRefresh); pauseRestAudio(); }
+  if (document.hidden) { flushNote(); storeDrafts(); clearTimeout(restRefresh); pauseRestAudio(); }
   else {
     // A rest that ended while locked already belongs to the system notification.
     const endsAt = restTimer.endsAt;
@@ -3603,9 +3635,10 @@ export async function waitForFirstLogin() {
   await progress.waitForLogin();
 }
 // 等目前排隊的存檔與封存完成。
-export function whenIdle() { return saveQueue.catch(() => {}); }
+export function whenIdle() { flushNote(); return saveQueue.catch(() => {}); }
 export async function prepareForUpdate() {
   await waitForFirstLogin();
+  flushNote();
   try { await saveQueue; }
   catch { notify('本機資料尚未成功保存，請先匯出 JSON 備份，再重試更新。', true); return false; }
   const invalidRow = main.querySelector(invalidSessionFields);

@@ -25,6 +25,7 @@ import { checkHistoryCharts } from '../tests/history-charts-browser.mjs';
 import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { legacyState } from '../tests/fixtures.mjs';
+import { checkSaveSpeed } from '../tests/save-speed-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
@@ -298,15 +299,16 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
-  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、cards、login、main 六部分互不相依，可同時各跑一份。
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、cards、login、main 七部分互不相依，可同時各跑一份。
   const part = process.env.BROWSER_CHECK_PART;
-  if (part && !['archive', 'tabs', 'rescue', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  if (part && !['archive', 'tabs', 'rescue', 'speed', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
   const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
   if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
   if (runs('tabs')) await checkTabSafety({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin });
   keepDrafts = true;
   if (runs('rescue')) await checkRescue({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin, fixture: cloudFixture });
+  if (runs('speed')) await checkSaveSpeed({ check, fresh, evaluate, send, click, waitFor, readState });
   keepDrafts = false;
   if (runs('cards')) {
   await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});

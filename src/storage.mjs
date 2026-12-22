@@ -963,6 +963,25 @@ export async function openStore(name = DB_NAME, today = localDate) {
     archiveOld,
     importJSON(text) { return write(parseBackup(text), true); },
     async listBackups() { return (await read('backups')).sort((a, b) => b.id - a.id); },
+    // 清單只需要時間與筆數。備份寫入後不會再改，算過的摘要另存，之後只讀新增的那幾份。
+    async backupSummaries() {
+      const known = new Map(((await read('documents', 'backup-summaries'))?.items ?? []).map(item => [item.id, item]));
+      const ids = await new Promise((resolve, reject) => {
+        const request = db.transaction('backups', 'readonly').objectStore('backups').getAllKeys();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const items = [];
+      for (const id of ids.sort((a, b) => b - a)) {
+        const backup = known.get(id) ?? await read('backups', id);
+        if (backup) items.push(known.get(id) ?? { id, createdAt: backup.createdAt, sessions: backup.state.sessions.length, plans: backup.state.programs.length });
+      }
+      if (items.some(item => !known.has(item.id)) || known.size !== items.length) {
+        const transaction = db.transaction('documents', 'readwrite');
+        transaction.objectStore('documents').put({ key: 'backup-summaries', items });
+      }
+      return items;
+    },
     async restoreBackup(id) {
       const backup = await read('backups', id);
       if (!backup) throw new Error(t('找不到這份恢復副本。'));
