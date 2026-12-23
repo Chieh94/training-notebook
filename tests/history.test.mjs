@@ -33,15 +33,15 @@ test('體重圖排第一，只收 78、77.5 兩個有填體重的場次並標極
   assert.deepEqual([line.unit, line.min, line.max], ['kg', 77.5, 78]);
 });
 
-test('體重圖保留同日建立順序、數字 0，未計次或未填都不畫點', () => {
+test('體重圖保留同日建立順序，未計次、未填或填 0 都不畫點', () => {
   const weight = (index, date, bodyweight) => ({ ...session([], index, date), bodyweight });
   const sessions = [
     weight(0, '2026-11-25', 80), weight(1, '2026-11-23', 78),
-    weight(2, '2026-11-23', 0), { ...weight(3, '2026-11-23', 81), counted: false },
+    weight(2, '2026-11-23', 77), weight(4, '2026-11-24', 0), { ...weight(3, '2026-11-23', 81), counted: false },
   ];
   const [chart] = historyCharts(sessions);
-  assert.deepEqual(values(chart.series[0]), [78, 0, 80]);
-  assert.deepEqual([chart.series[0].min, chart.series[0].max], [0, 80]);
+  assert.deepEqual(values(chart.series[0]), [78, 77, 80]);
+  assert.deepEqual([chart.series[0].min, chart.series[0].max], [77, 80]);
   assert.deepEqual(historyCharts([weight(0, '2026-11-25', null)]), []);
 });
 

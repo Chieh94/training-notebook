@@ -666,6 +666,15 @@ export function updateSessionBodyweight(session, value) {
   return { ...session, bodyweight: value, rows };
 }
 
+// 體重 0 是沒填好的紀錄，不能當成體重沿用；打開舊場次時改用前一筆有效體重。
+export function replaceZeroBodyweight(session, state) {
+  const zero = row => usesBodyweightReference(row) && row.bodyweightReference === 0;
+  if (session.bodyweight !== 0 && !session.rows.some(zero)) return session;
+  const reference = bodyweightAtDate(state, session.date, session.id);
+  const rows = session.rows.map(row => zero(row) ? { ...row, bodyweightReference: reference } : row);
+  return updateSessionBodyweight({ ...session, rows }, session.bodyweight || null);
+}
+
 function makeRows(exercise, itemId, set, added, existingIds = [], reference = null, bodyweight = null) {
   return (exercise.unilateral ? ['left', 'right'] : [null]).map(side => {
     const rowId = id(`row-${set.id}-${side || 'both'}`, existingIds);
@@ -1157,7 +1166,7 @@ export function endSummary(sessions, session, seeds = []) {
   const records = personalRecords(sessions, seeds).get(session.id);
   return {
     ...totals, completed: totals.planned - totals.incomplete,
-    duration: sessionDuration(session), bodyweight: session.bodyweight,
+    duration: sessionDuration(session), bodyweight: session.bodyweight || null,
     prRows: session.rows.filter(row => records?.has(row.id)),
   };
 }
@@ -1482,9 +1491,9 @@ function emptyPlannedItems(session, rackPositions = {}) {
 // P362：同日以訓練中填的為準，先列手動紀錄再列已計次訓練。最後一筆用作當天的體重。
 export function bodyweightEntries(state) {
   const manual = [...(state.bodyweights ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  const entries = manual.map(entry => ({ date: entry.date, value: entry.value, manualId: entry.id }));
+  const entries = manual.filter(entry => entry.value > 0).map(entry => ({ date: entry.date, value: entry.value, manualId: entry.id }));
   for (const session of state.sessions) {
-    if (session.counted && session.bodyweight != null) {
+    if (session.counted && session.bodyweight > 0) {
       entries.push({ date: session.date, value: session.bodyweight, sessionId: session.id });
     }
   }
@@ -1531,7 +1540,7 @@ function weeklyBodyData(state, summary) {
     }
   }
   for (const session of summary.sessions) {
-    if (filled(session.bodyweight)) lines.push(`- ${reportSessionLabel(session, summary.sessions)}：體重 ${session.bodyweight} kg`);
+    if (session.bodyweight > 0) lines.push(`- ${reportSessionLabel(session, summary.sessions)}：體重 ${session.bodyweight} kg`);
   }
   const hasNewLoad = [...summary.sessions, ...summary.missingSessions].some(session =>
     session.rows.some(row => !row.warmup && ['assisted', 'weighted'].includes(row.exercise.weightBasis)));

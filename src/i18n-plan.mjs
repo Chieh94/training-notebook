@@ -128,6 +128,7 @@ export const planStrings = {
   '有 {count} 組以 {weight} 達標，可先將課表更新至本次實績。': ['{count} sets met the target at {weight}. You can update the plan to the load you completed.', '{count}セットが{weight}で目標を達成しました。プランを今回の実績に更新できます。'],
   '各組重量不同，不自動建議升降重。': ['Sets use different loads, so no automatic suggestion is made.', 'セットごとに重量が異なるため、増減は自動提案しません。'],
   '超過 4 週沒練這個動作，練完一次再建議加重。': ['No session of this exercise in over 4 weeks. Suggestions resume after one session.', 'この種目は4週間以上行っていません。1回行うと提案を再開します。'],
+  '體重 {weight} kg，確定沒打錯嗎？': ['Body weight {weight} kg. Is that correct?', '体重{weight} kg。入力は正しいですか？'],
   '體重 {weight} kg 和上次的 {previous} kg 相差超過 20%，確定沒打錯嗎？': ['Body weight {weight} kg differs from last time ({previous} kg) by more than 20%. Is that correct?', '体重{weight} kgは前回の{previous} kgと20%以上違います。入力は正しいですか？'],
   '目前沒有建議：{reason}': ['No suggestion now: {reason}', '現在提案はありません：{reason}'],
   '課表次數高於區間 {min}–{max} 下，加重後會回到 {min} 下。要維持高次數，請在調整規則自訂區間。': ['Planned reps are above the {min}–{max} range, so an increase resets to {min} reps. To keep high reps, set a custom range in the rules.', 'プランの回数が範囲（{min}～{max}回）を超えているため、増量後は{min}回に戻ります。高回数を続けるには、調整ルールで範囲を設定してください。'],

@@ -193,6 +193,28 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     assert.equal((await asked()).length, 1);
     assert.equal((await latest()).bodyweight, 60);
   });
+  await check('體重 0 不沿用；沒有上次或上次不合理時，840 仍先詢問，改回正常體重不問', async () => {
+    const cell = bodyCard + ' [data-bodyweight-reference]';
+    const answer = value => evaluate(`window.asked = []; window.confirm = message => { window.asked.push(message); return ${value}; }`);
+    await load(fixture); await start('2026-11-22');
+    await reference(bodyCard, null, 2);
+    await answer(false); await fill(cell, 840);
+    assert.deepEqual(await evaluate('window.asked'), ['體重 840 kg，確定沒打錯嗎？']);
+    await reference(bodyCard, null, 2);
+    await fill(cell, 0); await reference(bodyCard, null, 2);
+    const trained = entries => entries.reduce((state, [date, weight]) => {
+      const session = startSession(state, 1, date);
+      session.rows[0] = updateRow(session.rows[0], { value:8 }, true);
+      return saveSession(state, { ...session, bodyweight:weight, ended:true,
+        rows:session.rows.map(row => Object.hasOwn(row, 'bodyweightReference') ? { ...row, actual:{ ...row.actual, weight } } : row) });
+    }, structuredClone(fixture));
+    await load(trained([['2026-11-20', 84], ['2026-11-21', 0]])); await start('2026-11-22');
+    await reference(bodyCard, 84, 2);
+    await load(trained([['2026-11-21', 840]])); await start('2026-11-22');
+    await answer(false); await fill(cell, 84);
+    assert.deepEqual(await evaluate('window.asked'), []);
+    await reference(bodyCard, 84, 2);
+  });
   await check('P362 同一天有舊手動體重時，下一場沿用訓練中改的數字', async () => {
     await load(fixture); await logWeight('2026-11-22', 87); await start('2026-11-22');
     await fill(bodyCard + ' [data-bodyweight-reference]', 84);

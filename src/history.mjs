@@ -78,9 +78,9 @@ export function sessionChartPoints(sessions, records = personalRecords(sessions)
 export function historyCharts(sessions, archive = null) {
   const charts = new Map();
   const archived = expandArchive(archive);
-  const bodyweights = archived.bodyweights.map(entry => ({ sessionId: `archive-${entry.date}`, date: entry.date, value: entry.value, archived: true }));
+  const bodyweights = archived.bodyweights.filter(entry => entry.value > 0).map(entry => ({ sessionId: `archive-${entry.date}`, date: entry.date, value: entry.value, archived: true }));
   for (const session of sessions.filter(s => s.counted).sort((a,b) => a.date.localeCompare(b.date))) {
-    if (session.bodyweight != null) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
+    if (session.bodyweight > 0) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
   }
   const records = personalRecords(sessions, archived.records);
   for (const { exerciseId, name, line: meta, point } of [...archived.points, ...sessionChartPoints(sessions, records)]) {

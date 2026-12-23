@@ -90,7 +90,7 @@ export function archiveOldSessions(state, today) {
   const points = [...weekly.values()].sort((a, b) => a.point.date.localeCompare(b.point.date));
   const bodyweights = new Map(previous.bodyweights.map(entry => [weekStart(entry.date), entry]));
   for (const session of [...old].sort((a, b) => a.date.localeCompare(b.date))) {
-    if (session.bodyweight == null) continue;
+    if (!(session.bodyweight > 0)) continue;
     const week = weekStart(session.date);
     if (!bodyweights.has(week) || bodyweights.get(week).date <= session.date) bodyweights.set(week, { date: session.date, value: session.bodyweight });
   }
@@ -155,6 +155,6 @@ export function verifyArchive(previous, next, today) {
     JSON.stringify([exercise.id, exercise.mode, exercise.weightBasis, side ?? null, actual.weight, actual.weightLb ?? null, actual.value])).sort();
   check(same(best(previous), best(next)), 'personal records');
   const weights = new Set(after.bodyweights.map(entry => weekStart(entry.date)));
-  const weighed = [...before.bodyweights, ...removed.filter(session => session.bodyweight != null)];
+  const weighed = [...before.bodyweights, ...removed.filter(session => session.bodyweight > 0)];
   check(weighed.every(entry => weights.has(weekStart(entry.date))), 'bodyweights');
 }

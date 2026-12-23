@@ -886,7 +886,7 @@ function sessionItemExercise(itemId) {
     ?? activeSession.rows.find(row => row.itemId === itemId)?.exercise;
 }
 function loadSavedSession(id) {
-  activeSession = clone(state.sessions.find(session => session.id === id));
+  activeSession = core.replaceZeroBodyweight(clone(state.sessions.find(session => session.id === id)), state);
   if (!activeSession.ended) {
     for (const entry of [...activeSession.plannedItems,...activeSession.rows]) {
       const move = entry.exercise;
@@ -1300,7 +1300,7 @@ function renderHistory() {
       const value = core.rackPosition(session, itemId);
       return value == null ? displayExerciseName(move) : `${displayExerciseName(move)}（${t('架位 {value}', {value})}）`;
     });
-    return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(formatDate(session.date))} · ${dayName(session.day)}</strong><small>${t('{count} 組',{count:sets})} · ${session.ended ? t('已結束') : t('進行中')}${session.bodyweight == null ? '' : ` · ${t('體重 {value} kg',{value:session.bodyweight})}`}</small><small>${esc(names.join('、'))}</small></span><span aria-hidden="true">›</span></button>`;
+    return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(formatDate(session.date))} · ${dayName(session.day)}</strong><small>${t('{count} 組',{count:sets})} · ${session.ended ? t('已結束') : t('進行中')}${!session.bodyweight ? '' : ` · ${t('體重 {value} kg',{value:session.bodyweight})}`}</small><small>${esc(names.join('、'))}</small></span><span aria-hidden="true">›</span></button>`;
   }).join('') || `<p class="empty">${t('還沒有記錄')}</p>`}</div></details>`;
 }
 
@@ -2449,14 +2449,19 @@ function acceptUnusualWeight(row) {
   acceptedWeights.add(key);
   return true;
 }
-// P361：體重和上次相差超過 20% 時問一次；不接受就回到修改前的數字。
+// P361：體重不在 30–200 kg，或和上次相差超過 20% 時問一次；不接受就回到修改前的數字。
+const plausibleBodyweight = value => value >= 30 && value <= 200;
 const acceptedBodyweights = new Set();
 let bodyweightBeforeEdit = null;
 function acceptUnusualBodyweight() {
   const { id, date, bodyweight } = activeSession, key = `${id}|${bodyweight}`;
   const previous = activeSession.rows.find(core.usesBodyweightReference)?.bodyweightReference ?? core.bodyweightAtDate(state, date, id);
-  if (bodyweight == null || !(previous > 0) || Math.abs(bodyweight - previous) <= previous * 0.2 || acceptedBodyweights.has(key)) return true;
-  if (confirm(t('體重 {weight} kg 和上次的 {previous} kg 相差超過 20%，確定沒打錯嗎？', { weight: bodyweight, previous }))) {
+  // 上次的數字本身就不合理時，改回正常體重不必再問。
+  const compared = plausibleBodyweight(previous);
+  if (bodyweight == null || acceptedBodyweights.has(key) ||
+      (plausibleBodyweight(bodyweight) && (!compared || Math.abs(bodyweight - previous) <= previous * 0.2))) return true;
+  if (confirm(compared ? t('體重 {weight} kg 和上次的 {previous} kg 相差超過 20%，確定沒打錯嗎？', { weight: bodyweight, previous })
+    : t('體重 {weight} kg，確定沒打錯嗎？', { weight: bodyweight }))) {
     acceptedBodyweights.add(key);
     return true;
   }
@@ -3481,7 +3486,7 @@ document.addEventListener('input', event => {
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
   if (input.dataset.sessionField === 'notes' && activeSession) changeNote(input.value);
   if ((input.dataset.sessionField === 'bodyweight' || input.dataset.bodyweightReference) && activeSession && input.validity.valid) {
-    activeSession = core.updateSessionBodyweight(activeSession, number(input.value));
+    activeSession = core.updateSessionBodyweight(activeSession, number(input.value) || null);
     showSessionBodyweight(input);
     saveActive().catch(() => {});
   }
@@ -3804,7 +3809,7 @@ function draftFits(draft) {
 }
 function attachSession(draft) {
   if (!draftFits(draft) || state.sessions.some(session => session.id === draft.session.id)) return false;
-  activeSession = draft.session;
+  activeSession = core.replaceZeroBodyweight(draft.session, state);
   return true;
 }
 function attachPlan(draft) {

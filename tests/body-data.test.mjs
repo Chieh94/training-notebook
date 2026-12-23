@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addExtraRows, addSetToItem, bodyweightPoints, exportWeekly, formatRow, personalRecords, reviseProgram, rowStatus, saveSession, startSession, statistics, updateExercise, updateRow, updateSessionBodyweight, usesBodyweightReference } from '../src/core.mjs';
+import { addExtraRows, addSetToItem, bodyweightPoints, exportWeekly, formatRow, personalRecords, reviseProgram, rowStatus, saveSession, startSession, statistics, updateExercise, updateRow, replaceZeroBodyweight, updateSessionBodyweight, usesBodyweightReference } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { asFormat3Backup, asFormat4Backup, completeDay, fixtureState, WEEK } from './fixtures.mjs';
 
@@ -199,4 +199,24 @@ test('回顧舊週或週中匯出，身體資料僅使用週末和截至日較�
   assert.match(exportWeekly(state, WEEK, '2026-12-05'), /本週體重：無紀錄（最近一筆 79.8 kg，11\/20）。/);
   assert.match(exportWeekly(state, '2026-12-01', '2026-11-30'), /本週體重：無紀錄（最近一筆 79.8 kg，11\/20）。/);
   assert.doesNotMatch(exportWeekly(state, '2026-11-16', '2026-11-18'), /## 身體資料|本週體重：/);
+});
+
+test('體重 0 不算紀錄：不沿用、不進週報，舊場次改用前一筆有效體重', () => {
+  let state = completeDay(completeDay(fixtureState(), 1, '2026-11-23'), 2, '2026-11-25');
+  state = updateExercise(state, 'squat', { weightBasis: 'bodyweight' });
+  state.sessions[0].bodyweight = 84;
+  state.sessions[1].bodyweight = 0;
+  state.bodyweights = [weigh('zero', '2026-11-26', 0)];
+  assert.deepEqual(bodyweightPoints(state).map(point => point.value), [84]);
+  const session = startSession(state, 1, '2026-11-27');
+  assert.equal(session.rows[0].actual.weight, 84);
+  assert.doesNotMatch(exportWeekly(state, WEEK, WEEK), /體重 0 kg/);
+
+  const broken = { ...session, bodyweight: 0, rows: session.rows.map(row => usesBodyweightReference(row)
+    ? { ...row, bodyweightReference: 0, actual: { ...row.actual, weight: 0 } } : row) };
+  const fixed = replaceZeroBodyweight(broken, state);
+  assert.equal(fixed.bodyweight, null);
+  assert.deepEqual([fixed.rows[0].bodyweightReference, fixed.rows[0].actual.weight], [84, 84]);
+  assert.equal(replaceZeroBodyweight(session, state), session);
+  assert.equal(replaceZeroBodyweight({ ...broken, bodyweight: 80 }, state).rows[0].actual.weight, 80);
 });
