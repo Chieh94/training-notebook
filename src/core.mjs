@@ -648,7 +648,7 @@ export function usesBodyweightReference(row) {
   return row.exercise.weightBasis === 'bodyweight' && Object.hasOwn(row, 'bodyweightReference');
 }
 
-function bodyweightAtDate(state, date, excludedSession) {
+export function bodyweightAtDate(state, date, excludedSession) {
   const sessions = state.sessions.filter(session => session.id !== excludedSession);
   return bodyweightPoints({ sessions, bodyweights: state.bodyweights }).findLast(point => point.date <= date)?.value ?? null;
 }
@@ -788,6 +788,17 @@ function programsBeforeActivation(programs, day, plan) {
   return older;
 }
 
+const LAYOFF_DAYS = 28;
+const raisingActions = new Set(['increase', 'reps', 'matchActual', 'bodyweight']);
+// P363：同一動作超過 4 週沒練（任一訓練日都算），先不提示加重；練完一次就恢復。
+function pauseAfterLayoff(state, exerciseId, asOf, result, translate) {
+  if (!result || !raisingActions.has(result.action)) return result;
+  const since = addDays(asOf, -LAYOFF_DAYS);
+  const trained = state.sessions.some(session => session.date >= since && session.date <= asOf &&
+    session.rows.some(row => row.exercise.id === exerciseId && !row.warmup && rowStatus(row).done));
+  return trained ? result : { ...result, action: 'hold', choices: [], reason: translate('超過 4 週沒練這個動作，練完一次再建議加重。') };
+}
+
 export function currentProgression(state, day, itemId, asOf, translate = sourceText) {
   assertDate(asOf);
   const program = activeProgressionProgram(currentProgram(state));
@@ -808,7 +819,7 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   const eligible = beforeActivation?.has(latest.programId) || sameProgressionPlan(source, item, state);
   const result = item.progression && !ongoing && eligible
     ? evaluateProgression(state.sessions, latest, itemId, translate, asOf, item.bodyweightPolicy ?? null, state, item, beforeActivation) : null;
-  return { item, session: latest, result, ongoing };
+  return { item, session: latest, result: pauseAfterLayoff(state, plan.exerciseId, asOf, result, translate), ongoing };
 }
 
 export function startSession(state, day, date, sessionId) {
@@ -1468,17 +1479,14 @@ function emptyPlannedItems(session, rackPositions = {}) {
   });
 }
 
-// 同日先列已計次訓練，再依建立時間列手動紀錄。最後一筆用作當天的體重。
+// P362：同日以訓練中填的為準，先列手動紀錄再列已計次訓練。最後一筆用作當天的體重。
 export function bodyweightEntries(state) {
-  const entries = [];
+  const manual = [...(state.bodyweights ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const entries = manual.map(entry => ({ date: entry.date, value: entry.value, manualId: entry.id }));
   for (const session of state.sessions) {
     if (session.counted && session.bodyweight != null) {
       entries.push({ date: session.date, value: session.bodyweight, sessionId: session.id });
     }
-  }
-  const manual = [...(state.bodyweights ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  for (const entry of manual) {
-    entries.push({ date: entry.date, value: entry.value, manualId: entry.id });
   }
   return entries.sort((a, b) => a.date.localeCompare(b.date));
 }

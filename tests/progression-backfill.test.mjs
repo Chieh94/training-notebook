@@ -215,3 +215,29 @@ test('P258 同公斤的不同原生磅值不能合併；不同機械級距、單
     assert.equal(preview(adopt(different)).result, null);
   }
 });
+
+test('P363 超過 4 週沒練同一動作先不建議加重，別天練過或練完一次就恢復；降重不受影響', () => {
+  const squat = card(createState(WEEK));
+  const plan = state => load(adopt(state), 80);
+  const passed = workout(plan(createState(WEEK)), '2026-11-30');
+  const at = (state, date) => preview(state, 0, date).result;
+  const raise = at(passed, '2026-12-28');
+  assert.ok(raise.choices.length && raise.action !== 'hold');
+  const paused = at(passed, '2026-12-29');
+  assert.equal(paused.action, 'hold');
+  assert.deepEqual(paused.choices, []);
+  assert.match(paused.reason, /超過 4 週沒練/);
+  assert.ok(at(workout(passed, '2026-12-29'), '2026-12-29').choices.length);
+
+  const other = structuredClone(passed.sessions[0]);
+  Object.assign(other, { id: 'other-day', day: 3, date: '2026-12-20' });
+  const elsewhere = { ...passed, sessions: [...passed.sessions, other] };
+  assert.ok(at(elsewhere, '2026-12-29').choices.length);
+  other.rows = other.rows.map(row => ({ ...row, confirmed: false }));
+  assert.deepEqual(at(elsewhere, '2026-12-29').choices, []);
+
+  const miss = { values: { [squat.id]: { value: 1 } } };
+  const failed = workout(workout(plan(createState(WEEK)), '2026-11-30', miss), '2026-12-02', miss);
+  assert.equal(at(failed, '2026-12-03').action, 'deload');
+  assert.equal(at(failed, '2027-02-01').action, 'deload');
+});

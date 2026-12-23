@@ -993,7 +993,7 @@ function renderSession() {
   return `<header class="session-toolbar">
     <button type="button" class="quiet" data-action="leave-session">${t('‹ 返回')}</button>
     <div class="session-progress"><h1>${dayName(activeSession.day)}</h1>
-      <div id="session-totals">${renderSessionTotals()}</div></div>
+      <div id="session-totals">${renderSessionTotals()}</div>${activeSession.date === localDate() ? '' : `<time datetime="${esc(activeSession.date)}">${esc(shortDate(activeSession.date))}</time>`}</div>
     <button type="button" class="primary" data-action="end-session">${t('結束')}</button>
   </header><div class="session-card">${content || `<p class="empty">${t('這天還沒有計畫組。')}</p>`}
     <section class="card session-details"><h2>${t('本次訓練')}</h2><h3>${t('臨時加做')}</h3><form id="extra-form" class="row"><label class="field grow"><span>${t('動作名稱')}</span><input name="exerciseName" list="exercise-names" placeholder="${t('輸入或選擇動作')}" required autocomplete="off"></label><button type="submit">${t('加一組')}</button></form>
@@ -1162,7 +1162,7 @@ function renderPlanItem(item, index, items, group) {
     <span>${measureHeading(move, id, 'plan', 'walkMode', move.mode)}</span>${!rack ? `<span>${measureHeading(move,id,'plan','weightUnit',weightUnit,weightLabel)}</span>` : ''}</div>
     ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight, weightUnit)).join('')}`;
   const warmups = item.sets.filter(set => set.warmup).map(set =>
-    `<p class="hint">${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t, false) }))}</p>`).join('');
+    `<div class="old-warmup"><span>${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t, false) }))}</span><button type="button" data-action="remove-set" data-item-id="${id}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}', { set: t('熱身') }))}">✕</button></div>`).join('');
   return `<section class="card plan-item${group ? ' '+groupClass(group,item.id) : ''}${rack ? ' rack-card' : ''}${expandedCards.has(item.id) ? ' expanded' : ''}" data-item="${id}" tabindex="-1">
     ${renderGroupHeading(group, item.id, true)}
     <div class="plan-item-heading">
@@ -2449,6 +2449,22 @@ function acceptUnusualWeight(row) {
   acceptedWeights.add(key);
   return true;
 }
+// P361：體重和上次相差超過 20% 時問一次；不接受就回到修改前的數字。
+const acceptedBodyweights = new Set();
+let bodyweightBeforeEdit = null;
+function acceptUnusualBodyweight() {
+  const { id, date, bodyweight } = activeSession, key = `${id}|${bodyweight}`;
+  const previous = activeSession.rows.find(core.usesBodyweightReference)?.bodyweightReference ?? core.bodyweightAtDate(state, date, id);
+  if (bodyweight == null || !(previous > 0) || Math.abs(bodyweight - previous) <= previous * 0.2 || acceptedBodyweights.has(key)) return true;
+  if (confirm(t('體重 {weight} kg 和上次的 {previous} kg 相差超過 20%，確定沒打錯嗎？', { weight: bodyweight, previous }))) {
+    acceptedBodyweights.add(key);
+    return true;
+  }
+  activeSession = core.updateSessionBodyweight(activeSession, bodyweightBeforeEdit?.id === id ? bodyweightBeforeEdit.value : null);
+  showSessionBodyweight();
+  saveActive().catch(() => {});
+  return false;
+}
 // 遞減段沒有課表目標，直接帶入上次同一段。
 function fillDropsFromPrevious(session, onlyId = null) {
   const sources = new Map();
@@ -3059,7 +3075,7 @@ document.addEventListener('click', async event => {
     if (action === 'confirm-row') {
       // 剛把錯誤的數字恢復成原值時，同一下點擊不能算成取消。
       if (rejectedEdit?.id === id && event.timeStamp - rejectedEdit.at < repeatTapMs) { rejectedEdit = null; return; }
-      const element = button.closest('[data-row]'); if (!valid(element)) return;
+      const element = button.closest('[data-row]'); if (!valid(element) || !acceptUnusualBodyweight()) return;
       const sessionId = activeSession.id;
       const row = activeSession.rows.find(item => item.id === id);
       const updated = core.updateRow(row, readRowActual(element, row), true);
@@ -3094,7 +3110,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'delete-session') await deleteActiveSession();
     if (action === 'end-session' && activeSession) {
-      if (!valid(main, invalidSessionFields)) return;
+      if (!valid(main, invalidSessionFields) || !acceptUnusualBodyweight()) return;
       if (!activeSession.ended && activeSession.plannedItems.some(item => item.progression) && activeSession.rows.some(row => core.rowStatus(row).done)) {
         const count = core.sessionSummary(activeSession).incomplete;
         if (count > 0 && !confirm(t('還有 {count} 組未完成，要結束訓練嗎？', { count }))) return;
@@ -3401,6 +3417,10 @@ function refreshTrainingDateLimit() {
 }
 document.addEventListener('pointerdown', refreshTrainingDateLimit, { capture: true, passive: true });
 document.addEventListener('focusin', refreshTrainingDateLimit);
+document.addEventListener('focusin', event => {
+  if (activeSession && event.target.matches('[data-bodyweight-reference], [data-session-field="bodyweight"]'))
+    bodyweightBeforeEdit = { id: activeSession.id, value: activeSession.bodyweight };
+});
 
 document.addEventListener('input', event => {
   const input = event.target;
@@ -3499,8 +3519,9 @@ document.addEventListener('change', async event => {
       await saveActive();
       return;
     }
-    if (input.dataset.bodyweightReference && activeSession) {
-      if (!input.validity.valid) notify('這個數字不能用，已恢復成原本的數字。', true);
+    if ((input.dataset.bodyweightReference || input.dataset.sessionField === 'bodyweight') && activeSession) {
+      if (!input.validity.valid) { if (input.dataset.sessionField) return; notify('這個數字不能用，已恢復成原本的數字。', true); }
+      else acceptUnusualBodyweight();
       showSessionBodyweight(); // 清空時顯示沿用的體重。
       return;
     }

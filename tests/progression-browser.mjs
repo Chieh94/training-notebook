@@ -13,10 +13,10 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
   };
   const trigger = name => `[data-action="${name}"]`;
   const itemButton = (id, action) => `[data-item="${id}"] [data-action="${action}"]`;
-  const initialized = initializeActivePlan(legacyState('2026-11-01'), '2026-11-01');
+  const initialized = initializeActivePlan(legacyState('2026-12-01'), '2026-12-01');
   const disabledDays = structuredClone(currentProgram(initialized).days);
   for (const day of disabledDays) for (const card of day.items) delete card.progression;
-  const fixture = reviseProgram(initialized, disabledDays, '2026-11-01');
+  const fixture = reviseProgram(initialized, disabledDays, '2026-12-01');
   const [first, second] = currentProgram(fixture).days[0].items;
   const firstCard = `[data-item="${first.id}"]`;
   const hint = firstCard + ' .plan-suggestion';
@@ -568,17 +568,17 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     days[0].items[0].progression = {role:'main'};
     days[0].items[1].progression = {role:'accessory'};
     days[0].items[0].sets.forEach(set => { set.weight = 60; });
-    const configured = reviseProgram(fixture, days, '2026-11-02');
-    const session = startSession(configured, 1, '2026-11-03');
+    const configured = reviseProgram(fixture, days, '2026-12-02');
+    const session = startSession(configured, 1, '2026-12-03');
     session.rows = session.rows.map(row => row.itemId === first.id ? updateRow(row, {rpe: 7}, true) : row);
     const complete = saveSession(configured, {...session, ended:true});
-    let squatState = createState('2026-11-01');
+    let squatState = createState('2026-12-01');
     squatState.profile.plates = [{ weight:20, pairs:3 }, { weight:2.5, pairs:2 }, { weight:1.25, pairs:1 }];
     const squatDays = structuredClone(currentProgram(squatState).days);
     const squat = squatDays[0].items[0];
     for (const set of squat.sets) set.weight = 105;
-    squatState = reviseProgram(squatState, squatDays, '2026-11-02');
-    const squatSession = startSession(squatState, 1, '2026-11-03');
+    squatState = reviseProgram(squatState, squatDays, '2026-12-02');
+    const squatSession = startSession(squatState, 1, '2026-12-03');
     squatSession.rows = squatSession.rows.map(row => row.itemId === squat.id ? updateRow(row, { rpe:7.5 }, true) : row);
     const finishedSquat = saveSession(squatState, { ...squatSession, ended:true });
     const squatCard = `[data-item="${squat.id}"]`;
@@ -649,10 +649,10 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         }
         await chooseOption(position);
         assert.doesNotMatch(await evaluate("document.querySelector('#exercise-dialog').innerText"), /RPE|連續達標|未完成|[%％]|總量|計算說明/);
-        const result = currentProgression(finishedSquat, 1, squat.id, '2026-11-03').result;
+        const result = currentProgression(finishedSquat, 1, squat.id, '2026-12-03').result;
         const chosen = result.choices.find(choice => choice.sets.length === reps.length &&
           choice.sets.every((s,i) => s.weight === weight && s.value === reps[i]));
-        assert.ok(exportWeekly(finishedSquat, '2026-11-03', '2026-11-03').includes(chosen.workSummary));
+        assert.ok(exportWeekly(finishedSquat, '2026-12-03', '2026-12-03').includes(chosen.workSummary));
         const preview = await evaluate("Array.from(document.querySelectorAll('[data-progression-diff] tbody td:last-child'), cell => cell.textContent)");
         assert.deepEqual(preview, Array.from({ length:5 }, (_, i) => i < reps.length ? `${weight} kg × ${reps[i]} 下` : '（刪除此組）'));
         if (position === 1) {
@@ -668,7 +668,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     await check('全域可設四階、單卡可覆寫三階，預覽逐列顯示重量及組次，確認才寫入所選重量', async () => {
       const three = structuredClone(days);
       for (const set of three[0].items[0].sets) set.weight = 100;
-      await load(reviseProgram(fixture, three, '2026-11-02'));
+      await load(reviseProgram(fixture, three, '2026-12-02'));
       await click('[data-tab=plan]'); await click(trigger('progression-defaults'));
       const section = '[data-rule-role=main] .progression-steps';
       await click(section + ' summary');
@@ -692,7 +692,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       const configured = await readState(), plan = currentProgram(configured);
       assert.equal(plan.progressionDefaults.main.maxSteps,4);
       assert.equal(plan.days[0].items[0].progression.overrides.maxSteps,3);
-      const lift = startSession(configured,1,'2026-11-04');
+      const lift = startSession(configured,1,'2026-12-04');
       lift.rows = lift.rows.map(row=>row.itemId===first.id ? updateRow(row,{rpe:6},true) : row);
       await load(saveSession(configured,{...lift,ended:true})); await click('[data-tab=plan]');
       assert.match(await evaluate(`document.querySelector('${hint} strong').textContent`),/加重至 105 kg/);
@@ -708,18 +708,18 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(after.sessions[0].rows[0].actual.weight,100);
     });
     await check('輔助啞鈴 25 → 30 lb，繼承上限預選，單卡明訂同值須手選，確認才儲存', async () => {
-      let state = createState('2026-11-01');
+      let state = createState('2026-12-01');
       const plans = structuredClone(currentProgram(state).days);
       const db = plans[1].items[2];
       for (const set of db.sets) Object.assign(set, dumbbellWeightFields(25,'lb'), {value:12});
-      state = reviseProgram(state,plans,'2026-11-02');
-      const lift = startSession(state,2,'2026-11-03');
+      state = reviseProgram(state,plans,'2026-12-02');
+      const lift = startSession(state,2,'2026-12-03');
       lift.rows = lift.rows.map(row=>row.itemId===db.id ? updateRow(row,{value:12,rpe:9},true) : row);
       const finished = saveSession(state,{...lift,ended:true});
       for (const custom of [false,true]) {
         const nextPlans = structuredClone(currentProgram(finished).days);
         nextPlans[1].items[2].progression.overrides.maxIncreasePct = 10;
-        const before = custom ? reviseProgram(finished,nextPlans,'2026-11-04') : finished;
+        const before = custom ? reviseProgram(finished,nextPlans,'2026-12-04') : finished;
         await load(before); await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="2"]');
         const prompt = `[data-item="${db.id}"] .plan-suggestion`;
         assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`), custom ? '下一個重量 30 lb' : '加重至 30 lb');
@@ -744,12 +744,12 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       }
     });
     await check('輔助動作未到上限時停用加重，顯示達標條件並套用原重的逐組反覆', async () => {
-      let state = createState('2026-11-01');
+      let state = createState('2026-12-01');
       const plans = structuredClone(currentProgram(state).days);
       const db = plans[1].items[2];
       for (const set of db.sets) Object.assign(set, dumbbellWeightFields(20,'lb'), {value:10});
-      state = reviseProgram(state,plans,'2026-11-02');
-      const lift = startSession(state,2,'2026-11-03');
+      state = reviseProgram(state,plans,'2026-12-02');
+      const lift = startSession(state,2,'2026-12-03');
       lift.rows = lift.rows.map(row => row.itemId === db.id ? updateRow(row,{value:10,rpe:8},true) : row);
       await load(saveSession(state,{...lift,ended:true}));
       await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="2"]');
@@ -763,16 +763,16 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.deepEqual(currentProgram(await readState()).days[1].items[2].sets.map(s=>[s.weightLb,s.value]),[[20,11],[20,11],[20,11]]);
     });
     await check('器械實記 52.3 kg 加一格，卡片、套用預覽、週報及新課表一致為 55 kg', async () => {
-      let state = createState('2026-11-01');
+      let state = createState('2026-12-01');
       const plans = structuredClone(currentProgram(state).days);
       const card = plans[2].items[2];
       state.exercises.find(ex => ex.id === card.exerciseId).machineStep = 2.5;
       for (const set of card.sets) Object.assign(set,{weight:null,value:12});
-      state = reviseProgram(state,plans,'2026-11-02');
-      const lift = startSession(state,3,'2026-11-03');
+      state = reviseProgram(state,plans,'2026-12-02');
+      const lift = startSession(state,3,'2026-12-03');
       lift.rows = lift.rows.map(row => row.itemId === card.id ? updateRow(row,{weight:52.3,value:12,rpe:8},true) : row);
       const finished = saveSession(state,{...lift,ended:true});
-      assert.match(exportWeekly(finished,'2026-11-03','2026-11-03'), /可選處方：55 kg/);
+      assert.match(exportWeekly(finished,'2026-12-03','2026-12-03'), /可選處方：55 kg/);
       await load(finished); await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="3"]');
       const prompt = `[data-item="${card.id}"] .plan-suggestion`;
       assert.equal(await evaluate(`document.querySelector('${prompt} strong').textContent`),'加重至 55 kg');
@@ -786,14 +786,14 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.deepEqual(after.sessions,finished.sessions);
     });
     await check('主項同重反覆排在超幅重量之前，切到加重須明選才可套用', async () => {
-      let state = createState('2026-11-01');
+      let state = createState('2026-12-01');
       const plans = structuredClone(currentProgram(state).days);
       const card = plans[2].items[2];
       state.exercises.find(ex => ex.id === card.exerciseId).machineStep = 10;
       card.progression = {role:'main',overrides:{}};
       card.sets = card.sets.slice(0,3).map(set => ({...set, weight:40, value:5}));
-      state = reviseProgram(state,plans,'2026-11-02');
-      const lift = startSession(state,3,'2026-11-03');
+      state = reviseProgram(state,plans,'2026-12-02');
+      const lift = startSession(state,3,'2026-12-03');
       lift.rows = lift.rows.map(row => row.itemId === card.id ? updateRow(row,{rpe:7.5},true) : row);
       await load(saveSession(state,{...lift,ended:true}));
       await click('[data-tab=plan]'); await click('[data-action=select-plan-day][data-day="3"]');
@@ -812,7 +812,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     });
     await check('主項停滯原因留在週報，只有超幅手選時確認鍵等候選取', async () => {
       for (const tiny of [true,false]) {
-        let state = createState('2026-11-01');
+        let state = createState('2026-12-01');
         state.profile.plates = [{weight:20,pairs:2},{weight:2.5,pairs:1},{weight:0.1,pairs:1}];
         const plans = structuredClone(currentProgram(state).days);
         const day = tiny ? 1 : 3;
@@ -820,15 +820,15 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         if (!tiny) state.exercises.find(ex=>ex.id===card.exerciseId).machineStep = 10;
         card.progression = {role:'main',overrides:{}};
         card.sets = card.sets.slice(0,tiny ? 4 : 3).map(set=>({...set, weight:tiny ? 105 : 40, value:6}));
-        state = reviseProgram(state,plans,'2026-11-02');
-        const lift = startSession(state,day,'2026-11-03');
+        state = reviseProgram(state,plans,'2026-12-02');
+        const lift = startSession(state,day,'2026-12-03');
         lift.rows = lift.rows.map(row=>row.itemId===card.id ? updateRow(row,{rpe:7.5},true) : row);
         const finished = saveSession(state,{...lift,ended:true});
         await load(finished); await click('[data-tab=plan]');
         await click(`[data-action=select-plan-day][data-day="${day}"]`);
         const prompt = `[data-item="${card.id}"] .plan-suggestion`;
         const reason = tiny ? /0.2 kg.*1.25 kg.*6 下/ : /50 kg.*25%.*10%/;
-        assert.match(exportWeekly(finished, '2026-11-03', '2026-11-03'), reason);
+        assert.match(exportWeekly(finished, '2026-12-03', '2026-12-03'), reason);
         if (tiny) {
           assert.equal(await evaluate(`document.querySelector('${prompt}')`),null);
           await openReason(card.id);
@@ -1014,12 +1014,12 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
     await check('P181 同訓練日再開場後，上一場未勾累計為未完成，首頁仍可續練', async () => {
       await load(configured);
       let firstSession;
-      for (const date of ['2026-11-03', '2026-11-04']) {
+      for (const date of ['2026-12-03', '2026-12-04']) {
         await fill('#start-form [name=day]', 1);
         await fill('#start-form [name=date]', date);
         await click('#start-form [type=submit]');
         await click(`[data-item-id="${first.id}"] [data-action=confirm-row]`); await saved();
-        if (date === '2026-11-03') {
+        if (date === '2026-12-03') {
           [firstSession] = (await readState()).sessions;
           await click(trigger('leave-session'));
         } else {
@@ -1062,7 +1062,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       await click(trigger('confirm-row')); await saved();
       await evaluate("window.confirm = text => { window.endPrompt = text; return false; }");
       await click(trigger('end-session'));
-      const expectedMissing = sessionSummary(startSession(configured, 1, '2026-11-03')).planned - 1;
+      const expectedMissing = sessionSummary(startSession(configured, 1, '2026-12-03')).planned - 1;
       assert.ok((await evaluate('window.endPrompt')).includes(`${expectedMissing} 組未完成`));
       assert.equal((await readState()).sessions[0].ended, false);
       await evaluate("window.confirm = () => true");

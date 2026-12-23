@@ -13,23 +13,23 @@ test('新徒手列以開訓日的既有量測為參考，本場覆寫、加組�
   state = updateExercise(state, 'squat', { weightBasis: 'bodyweight' });
   let session = startSession(state, 1, WEEK);
   assert.equal(session.bodyweight, null);
-  assert.equal(session.rows[0].bodyweightReference, 70);
-  assert.equal(session.rows[0].actual.weight, 70);
+  assert.equal(session.rows[0].bodyweightReference, 75);
+  assert.equal(session.rows[0].actual.weight, 75);
   assert.equal(session.rows[0].target.weight, 100);
   assert.equal(startSession(state, 1, '2026-11-22').rows[0].actual.weight, null);
   state.bodyweights.push(weigh('another', WEEK, 76, '10'));
   session = updateSessionBodyweight(session, 72.5);
   session = addSetToItem(session, session.plannedItems[0].id, state);
   session = addExtraRows(session, state.exercises[0], 1, state.sessions, state.bodyweights);
-  assert.ok(session.rows.every(row => row.actual.weight === 72.5 && row.bodyweightReference === 70));
+  assert.ok(session.rows.every(row => row.actual.weight === 72.5 && row.bodyweightReference === 75));
   session.rows[0] = updateRow(session.rows[0], { weight: 65, value: 5 }, true);
   assert.equal(session.rows[0].actual.weight, 72.5);
   assert.equal(rowStatus(session.rows[0]).status, 'met');
   assert.match(formatRow(session.rows[0]), /徒手 72.5 kg × 5 下/);
   state = parseBackup(exportJSON(saveSession(state, session)));
-  assert.equal(state.sessions.at(-1).rows[0].bodyweightReference, 70);
+  assert.equal(state.sessions.at(-1).rows[0].bodyweightReference, 75);
   const cleared = updateSessionBodyweight(state.sessions.at(-1), null);
-  assert.ok(cleared.rows.every(row => row.actual.weight === 70));
+  assert.ok(cleared.rows.every(row => row.actual.weight === 75));
   assert.match(exportWeekly(state, WEEK, WEEK), /徒手動作的公斤數為記錄體重/);
 });
 
@@ -154,18 +154,20 @@ test('格式 4 與 5 的身體資料驗證相同，損壞的紀錄或遺漏欄�
   }
 });
 
-test('每天單點取最新手動值，刪除後依序回到前一筆手動值或當天最後有值訓練', () => {
+test('P362 每天單點以當天最後有值訓練為準，沒有才取最新手動值', () => {
   const state = completeDay(completeDay(completeDay(fixtureState(), 1), 2), 3);
   state.sessions[0].bodyweight = 80;
   state.sessions[1].bodyweight = 81;
   state.sessions[2].bodyweight = null;
   state.bodyweights = [weigh('later', WEEK, 80.5, '08'), weigh('earlier', WEEK, 80.1, '06')];
   state.sessions.push({ counted: false, date: WEEK, bodyweight: 85 });
+  assert.deepEqual(bodyweightPoints(state), [{ date: WEEK, value: 81, sessionId: state.sessions[1].id }]);
+  state.sessions[1].bodyweight = null;
+  assert.deepEqual(bodyweightPoints(state), [{ date: WEEK, value: 80, sessionId: state.sessions[0].id }]);
+  state.sessions[0].bodyweight = null;
   assert.deepEqual(bodyweightPoints(state), [{ date: WEEK, value: 80.5, manualId: 'later' }]);
   state.bodyweights = state.bodyweights.filter(entry => entry.id !== 'later');
   assert.deepEqual(bodyweightPoints(state), [{ date: WEEK, value: 80.1, manualId: 'earlier' }]);
-  state.bodyweights = [];
-  assert.deepEqual(bodyweightPoints(state), [{ date: WEEK, value: 81, sessionId: state.sessions[1].id }]);
 });
 
 test('週報只新增一段身體資料，依合併的每日點取平均，保留原有逐場體重', () => {
@@ -181,7 +183,7 @@ test('週報只新增一段身體資料，依合併的每日點取平均，保�
   assert.equal(report.slice(start, report.indexOf('## 本週')), [
     '## 身體資料', '',
     '身高 175 cm；性別 男；年齡約 36（出生年 1990）。',
-    '本週體重：80.5 kg（12/1，最近一筆）；本週共 2 筆，平均 80.6 kg。',
+    '本週體重：81 kg（12/1，最近一筆）；本週共 2 筆，平均 80.85 kg。',
     '- 2026-11-30 訓練一：體重 80.7 kg',
     '- 2026-12-01 訓練二：體重 81 kg',
     '增減重量以負數記輔助，留白代表徒手，不含體重。', '', '',

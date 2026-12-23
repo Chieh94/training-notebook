@@ -203,6 +203,19 @@ try {
       throw error;
     }
   };
+  // 測試資料用固定日期；超過 4 週沒練就不建議加重，所以頁面日期也固定。
+  const onFixtureDate = async operation => {
+    const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const Real = Date, shift = Real.parse('2026-12-10T12:00:00+08:00') - Real.now();
+      Date = class extends Real { constructor(...args) { args.length ? super(...args) : super(Real.now() + shift); } static now() { return Real.now() + shift; } };
+    })()` });
+    try { return await operation(); }
+    finally {
+      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+      await send('Page.reload');
+      await waitFor("document.querySelector('#start-form, .hero')");
+    }
+  };
   const screenshot = async name => {
     const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     await writeFile(path.join(output, name), Buffer.from(shot.data, 'base64'));
@@ -322,7 +335,7 @@ try {
   keepDrafts = false;
   if (runs('usability')) await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset });
   if (runs('cards')) {
-  await checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot});
+  await onFixtureDate(() => checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot}));
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });
   }
   if (runs('login')) {
@@ -371,12 +384,12 @@ try {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
-  await checkBackfill({ check, evaluate, send, waitFor, click, fill, saved, readState });
-  await checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await onFixtureDate(() => checkBackfill({ check, evaluate, send, waitFor, click, fill, saved, readState }));
+  await onFixtureDate(() => checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }));
   await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
-  await checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
+  await onFixtureDate(() => checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot }));
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
-  await checkTrainingGroups({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
+  await onFixtureDate(() => checkTrainingGroups({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }));
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   await check('增減重量可填負數輔助，槓鈴與單顆啞鈴拒絕負數', async () => {
     const original = await readState();
@@ -981,12 +994,12 @@ try {
   await check('階段二 IndexedDB 遷移、序號、備份失敗與原子替換', async () => {
     assert.equal(await evaluate(`(${runStorageChecks.toString()})(${JSON.stringify(legacyState('2026-11-23'))})`), true);
   });
-  await checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
+  await onFixtureDate(() => checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }));
   await checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot });
   await checkExerciseList({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, withOfflineFigures });
   await checkSessionRepair({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
-  await checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
-  await checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
+  await onFixtureDate(() => checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }));
+  await onFixtureDate(() => checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }));
   const equipmentBackup = await checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting});
   await checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
   cloudFixture = createCloudFixture(origin + '/');

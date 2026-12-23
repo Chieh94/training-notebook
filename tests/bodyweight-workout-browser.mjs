@@ -168,6 +168,68 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await evaluate('window.scrollTo(0, 0)');
     await screenshot('bodyweight-tap-edit.png');
   });
+  await check('P361 體重和上次相差超過 20% 先詢問，不接受就回到修改前，接受後不再問', async () => {
+    await load(fixture); await logWeight('2026-11-21', 87); await start('2026-11-22');
+    const cell = bodyCard + ' [data-bodyweight-reference]', total = '[data-session-field=bodyweight]';
+    const answer = value => evaluate(`window.asked = []; window.confirm = message => { window.asked.push(message); return ${value}; }`);
+    const asked = () => evaluate('window.asked');
+    await answer(false);
+    await evaluate(`document.querySelector('${cell}').focus()`);
+    await fill(cell, 84); await reference(bodyCard, 84, 2);
+    assert.deepEqual(await asked(), []);
+    await evaluate("document.activeElement.blur()");
+    for (const target of [cell, total]) {
+      await answer(false);
+      await evaluate(`document.querySelector('${target}').focus()`);
+      await fill(target, 840);
+      assert.deepEqual(await asked(), ['體重 840 kg 和上次的 87 kg 相差超過 20%，確定沒打錯嗎？']);
+      await reference(bodyCard, 84, 2);
+      assert.equal(await evaluate(`document.querySelector('${total}').value`), '84');
+      await evaluate("document.activeElement.blur()");
+    }
+    await answer(true);
+    await fill(cell, 60); await reference(bodyCard, 60, 2);
+    await fill(bodyCard + ' [data-actual=value]', 8); await confirm(bodyCard);
+    assert.equal((await asked()).length, 1);
+    assert.equal((await latest()).bodyweight, 60);
+  });
+  await check('P362 同一天有舊手動體重時，下一場沿用訓練中改的數字', async () => {
+    await load(fixture); await logWeight('2026-11-22', 87); await start('2026-11-22');
+    await fill(bodyCard + ' [data-bodyweight-reference]', 84);
+    await fill(bodyCard + ' [data-actual=value]', 8); await confirm(bodyCard);
+    await finish(); await start('2026-11-24');
+    await reference(bodyCard, 84, 2);
+  });
+  await check('P364 不是今天的場次在頂端顯示日期，窄螢幕不溢出；今天的場次不顯示', async () => {
+    const heading = "document.querySelector('.session-progress time')";
+    assert.equal(await evaluate(heading + '.dateTime'), '2026-11-24');
+    for (const width of [320, 390]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      assert.equal(await evaluate(`(() => { const box = ${heading}.getBoundingClientRect(), bar = document.querySelector('.session-toolbar').getBoundingClientRect(); return box.height > 0 && box.top >= bar.top && box.bottom <= bar.bottom; })()`), true);
+    }
+    await evaluate('window.scrollTo(0, 0)');
+    await screenshot('session-date.png');
+    await start(await evaluate("document.querySelector('[data-action=leave-session]').click(), new Date().toLocaleDateString('sv')"));
+    assert.equal(await evaluate(heading), null);
+  });
+  await check('P360 舊熱身組可單獨移除、復原並存檔，正式組不變', async () => {
+    const state = structuredClone(fixture), item = currentProgram(state).days[0].items[0];
+    item.sets.unshift({ ...item.sets[0], id:'old-warmup', warmup:true, value:5 });
+    await load(state); await click('[data-tab=plan]');
+    const card = `[data-item="${item.id}"]`, line = `document.querySelector('${card} .old-warmup')`;
+    if (await evaluate(`!document.querySelector('${card}').classList.contains('expanded')`)) await click(card + ' [data-action=expand-card]');
+    assert.match(await evaluate(line + '.innerText'), /原有熱身組/);
+    await screenshot('old-warmup-remove.png');
+    await click(card + ' .old-warmup [data-action=remove-set]');
+    await waitFor(`!${line}`);
+    await click('[data-action=undo-removal]');
+    await waitFor(line);
+    await click(card + ' .old-warmup [data-action=remove-set]');
+    await waitFor(`!${line}`);
+    await click('[data-action=save-plan]'); await saved();
+    assert.deepEqual(currentProgram(await readState()).days[0].items[0].sets.map(set => set.id), item.sets.slice(1).map(set => set.id));
+  });
   await check('重開舊徒手紀錄，原有重量不會顯示為自動帶入的體重', async () => {
     const legacy = startSession(fixture, 1, '2026-11-20', 'legacy-workout');
     for (const row of legacy.rows) delete row.bodyweightReference;

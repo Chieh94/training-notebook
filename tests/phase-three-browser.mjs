@@ -319,7 +319,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       session.bodyweight = weight;
       state = saveSession(state, session);
     }
-    state.bodyweights.push({id:'manual-old',date:'2026-11-25',value:80.5,createdAt:'2026-11-25T08:00:00Z'});
+    state.bodyweights.push({id:'manual-old',date:'2026-11-24',value:80.5,createdAt:'2026-11-24T08:00:00Z'});
     await writeState(evaluate, state);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
@@ -341,7 +341,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.match(await evaluate('window.leavePrompt'), /請先儲存這一頁/);
     assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
     await evaluate("window.confirm = window.nativeConfirm");
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 79\.25 kg/);
+    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 78\.67 kg/);
     await click('#profile-form [type=submit]'); await saved();
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
