@@ -648,7 +648,7 @@ function renderPageHeader(detail) {
   }
 }
 const FOCUS_KEYS = ['id', 'name', 'type', 'data-action', 'data-id', 'data-item-id', 'data-day', 'data-direction', 'data-basis', 'data-key', 'data-measure', 'data-metric',
-  'data-section', 'data-actual', 'data-plan-field', 'data-session-field'];
+  'data-section', 'data-actual', 'data-bodyweight-reference', 'data-plan-field', 'data-session-field'];
 const FOCUS_SCOPES = ['id', 'data-row', 'data-set', 'data-item', 'data-item-id'];
 const attributeSelector = (element, names) => names.filter(name => element.hasAttribute(name)).map(name => `[${name}="${CSS.escape(element.getAttribute(name))}"]`).join('');
 // 整頁重畫前記下焦點在哪個控制項，重畫後還給同一個。觸控時不還給輸入欄位，避免鍵盤彈出。
@@ -781,7 +781,7 @@ function renderTraining() {
     ${homeGuide.entry()}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
-const invalidSessionFields = '[data-actual]:invalid, [data-session-field]:invalid';
+const invalidSessionFields = '[data-actual]:invalid, [data-bodyweight-reference]:invalid, [data-session-field]:invalid';
 function weightHeading(move, unit = 'kg') {
   const names = { dumbbell:'啞鈴', assisted:'機台輔助', machine:'器械重量', added:'增減重量' };
   const label = move.loadEquipment ? weightBasisLabel(move,state) : names[move.weightBasis] ?? weightBasisLabel(move,state);
@@ -1045,7 +1045,8 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
   const rack = !drop && core.supportsSetRack(row.exercise, state) ? t('槓位 {value}', { value: core.rowRackPosition(activeSession, row) ?? '—' }) : '';
   let weight = '';
   if (weightLabel && core.usesBodyweightReference(row)) {
-    weight = `<output class="col-weight" data-bodyweight-reference="${id}" aria-live="off" aria-label="${t('自動帶入體重（kg）')}">${esc(row.actual.weight ?? '—')}</output>`;
+    const label = t('體重（kg），修改後這次訓練的徒手動作一起更新');
+    weight = `<div class="col-weight">${numeric(label, 'rowBodyweight', row.actual.weight, `data-bodyweight-reference="${id}" placeholder="—" aria-label="${esc(label)}"`)}</div>`;
   } else if (weightLabel && physicalStock(row.exercise)) {
     weight = `<div class="col-weight">${stockCell(weightLabel,row.exercise,row.actual,row.id,'session',nativeUnit)}</div>`;
   } else if (weightLabel && row.exercise.weightBasis !== 'bodyweight') {
@@ -2504,6 +2505,15 @@ function restoreInvalidEdit(input, event) {
   notify('這個數字不能用，已恢復成原本的數字。', true);
   return true;
 }
+// P357：各組體重欄與頁底「本次體重」是同一個值；正在輸入的欄位不改寫。
+function showSessionBodyweight(editing = null) {
+  const rows = new Map(activeSession.rows.map(row => [row.id, row]));
+  for (const cell of main.querySelectorAll('[data-bodyweight-reference]')) {
+    if (cell !== editing) cell.value = rows.get(cell.dataset.bodyweightReference).actual.weight ?? '';
+  }
+  const total = main.querySelector('[data-session-field="bodyweight"]');
+  if (total && total !== editing) total.value = activeSession.bodyweight ?? '';
+}
 const sameActual = (a, b) => JSON.stringify(a.actual) === JSON.stringify(b.actual);
 function refreshEditedRow(input) {
   const element = input.closest('[data-row]');
@@ -3450,12 +3460,9 @@ document.addEventListener('input', event => {
   }
   if (input.dataset.actual) saveActualInput(input).catch(error => notify(error.message, true));
   if (input.dataset.sessionField === 'notes' && activeSession) changeNote(input.value);
-  if (input.dataset.sessionField === 'bodyweight' && activeSession && input.validity.valid) {
+  if ((input.dataset.sessionField === 'bodyweight' || input.dataset.bodyweightReference) && activeSession && input.validity.valid) {
     activeSession = core.updateSessionBodyweight(activeSession, number(input.value));
-    const rows = new Map(activeSession.rows.map(row => [row.id, row]));
-    for (const output of main.querySelectorAll('output[data-bodyweight-reference]')) {
-      output.value = String(rows.get(output.dataset.bodyweightReference).actual.weight ?? '—');
-    }
+    showSessionBodyweight(input);
     saveActive().catch(() => {});
   }
   if (input.dataset.sessionField === 'manualDuration' && activeSession && input.validity.valid) {
@@ -3490,6 +3497,11 @@ document.addEventListener('change', async event => {
       if (input.checked) activeSession.lightDay = true;
       else delete activeSession.lightDay;
       await saveActive();
+      return;
+    }
+    if (input.dataset.bodyweightReference && activeSession) {
+      if (!input.validity.valid) notify('這個數字不能用，已恢復成原本的數字。', true);
+      showSessionBodyweight(); // 清空時顯示沿用的體重。
       return;
     }
     if (input.dataset.actual && activeSession && !restoreInvalidEdit(input, event)) refreshEditedRow(input);
@@ -3826,7 +3838,7 @@ async function claimDrafts() {
 function pendingInputMessage() {
   if (summaryDialog.open) return t('請先完成訓練摘要，再立即同步。');
   if (dialog.open || dumbbellDialog.open || plateDialog.open) return t('請先完成動作編輯，再立即同步。');
-  if (main.querySelector('[data-actual]:invalid, [data-session-field]:invalid')) return t('請先修正訓練中的輸入，再立即同步。');
+  if (main.querySelector(invalidSessionFields)) return t('請先修正訓練中的輸入，再立即同步。');
   const untouched = draftsUntouched();
   if (!untouched && planHasEdits()) return t('請先儲存課表，再立即同步。');
   if (historyChartDialog.open || profileHasEdits()) return t('請先儲存這一頁');

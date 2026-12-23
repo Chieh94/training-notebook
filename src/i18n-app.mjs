@@ -200,7 +200,7 @@ export const appStrings = {
   "輔助 {weight} kg": ["{weight} kg assistance", "補助 {weight} kg"],
   "負重 {weight} kg": ["{weight} kg added load", "加重 {weight} kg"],
   "徒手 {weight} kg": ["Bodyweight {weight} kg", "自重 {weight} kg"],
-  "自動帶入體重（kg）": ["Body weight in kg, filled automatically", "自動入力された体重（kg）"],
+  "體重（kg），修改後這次訓練的徒手動作一起更新": ["Body weight in kg. Changes apply to every bodyweight set in this workout", "体重（kg）。変更すると今回のトレーニングの自重種目すべてに反映されます"],
   "負重": ["Weighted", "加重"],
   "架位": ["Rack position", "ラック位置"],
   "架位 {value}": ["Rack {value}", "ラック {value}"],

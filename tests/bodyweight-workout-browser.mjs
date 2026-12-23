@@ -50,16 +50,15 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
   };
   const reference = async (selector, expected, count) => {
     const cells = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' [data-bodyweight-reference]')}), cell => ({
-      label: String(cell.value ?? cell.textContent).trim(),
-      editable: cell.isContentEditable || (cell.matches('input') && !cell.readOnly && !cell.disabled) ||
-        Boolean(cell.querySelector('input:not([readonly]):not([disabled]), [contenteditable=true]')),
+      label: cell.value,
+      editable: cell.matches('input') && !cell.readOnly && !cell.disabled, placeholder: cell.placeholder,
     }))`);
     assert.equal(cells.length, count);
     for (const cell of cells) {
       const match = cell.label.match(/\d+(?:\.\d+)?/);
       assert.equal(match ? Number(match[0]) : null, expected, cell.label);
-      if (expected === null) assert.equal(cell.label, '—');
-      assert.equal(cell.editable, false);
+      if (expected === null) assert.deepEqual([cell.label, cell.placeholder], ['', '—']);
+      assert.equal(cell.editable, true);
     }
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector + ' [data-actual=weight]')})`), null);
   };
@@ -138,6 +137,36 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     assert.ok(cleared.rows.filter(row => row.exercise.id === pull.id).every(row => row.actual.weight === 73.5));
     assert.equal(cleared.rows.find(row => row.exercise.id === assisted.id).actual.weight, 15);
     assert.equal(cleared.rows.find(row => row.exercise.id === timer.id).actual.weight, null);
+  });
+  await check('P357 點徒手組的體重就能改，整場同步、已確認組一起更新，下一場沿用', async () => {
+    await load(fixture); await logWeight('2026-11-21', 87); await start('2026-11-22');
+    await reference(bodyCard, 87, 2);
+    const cell = bodyCard + ' [data-bodyweight-reference]';
+    await fill(bodyCard + ' [data-actual=value]', 9); await confirm(bodyCard);
+    assert.equal((await latest()).bodyweight, null);
+    await fill(cell, 84.5); await saved();
+    await reference(bodyCard, 84.5, 2);
+    assert.equal(await evaluate("document.querySelector('[data-session-field=bodyweight]').value"), '84.5');
+    let current = await latest();
+    assert.equal(current.bodyweight, 84.5);
+    assert.deepEqual(current.rows[0].actual, { weight:84.5, value:9, rpe:null });
+    assert.equal(current.rows[0].confirmed, true);
+    assert.equal(current.rows.find(row => row.exercise.id === assisted.id).actual.weight, 15);
+    await fill(cell, -3);
+    await reference(bodyCard, 84.5, 2);
+    assert.equal((await latest()).bodyweight, 84.5);
+    await fill(cell, ''); await saved();
+    await reference(bodyCard, 87, 2);
+    assert.equal((await latest()).bodyweight, null);
+    await fill(cell, 84); await saved();
+    await finish(); await start('2026-11-24');
+    await reference(bodyCard, 84, 2);
+    for (const width of [320, 390]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    }
+    await evaluate('window.scrollTo(0, 0)');
+    await screenshot('bodyweight-tap-edit.png');
   });
   await check('重開舊徒手紀錄，原有重量不會顯示為自動帶入的體重', async () => {
     const legacy = startSession(fixture, 1, '2026-11-20', 'legacy-workout');
