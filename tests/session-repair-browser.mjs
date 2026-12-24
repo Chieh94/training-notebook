@@ -119,7 +119,7 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
     assert.equal((await rows(bench)).length, 4); assert.equal((await rows(pull)).length, 3);
     assert.match(await evaluate("document.querySelector('.session-progress').textContent"), /訓練二[\s\S]*0:42[\s\S]*完成\s*5\s*／\s*12/);
     assert.equal(await count(field(pull, 'weight')), 0);
-    assert.equal(await evaluate(`document.querySelector('${action(pull, 'use-previous')}').textContent`), '徒手×6＠8');
+    assert.equal(await evaluate(`document.querySelector('${action(pull, 'use-previous')}').textContent`), '徒手×6@8');
     for (const [width, height, filename] of [[390,844,'review21-mobile.png'], [1365,950,'review21-desktop.png']]) {
       await viewport(width, height);
       assert.deepEqual(await dimensions(), []);

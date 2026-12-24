@@ -79,12 +79,15 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     await fill('#plan-drops-form [name=test-set-3-3]', 2);
     await click('#plan-drops-form [type=submit]');
     for (const seconds of [15,30]) {
-      await click(plan(2) + ' [data-action=plan-side-edit]');
+      if (seconds === 15) {
+        assert.equal(await evaluate(`document.querySelector('${plan(2)} .rest-pills [data-action=plan-side-edit]')`), null, '沒有換邊休息時不顯示');
+        await menu(2, 'plan-side-edit');
+      } else await click(plan(2) + ' .rest-pills [data-action=plan-side-edit]');
       await click(`#plan-rest-form [data-seconds="${seconds}"]`);
       await click('#plan-rest-form [type=submit]');
     }
     assert.equal(await label(plan(2) + ' [data-action=plan-side-edit]'), '換邊 0:30');
-    await click('#plan-export summary');
+    await click('[data-action=copy-plan]');
     await waitFor("document.querySelector('#plan-markdown').value.includes('超級組 A')");
     const text = await evaluate("document.querySelector('#plan-markdown').value");
     assert.match(text, /超級組 A（組內 15 秒、輪間 120 秒）/);

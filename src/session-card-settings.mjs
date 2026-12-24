@@ -73,6 +73,21 @@ export function writebackOptions(state, session, id, dirty) {
   return { reason, groupReason, card, ordered, sets, target: otherPlan ? undefined : target };
 }
 
+// 這場和目前課表不同的設定；相同的不必再列出來問。
+export function writebackChanges(state, session, id, { card, target, sets, groupReason }) {
+  if (!card || !target) return { rest: false, group: false, drops: [] };
+  const exercise = state.exercises.find(move => move.id === target.exerciseId);
+  const items = currentProgram(state).days.find(day => day.day === session.day).items;
+  const now = groupMembership(session.plannedItems).get(id), plan = groupMembership(items).get(id);
+  const timing = group => group && [group.head.transitionSeconds, group.head.roundRestSeconds].join();
+  return {
+    rest: card.exercise.restSeconds !== (target.restSeconds ?? exercise.restSeconds) ||
+      Boolean(card.exercise.unilateral) && (card.sideRestSeconds ?? 0) !== (target.sideRestSeconds ?? 0),
+    group: Boolean(groupReason) || groupIds(session.plannedItems, id).join() !== groupIds(items, id).join() || timing(now) !== timing(plan),
+    drops: sets.filter(set => (session.dropPlan?.[set.id] ?? set.dropCount ?? 0) !== (target.sets.find(entry => entry.id === set.id).dropCount ?? 0)),
+  };
+}
+
 export function writebackDays(state, session, id, dirty, selected) {
   const { reason, groupReason, card, ordered, sets } = writebackOptions(state,session,id,dirty);
   if (reason || selected.group && groupReason) throw new Error(reason || groupReason);

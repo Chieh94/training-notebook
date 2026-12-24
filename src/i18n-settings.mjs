@@ -70,6 +70,8 @@ export const settingsStrings = {
   '預覽週報': ['Preview weekly report', '週報をプレビュー'],
   '複製目前課表': ['Copy saved plan', '保存済みのプランをコピー'],
   '課表頁有未儲存的修改，這裡複製已儲存版本': ['Your plan has unsaved changes. This copies the saved version.', 'プランに未保存の変更があります。ここでは保存済みの版をコピーします。'],
+  'iPhone 捷徑': ['iPhone shortcut', 'iPhoneショートカット'],
+  '登入有問題？': ['Trouble signing in?', 'ログインでお困りですか？'],
   '課表匯出內容': ['Plan export preview', 'プランの出力内容'],
   '槓鈴・槓片・啞鈴・壺鈴': ['Barbells, plates, dumbbells & kettlebells', 'バーベル・プレート・ダンベル・ケトルベル'],
   '啞鈴（單顆）': ['Dumbbells (per dumbbell)', 'ダンベル（片手分）'],

@@ -86,6 +86,8 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
     const state = await history([200, 260]);
     await load(state);
     await tab('history');
+    assert.equal(await evaluate("document.querySelector('#review-times').open"), false, '組間時間平常收起');
+    await click('#review-times > summary');
     assert.match(await text('.review-card .time-table tbody tr'), /3:20\s+4:20$/);
     await click('#history-list summary');
     await click('#history-list [data-action=open-session]');
@@ -99,6 +101,7 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
       await width(320);
       for (const lang of ['en', 'ja', 'zh-Hant']) {
         await language(lang); await tab('plan'); await tab('history');
+        await evaluate("document.querySelector('#review-times').open = true");
         assert.equal(await evaluate("(() => { const table = document.querySelector('.review-card .time-table'); return table.scrollWidth <= table.parentElement.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()"), true, lang);
       }
     } finally { await width(390); }

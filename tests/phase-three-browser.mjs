@@ -31,7 +31,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.deepEqual(machineActions.actions, ['add-session-set']);
     assert.ok(machineActions.leftInset <= 2, '器械卡的加組按鈕靠左');
     await click('[data-action=confirm-row]'); await saved();
-    assert.equal(await evaluate("document.querySelector('[data-row] .row-status').textContent"), '達標');
+    assert.deepEqual(await evaluate("['.confirm', '.row-status', '.set-marks'].map(part => document.querySelector('[data-row] ' + part).textContent.trim())"), ['✓', '', ''], '達標只顯示 ✓');
     await click('[data-action=leave-session]');
     await click('[data-tab=history]'); await fill('#week-date', WEEK);
     await click('[data-action=open-history-ai]');
@@ -106,7 +106,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await fill('#start-form [name=date]', '2026-11-23');
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     assert.equal(await evaluate("document.querySelectorAll('[data-row]').length"), 4);
-    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-row] .col-previous'), e=>e.textContent.trim())"), ['100×5＠8','95×6＠8.5','100×4＠9','—']);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-row] .col-previous'), e=>e.textContent.trim())"), ['100×5@8','95×6@8.5','100×4@9','—']);
     const ids = await evaluate("Array.from(document.querySelectorAll('[data-row]'), r=>r.dataset.row)");
     const row = index => `[data-row="${ids[index]}"]`;
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-actual=rpe]'), input => [input.value, input.placeholder])"),
@@ -528,12 +528,12 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal(await label(), '槓片');
     const rowStyle = () => evaluate(`(() => {
       const row = document.querySelector('[data-row]');
-      return [row.offsetHeight, row.querySelector('.row-status').offsetHeight, getComputedStyle(row).backgroundColor,
-        row.querySelector('.row-status').textContent, row.querySelector('.confirm').textContent.trim()];
+      return [row.offsetHeight, row.querySelector('.set-number').offsetHeight, getComputedStyle(row).backgroundColor,
+        row.querySelector('.unmet-badge')?.textContent ?? '', row.querySelector('.confirm').textContent.trim()];
     })()`);
     await selectInput(0, 'value');
     const before = await rowStyle();
-    assert.deepEqual(before.slice(3), ['達標','✓']);
+    assert.deepEqual(before.slice(3), ['','✓']);
     await backspace(); await saved();
     assert.equal(await storageValue(0,'value'), null);
     assert.deepEqual(await rowStyle(), before);

@@ -174,7 +174,8 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     assert.equal(fallback.label, '三');
     for (const thumb of [known, fallback]) {
       assert.deepEqual([thumb.width, thumb.height, thumb.inView], [44, 54, true]);
-      assert.match(thumb.text, /重量×次數 · 槓鈴總重/);
+      assert.match(thumb.text, /槓鈴總重/);
+      assert.doesNotMatch(thumb.text, /重量×次數/);
       assert.doesNotMatch(thumb.text, /最近/);
     }
     await fill('#exercise-search', '臥推');

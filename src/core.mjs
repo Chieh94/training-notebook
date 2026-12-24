@@ -1316,14 +1316,18 @@ export function recordRows(sessions, seeds = []) {
   return [...best.values()].map(entry => clone(raw.get(entry.row.id)));
 }
 
-export function recordSetLabel(session, row, translate = sourceText) {
+// 同一動作在課表出現兩次時才寫是第幾項。
+export function recordSetPosition(session, row, translate = sourceText) {
   const rows = session.rows.filter(entry => isMainRow(entry) && !entry.warmup && !isReplaced(entry) && entry.exercise.id === row.exercise.id);
   const items = [...new Set(rows.map(entry => entry.itemId))];
   const sets = [...new Set(rows.filter(entry => entry.itemId === row.itemId).map(entry => entry.setId))];
-  const item = items.length > 1 ? ` · ${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })}` : '';
+  const item = items.length > 1 ? `${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })} · ` : '';
   const setKey = row.side === 'left' ? '第 {number} 組左' : row.side === 'right' ? '第 {number} 組右' : '第 {number} 組';
   const set = translate(setKey, { number: sets.indexOf(row.setId) + 1 });
-  return `${displayExerciseName(row.exercise, translate)}${item} · ${set}${isSwapped(row) ? translate('（改做）') : row.added ? translate('（加做）') : ''}`;
+  return `${item}${set}${isSwapped(row) ? translate('（改做）') : row.added ? translate('（加做）') : ''}`;
+}
+export function recordSetLabel(session, row, translate = sourceText) {
+  return `${displayExerciseName(row.exercise, translate)} · ${recordSetPosition(session, row, translate)}`;
 }
 
 export function statistics(sessions) {

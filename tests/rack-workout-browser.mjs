@@ -49,7 +49,7 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     const weight = group(pullId) + ' [data-actual=weight]';
     await fill(weight, 10);
     await click(group(pullId) + ' [data-action=confirm-row]'); await saved();
-    assert.equal(await evaluate(`document.querySelector('${group(pullId)} .row-status').textContent`), '達標');
+    assert.deepEqual(await evaluate(`['.confirm', '.row-status', '.unmet-badge'].map(part => document.querySelector('${group(pullId)} ' + part)?.textContent.trim() ?? null)`), ['✓', '', null]);
     const secondRow = group(pullId) + ' .session-row:last-of-type';
     await fill(secondRow + ' [data-actual=weight]', '');
     await click(secondRow + ' [data-action=confirm-row]'); await saved();

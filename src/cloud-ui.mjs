@@ -36,7 +36,8 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const busy = snapshot.busy || !!authAction;
     const loggingIn = loginSyncPending();
     const status = loggingIn ? '已登入，同步中…' : snapshot.status;
-    let body = `<p id="cloud-status" role="status">${esc(t(status))}</p>`;
+    // 還沒登入時沒有東西在等同步。
+    let body = !snapshot.account && !loggingIn && status === '待同步' ? '' : `<p id="cloud-status" role="status">${esc(t(status))}</p>`;
     const error = formError || (!accountSwitch?.blocked && snapshot.error);
     if (error) body += `<p class="cloud-error" role="alert">${esc(t(error))}</p>`;
     if (!snapshot.account) {
@@ -55,7 +56,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     if (history && snapshot.account && !accountSwitch) {
       body += `<section id="cloud-history" class="cloud-choice"><h3>${t('雲端歷史')}</h3>${history.length ? history.map(row => `<div class="backup-item"><div><p>${esc(dateText(row.created_at ?? row.updated_at))}</p><small>${esc(t('{count} 筆訓練', { count: row.session_count }))} · ${t(row.kind === 'conflict' ? '衝突副本' : '一般')}</small></div><button type="button" data-action="cloud-restore" data-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${t('還原')}</button></div>`).join('') : `<p>${t('尚無雲端歷史。')}</p>`}</section>`;
     }
-    return body + `<div class="actions"><button type="button" data-action="export-login-log">${t('匯出本機登入診斷')}</button></div>`;
+    return body + `<details class="login-help"><summary>${t('登入有問題？')}</summary><button type="button" data-action="export-login-log">${t('匯出本機登入診斷')}</button></details>`;
   }
   function cloudNote() {
     const needsAttention = Boolean(conflict || accountSwitch);
@@ -85,7 +86,9 @@ export function createCloudUI({ getController, beforeAction, onError }) {
       if (input) email = input.value;
       const code = panel.querySelector('[name="code"]')?.value;
       const focused = panel.contains(document.activeElement) ? document.activeElement.name : null;
+      const helping = panel.querySelector('.login-help')?.open;
       panel.innerHTML = contents();
+      if (helping) panel.querySelector('.login-help').open = true;
       if (code && panel.querySelector('[name="code"]')) panel.querySelector('[name="code"]').value = code;
       if (focused) panel.querySelector(`[name="${focused}"]`)?.focus();
     }

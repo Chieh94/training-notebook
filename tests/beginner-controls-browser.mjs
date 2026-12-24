@@ -77,8 +77,14 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
     assert.doesNotMatch(await evaluate(`document.querySelector('${card} .plan-card-body').innerText`),/舊記法|單顆啞鈴|器材單位與級距|升降重結果/);
     assert.equal(await evaluate(`document.querySelector('${card} .load-equipment, ${card} [data-load-step], ${card} .plan-card-body [data-plan-suggestion]')`),null);
     assert.equal(await evaluate("document.querySelector('.week-days-control small')"),null);
+    assert.equal(await evaluate(`document.querySelectorAll('${card} .rest-pills button').length`),1,'換邊 0:00 不顯示');
+    await click(card+' .plan-menu summary');await click(card+' .plan-menu [data-action=plan-side-edit]');
+    await click('#plan-rest-form [data-seconds="30"]');await click('#plan-rest-form [type=submit]');
+    await waitFor(`document.querySelectorAll('${card} .rest-pills button').length === 2`);
     for (const width of [320,375,390]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
+      const heads=await evaluate("['.plan-choice', '.week-days-control'].map(part=>{const r=document.querySelector(part).getBoundingClientRect();return [Math.round(r.top+r.height/2),r.left,r.right];})");
+      assert.ok(Math.abs(heads[0][0]-heads[1][0])<=2&&heads[0][2]<=heads[1][1],'課表與每週天數同一列：'+width+' '+JSON.stringify(heads));
       const geometry=await evaluate(`(()=>{
         const rect=el=>el.getBoundingClientRect(), tabs=[...document.querySelectorAll('.day-tabs button')].map(rect);
         const [rest,side]=[...document.querySelectorAll('${card} .rest-pills button')].map(rect);
@@ -118,6 +124,14 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
     await screenshot('194-settings-en.png');
     await click('[data-action=personal-info]');
     assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"),null);
+    assert.equal(await evaluate("document.querySelector('#page-title').textContent"),'Personal details');
+    assert.equal(await evaluate("document.querySelector('#week-export, #plan-export, #weekly-markdown, [data-action=copy-week], [data-action=copy-plan]')"),null,'個人資料頁不混入週報');
+    await fill('[name=trainingGoal]','Stronger bench');await click('#profile-form [type=submit]');
+    await waitFor("document.querySelector('#save-status').textContent === 'Saved on device'");
+    assert.equal((await readState()).profile.trainingGoal,'Stronger bench');
+    assert.equal(await evaluate("document.querySelector('[name=trainingGoal]').value"),'Stronger bench');
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+    await click('#settings-back');await waitFor("document.querySelector('.settings-list')");
   }));
 
 }

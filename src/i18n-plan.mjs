@@ -361,7 +361,6 @@ export const planStrings = {
   '下移': ['Move down', '下に移動'],
   '移除動作': ['Remove exercise', '種目を外す'],
   '動作設定…': ['Exercise settings…', '種目の設定…'],
-  '左右共用': ['Both sides', '左右共通'],
   '啞鈴': ['Dumbbells', 'ダンベル'],
   '{name} 使用器材': ['Equipment for {name}', '{name}の使用器具'],
   '記架位': ['Log rack position', 'ラック位置を記録'],

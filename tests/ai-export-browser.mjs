@@ -296,16 +296,13 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await load(fixture);
     await click('[data-tab=plan]');
     assert.equal(await text(copyPlan), '複製本週課表內容');
-    assert.equal(await evaluate("document.querySelector('#plan-export').open"), false);
+    assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), true, '課表頁平常不顯示匯出文字');
     await evaluate("document.querySelector('[data-action=copy-plan]').scrollIntoView({block:'center', behavior:'instant'})");
     await screenshot('ai-export-plan.png');
-    await click('#plan-export > summary');
-    await waitFor("document.querySelector('#plan-markdown').value.startsWith('# 目前課表')");
-    const preview = await value(planOutput);
-    await click('#plan-export > summary');
     await clipboard();
     const stored = await copy(copyPlan);
-    assert.equal(stored, preview);
+    assert.ok(stored.startsWith('# 目前課表'));
+    assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), true, '複製成功不必展開文字');
     assert.ok(stored.includes('自 ' + older + ' 起'));
     assert.match(stored, /\| 股四頭 \| 8 \|/);
     const order = ['訓練一', '訓練二', '訓練三', '訓練四'];
@@ -322,6 +319,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual((await readState()).programs, fixture.programs);
     await clipboard(true); await click(copyPlan);
     await selected(planOutput, draft);
+    assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), false, '複製失敗時顯示文字，可以手動複製');
     await openSetting('ai');
     assert.match(await evaluate("document.querySelector('main').textContent"), /課表頁有未儲存的修改，這裡複製已儲存版本/);
     await clipboard();

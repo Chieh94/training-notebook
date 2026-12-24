@@ -600,6 +600,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
   await check('本機推播優先於 iPhone 捷徑，儲存音色仍保留原先的捷徑偏好', async () => {
     await openSetting('shortcut');
     assert.ok(await evaluate("document.querySelector('[name=shortcutEnabled]').disabled"));
+    assert.equal(await evaluate("document.querySelector('#shortcut-settings').open"), false, '推播已開時收起 iPhone 捷徑');
     await click('#profile-form button[type=submit]'); await saved();
     assert.equal((await readState()).profile.shortcutEnabled, true);
   });
@@ -619,6 +620,7 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     await waitFor("document.querySelector('#cloud-account-choice')");
     await openSetting('shortcut');
     assert.equal(await evaluate("document.querySelector('[name=shortcutEnabled]').disabled"), false);
+    assert.equal(await evaluate("document.querySelector('#shortcut-settings').open"), true, '推播沒開時展開 iPhone 捷徑');
     assert.equal(rpc('register_rest_push').length, registered);
   });
 

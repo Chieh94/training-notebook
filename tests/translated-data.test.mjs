@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLanguage, t } from '../src/i18n.mjs';
-import { assertDate, exportWeekly, formatRow, recordSetLabel } from '../src/core.mjs';
+import { assertDate, exportWeekly, formatRow, recordSetLabel, recordSetPosition } from '../src/core.mjs';
 import { exportJSON, validateState } from '../src/storage.mjs';
 import { createSupabaseClient } from '../src/supabase.mjs';
 import { completeDay, fixtureState, WEEK } from './fixtures.mjs';
@@ -16,6 +16,7 @@ test('英日訓練結果使用介面語言，動作名、JSON 與 Markdown 的�
       setLanguage(lang);
       assert.ok(formatRow(row, false, t).includes(result));
       assert.equal(recordSetLabel(session, row, t), `深蹲 · ${set}`);
+      assert.equal(recordSetPosition(session, row, t), set);
       assert.equal(exportWeekly(state, WEEK, WEEK), report);
       assert.equal(exportJSON(state), json);
     }

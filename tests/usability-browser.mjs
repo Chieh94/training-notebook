@@ -460,7 +460,12 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     assert.equal(await top(ids[1]), before);
     const heading = () => evaluate("document.querySelector('.group-heading').textContent");
     assert.match(await heading(), /第 1／2 輪/);
-    await setRow(ids[2]); assert.match(await heading(), /第 1／2 輪/);
+    const below = await top(ids[3]);
+    await setRow(ids[2], { value: 5 });
+    assert.equal(await evaluate(`document.querySelector('[data-row="${ids[2]}"] .unmet-badge')?.textContent`), '未達標');
+    assert.equal(await status(ids[2]), '');
+    assert.equal(await top(ids[3]), below, '未達標顯示在組號下，不推動下一組');
+    assert.match(await heading(), /第 1／2 輪/);
     await setRow(ids[4]); assert.match(await heading(), /第 2／2 輪/);
   }));
 

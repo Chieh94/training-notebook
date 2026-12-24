@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, createPlanItem, currentProgram, currentProgression, exportWeekly, formatRow, personalRecords, previousExercise, reviseProgram, rowStatus, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { inputWeightUnit, originalWeight, rowMode, switchPlanWalk, switchSessionMeasure, walkTarget } from '../src/card-measures.mjs';
-import { editSessionGroup, planSessionDrops, writebackDays, writebackOptions } from '../src/session-card-settings.mjs';
+import { editSessionGroup, planSessionDrops, writebackChanges, writebackDays, writebackOptions } from '../src/session-card-settings.mjs';
 import { restAfterRow } from '../src/training-groups.mjs';
 import { historyCharts, metricSeries } from '../src/history.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
@@ -84,6 +84,9 @@ test('訓練中連組後維持原組與剩餘輪替，寫回分項並核對課�
   assert.equal(restAfterRow(next,next.rows[index]).nextRowId,before.rows.find(row=>row.itemId==='card-2').id);
   const second=next.plannedItems[1].sets[1].id;
   next=planSessionDrops(next,'card-1',{[second]:2});
+  const diff=(session,id)=>{ const found=writebackChanges(state,session,id,writebackOptions(state,session,id,false)); return [found.rest,found.group,found.drops.map(set=>set.id)]; };
+  assert.deepEqual(diff(before,'card-1'),[false,false,[]],'沒改過就沒有可套用的項目');
+  assert.deepEqual(diff(next,'card-1'),[false,true,[second]],'只列出和課表不同的項目');
   const changed=writebackDays(state,next,'card-1',false,{group:true,drops:[second]});
   assert.equal(changed[0].items[1].group,changed[0].items[2].group);
   assert.equal(changed[0].items[1].sets[1].dropCount,2);

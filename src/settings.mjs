@@ -9,7 +9,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
 export const settingTitles = {
   cloud: '登入與雲端同步', ai: '本週訓練報告',
   exercises: '動作清單', equipment: '器材與重量', shortcut: '休息計時與提醒', backups: '備份與還原', language: '語言',
-  author: '作者資訊',
+  author: '作者資訊', personal: '個人資料',
 };
 
 const languages = { 'zh-Hant': '繁體中文', en: 'English', ja: '日本語' };
@@ -138,10 +138,10 @@ function bodyFields(profile) {
     ${numberSetting('體脂（選填）', 'bodyFat', profile.bodyFat, 'min="1" max="70" step="0.1"', '%')}</section>`;
 }
 
-export function exportPreview(kind, markdown) {
+export function exportPreview(kind, markdown, onlyIfCopyFails = false) {
   const week = kind === 'week';
   const label = week ? '預覽週報' : '課表匯出內容';
-  return `<details id="${week ? 'week-export' : 'plan-export'}" class="disclosure">
+  return `<details id="${week ? 'week-export' : 'plan-export'}" class="disclosure"${onlyIfCopyFails ? ' hidden' : ''}>
     <summary>${t(label)}</summary><textarea id="${week ? 'weekly-markdown' : 'plan-markdown'}" class="export"
     aria-label="${t(week ? '可選取的匯出文字' : label)}" readonly spellcheck="false">${escapeHTML(markdown)}</textarea></details>`;
 }
@@ -150,6 +150,20 @@ function personalText(name, label, example, value) {
   return `<div class="field"><label for="profile-${name}">${t(label)}</label>
     <textarea id="profile-${name}" name="${name}" rows="2" placeholder="${escapeHTML(t(example))}">
 ${escapeHTML(value)}</textarea></div>`;
+}
+
+function personalForm(profile) {
+  return `<form id="profile-form" data-section="personal">
+      ${personalText('trainingGoal', '訓練目標', '例：提升臥推重量，增加上胸肌量。', profile.trainingGoal)}
+      ${personalText('background', '訓練習慣', '例：重訓三年，每週四次，每次約九十分鐘。', profile.background)}
+      ${personalText('question', '希望得到的回饋', '例：上斜啞鈴臥推什麼時候適合加重？', profile.question)}
+      ${bodyFields(profile)}
+      <button type="submit" class="primary">${t('儲存個人資料')}</button>
+    </form>`;
+}
+
+export function personalSettings(profile) {
+  return `<section class="card" id="report-profile">${personalForm(profile)}</section>`;
 }
 
 export function renderAiSettings({ weekPicker, profile, hasPlanEdits, weeklyMarkdown, planMarkdown, planReply }) {
@@ -162,13 +176,7 @@ export function renderAiSettings({ weekPicker, profile, hasPlanEdits, weeklyMark
 ${escapeHTML(planReply)}</textarea>
     <button type="button" class="primary" data-action="show-plan-reply">${t('查看修改')}</button></section>
     <details class="card disclosure" id="report-profile"><summary>${t('個人資料')}</summary>
-    <form id="profile-form" data-section="personal">
-      ${personalText('trainingGoal', '訓練目標', '例：提升臥推重量，增加上胸肌量。', profile.trainingGoal)}
-      ${personalText('background', '訓練習慣', '例：重訓三年，每週四次，每次約九十分鐘。', profile.background)}
-      ${personalText('question', '希望得到的回饋', '例：上斜啞鈴臥推什麼時候適合加重？', profile.question)}
-      ${bodyFields(profile)}
-      <button type="submit" class="primary">${t('儲存個人資料')}</button>
-    </form>
+    ${personalForm(profile)}
     </details>
     <section class="card ai-exports"><button type="button" data-action="copy-plan">${t('複製目前課表')}</button>
     ${hasPlanEdits ? `<p class="hint">${t('課表頁有未儲存的修改，這裡複製已儲存版本')}</p>` : ''}
@@ -186,10 +194,10 @@ export function renderSettingForm(page, profile, extra = '') {
       <p><span aria-hidden="true">🔊</span> ${t('App 開著時響鈴')}</p>
       <p><span aria-hidden="true">🔔</span> ${t('切到背景或螢幕鎖定時發通知')}</p>
       <p id="rest-push-hint" class="hint" role="status"></p></section>
-      <section class="card"><div id="shortcut-actions" class="row">${extra}</div>
+      <details class="card disclosure" id="shortcut-settings" open><summary>${t('iPhone 捷徑')}</summary><div id="shortcut-actions" class="row">${extra}</div>
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
       <p class="hint">${t('想在螢幕鎖定時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。')}</p>
-      <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></section>`;
+      <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></details>`;
   } else throw new Error(t('找不到這一頁的設定。'));
   return `<form id="profile-form" data-section="${page}">${fields}
     <div class="setting-save"><button type="submit" class="primary">${t('儲存')}</button></div></form>`;

@@ -1175,6 +1175,8 @@ try {
   await check('階段二假 API：寄碼、登入與同步進度及寄出回饋只在雲端同步子頁', async () => {
     await click('[data-action=cloud-logout]');
     await waitFor("document.querySelector('#cloud-email-form') !== null");
+    assert.doesNotMatch(await evaluate("document.querySelector('#cloud-panel').textContent"), /待同步/, '未登入不寫待同步');
+    assert.equal(await evaluate("document.querySelector('.login-help').open"), false);
     const otp = holdNextCloudRequest('/auth/v1/otp');
     await fill('#cloud-email-form [name=email]', 'a@example.test');
     await evaluate("document.querySelector('#cloud-email-form').requestSubmit()");

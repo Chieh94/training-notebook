@@ -108,9 +108,9 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click(workout + ' [data-action=confirm-row]'); await saved();
     const row = async () => (await readState()).sessions.at(-1).rows[0];
     const initial = await row();
-    const status = () => evaluate(`document.querySelector('${workout} .row-status').textContent`);
-    assert.equal(await status(), '達標');
-    for (const [weight, label, result] of [[12, '未達標', 'unmet'], [16, '達標', 'met']]) {
+    const status = () => evaluate(`document.querySelector('${workout} .unmet-badge')?.textContent ?? ''`);
+    assert.equal(await status(), '');
+    for (const [weight, label, result] of [[12, '未達標', 'unmet'], [16, '', 'met']]) {
       await controls.stock(workout,weight);
       assert.equal(await status(), label);
       await saved();
@@ -477,8 +477,8 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       await expandCards();
       const covered = await evaluate(`(() => {
         const nav = document.querySelector('.bottom-nav');
-        const label = [...document.querySelectorAll('.shared-sides')].at(-1);
-        const row = label.closest('.set-editor');
+        const row = [...document.querySelectorAll('.set-editor')].at(-1);
+        const label = row.querySelector(':scope > span');
         const remove = row.querySelector('[data-action=remove-set]');
         const bounds = row.getBoundingClientRect(), bar = nav.getBoundingClientRect();
         window.scrollBy(0, bounds.top + bounds.height / 2 - (bar.top + bar.height / 2));
@@ -588,7 +588,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(currentProgram(after).days[0].items.find(item => item.id === row).exerciseId, moveNamed('胸靠划船').id);
     assert.deepEqual(after.exercises, fixture.exercises);
   });
-  await check('§18 課表短欄名與左右共用三語在 390 px 保留數字欄寬', async () => {
+  await check('§18 課表短欄名三語、單側動作組號旁不寫左右共用在 390 px 保留數字欄寬', async () => {
     const state = structuredClone(fixture);
     const items = currentProgram(state).days[0].items;
     [items[1], items[2]] = [items[2], items[1]];
@@ -597,14 +597,13 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await mobile(390);
     await load(state);
     await click('[data-tab=plan]');
-    for (const [lang, title, sides] of [
-      ['en', 'Total barbell weight kg', 'Both sides'], ['ja', 'バーベル総重量 kg', '左右共通'], ['zh-Hant', '槓鈴總重 kg', '左右共用'],
+    for (const [lang, title] of [
+      ['en', 'Total barbell weight kg'], ['ja', 'バーベル総重量 kg'], ['zh-Hant', '槓鈴總重 kg'],
     ]) {
       await evaluate(`import('./src/i18n.mjs').then(m => m.setLanguage('${lang}'))`);
       await expandCards();
       assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), title);
-      assert.deepEqual(await evaluate("Array.from(document.querySelector('.shared-sides').parentElement.childNodes, node => node.textContent.trim())"), ['1', sides]);
-      assert.equal(await evaluate("document.querySelector('.plan-item-title').textContent.includes(document.querySelector('.shared-sides').textContent)"), false);
+      assert.deepEqual(await evaluate("[...new Set(Array.from(document.querySelectorAll('.set-editor > span:first-child'), cell => cell.textContent.trim()))].filter(text => !/^\\d+$/.test(text))"), [], lang);
       assert.equal(await evaluate('document.documentElement.scrollWidth'), 390);
       const narrow = await evaluate(`[...document.querySelectorAll('.set-editor input, .set-editor [data-action=open-dumbbell]')]
         .filter(field => !field.closest('[hidden]')).filter(field => field.offsetWidth < 40 || field.getBoundingClientRect().right > innerWidth)
@@ -651,7 +650,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(await value(), '25 lb ⌄');
     assert.match(await evaluate(`document.querySelector('${picker}').getAttribute('aria-label')`), /lb/);
     await controls.manual(card,27.01);
-    await click('#plan-export summary');
+    await click('[data-action=copy-plan]');
     await waitFor("document.querySelector('#plan-markdown').value.includes('27.01 lb')");
     await click('[data-action=save-plan]'); await saved();
     const savedSets = currentProgram(await readState()).days[0].items[0].sets;
@@ -766,7 +765,8 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await controls.manual(second,27.014); await saved();
     await click('[data-action=leave-session]'); await start();
     const [, next] = await rows();
-    assert.match(await text(next + ' [data-action=use-previous]'), /27\.014 lb/);
+    assert.equal(await text(next + ' [data-action=use-previous]'), '27.014×4', '單位看欄名');
+    assert.match(await evaluate(`document.querySelector('${next} [data-action=use-previous]').getAttribute('aria-label')`), /27\.014 lb/);
     await click(next + ' [data-action=use-previous]');
     assert.equal(await text(next + pick), '27.014 lb ⌄');
     await click(next + confirm); await saved();
