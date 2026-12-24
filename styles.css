@@ -1063,3 +1063,49 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   #rest-bar:not(.inline-rest) button { min-height: 38px; }
   #rest-bar:not(.inline-rest) #rest-push-state { display: none; }
 }
+
+/* 課表總覽、長期回顧、改做、貼回課表修改 */
+#main #plan-overview { margin: 0; padding: 0 12px; border-radius: 10px; }
+#plan-overview > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#plan-overview > summary::after { content: '⌄'; color: var(--muted); }
+#plan-overview[open] > summary::after { content: '⌃'; }
+#plan-overview > summary small { margin-inline-start: auto; color: var(--muted); font-weight: 450; }
+.count-table, .review-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.count-table { margin-bottom: 10px; font-size: .88rem; }
+.count-table :is(th, td) { padding: 7px 1px; text-align: center; border-top: 1px solid var(--line); font-weight: 450; }
+.count-table thead th { border-top: 0; color: var(--muted); font-size: .76rem; }
+.count-table :is(th, td):first-child { text-align: start; overflow-wrap: anywhere; }
+.count-table :is(tbody, tfoot tr:first-child) td:last-child { font-weight: 750; }
+.count-table .none { color: var(--muted); opacity: .6; }
+.count-table tfoot tr:first-child > * { border-top-width: 2px; font-weight: 650; }
+.count-table .durations > * { color: var(--muted); font-size: .78rem; }
+.review-weeks { grid-template-columns: repeat(3, 1fr); margin: 12px 0 8px; }
+.review-table { table-layout: fixed; font-size: .84rem; }
+.review-table :is(th, td) { padding: 9px 4px 9px 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); font-weight: 450; overflow-wrap: anywhere; }
+.review-table thead th { color: var(--muted); font-size: .76rem; }
+.review-table tbody th { font-weight: 650; }
+.review-table :is(th, td):first-child { width: 28%; }
+.review-table :is(th, td):last-child { width: 9%; padding-inline-end: 0; text-align: end; }
+.review-table small { display: block; color: var(--muted); font-size: .74rem; font-weight: 450; }
+.review-card details > summary { padding: 12px 0; cursor: pointer; }
+.review-card > .primary { width: 100%; margin-top: 8px; }
+.swap-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin: 6px 0; padding: 0 4px 0 12px; border-radius: 10px; background: var(--pale); font-size: .9rem; }
+.swap-note button { border: 0; background: none; color: var(--green); }
+#swap-choices { margin: 10px 0; }
+#swap-choices .exercise-button { justify-content: flex-start; margin: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+#swap-choices .exercise-button > span:last-child { margin-inline-start: auto; }
+#swap-choices .swap-thumb { display: grid; place-items: center; flex: none; width: 44px; height: 52px; overflow: hidden; color: var(--muted); font-size: .76rem; }
+.plan-reply-card textarea { width: 100%; min-height: 118px; margin: 10px 0; padding: 10px 11px; border: 1px solid #bfcabd; border-radius: 9px; background: white; color: var(--ink); line-height: 1.5; resize: vertical; }
+.plan-reply-card > .primary { width: 100%; }
+.reply-change { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.reply-change input { width: 21px; height: 21px; margin: 2px 0 0; accent-color: var(--green); }
+.reply-change > span { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.reply-change small, .reply-change s { color: var(--muted); }
+.reply-change em { color: var(--green); font-style: normal; font-weight: 700; }
+.reply-change :is(.error, .removal) { color: var(--danger); }
+.setting-row.switch-row { grid-template-columns: 1fr auto; }
+.setting-row.switch-row:disabled { cursor: default; }
+.setting-row .switch { position: relative; width: 46px; height: 28px; border-radius: 14px; background: #b9c4b9; }
+.setting-row .switch::after { content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 22px; height: 22px; border-radius: 50%; background: white; }
+.setting-row[aria-checked=true] .switch { background: var(--green); }
+.setting-row[aria-checked=true] .switch::after { inset-inline-start: 21px; }

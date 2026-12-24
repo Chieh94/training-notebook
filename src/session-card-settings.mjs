@@ -1,5 +1,5 @@
 import { plannedDrop, currentProgram } from './core.mjs';
-import { clearGroup, dropsOf, groupMembership, groupFields, isMainRow, linkNext, removeGroupMember, validDropCount, validSeconds } from './training-groups.mjs';
+import { clearGroup, dropsOf, groupMembership, groupFields, isMainRow, linkNext, removeGroupMember, isReplaced, isSwapped, validDropCount, validSeconds } from './training-groups.mjs';
 
 const findCard = (items, id) => items.find(item => item.id === id);
 const groupIds = (items, id) => groupMembership(items).get(id)?.members.map(member => member.id) ?? [id];
@@ -28,7 +28,7 @@ export function editSessionGroup(session, id, action, seconds) {
 export function remainingDropSets(session, id) {
   const card = findCard(session.plannedItems, id);
   return (card?.sets ?? []).filter(set => !set.warmup && session.rows.filter(row => row.itemId === id && row.setId === set.id)
-    .every(row => !row.confirmed && (!row.dropOf || row.actual.value == null && (row.actual.weight == null || row.exercise.weightBasis === 'bodyweight'))));
+    .every(row => !row.confirmed && !isReplaced(row) && (!row.dropOf || row.actual.value == null && (row.actual.weight == null || row.exercise.weightBasis === 'bodyweight'))));
 }
 
 export function planSessionDrops(session, id, counts) {
@@ -55,7 +55,7 @@ export function writebackOptions(state, session, id, dirty) {
   const card = findCard(session.plannedItems, id);
   const day = currentProgram(state).days.find(day => day.day === session.day);
   const target = day && findCard(day.items, id);
-  const reason = !card ? '臨時加做沒有對應的課表卡' : !target || target.exerciseId !== card.exercise.id ? '課表已找不到這張卡' : dirty ? '課表有未儲存的草稿，請先回課表儲存' : '';
+  const reason = !card ? (session.rows.some(row => row.itemId === id && isSwapped(row)) ? '這次改做的動作沒有對應的課表卡' : '臨時加做沒有對應的課表卡') : !target || target.exerciseId !== card.exercise.id ? '課表已找不到這張卡' : dirty ? '課表有未儲存的草稿，請先回課表儲存' : '';
   const sourceDay = state.programs.find(program => program.id === session.programId)?.days.find(day => day.day === session.day);
   const peers = session.regrouped?.find(keys => keys.includes(id)) ?? groupIds(session.plannedItems, id);
   const ordered = session.plannedItems.filter(member => peers.includes(member.id)).map(member => member.id);

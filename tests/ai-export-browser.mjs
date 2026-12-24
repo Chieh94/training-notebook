@@ -56,7 +56,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
       ['cloud', 'check-update', 'language', 'backups', 'author'],
-      ['personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut'],
+      ['personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut', 'keep-awake'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
     assert.equal(await text('[data-section=equipment] > span'), '器材與重量');
@@ -162,6 +162,8 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       await openSetting('ai');
       await click('#report-profile > summary');
     };
+    // 貼回課表修改的卡片排在個人資料之前，畫面加高讓欄位一開始就看得到。
+    await send('Emulation.setDeviceMetricsOverride', { width:390, height:1100, deviceScaleFactor:1, mobile:true });
     await openProfile();
     const afterPaint = () => evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
     const resizeKeyboard = async (height, offsetTop) => {
@@ -227,6 +229,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     } finally {
       await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
       if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
+      await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     }
   });
   await check('週報整合個人資料，跨週保留草稿，儲存後週報與課表均採用相同背景', async () => {

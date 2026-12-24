@@ -3,11 +3,11 @@ import { appendLibraryExercises, displayExerciseName, isEarlySeedOrigin, library
 import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, usesKettlebell, weightBasisLabel } from './plan-equipment.mjs';
 export { WEIGHT_BASES, planEquipmentChoices };
 import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
-import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
+import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasSwap, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { archivedRecordRows } from './archive.mjs';
-import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
+import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
@@ -31,7 +31,9 @@ export const AUTO_PROGRESSION_VERSION = 22;
 export const COMPACT_ROWS_VERSION = 23;
 // 格式 24（P312）：一年以前的訓練壓成每週摘要（archive），保留歷史圖表點與歷來最佳。
 export const ARCHIVE_VERSION = 24;
-export const SCHEMA_VERSION = ARCHIVE_VERSION;
+// 格式 25：訓練中可把還沒做的計畫組改做別的動作（replacedBy／replaces）。
+export const SWAP_VERSION = 25;
+export const SCHEMA_VERSION = SWAP_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -818,7 +820,7 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   const beforeActivation = programsBeforeActivation(state.programs, day, plan);
   let latest = null;
   for (const session of state.sessions) {
-    if (session.progressionPaused || session.lightDay || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
+    if (session.progressionPaused || session.lightDay || hasSwap(session, itemId) || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
     if (isWalk(item.exercise.mode) && !session.rows.some(row => row.itemId === itemId && isMainRow(row) && row.confirmed && rowMode(row) === item.exercise.mode && walkTarget(row) != null)) continue;
     if (beforeActivation || session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
   }
@@ -900,7 +902,7 @@ export function addSetToItem(session, itemId, state = { sessions: [] }) {
 // P305：只移除還沒確認過的加做組（單側左右一起移除）。
 export function removeExtraSet(session, rowId) {
   const row = session.rows.find(entry => entry.id === rowId);
-  if (!row?.added) return session;
+  if (!row?.added || isSwapped(row)) return session;
   const group = session.rows.filter(entry => entry.itemId === row.itemId && entry.setId === row.setId);
   if (group.some(entry => entry.confirmed || entry.confirmedAt || entry.confirmedBeforeTracking)) return session;
   return { ...session, rows: session.rows.filter(entry => !group.includes(entry)) };
@@ -923,6 +925,59 @@ export function addExtraRows(session, exercise, count = 1, history = [], bodywei
   if (!exercise.trackRack) return next;
   const previous = previousRackPosition(earlierSessions(state.sessions, session), exercise.id, itemId);
   return setRackPosition(next, itemId, previous);
+}
+
+// 可以改做的列：還沒開始的計畫組，含它的左右側與遞減段。
+export function swappableRows(session, itemId) {
+  const rows = session.rows.filter(row => row.itemId === itemId && !row.added && !isReplaced(row));
+  const started = new Set(rows.filter(row => row.confirmed || row.confirmedAt || row.confirmedBeforeTracking).map(row => row.setId));
+  return rows.filter(row => !started.has(row.setId));
+}
+
+export function swapExercise(session, itemId, exercise, state) {
+  if (session.ended || groupMembership(session.plannedItems).has(itemId)) return session;
+  const replaced = swappableRows(session, itemId);
+  const main = replaced.filter(row => isMainRow(row) && !row.warmup);
+  const sets = [...new Set(main.map(row => row.setId))];
+  if (!sets.length) return session;
+  const next = addExtraRows(session, exercise, sets.length, state);
+  const known = new Set(session.rows), marked = new Set(replaced);
+  const added = next.rows.filter(row => !known.has(row)).map(row => ({ ...row, replaces: itemId }));
+  const swapId = added[0].itemId;
+  const rows = session.rows.map(row => marked.has(row) ? { ...row, replacedBy: swapId } : row);
+  rows.splice(rows.findLastIndex(row => row.itemId === itemId) + 1, 0, ...added);
+  const result = { ...next, rows };
+  // 上次沒有做過的組，先帶入原本的目標次數；重量留白。
+  const previous = previousExercise(state.sessions, result, added[0].exercise);
+  const setIds = [...new Set(added.map(row => row.setId))];
+  result.rows = rows.map(row => {
+    if (row.itemId !== swapId || previous?.byRowId.has(row.id)) return row;
+    const source = main.find(entry => entry.setId === sets[setIds.indexOf(row.setId)]);
+    return source.exercise.mode === row.exercise.mode && filled(source.target.value)
+      ? updateRow(row, { ...row.actual, value: source.target.value }, false) : row;
+  });
+  return result;
+}
+
+export function canRevertSwap(session, swapId) {
+  const rows = session.rows.filter(row => row.itemId === swapId);
+  return !session.ended && rows.some(isSwapped) && !rows.some(row => row.confirmed || row.confirmedAt || row.confirmedBeforeTracking);
+}
+
+export function revertSwap(session, swapId) {
+  if (!canRevertSwap(session, swapId)) return session;
+  const next = { ...session, rows: session.rows.filter(row => row.itemId !== swapId).map(row => {
+    if (row.replacedBy !== swapId) return row;
+    const { replacedBy, ...original } = row;
+    return original;
+  }) };
+  for (const key of ['rackPositions', 'cardMeasures']) {
+    if (!Object.hasOwn(session[key] ?? {}, swapId)) continue;
+    const { [swapId]: removed, ...rest } = session[key];
+    next[key] = rest;
+    if (key === 'cardMeasures' && !Object.keys(rest).length) delete next[key];
+  }
+  return next;
 }
 
 export function rowStatus(row) {
@@ -1001,7 +1056,7 @@ export function saveSession(state, session) {
     saved.rows.some(row => !isMainRow(row) || Object.hasOwn(row.exercise, 'sideRestSeconds'));
   const usesCardMeasures = saved.cardMeasures || saved.regrouped || saved.dropPlan || saved.rows.some(row => row.actual.walkMode || row.actual.stockUnit);
   const schemaVersion = Math.max(state.schemaVersion, usesCardMeasures ? CARD_MEASURES_VERSION : 0, hasCardEquipment ? EQUIPMENT_VERSION : 0, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
-    usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0);
+    usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0, saved.rows.some(isReplaced) ? SWAP_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
@@ -1131,16 +1186,16 @@ const plannedWarmup = row => row.plannedWarmup ?? row.warmup;
 
 export function sessionSummary(session) {
   return session.rows.reduce((summary, row) => {
-    if (!isMainRow(row)) return summary;
+    if (!isMainRow(row) || isReplaced(row)) return summary;
     const amount = fraction(row);
     const status = rowStatus(row);
-    if (!row.added && !plannedWarmup(row)) {
+    if (isPlannedRow(row) && !plannedWarmup(row)) {
       summary.planned += amount;
       if (!status.done || row.warmup) summary.incomplete += amount;
     }
     if (status.done && !row.warmup) {
       summary.actual += amount;
-      if (row.added) summary.added += amount;
+      if (!isPlannedRow(row)) summary.added += amount;
       if (status.status === 'unmet') summary.unmet += amount;
     }
     return summary;
@@ -1238,17 +1293,17 @@ export function recordRows(sessions, seeds = []) {
 }
 
 export function recordSetLabel(session, row, translate = sourceText) {
-  const rows = session.rows.filter(entry => isMainRow(entry) && !entry.warmup && entry.exercise.id === row.exercise.id);
+  const rows = session.rows.filter(entry => isMainRow(entry) && !entry.warmup && !isReplaced(entry) && entry.exercise.id === row.exercise.id);
   const items = [...new Set(rows.map(entry => entry.itemId))];
   const sets = [...new Set(rows.filter(entry => entry.itemId === row.itemId).map(entry => entry.setId))];
   const item = items.length > 1 ? ` · ${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })}` : '';
   const setKey = row.side === 'left' ? '第 {number} 組左' : row.side === 'right' ? '第 {number} 組右' : '第 {number} 組';
   const set = translate(setKey, { number: sets.indexOf(row.setId) + 1 });
-  return `${displayExerciseName(row.exercise, translate)}${item} · ${set}${row.added ? translate('（加做）') : ''}`;
+  return `${displayExerciseName(row.exercise, translate)}${item} · ${set}${isSwapped(row) ? translate('（改做）') : row.added ? translate('（加做）') : ''}`;
 }
 
 export function statistics(sessions) {
-  const rows = sessions.flatMap(session => session.rows).filter(row => isMainRow(row) && (!row.warmup || (!row.added && !plannedWarmup(row))));
+  const rows = sessions.flatMap(session => session.rows).filter(row => isMainRow(row) && !isReplaced(row) && (!row.warmup || (!row.added && !plannedWarmup(row))));
   const done = rows.filter(row => !row.warmup && rowStatus(row).done);
   const muscleGroups = new Map();
   const sideGroups = new Map();
@@ -1269,7 +1324,7 @@ export function statistics(sessions) {
     rpe: rpeSummary(rows),
     muscles: [...muscleGroups].map(([muscle, group]) => ({
       muscle,
-      planned: group.filter(row => !row.added && !plannedWarmup(row)).reduce((sum, row) => sum + fraction(row), 0),
+      planned: group.filter(row => isPlannedRow(row) && !plannedWarmup(row)).reduce((sum, row) => sum + fraction(row), 0),
       sets: group.filter(row => !row.warmup && rowStatus(row).done).reduce((sum, row) => sum + fraction(row), 0),
       rpe: rpeSummary(group),
     })),
@@ -1424,7 +1479,7 @@ function bestLoadLabel(result) {
 }
 
 function rowTable(session, plannedOnly = false) {
-  const rows = session.rows.filter(row => isMainRow(row) && !row.warmup);
+  const rows = session.rows.filter(row => isMainRow(row) && !row.warmup && !isReplaced(row));
   const drops = dropsByParent(session.rows);
   if (!rows.length) return ['無。'];
   const includePlanRpe = session.planIncludesRpe !== false;
@@ -1449,7 +1504,8 @@ function rowTable(session, plannedOnly = false) {
     const key = `${row.itemId}\u0000${row.setId}`;
     if (!setNumbers.has(key)) setNumbers.set(key, [...setNumbers.keys()].filter(value => value.startsWith(`${row.itemId}\u0000`)).length + 1);
     const status = rowStatus(row);
-    let planned = formatRow(row, true, sourceText, includePlanRpe);
+    let planned = isSwapped(row) ? `改做，原計畫 ${session.plannedItems.find(item => item.id === row.replaces).exercise.name}`
+      : formatRow(row, true, sourceText, includePlanRpe);
     let actual = plannedOnly ? '—' : `${formatRow(row)}${!row.confirmed ? '（預填／未確認）' : ''}`;
     let rack = '';
     if (withSetRack.has(row.itemId)) {
@@ -1461,7 +1517,7 @@ function rowTable(session, plannedOnly = false) {
     if (!plannedOnly) for (const drop of drops.get(row.id) ?? []) {
       if (rowStatus(drop).done) actual += ' → 遞減 ' + formatRow(drop, false, sourceText, false);
     }
-    const name = `${group ? group.prefix + ' ' : ''}${row.exercise.name}${rack}・項目 ${itemNumbers.get(row.itemId)} 第 ${setNumbers.get(key)} 組${row.added ? '（加做）' : ''}${!row.added && !plannedWarmup(row) && row.warmup ? '（原計畫正式組未完成）' : ''}${!row.added && plannedWarmup(row) && !row.warmup ? '（原計畫熱身組）' : ''}`;
+    const name = `${group ? group.prefix + ' ' : ''}${row.exercise.name}${rack}・項目 ${itemNumbers.get(row.itemId)} 第 ${setNumbers.get(key)} 組${isSwapped(row) ? '（改做）' : row.added ? '（加做）' : ''}${!row.added && !plannedWarmup(row) && row.warmup ? '（原計畫正式組未完成）' : ''}${!row.added && plannedWarmup(row) && !row.warmup ? '（原計畫熱身組）' : ''}`;
     lines.push(`| ${markdownText(name)} | ${markdownText(row.exercise.muscle)} | ${MODES[rowMode(row)]}／${exportWeightBasis(interpretedRow(row).exercise)} | ${sideLabel(row.side)} | ${markdownText(planned)} | ${markdownText(actual)} | ${plannedOnly ? '未完成' : STATUS_LABELS[status.status]} |`);
   }
   if (!plannedOnly) {
@@ -1668,7 +1724,9 @@ function weeklyProgression(state, summary) {
       if (!result) { lines.push(title + '這次沒有目前記法的正式組紀錄。'); continue; }
       lines.push(title + ruleNumber(item) + '。' + (result.action === 'ongoing' ? '進行中。' : progressionResultText(item, result)));
     }
-    const extras = new Set(session.rows.filter(row => row.added && !row.warmup && !session.plannedItems.some(item => item.id === row.itemId)).map(row => row.exercise.name));
+    const swaps = new Map(session.rows.filter(isSwapped).map(row => [row.itemId, row]));
+    for (const row of swaps.values()) lines.push(`- ${markdownText(row.exercise.name)}：改做，原計畫 ${markdownText(session.plannedItems.find(item => item.id === row.replaces).exercise.name)}，只列實績。`);
+    const extras = new Set(session.rows.filter(row => row.added && !swaps.has(row.itemId) && !row.warmup && !session.plannedItems.some(item => item.id === row.itemId)).map(row => row.exercise.name));
     for (const name of extras) lines.push(`- ${markdownText(name)}：臨時加做，只列實績。`);
     lines.push('');
   }

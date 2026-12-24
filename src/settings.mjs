@@ -47,7 +47,10 @@ function settingRow(page, detail = '', note = '') {
     <span class="setting-detail">${note || escapeHTML(detail)}</span><span aria-hidden="true">›</span></button>`;
 }
 
-export function settingsList(profile, cloudNote, pushEnabled = false, checking = false) {
+export function settingsList(profile, cloudNote, pushEnabled = false, checking = false, keepAwake) {
+  const awake = keepAwake?.supported
+    ? `<button type="button" class="setting-row switch-row" data-action="keep-awake" role="switch" aria-checked="${keepAwake.enabled()}"><span>${t('訓練中螢幕不關')}</span><span class="switch" aria-hidden="true"></span></button>`
+    : `<button type="button" class="setting-row switch-row" disabled><span>${t('訓練中螢幕不關')}</span><span class="setting-detail">${t('這台裝置不支援')}</span></button>`;
   const progression = `<button type="button" class="setting-row" data-action="progression-defaults" aria-haspopup="dialog">
     <span>${t('全域升降重規則')}</span><span class="setting-detail"></span><span aria-hidden="true">›</span></button>`;
   const personal = `<button type="button" class="setting-row" data-action="personal-info"><span>${t('個人資料')}</span><span aria-hidden="true">›</span></button>`;
@@ -56,7 +59,7 @@ export function settingsList(profile, cloudNote, pushEnabled = false, checking =
     ['系統設定', settingRow('cloud', '', cloudNote) + update + settingRow('language', languages[getLanguage()]) + settingRow('backups') + settingRow('author')],
     ['訓練',personal + settingRow('exercises') + progression
       + settingRow('equipment', t('槓鈴、槓片、啞鈴、壺鈴'))
-      + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑'))],  ];
+      + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑')) + awake],  ];
   return `<div class="settings-list">${groups.map(([title,html])=>`<section><h2>${t(title)}</h2><div class="settings-group">${html}</div></section>`).join('')}</div>`;
 }
 
@@ -149,11 +152,15 @@ function personalText(name, label, example, value) {
 ${escapeHTML(value)}</textarea></div>`;
 }
 
-export function renderAiSettings({ weekPicker, profile, hasPlanEdits, weeklyMarkdown, planMarkdown }) {
+export function renderAiSettings({ weekPicker, profile, hasPlanEdits, weeklyMarkdown, planMarkdown, planReply }) {
   return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('週報')}</h2>${weekPicker}</div>
     <button type="button" class="primary" data-action="copy-week">${t('複製週報')}</button>
     ${exportPreview('week', weeklyMarkdown)}</section>
+    <section class="card plan-reply-card"><h2 class="no-margin">${t('貼回課表修改')}</h2>
+    <textarea id="plan-reply" rows="5" aria-label="${t('貼回課表修改')}" placeholder="${t('貼上 AI 回覆的「【課表修改】」那一段')}" spellcheck="false">
+${escapeHTML(planReply)}</textarea>
+    <button type="button" class="primary" data-action="show-plan-reply">${t('查看修改')}</button></section>
     <details class="card disclosure" id="report-profile"><summary>${t('個人資料')}</summary>
     <form id="profile-form" data-section="personal">
       ${personalText('trainingGoal', '訓練目標', '例：提升臥推重量，增加上胸肌量。', profile.trainingGoal)}

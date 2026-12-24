@@ -6,13 +6,13 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ARCHIVE_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ARCHIVE_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, verifyArchive } from './retention.mjs';
 import { mergeStates, sameData } from './merge.mjs';
-import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
+import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
 const DB_NAME = 'personal-strength';
 const MODES = ['reps', 'steps', 'seconds', 'distance', 'time'];
@@ -479,6 +479,14 @@ function validateDocument(state, version) {
       object(row.weightInterpretation, '重量口徑判讀');
       const expected = weightInterpretation(row.exercise, row.actual);
       if (row.weightInterpretation.loadKind !== expected.loadKind || row.weightInterpretation.effectiveWeight !== expected.effectiveWeight) fail('重量口徑判讀與原值不符');
+      // 改做：原列與改做的列互相指向，兩邊缺一不可。
+      if (isReplaced(row) || isSwapped(row)) {
+        if (version < SWAP_VERSION) fail('不支援的資料格式版本');
+        const [own, other] = isReplaced(row) ? ['replacedBy', 'replaces'] : ['replaces', 'replacedBy'];
+        if (Object.hasOwn(row, other) || row.added !== isSwapped(row) || (isReplaced(row) && row.confirmed) ||
+            (isSwapped(row) && planIds.has(row.itemId)) ||
+            !session.rows.some(entry => entry.itemId === row[own] && entry[other] === row.itemId)) fail('改做的組與原計畫不符');
+      }
       if (row.added && !session.plannedItems.some(item => item.id === row.itemId)) {
         if (extraSideRests.has(row.itemId) && extraSideRests.get(row.itemId) !== row.exercise.sideRestSeconds) fail('休息秒數');
         extraSideRests.set(row.itemId, row.exercise.sideRestSeconds);
@@ -488,7 +496,7 @@ function validateDocument(state, version) {
         if (version < TRAINING_GROUP_VERSION || !parent || parent.warmup || parent.plannedWarmup ||
             !Number.isInteger(row.dropIndex) || row.dropIndex < 1 || row.dropIndex > 3 ||
             row.itemId !== parent.itemId || row.setId !== parent.setId || row.side !== parent.side ||
-            row.added !== parent.added || row.warmup || row.plannedWarmup || row.actual.rpe !== null ||
+            row.added !== parent.added || row.replacedBy !== parent.replacedBy || row.replaces !== parent.replaces || row.warmup || row.plannedWarmup || row.actual.rpe !== null ||
             row.bodyweightReference !== parent.bodyweightReference || !sameProgressionConfig(row.exercise, parent.exercise) ||
             !sameProgressionConfig(row.target, { value: null, weight: null, rpe: null })) fail('遞減子列與主組不符');
         if (!drops.has(parent.id)) drops.set(parent.id, []);
@@ -514,7 +522,7 @@ function validateDocument(state, version) {
     for (const rows of pairs.values()) {
       const first = rows[0];
       if (first.exercise.unilateral) {
-        if (rows.length !== 2 || new Set(rows.map(r => r.side)).size !== 2 || rows.some(r => !r.exercise.unilateral || r.added !== first.added || ['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral'].some(key => r.exercise[key] !== first.exercise[key]))) fail('單側組必須保留一致的左右動作快照');
+        if (rows.length !== 2 || new Set(rows.map(r => r.side)).size !== 2 || rows.some(r => !r.exercise.unilateral || r.added !== first.added || r.replacedBy !== first.replacedBy || r.replaces !== first.replaces || ['id', 'name', 'mode', 'muscle', 'weightBasis', 'unilateral'].some(key => r.exercise[key] !== first.exercise[key]))) fail('單側組必須保留一致的左右動作快照');
       } else if (rows.length !== 1) fail('雙側組重複');
     }
     const day = program.days[session.day - 1];

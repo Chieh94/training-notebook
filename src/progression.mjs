@@ -1,6 +1,6 @@
 import { validStockList, calculatePlates, dumbbellDisplayWeight, dumbbellWeights, kettlebellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
-import { isMainRow } from './training-groups.mjs';
+import { isMainRow, isReplaced } from './training-groups.mjs';
 import { usesKettlebell, libraryEquipmentId, needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
 import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
@@ -193,6 +193,9 @@ const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value
 export const hasProgressionRecord = session => session.counted && session.rows.some(row => isMainRow(row) && confirmedResult(row));
 
 // P181 A：同課表日後續已計次即可證明前場結束；同日期依首次計次順序，不寫回場次。
+// 有任何一組改做別的動作時，這張課表卡那一場不參與升降重判定。
+export const hasSwap = (session, itemId) => session.rows.some(row => row.itemId === itemId && isReplaced(row));
+
 export function isProgressionSessionEnded(sessions, session, asOf) {
   if (session.ended) return true;
   const boundary = sessions.findIndex(other => other.id === session.id);
@@ -916,13 +919,14 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
   }
   const current = snapshot(session);
   if (!current && beforeActivation?.has(session.programId)) return null;
-  if (!current?.progression || session.lightDay) return {
-    action: session.lightDay ? 'light' : 'disabled', reason: translate(session.lightDay ? '本場為輕量日，不計入升降重。' : '當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
+  const swapped = hasSwap(session, itemId);
+  if (!current?.progression || session.lightDay || swapped) return {
+    action: session.lightDay || swapped ? 'light' : 'disabled', reason: translate(session.lightDay ? '本場為輕量日，不計入升降重。' : swapped ? '這次改做別的動作，不計入升降重。' : '當時未記錄升降重規則'), successes: 0, failures: 0, maxRpe: null,
     rpeCount: 0, expectedRows: 0, baseWeight: null, baseSource: null, unit: null, choices: [],
   };
   const boundary = sessions.findIndex(other => other.id === session.id);
   const options = bodyweightOptions(current.exercise, {}, catalog);
-  const chronological = sessions.filter((other, i) => other.id !== session.id && !other.progressionPaused && !other.lightDay && hasProgressionRecord(other) &&
+  const chronological = sessions.filter((other, i) => other.id !== session.id && !other.progressionPaused && !other.lightDay && !hasSwap(other, itemId) && hasProgressionRecord(other) &&
     (other.date < session.date || (other.date === session.date && (boundary < 0 || i < boundary))))
     .sort((a, b) => a.date.localeCompare(b.date));
   let priorIdentity = null, priorActual = null, successes = 0, failures = 0;

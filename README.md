@@ -71,7 +71,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 
 - 單元測試：`npm test`，涵蓋資料、統計、週報、升降重、同步、計時、封存與離線快取版本。
 - 瀏覽器測試：`npm run check:browser`，使用電腦已安裝的 Chrome／Edge、獨立設定檔與假的雲端服務，不會連到正式 Supabase。找不到瀏覽器時用 `BROWSER_PATH` 指定執行檔。
-- 瀏覽器測試分成 `archive`、`tabs`、`rescue`、`speed`、`usability`、`cards`、`login`、`main` 八部分，可用 `BROWSER_CHECK_PART` 只跑其中一部分。畫面與結果保留於 `.local/`，不加入 Git。
+- 瀏覽器測試分成 `archive`、`tabs`、`rescue`、`speed`、`usability`、`features`、`cards`、`login`、`main` 九部分，可用 `BROWSER_CHECK_PART` 只跑其中一部分。畫面與結果保留於 `.local/`，不加入 Git。
 - 推送到 GitHub 或開 PR 時，`.github/workflows/test.yml` 會自動跑單元測試，結果顯示在提交旁與 Actions 頁。GitHub Pages 是分開的流程，**測試失敗不會擋下正式站更新**，所以推送前仍要先在本機跑完兩種測試。
 
 ## 維護
@@ -84,6 +84,8 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - `src/progression.mjs`、`src/progression-ui.mjs`：升降重計算與畫面。
 - `src/sync.mjs`、`src/supabase.mjs`、`src/merge.mjs`：雲端同步、登入與 API、兩分頁合併。
 - `src/retention.mjs`、`src/archive.mjs`：一年前訓練的每週摘要與舊課表版本清理。
+- `src/plan-import.mjs`、`src/plan-overview.mjs`、`src/review.mjs`：貼回 AI 的課表修改、課表總覽、長期回顧。
+- `src/wake-lock.mjs`：訓練中螢幕不關；預設關閉，只存在這台裝置。
 - `src/drafts.mjs`、`src/rescue.mjs`：未存草稿與資料讀不出來時的救援畫面。
 - `src/library.mjs`、`src/exercise-figures.mjs`：動作庫與動作圖。
 - `src/i18n*.mjs`：三種語言的文字；三種語言的項目與變數必須一致。
@@ -92,7 +94,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - `supabase/schema.sql`：使用者在指定專案 SQL Editor 執行的建表、函式及權限。
 - `src/app.mjs`、`styles.css`：手機與桌面操作。
 - `src/pwa.mjs`、`sw.js`：離線殼與更新檢查；不修改訓練資料。
-- 本版可讀取資料格式 1–24（`src/core.mjs` 的 `SCHEMA_VERSION`）。格式 1–4 讀入時會升級；新建資料是格式 19，用到較新的功能時才升到需要的格式，例如封存每週摘要用 24。舊版 App 遇到較新格式會提示更新。改動格式時要同時更新 `src/storage.mjs` 的檢查與相容測試。
+- 本版可讀取資料格式 1–25（`src/core.mjs` 的 `SCHEMA_VERSION`）。格式 1–4 讀入時會升級；新建資料是格式 19，用到較新的功能時才升到需要的格式，例如封存每週摘要用 24，訓練中改做別的動作用 25。舊版 App 遇到較新格式會提示更新。改動格式時要同時更新 `src/storage.mjs` 的檢查與相容測試。
 - 修改離線資源後，執行 `node tools/cache-version.mjs --write`，再跑 `node --test`。快取版本由資源清單與內容雜湊產生；忘記更新版本會讓測試失敗。換版後清掉舊版快取，但保留動作圖，也不清除 IndexedDB。
 
 雲端同步使用指定 Supabase 專案與公開金鑰，直接呼叫 API，不載入外部程式庫。同步資訊留在本機，不放進 JSON；匯入或還原會成為新的本機修改。雲端每個帳號只讀自己的資料，寫入經修訂號檢查的函式；一般歷史最多 5 份（最近 2 份，加上另外 3 個最近日期各最後 1 份，P319），衝突副本保留最新 5 份（P313）。逐組紀錄保留最近 52 週，更早的訓練壓成每週摘要（P312），同時清理一年前就被取代、現存資料都用不到的課表版本（P325），清理前先留完整備份；同步時先比版本號，雲端較新才下載整份（P314）。

@@ -75,7 +75,7 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
       await load(base);
       assert.deepEqual(await chartNames(), ['槓鈴臥推', '硬舉']);
       const before = await editSeq();
-      assert.equal(await evaluate(`document.querySelector('.week-card').nextElementSibling.contains(document.querySelector('${edit}'))
+      assert.equal(await evaluate(`document.querySelector('.week-card').nextElementSibling.matches('.review-card') && document.querySelector('.review-card').nextElementSibling.contains(document.querySelector('${edit}'))
         && document.querySelector('${edit}').parentElement.nextElementSibling.matches('.history-charts')`), true);
       await click(edit);
       assert.deepEqual(await order(), [bench, dead]);

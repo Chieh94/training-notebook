@@ -137,4 +137,6 @@ export const settingsStrings = {
   '{sessions} 次訓練 · {plans} 個課表版本': ['Workouts: {sessions} · Plan versions: {plans}', 'トレーニング {sessions} 回 · プラン {plans} 版'],
   '已還原這份資料；還原前的資料也已自動備份。': ['Data restored. The previous data was backed up.', '復元しました。復元前のデータも自動バックアップしました。'],
   '匯入完成；原本的資料可在自動備份中找回。': ['Import complete. Your previous data is in automatic backups.', 'インポートしました。元のデータは自動バックアップから復元できます。'],
+  '訓練中螢幕不關': ['Keep screen on while training', 'トレーニング中は画面を消さない'],
+  '這台裝置不支援': ['Not supported on this device', 'この端末は非対応'],
 };

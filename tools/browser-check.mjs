@@ -27,6 +27,7 @@ import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { legacyState } from '../tests/fixtures.mjs';
 import { checkSaveSpeed } from '../tests/save-speed-browser.mjs';
 import { checkUsability } from '../tests/usability-browser.mjs';
+import { checkFiveFeatures } from '../tests/five-features-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
@@ -322,9 +323,9 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
-  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、cards、login、main 八部分互不相依，可同時各跑一份。
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、cards、login、main 九部分互不相依，可同時各跑一份。
   const part = process.env.BROWSER_CHECK_PART;
-  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
   const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
   if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
@@ -334,6 +335,7 @@ try {
   if (runs('speed')) await checkSaveSpeed({ check, fresh, evaluate, send, click, waitFor, readState });
   keepDrafts = false;
   if (runs('usability')) await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset });
+  if (runs('features')) await checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   if (runs('cards')) {
   await onFixtureDate(() => checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot}));
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });

@@ -4,6 +4,10 @@ import { t } from './i18n.mjs';
 export const TRAINING_GROUP_VERSION = 18;
 export const groupKeys = ['group', 'transitionSeconds', 'roundRestSeconds'];
 export const isMainRow = row => !Object.hasOwn(row, 'dropOf');
+// 這次改做別的動作：原本沒做的計畫列留著並指向改做的項目，改做的列取代它們成為計畫組。
+export const isReplaced = row => Object.hasOwn(row, 'replacedBy');
+export const isSwapped = row => Object.hasOwn(row, 'replaces');
+export const isPlannedRow = row => !row.added || isSwapped(row);
 export const validSeconds = value => Number.isSafeInteger(value) && value >= 0;
 export const validDropCount = value => Number.isInteger(value) && value >= 0 && value <= 3;
 export const dropsOf = (rows, id) => rows.filter(row => row.dropOf === id).sort((a, b) => a.dropIndex - b.dropIndex);
@@ -134,7 +138,7 @@ export function moveGroupMember(items, from, to) {
 }
 
 const done = row => row.confirmed && Number.isFinite(row.actual.value);
-const formal = row => isMainRow(row) && !row.warmup;
+const formal = row => isMainRow(row) && !row.warmup && !isReplaced(row);
 
 export function latestDropParent(session, itemId) {
   const candidates = session.rows.filter(row => formal(row) && !row.plannedWarmup && row.itemId === itemId && done(row));

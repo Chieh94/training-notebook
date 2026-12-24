@@ -5,7 +5,7 @@ import { convertedStep, inputWeightUnit, interpretedRow, isWalk, originalWeight,
 import { editSessionGroup, planSessionDrops, remainingDropSets, writebackDays, writebackOptions } from './session-card-settings.mjs';
 import * as core from './core.mjs';
 import { localDate } from './core.mjs';
-import { clearGroup, dropsByParent, dropsOf, groupFields, groupMembership, insertBeforeGroup, isMainRow, latestDropParent, linkNext, moveGroupMember, nextRowLabel, removeGroupMember, restAfterRow, setNumber } from './training-groups.mjs';
+import { clearGroup, dropsByParent, dropsOf, groupFields, groupMembership, insertBeforeGroup, isMainRow, isReplaced, isSwapped, latestDropParent, linkNext, moveGroupMember, nextRowLabel, removeGroupMember, restAfterRow, setNumber } from './training-groups.mjs';
 import { BAR_AND_ORIGIN_VERSION, KETTLEBELL_VERSION, usesKettlebell, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
 import { createRestTimer, firstEffectiveConfirmation, restClock, shortcutURL } from './rest.mjs';
 import { createHomeGuide } from './home-guide.mjs';
@@ -27,6 +27,10 @@ import { createSyncController } from './sync.mjs';
 import { createCloudUI } from './cloud-ui.mjs';
 import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
+import { createKeepAwake } from './wake-lock.mjs';
+import { planOverview } from './plan-overview.mjs';
+import { parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from './plan-import.mjs';
+import { REVIEW_WEEKS, longReview, reviewMarkdown } from './review.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
 import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, renderAiSettings, exportPreview } from './settings.mjs';
@@ -58,6 +62,10 @@ const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const restBar = document.querySelector('#rest-bar');
 const bottomNav = document.querySelector('.bottom-nav');
 const homeGuide = createHomeGuide(document.querySelector('#home-guide'));
+const keepAwake = createKeepAwake({ wakeLock: navigator.wakeLock, storage: (() => { try { return window.localStorage; } catch { return null; } })(),
+  visible: () => !document.hidden, wanted: () => Boolean(activeSession && !activeSession.ended && tab === 'training') });
+document.addEventListener('visibilitychange', () => void keepAwake.sync());
+document.addEventListener('click', () => { if (!keepAwake.active) void keepAwake.sync(); });
 const bellStartGraceMs = 1000;
 let soundContext, lastSoundedDeadline, restRefresh, stopSoundPreview, pendingImmediateSound;
 let timerStorage, timerSourceStorage;
@@ -476,7 +484,7 @@ function visiblePlanMarkdown() {
       set[input.dataset.planField] = NaN;
     }
   }
-  return core.exportPlan(state, { days, draft: planHasEdits() });
+  return withReplyFormat(core.exportPlan(state, { days, draft: planHasEdits() }));
 }
 function updatePlanSaveNote() {
   const note = main.querySelector('.unsaved-note');
@@ -701,6 +709,7 @@ function render() {
   if (settingsPage === 'shortcut') refreshPushSettings();
   updatePlanSaveNote();
   scheduleDrafts();
+  void keepAwake.sync();
   returnFocus(focused);
 }
 function rpeGuide() { return `<details class="rpe-guide"><summary>${t('RPE 對照說明')}</summary><p>${t('10：無法再做　9：還能做 1 下　8：還能做 2 下　7：還能做 3 下　6：還能做 4 下。可用 0.5 表達兩級之間的感受；也可留白。步數、秒數與距離型動作，填寫主觀吃力程度。')}</p></details>`; }
@@ -745,6 +754,10 @@ function homeOverview(day) {
 function sessionExercises(session) {
   const items = new Map((session.plannedItems || []).map(item => [item.id, item.exercise]));
   for (const row of session.rows) if (!items.has(row.itemId)) items.set(row.itemId, row.exercise);
+  // 整張都改做別的動作時，只列實際改做的動作。
+  for (const id of new Set(session.rows.filter(isReplaced).map(row => row.itemId))) {
+    if (session.rows.every(row => row.itemId !== id || isReplaced(row))) items.delete(id);
+  }
   return items;
 }
 function loggedSets(session) {
@@ -952,8 +965,14 @@ function renderSession() {
     if (!groups.has(row.itemId)) groups.set(row.itemId, []);
     groups.get(row.itemId).push(row);
   }
-  const content = [...groups].map(([itemId, rows]) => {
-    const group = membership.get(itemId);
+  // 改做的卡排在原本那張的位置；原本的組全部改做時，原本那張不顯示。
+  const swaps = new Map(activeSession.rows.filter(isSwapped).map(row => [row.itemId, row.replaces]));
+  const order = [...groups.keys()].filter(itemId => !swaps.has(itemId))
+    .flatMap(itemId => [itemId, ...[...swaps].filter(([, original]) => original === itemId).map(([swapId]) => swapId)])
+    .filter(itemId => !groups.get(itemId).length || groups.get(itemId).some(row => !isReplaced(row)));
+  const content = order.map(itemId => {
+    const rows = groups.get(itemId).filter(row => !isReplaced(row));
+    const group = membership.get(itemId), original = swaps.get(itemId);
     const card = activeSession.plannedItems.find(item => item.id === itemId);
     const move = card?.exercise ?? rows[0].exercise;
     const previous = core.previousExercise(state.sessions, activeSession, move);
@@ -981,6 +1000,7 @@ function renderSession() {
         ${move.trackRack && !core.supportsSetRack(move,state) ? `<button type="button" data-action="edit-rack" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('架位 {value}', {value: core.rackPosition(activeSession, itemId) ?? '—'})}</button>` : ''}
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('增減重量')}</button>` : ''}
         <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:displayExerciseName(move)}))}">⋯</button></div></div>
+      ${original ? `<div class="swap-note"><span>${esc(t('原本：{name}', { name: displayExerciseName(sessionItemExercise(original)) }))}</span>${core.canRevertSwap(activeSession, itemId) ? `<button type="button" data-action="revert-swap" data-id="${esc(itemId)}">${t('改回')}</button>` : ''}</div>` : ''}
       ${renderExerciseNote(move)}${formal.length ? headers : ''}
       ${primary.flatMap(parent => [parent, ...(drops.get(parent.id) ?? [])]).map(row => (row.id === skippable?.firstDropId ? skippable.button : '') + (row.warmup && formal.length
         ? (row.confirmed ? `<p class="hint">${t('熱身')} · ${esc(core.formatRow(row, false, t))}</p>` : '')
@@ -1031,7 +1051,7 @@ function skippableDrops(itemId) {
   if (!pending || restedParents.has(parentId)) return null;
   return { firstDropId: pending.id, button: `<button type="button" class="skip-drops" data-action="skip-drops" data-id="${esc(parentId)}">${t('不接遞減，開始休息')}</button>` };
 }
-const removableExtra = row => row.added && isMainRow(row) && row.side !== 'right' && !activeSession.ended &&
+const removableExtra = row => row.added && !isSwapped(row) && isMainRow(row) && row.side !== 'right' && !activeSession.ended &&
   activeSession.rows.every(entry => entry.itemId !== row.itemId || entry.setId !== row.setId || !(entry.confirmed || entry.confirmedAt || entry.confirmedBeforeTracking));
 function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, nativeUnit) {
   const result = core.rowStatus(row);
@@ -1059,7 +1079,7 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
       ${caption ? `<small class="original-weight">${caption}</small>` : row.confirmed && unit && unit !== nativeUnit ? `<small>${unit}</small>` : originalHint(row.exercise,row.actual,unit)}</div>`;
   }
   const numberCell = drop ? `<span class="col-set set-number"><span class="set-index">↘${row.dropIndex}</span></span>` :
-    `<button type="button" class="col-set set-number" aria-pressed="${row.failed}" aria-label="${esc(t('第 {set} 組失敗', {set:setLabel}))}" aria-describedby="set-marks-${id}" data-action="toggle-failed" data-id="${id}"><span class="set-index">${setLabel}</span><span class="set-marks" id="set-marks-${id}">${isRecord ? prBadge() : ''}${row.failed ? `<small class="failed-badge">${t('✗失敗')}</small>` : ''}${row.added ? `<small class="extra-badge">${t('加做')}</small>` : ''}</span></button>`;
+    `<button type="button" class="col-set set-number" aria-pressed="${row.failed}" aria-label="${esc(t('第 {set} 組失敗', {set:setLabel}))}" aria-describedby="set-marks-${id}" data-action="toggle-failed" data-id="${id}"><span class="set-index">${setLabel}</span><span class="set-marks" id="set-marks-${id}">${isRecord ? prBadge() : ''}${row.failed ? `<small class="failed-badge">${t('✗失敗')}</small>` : ''}${row.added && !isSwapped(row) ? `<small class="extra-badge">${t('加做')}</small>` : ''}</span></button>`;
   return `<div class="set-grid session-row ${drop ? 'drop-row' : ''} ${result.done ? 'done' : ''}" data-row="${id}">
     ${numberCell}
     <div class="col-previous">${previousCell}</div>${weight}
@@ -1069,6 +1089,17 @@ function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, native
     ${rack ? `<button type="button" class="set-rack-button" data-action="edit-set-rack" data-id="${id}" data-set-label="${esc(setLabel)}" aria-haspopup="dialog" aria-label="${esc(t('第 {set} 組，{rack}', { set: setLabel, rack }))}">${esc(rack)}</button>` : ''}
     <small class="row-status">${!drop && result.done ? statusLabel(row,result) : removableExtra(row) ? `<button type="button" class="remove-extra" data-action="remove-session-set" data-id="${id}" aria-label="${esc(t('移除{set}',{set:setLabel}))}">✕</button>` : ''}</small>
   </div>`;
+}
+let planOverviewOpen = false;
+function renderPlanOverview() {
+  const { rows, totals, total, durations } = planOverview(planDraft, state);
+  const heads = planDraft.map(({ day }) => `<th scope="col" aria-label="${dayName(day)}">${getLanguage() === 'zh-Hant' ? '一二三四五六七'[day - 1] : day}</th>`).join('');
+  const cells = sets => sets.map(count => count ? `<td>${count}</td>` : '<td class="none">–</td>').join('');
+  return `<details id="plan-overview" class="card disclosure"${planOverviewOpen ? ' open' : ''}><summary><span>${t('課表總覽')}</span><small>${esc(t('每週 {count} 組', { count: total }))}</small></summary>
+    <table class="count-table"><thead><tr><th scope="col">${t('肌群')}</th>${heads}<th scope="col">${t('每週')}</th></tr></thead>
+    <tbody>${rows.map(row => `<tr><th scope="row">${esc(t(row.muscle))}</th>${cells(row.sets)}<td>${row.total}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th scope="row">${t('合計')}</th>${cells(totals)}<td>${total}</td></tr>
+    ${durations.some(minutes => minutes != null) ? `<tr class="durations"><th scope="row">${t('上次時長（分）')}</th>${cells(durations)}<td></td></tr>` : ''}</tfoot></table></details>`;
 }
 function renderPlan() {
   if (exerciseList) return renderExercises();
@@ -1086,6 +1117,7 @@ function renderPlan() {
     `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${countLabel(n)}</option>`).join('');
   return `<div class="plan-page"><div class="plan-day-row">
     <label class="week-days-control"><strong>${t('每週訓練天數')}</strong><select id="day-count" aria-label="${t('每週訓練天數')}">${counts}</select></label>
+    ${renderPlanOverview()}
     <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
@@ -1286,7 +1318,7 @@ async function saveHistoryChartIds(historyChartIds) {
 function renderHistory() {
   const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
   chartCandidates = historyChartCandidates(state, displayExerciseName);
-  return renderWeek() + `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
+  return renderWeek() + renderReview() + `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
     <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"${historyListOpen() ? ' open' : ''}><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.map(session => {
     const sets = core.sessionSummary(session).actual;
     const names = [...sessionExercises(session)].map(([itemId, move]) => {
@@ -1459,6 +1491,25 @@ function renderWeek() {
     <details id="week-muscles"><summary>${t('各肌群組數')}</summary>${rows ? `<table class="data-table"><thead><tr><th>${t('肌群')}</th><th>${t('計畫')}</th><th>${t('實際')}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted">${t('還沒有記錄')}</p>`}</details>
   </section>`;
 }
+let reviewWeeks = 8;
+function currentReview() {
+  return longReview(state, { weeks: reviewWeeks, today: localDate(), featured: featuredHistoryCharts(state, chartCandidates).map(chart => chart.exerciseId) });
+}
+function renderReview() {
+  if (!state.sessions.some(session => session.counted)) return '';
+  const review = currentReview();
+  const names = new Map();
+  for (const line of review.moves) names.set(line.exercise.id, (names.get(line.exercise.id) ?? 0) + 1);
+  const best = entry => entry ? `${esc(core.formatRow(entry.row, false, t, false))}${entry.row.actual.rpe == null ? '' : `<small>RPE ${entry.row.actual.rpe}</small>`}<small>${esc(shortDate(entry.date))}</small>` : '—';
+  const table = moves => `<table class="review-table"><thead><tr><th scope="col">${t('動作')}</th><th scope="col">${t('期初')}</th><th scope="col">${t('期末')}</th><th scope="col">PR</th></tr></thead><tbody>${moves.map(line =>
+    `<tr><th scope="row">${esc(displayExerciseName(line.exercise))}${names.get(line.exercise.id) > 1 ? `<small>${esc(t(weightBasisLabel(line.exercise)))}</small>` : ''}</th><td>${best(line.first)}</td><td>${best(line.last)}</td><td>${line.prs || '–'}</td></tr>`).join('')}</tbody></table>`;
+  const featured = review.moves.filter(line => line.featured), others = review.moves.filter(line => !line.featured);
+  return `<section class="card review-card"><div class="row between"><h2 class="no-margin">${t('長期回顧')}</h2><span class="muted">${esc(shortDate(review.start))}–${esc(shortDate(review.end))}</span></div>
+    <div class="unit-choices review-weeks">${REVIEW_WEEKS.map(weeks => `<button type="button" data-action="review-weeks" data-weeks="${weeks}" aria-pressed="${weeks === reviewWeeks}">${t('{count} 週', { count: weeks })}</button>`).join('')}</div>
+    ${review.moves.length ? `${featured.length ? table(featured) : ''}${others.length ? `<details id="review-others"><summary>${t(featured.length ? '其他 {count} 個動作' : '{count} 個動作', { count: others.length })}</summary>${table(others)}</details>` : ''}
+    ${review.muscles.length ? `<details id="review-muscles"><summary>${t('各肌群平均每週組數')}</summary><table class="data-table"><tbody>${review.muscles.map(entry => `<tr><td>${esc(t(entry.muscle))}</td><td>${entry.average}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    <button type="button" class="primary" data-action="copy-review">${t('複製給 AI')}</button>` : `<p class="muted">${t('這段期間沒有訓練')}</p>`}</section>`;
+}
 function renderShortcutActions(profile) {
   if (restPush.status().enabled) profile = { ...profile, shortcutEnabled: false };
   const shareLabel = t(profile.shortcutEnabled ? '✓ 已設定捷徑' : '加入「健身休息」捷徑');
@@ -1537,7 +1588,7 @@ export function setUpdateChecking(value) {
   }
 }
 function renderProfile() {
-  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled, updateChecking);
+  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled, updateChecking, keepAwake);
   if (settingsPage === 'language') return languageSettings();
   if (settingsPage === 'cloud') return cloudUI.render();
   if (settingsPage === 'backups') return renderBackupPage();
@@ -1548,7 +1599,8 @@ function renderProfile() {
     return renderAiSettings({
       weekPicker: datePill(t('選擇週內任一天'), reportWeekRange(aiView.date), aiView.date, 'id="week-date"'),
       profile: { ...savedProfile, ...aiView.drafts }, hasPlanEdits: planHasEdits(),
-      weeklyMarkdown: core.exportWeekly(state, aiView.date, today), planMarkdown: core.exportPlan(state),
+      weeklyMarkdown: withReplyFormat(core.exportWeekly(state, aiView.date, today)), planMarkdown: withReplyFormat(core.exportPlan(state)),
+      planReply: aiView.reply ?? '',
     });
   }
   const extra = settingsPage === 'shortcut' ? renderShortcutActions(savedProfile) : '';
@@ -2120,20 +2172,25 @@ function showSessionOptions(itemId, page = 'main') {
   const formal = (card?.sets ?? []).filter(set => !set.warmup);
   const last = latestDropParent(activeSession,itemId);
   const side = card?.sideRestSeconds ?? move.sideRestSeconds ?? 0;
-  const titles = {main:'進階選項',rest:'休息時間',group:'組合動作',drops:'遞減組',note:'動作備註',write:'也套用到課表'};
+  const titles = {main:'進階選項',swap:'這次改做',rest:'休息時間',group:'組合動作',drops:'遞減組',note:'動作備註',write:'也套用到課表'};
   const actionRow = (to,label,value,scope) => `<button class="advanced-row" data-action="advanced-page" data-page="${to}"><b>${t(label)}</b><span>${esc(value)}</span><small>${t(scope)}</small></button>`;
   const back = `<button type="button" data-action="advanced-page" data-page="main">${t('返回')}</button>`;
   const footer = label => `<div class="advanced-footer">${back}<button type="submit" class="primary">${t(label)}</button></div>`;
   const restField = (key,label,value,step) => `<label class="time-control"><span>${t(label)}</span><button type="button" data-action="adjust-seconds" data-key="${key}" data-delta="-${step}">−${step} ${t('秒')}</button><input name="${key}" value="${value}" ${secondsAttributes}><button type="button" data-action="adjust-seconds" data-key="${key}" data-delta="${step}">+${step} ${t('秒')}</button></label>`;
   let content;
   if (page === 'main') {
+    const swappable = !activeSession.ended && core.swappableRows(activeSession,itemId).some(row => isMainRow(row) && !row.warmup);
     content = `<p class="hint">${[move.muscle,MODES[move.mode],weightBasisLabel(move,state)].map(key=>esc(t(key))).join(' · ')}</p>
+      ${swappable ? actionRow('swap','這次改做別的動作','›','本次') : ''}
       ${actionRow('rest','組間休息',restClock(move.restSeconds),'本次')}
       ${actionRow('group','組合動作',groupName,'本次')}
       ${actionRow('drops','遞減組',last ? t('第 {number} 組可接',{number:setNumber(activeSession.rows,last)}) : t('設定'),'本次')}
       ${actionRow('note','動作備註',move.note || t('新增'),'所有課表')}
       ${reason ? `<p class="hint">${t(reason)}</p>` : ''}
       <div class="advanced-footer"><button data-action="advanced-plan" ${write.target ? '' : 'disabled'}>${t('編輯這張課表')}</button><button data-action="advanced-page" data-page="write" ${reason ? 'disabled' : ''}>${t('也套用到課表')}</button></div>`;
+  } else if (page === 'swap') {
+    content = group ? `<p>${t('先從組合移出這張，才能改做別的動作。')}</p>${footerBack(back)}`
+      : `<label class="field"><span>${t('搜尋動作')}</span><input id="swap-search" type="search" autocomplete="off" placeholder="${t('輸入動作名稱')}"></label><div id="swap-choices">${swapChoices(itemId)}</div>${footerBack(back)}`;
   } else if (page === 'rest' || page === 'note') {
     const fields = page === 'note' ? field('動作備註','note',exercise(move.id).note) : restField('restSeconds','組間休息（秒）',move.restSeconds,30)+(move.unilateral ? restField('sideRestSeconds','換邊休息（秒）',side,15) : '');
     content = `<p class="hint">${t(page === 'note' ? '所有課表共用這個動作的備註。' : '只影響本次訓練的這張卡。')}</p><form id="session-options-form" class="stack">${fields}${footer('套用')}</form>`;
@@ -2142,13 +2199,14 @@ function showSessionOptions(itemId, page = 'main') {
       <h3>${t('還沒做的組')}</h3><form id="session-drops-form">${remainingDropSets(activeSession,itemId).map(set => `<label class="drop-setting"><span>${t('第 {number} 組',{number:formal.indexOf(set)+1})}</span><select data-drop-set="${esc(set.id)}">${dropChoices(activeSession.dropPlan?.[set.id] ?? set.dropCount ?? 0)}</select></label>`).join('')}${footer('套用')}</form>`;
   } else if (page === 'group') {
     const items = activeSession.plannedItems, index = items.findIndex(card => card.id === itemId);
-    const after = index >= 0 && items[index+1];
+    const swapped = id => activeSession.rows.some(row => row.itemId === id && isReplaced(row));
+    const after = index >= 0 && items[index+1] && !swapped(itemId) && !swapped(items[index+1].id) && items[index+1];
     const next = group && activeSession.rows.filter(row => isMainRow(row) && !row.warmup && !row.confirmed && group.members.some(member => member.id === row.itemId))
       .sort((a,b) => setNumber(activeSession.rows,a)-setNumber(activeSession.rows,b) || items.findIndex(item=>item.id===a.itemId)-items.findIndex(item=>item.id===b.itemId))[0];
     content = `<p>${esc(groupName)}</p>${group ? `<p>${group.members.map(member => esc(displayExerciseName(member.exercise))).join(' → ')}</p>` : ''}${next ? `<p>${esc(t('下一個：{row}',{row:nextRowLabel(activeSession,next)}))}</p>` : ''}
       <form id="session-group-form">${group ? restField('transitionSeconds','組內換動作（秒）',group.head.transitionSeconds,15)+restField('roundRestSeconds','輪間休息（秒）',group.head.roundRestSeconds,30) : ''}
       ${after && (!group || group.head.group !== after.group) ? `<button type="button" data-action="session-link">${t('連結下一張')} · ${esc(displayExerciseName(after.exercise))}</button>` : ''}
-      ${group ? `<button type="button" data-action="session-unlink">${t('從組合移出這張')}</button>` : ''}${!card ? `<p>${t('臨時加做沒有對應的課表卡')}</p>` : ''}
+      ${group ? `<button type="button" data-action="session-unlink">${t('從組合移出這張')}</button>` : ''}${!card ? `<p>${t(reason)}</p>` : ''}
       ${group ? footer('套用') : back}</form>`;
   } else {
     const check = (name,value,text,disabled=false) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}" ${disabled ? 'disabled' : 'checked'}>${esc(text)}</label>`;
@@ -2163,6 +2221,20 @@ function showSessionOptions(itemId, page = 'main') {
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
     <p class="hint">${esc(displayExerciseName(move))} · ${t('本次訓練')}</p><h2 id="exercise-dialog-title">${t(titles[page])}</h2>${content}`;
   dialog.showModal();
+}
+const footerBack = back => `<div class="advanced-footer">${back}</div>`;
+// 沒輸入時列同肌群、做過的排前面；輸入後找全部動作。
+function swapChoices(itemId, query = '') {
+  const current = sessionItemExercise(itemId), search = query.trim();
+  const recent = new Map();
+  for (const session of state.sessions) if (session.id !== activeSession.id) for (const row of session.rows) {
+    if (core.rowStatus(row).done && !(recent.get(row.exercise.id) > session.date)) recent.set(row.exercise.id, session.date);
+  }
+  const moves = state.exercises.filter(move => move.id !== current.id && (search ? matchesExerciseName(move, search) : move.muscle === current.muscle))
+    .sort((a, b) => (recent.get(b.id) ?? '').localeCompare(recent.get(a.id) ?? ''));
+  return moves.map(move => `<button type="button" class="exercise-button" data-action="swap-exercise" data-id="${esc(move.id)}"><span class="swap-thumb">${planThumb(move)}</span>
+    <span><strong>${esc(displayExerciseName(move))}</strong><small>${recent.has(move.id) ? esc(t('上次 {date}', { date: shortDate(recent.get(move.id)) })) : t('沒有紀錄')}</small></span><span aria-hidden="true">›</span></button>`).join('')
+    || `<p class="empty">${t('找不到符合的動作。')}</p>`;
 }
 function dropChoices(count) {
   return [0,1,2,3].map(n=>`<option value="${n}" ${n===count ? 'selected' : ''}>${n ? t('接 {count} 段',{count:n}) : t('不接遞減') }</option>`).join('');
@@ -2429,7 +2501,7 @@ function blankFromPrevious(row, previous) {
 }
 function fillFromPrevious(rows, itemId) {
   const row = rows.find(entry => entry.itemId === itemId);
-  const byRowId = row && core.previousExercise(state.sessions, activeSession, row.exercise)?.byRowId;
+  const byRowId = row && core.previousExercise(state.sessions, { ...activeSession, rows }, row.exercise)?.byRowId;
   if (!byRowId) return rows;
   return rows.map(entry => {
     const fields = entry.itemId === itemId && blankFromPrevious(entry, byRowId.get(entry.id));
@@ -2649,12 +2721,86 @@ document.addEventListener('pointerdown', event => {
 // P310：記住「過去的訓練」上次是展開或收合。
 function historyListOpen() { try { return timerSourceStorage?.getItem('training-notebook-history-list-open') === '1'; } catch { return false; } }
 main.addEventListener('toggle', event => {
+  if (event.target.id === 'plan-overview') planOverviewOpen = event.target.open;
   if (event.target.id === 'history-list') { try { timerSourceStorage?.setItem('training-notebook-history-list-open', event.target.open ? '1' : '0'); } catch {} }
   if (tab === 'plan' && event.target.id === 'plan-export' && event.target.open) {
     main.querySelector('#plan-markdown').value = visiblePlanMarkdown();
   }
 }, true);
 
+// 貼回 AI 的課表修改：先列出每一項的前後差異，勾選後只改課表草稿，按「儲存課表」才生效。
+let replyChanges = [];
+function describeSets(card, move) {
+  const sets = card.sets.filter(set => !set.warmup);
+  const list = values => [...new Set(values)].join('／');
+  const values = list(sets.map(set => set.value ?? '—'));
+  return { sets: `${t('{count} 組', { count: sets.length })} × ${values} ${t(sessionUnits[move.mode])}`,
+    weight: move.mode === 'time' || move.weightBasis === 'bodyweight' ? '' : list(sets.map(set => setWeight(move, set) ?? (move.weightBasis === 'added' ? t('徒手') : t('重量未填')))),
+    rest: t('休 {time}', { time: restClock(card.restSeconds ?? move.restSeconds) }) };
+}
+function describeChange({ action, status, error, values, move, card, after }) {
+  if (error) return `<span class="error">${esc(t(error, values))}</span>`;
+  if (action === 'remove') return `<em class="removal">${t('移除動作')}</em>`;
+  const next = describeSets(after, move);
+  if (action === 'add') return `<em>${t('新增')} · ${esc([next.sets, next.weight, next.rest].filter(Boolean).join(' · '))}</em>`;
+  if (status === 'same') return `<span class="muted">${t('和目前課表相同')}</span>`;
+  const now = describeSets(card, move);
+  return Object.keys(now).filter(key => now[key] !== next[key]).map(key => `<span><s>${esc(now[key])}</s> → <em>${esc(next[key])}</em></span>`).join('');
+}
+function showPlanReply() {
+  const entries = parsePlanReply(main.querySelector('#plan-reply').value);
+  if (!entries.length) { notify('找不到課表修改。請貼上 AI 回覆裡「【課表修改】」那一段。', true); return; }
+  ensureDraft();
+  if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+  // 自動帶入的升降重先放進草稿，前後差異才和課表頁看到的一致。
+  for (const day of planDraft) if (entries.some(entry => entry.day === day.day)) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
+  replyChanges = planReplyChanges(entries, { days: planDraft, state, exerciseOf: draftExercise, newId: uid });
+  modalContext = { type: 'plan-reply', draft: planDraft };
+  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+    <h2 id="exercise-dialog-title">${t('確認課表修改')}</h2><form id="plan-reply-form">${replyChanges.map((change, index) => {
+      const ready = change.status === 'ready';
+      const title = change.move ? displayExerciseName(change.move) : change.name ?? change.line;
+      return `<label class="reply-change${change.error ? ' failed' : ''}"><input type="checkbox" name="change" value="${index}" ${ready ? 'checked' : 'disabled'}>
+        <span><b>${esc(title)}</b>${change.day ? `<small>${dayName(change.day)}</small>` : ''}${describeChange(change)}</span></label>`;
+    }).join('')}
+      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary"></button></div></form>`;
+  countReplyChanges();
+  dialog.showModal();
+}
+function countReplyChanges() {
+  const form = dialog.querySelector('#plan-reply-form'), count = form.querySelectorAll('[name=change]:checked').length;
+  const submit = form.querySelector('[type=submit]');
+  submit.textContent = t('套用 {count} 項', { count });
+  submit.hidden = !count;
+}
+function applyPlanReply(form) {
+  if (modalContext.draft !== planDraft) throw new Error(t('資料已變更，請重新核對課表。'));
+  const chosen = [...form.querySelectorAll('[name=change]:checked')].map(input => replyChanges[Number(input.value)]);
+  if (!chosen.length) return;
+  for (const { day: number, action, card, after } of chosen) {
+    const day = planDraft.find(entry => entry.day === number);
+    const orders = [day.items, orderBeforeDrag.get(day)].filter(Boolean);
+    if (action === 'add') orders.forEach((items, index) => items.push(index ? { ...card } : card));
+    else if (action === 'remove') for (const items of orders) removeGroupMember(items, items.findIndex(item => item.id === card.id), true);
+    else {
+      card.sets = after.sets;
+      if (after.restSeconds === undefined) delete card.restSeconds; else card.restSeconds = after.restSeconds;
+      expandedCards.add(card.id);
+    }
+    if (action === 'add') expandedCards.add(card.id);
+  }
+  replyChanges = [];
+  selectedPlanDay = Math.min(...chosen.map(change => change.day));
+  dialog.close();
+  aiView = null; settingsPage = null; exerciseList = null; tab = 'plan';
+  render(); window.scrollTo(0, 0);
+  notify('已放進課表草稿，按「儲存課表」後生效。');
+}
+
+async function copyText(text, message) {
+  try { await navigator.clipboard.writeText(text); notify(message); }
+  catch { notify('無法自動複製，請再按一次。', true); }
+}
 async function copyExport(plan) {
   if (settingsPage === 'ai' && profileHasEdits(plan)) {
     notify('請先儲存這一頁');
@@ -2710,6 +2856,11 @@ document.addEventListener('click', async event => {
     if (action === 'rpe-help') {
       dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('什麼是 RPE？')}</h2>${[10,9,8,7,6].map(n => `<p class="rpe-level"><b>RPE ${n}</b> ${n === 10 ? t('已無法再做') : t('還能做 {count} 次',{count:10-n})}</p>`).join('')}<p class="hint">${t('可留白或填半分。點組號可標記或取消失敗。')}</p><button class="primary" data-action="close-dialog">${t('知道了')}</button>`;
       dialog.showModal();return;
+    }
+    if (action === 'keep-awake') {
+      void keepAwake.set(!keepAwake.enabled());
+      button.setAttribute('aria-checked', String(keepAwake.enabled()));
+      return;
     }
     if (action === 'open-home-guide') { homeGuide.open(); return; }
     if (action === 'set-language') { setLanguage(button.dataset.lang); return; }
@@ -2998,6 +3149,22 @@ document.addEventListener('click', async event => {
       const field=button.form.elements[button.dataset.key]; field.value=Math.max(0,Math.min(Number.MAX_SAFE_INTEGER,Number(field.value)+Number(button.dataset.delta))); return;
     }
     if (action === 'advanced-page') {showSessionOptions(modalContext.itemId,button.dataset.page);return;}
+    if (action === 'swap-exercise' || action === 'revert-swap') {
+      if (dialog.inert) return;
+      dialog.inert = true;
+      try {
+        if (action === 'swap-exercise') {
+          const next = core.swapExercise(activeSession, modalContext.itemId, exercise(id), state);
+          const swapId = next.rows.findLast(row => isSwapped(row) && !activeSession.rows.some(entry => entry.id === row.id))?.itemId;
+          if (!swapId) return;
+          next.rows = fillFromPrevious(next.rows, swapId);
+          await applySessionEdit(next);
+          dialog.close(); render();
+          main.querySelector(`[data-item-id="${CSS.escape(swapId)}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+        } else { await applySessionEdit(core.revertSwap(activeSession, id)); render(); }
+      } finally { dialog.inert = false; }
+      return;
+    }
     if (action === 'advanced-plan') {
       const key=modalContext.itemId; ensureDraft();
       const day=planDraft.find(day=>day.items.some(item=>item.id===key));
@@ -3141,6 +3308,14 @@ document.addEventListener('click', async event => {
       if (action === 'summary-plan') { tab = 'plan'; exerciseList = null; selectedPlanDay = day; }
       render(); window.scrollTo({ top: 0 });
     }
+    if (action === 'show-plan-reply') { if (mayLeaveSettings()) showPlanReply(); return; }
+    if (action === 'review-weeks') {
+      const open = [...main.querySelectorAll('.review-card details[open]')].map(element => element.id);
+      reviewWeeks = Number(button.dataset.weeks); render();
+      for (const id of open) { const disclosure = document.getElementById(id); if (disclosure) disclosure.open = true; }
+      return;
+    }
+    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期回顧已複製。'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
@@ -3192,6 +3367,7 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id.startsWith('cloud-')) { await cloudUI.handleSubmit(form); return; }
     const values = new FormData(form);
+    if (form.id === 'plan-reply-form') { applyPlanReply(form); return; }
     if (form.id === 'progression-form') {
       const config = readRuleEditor(form, progressionDraft, planDraft);
       const item = modalContext.item;
@@ -3395,8 +3571,8 @@ document.addEventListener('submit', async event => {
           if (aiView.drafts[field] === value) delete aiView.drafts[field];
           if (!(field in aiView.drafts) && fields[field].value !== value) fields[field].value = value;
         }
-        main.querySelector('#weekly-markdown').value = core.exportWeekly(state, aiView.date, localDate());
-        main.querySelector('#plan-markdown').value = core.exportPlan(state);
+        main.querySelector('#weekly-markdown').value = withReplyFormat(core.exportWeekly(state, aiView.date, localDate()));
+        main.querySelector('#plan-markdown').value = withReplyFormat(core.exportPlan(state));
       }
       showSaved(form.querySelector('[type="submit"]')); notify('已儲存');
     }
@@ -3429,6 +3605,8 @@ document.addEventListener('focusin', event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input.id === 'plan-reply') { aiView.reply = input.value; return; }
+  if (input.id === 'swap-search') { dialog.querySelector('#swap-choices').innerHTML = swapChoices(modalContext.itemId, input.value); return; }
   if (input.form?.dataset.section === 'personal' && input.name) {
     aiView.drafts[input.name] = input.value;
     return;
@@ -3498,6 +3676,7 @@ document.addEventListener('input', event => {
 });
 dialog.addEventListener('change', event => {
   if (['autoProgression','preferredPath'].includes(event.target.name)) updateAutomaticControl(event.target.form);
+  if (event.target.name === 'change') countReplyChanges();
 });
 document.addEventListener('change', async event => {
   const input = event.target;
@@ -3629,7 +3808,7 @@ document.addEventListener('change', async event => {
       if (settingsPage === 'ai') {
         aiView.date = input.value;
         input.closest('label').querySelector('.pill-caption').textContent = reportWeekRange(input.value);
-        main.querySelector('#weekly-markdown').value = core.exportWeekly(state, aiView.date, localDate());
+        main.querySelector('#weekly-markdown').value = withReplyFormat(core.exportWeekly(state, aiView.date, localDate()));
       } else {
         weekDate = input.value;
         render();
@@ -3805,7 +3984,7 @@ for (const type of ['input', 'change', 'click', 'close']) document.addEventListe
 window.addEventListener('pagehide', () => { flushNote(); storeDrafts(); });
 // 換過帳號或格式的草稿不接回，避免把別人的內容放進這份紀錄。
 function draftFits(draft) {
-  return draft?.schemaVersion === core.SCHEMA_VERSION && (draft.accountId === null || draft.accountId === store.accountOf(base));
+  return [core.ARCHIVE_VERSION, core.SCHEMA_VERSION].includes(draft?.schemaVersion) && (draft.accountId === null || draft.accountId === store.accountOf(base));
 }
 function attachSession(draft) {
   if (!draftFits(draft) || state.sessions.some(session => session.id === draft.session.id)) return false;
