@@ -81,7 +81,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - `src/plates.mjs` 依目標總重與庫存計算左右對稱的槓片組合。
 - `src/rest.mjs` 根據截止時刻計算分頁休息倒數與捷徑參數。
 - `src/storage.mjs`：格式版本檢查、IndexedDB、JSON 與恢復副本。
-- `src/plans.mjs`、`src/plan-switch.mjs`：備用課表的讀取與切換；`src/lift-targets.mjs`：目標重量與達成判斷；`src/plan-versions.mjs`：以前的課表；`src/recent-sessions.mjs`、`src/set-times.mjs`：最近紀錄與組間時間。
+- `src/plans.mjs`、`src/plan-switch.mjs`：備用課表的讀取與切換；`src/lift-targets.mjs`：目標重量與達成判斷；`src/plan-versions.mjs`：以前的課表；`src/plan-adjust.mjs`：整份課表一次調整；`src/recent-sessions.mjs`、`src/set-times.mjs`：最近紀錄與組間時間。
 - `src/progression.mjs`、`src/progression-ui.mjs`：升降重計算與畫面。
 - `src/sync.mjs`、`src/supabase.mjs`、`src/merge.mjs`：雲端同步、登入與 API、兩分頁合併。
 - `src/retention.mjs`、`src/archive.mjs`：一年前訓練的每週摘要與舊課表版本清理。
@@ -95,7 +95,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - `supabase/schema.sql`：使用者在指定專案 SQL Editor 執行的建表、函式及權限。
 - `src/app.mjs`、`styles.css`：手機與桌面操作。
 - `src/pwa.mjs`、`sw.js`：離線殼與更新檢查；不修改訓練資料。
-- 本版可讀取資料格式 1–26（`src/core.mjs` 的 `SCHEMA_VERSION`）。格式 1–4 讀入時會升級；新建資料是格式 19，用到較新的功能時才升到需要的格式，例如封存每週摘要用 24，訓練中改做別的動作用 25，備用課表與目標重量用 26。舊版 App 遇到較新格式會提示更新。改動格式時要同時更新 `src/storage.mjs` 的檢查與相容測試。
+- 本版可讀取資料格式 1–27（`src/core.mjs` 的 `SCHEMA_VERSION`）。格式 1–4 讀入時會升級；新建資料是格式 19，用到較新的功能時才升到需要的格式，例如封存每週摘要用 24，訓練中改做別的動作用 25，備用課表與目標重量用 26，單一動作的當天備註、輔助與徒手動作的目標用 27。舊版 App 遇到較新格式會提示更新。改動格式時要同時更新 `src/storage.mjs` 的檢查與相容測試。
 - 修改離線資源後，執行 `node tools/cache-version.mjs --write`，再跑 `node --test`。快取版本由資源清單與內容雜湊產生；忘記更新版本會讓測試失敗。換版後清掉舊版快取，但保留動作圖，也不清除 IndexedDB。
 
 雲端同步使用指定 Supabase 專案與公開金鑰，直接呼叫 API，不載入外部程式庫。同步資訊留在本機，不放進 JSON；匯入或還原會成為新的本機修改。雲端每個帳號只讀自己的資料，寫入經修訂號檢查的函式；一般歷史最多 5 份（最近 2 份，加上另外 3 個最近日期各最後 1 份，P319），衝突副本保留最新 5 份（P313）。逐組紀錄保留最近 52 週，更早的訓練壓成每週摘要（P312），同時清理一年前就被取代、現存資料都用不到的課表版本（P325），清理前先留完整備份；同步時先比版本號，雲端較新才下載整份（P314）。

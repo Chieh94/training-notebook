@@ -1,48 +1,99 @@
-import { formatRow } from './core.mjs';
+import { formatRow, MOVE_NOTES_VERSION, UNITS } from './core.mjs';
+import { expandArchive } from './archive.mjs';
+import { inputWeightUnit, interpretedRow, sessionMeasure } from './card-measures.mjs';
 import { historyCharts } from './history.mjs';
+import { sourceText } from './i18n.mjs';
+import { PLANS_VERSION } from './plans.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
 
-// 主項目標重量（格式 26），存在 profile.liftTargets：
-// { 動作 id: [{ weightBasis, equipmentId?, unit, weight, value, setAt, doneAt? }] }
-// 同一動作換了器材或單位各有各的目標；doneAt 是填下一個目標時記下的達成日期，正在追的那個由紀錄即時推算。
+// 目標（格式 26；輔助與徒手是格式 27），存在 profile.liftTargets：
+// { 動作 id: [{ weightBasis, equipmentId?, unit, weight?, value, setAt, doneAt? }] }
+// 同一動作換了器材或單位各有各的目標；輔助重量越低越好，徒手只看單組次數、沒有 weight。
+// doneAt 是填下一個目標時記下的達成日期，正在追的那個由紀錄即時推算。
 const LINE_FIELDS = ['weightBasis', 'equipmentId', 'unit'];
-const BASES = ['barbell', 'dumbbell', 'machine', 'weighted'];
+const LOADED = ['barbell', 'dumbbell', 'machine', 'weighted'];
+const BASES = [...LOADED, 'assisted', 'bodyweight'];
 const lineOf = source => Object.fromEntries(LINE_FIELDS.filter(key => source[key] != null).map(key => [key, source[key]]));
 const sameLine = (left, right) => LINE_FIELDS.every(key => (left[key] ?? null) === (right[key] ?? null));
 const isDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '');
+export const repsOnly = line => line.weightBasis === 'bodyweight';
 
+const validLoad = target => repsOnly(target) ? target.unit === UNITS.reps && !Object.hasOwn(target, 'weight')
+  : ['kg', 'lb'].includes(target.unit) && Number.isFinite(target.weight) && target.weight > 0;
 export function validTargets(targets) {
   return targets !== null && typeof targets === 'object' && !Array.isArray(targets) && Object.values(targets).every(list =>
     Array.isArray(list) && list.length > 0 && list.every((target, index) => target && typeof target === 'object' && BASES.includes(target.weightBasis)
-      && ['kg', 'lb'].includes(target.unit) && (target.equipmentId === undefined || typeof target.equipmentId === 'string')
-      && Number.isFinite(target.weight) && target.weight > 0 && Number.isSafeInteger(target.value) && target.value > 0
+      && validLoad(target) && (target.equipmentId === undefined || typeof target.equipmentId === 'string')
+      && Number.isSafeInteger(target.value) && target.value > 0
       && isDate(target.setAt) && (target.doneAt === undefined ? !list.slice(0, index).some(other => other.doneAt === undefined && sameLine(other, target)) : isDate(target.doneAt))));
 }
+export const targetsVersion = targets => Object.values(targets).flat().some(target => !LOADED.includes(target?.weightBasis)) ? MOVE_NOTES_VERSION : PLANS_VERSION;
 
-const rowsOf = point => (point.rows.length ? point.rows : [point.row]).filter(row => isMainRow(row) && row.actual.value != null && row.actual.weight != null);
-const weightIn = (row, unit) => unit === 'lb' ? dumbbellDisplayWeight(row.actual.weight, 'lb', row.actual.weightLb) : row.actual.weight;
+const rowsOf = (point, line) => (point.rows?.length ? point.rows : [point.row])
+  .filter(row => isMainRow(row) && row.actual.value > 0 && (repsOnly(line) || row.actual.weight != null));
+const weightIn = (row, line) => repsOnly(line) ? 0 : line.unit === 'lb' ? dumbbellDisplayWeight(row.actual.weight, 'lb', row.actual.weightLb) : row.actual.weight;
+const meets = (row, target) => row.actual.value >= target.value && (repsOnly(target)
+  || (target.weightBasis === 'assisted' ? weightIn(row, target) <= target.weight : weightIn(row, target) >= target.weight));
 
-// lines 是同一個動作裡能設目標的折線（重量×次數，有重量）。只算設定當天起的訓練。
+// lines 是同一個動作裡能設目標的折線。只算設定當天起的訓練。
 export function targetStatus(targets, lines) {
   const line = lines[0], own = (targets ?? []).filter(target => sameLine(target, line));
   const active = own.find(target => target.doneAt === undefined) ?? null;
   const points = lines.flatMap(entry => entry.points).sort((a, b) => a.date.localeCompare(b.date));
+  const lighter = line.weightBasis === 'assisted' ? -1 : 1;
   let best = null, reached = null;
-  for (const point of points) for (const row of rowsOf(point)) {
-    const weight = weightIn(row, line.unit), value = row.actual.value;
-    if (value > 0 && (!best || weight > best.weight || weight === best.weight && value > best.row.actual.value)) best = { weight, row };
-    if (active && !reached && point.date >= active.setAt && weight >= active.weight && value >= active.value) reached = { sessionId: point.sessionId, date: point.date };
+  for (const point of points) for (const row of rowsOf(point, line)) {
+    const gain = best ? (weightIn(row, line) - weightIn(best, line)) * lighter || row.actual.value - best.actual.value : 1;
+    if (gain > 0) best = row;
+    if (active && !reached && point.date >= active.setAt && meets(row, active)) reached = { sessionId: point.sessionId, date: point.date };
   }
-  return { active, reached, best: best?.row ?? null, done: own.filter(target => target.doneAt !== undefined) };
+  return { active, reached, best, done: own.filter(target => target.doneAt !== undefined) };
 }
-export const targetable = line => Boolean(line.volume) && BASES.includes(line.weightBasis);
+export const targetable = line => line.mode === 'reps' && BASES.includes(line.weightBasis);
+
+// 訓練中的一組屬於哪條折線：還沒填的看課表目標，單位看這張卡目前選的。
+function rowLine(session, row) {
+  const planned = row.actual.weight == null && !row.confirmed, { exercise } = interpretedRow(row, planned);
+  const values = planned ? row.target : row.actual;
+  return exercise.mode === 'reps' ? { weightBasis: exercise.weightBasis, equipmentId: exercise.loadEquipment?.id,
+    unit: repsOnly(exercise) ? UNITS.reps : values.weight == null || planned ? sessionMeasure(session, row.itemId, row.exercise).weightUnit : inputWeightUnit(exercise, values) } : {};
+}
+const formal = row => isMainRow(row) && !row.warmup && !row.plannedWarmup;
+
+function firstReach(state, session, exerciseId, target) {
+  // 目標設在封存界線之前才需要看封存的每週最佳。
+  const archived = state.archive && target.setAt < state.archive.before ? expandArchive(state.archive).points.find(entry =>
+    entry.exerciseId === exerciseId && sameLine(entry.line, target) && entry.point.date >= target.setAt && rowsOf(entry.point, target).some(row => meets(row, target))) : null;
+  if (archived) return { sessionId: archived.point.sessionId, date: archived.point.date };
+  const found = [...state.sessions.filter(entry => entry.id !== session.id), session].filter(entry => entry.date >= target.setAt)
+    .sort((a, b) => a.date.localeCompare(b.date)).find(entry => entry.rows.some(raw => raw.exercise.id === exerciseId && raw.confirmed && formal(raw)
+      && sameLine(rowLine(entry, raw), target) && rowsOf({ row: interpretedRow(raw) }, target).some(row => meets(row, target))));
+  return found ? { sessionId: found.id, date: found.date } : null;
+}
+
+// 這張卡正在追的目標；rows 是卡上的組。結束後的訓練只留當場做到的。
+export function cardTargets(state, session, rows) {
+  const id = rows[0]?.exercise.id;
+  const active = (state.profile.liftTargets?.[id] ?? []).filter(target => target.doneAt === undefined
+    && rows.some(row => formal(row) && sameLine(rowLine(session, row), target)));
+  return active.map(target => ({ target, reached: firstReach(state, session, id, target) }))
+    .filter(({ reached }) => !session.ended || reached?.sessionId === session.id);
+}
+
+// 這場第一次做到的目標，結束摘要用。
+export function reachedTargets(state, session) {
+  const moves = new Map();
+  for (const row of session.rows) moves.set(row.exercise.id, [...(moves.get(row.exercise.id) ?? []), row]);
+  return [...moves.values()].flatMap(rows => cardTargets(state, session, rows).filter(({ reached }) => reached?.sessionId === session.id)
+    .map(({ target }) => ({ exercise: rows[0].exercise, target })));
+}
 
 // 達成後再填，前一個連同達成日期留著；還沒達成就直接換掉。
 export function setTarget(targets, exerciseId, lines, { weight, value }, date) {
   const line = lineOf(lines[0]), list = targets?.[exerciseId] ?? [], { active, reached } = targetStatus(list, lines);
   const kept = list.flatMap(target => target !== active ? [target] : reached ? [{ ...target, doneAt: reached.date }] : []);
-  return { ...targets, [exerciseId]: [...kept, { ...line, weight, value, setAt: date }] };
+  return { ...targets, [exerciseId]: [...kept, { ...line, ...(repsOnly(line) ? {} : { weight }), value, setAt: date }] };
 }
 export function removeTarget(targets, exerciseId, lines) {
   const { active } = targetStatus(targets?.[exerciseId], lines), next = { ...targets };
@@ -51,7 +102,11 @@ export function removeTarget(targets, exerciseId, lines) {
   return next;
 }
 
-export const targetText = ({ weight, unit, value }) => `${weight} ${unit} × ${value}`;
+export function targetText({ weightBasis, weight, unit, value }, translate = sourceText) {
+  if (weightBasis === 'bodyweight') return translate('徒手 × {value}', { value });
+  const load = `${weight} ${unit} × ${value}`;
+  return weightBasis === 'assisted' ? translate('輔助 {load}', { load }) : load;
+}
 
 // 折線依器材與單位分開；左右或其他細分併在同一個目標。
 export function targetLines(chart) {

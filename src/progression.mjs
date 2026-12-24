@@ -463,6 +463,18 @@ function closestIncrease(base, first, rule, equipment) {
   return roundLoad(Math.abs(target - lower)) <= roundLoad(Math.abs(up - target)) ? lower : up;
 }
 
+// 器材配得出來、離 target 最近的重量；一樣近取輕的，不會到 0。
+export function nearestLoad(base, target, { move, config, defaults, profile, unit }) {
+  const { rule, equipment } = makeProgressionSnapshot(defaults, config ?? { role: 'accessory' }, move, profile);
+  if (unit !== equipment.unit) {
+    equipment.unit = unit;
+    equipment.weights = usesKettlebell(move) ? kettlebellWeights(profile, unit) : move.weightBasis === 'dumbbell' ? dumbbellWeights(profile, unit) : undefined;
+  }
+  const loads = [equipmentBound(base, roundLoad(target), rule, equipment, false), equipmentBound(base, roundLoad(target), rule, equipment, true)].filter(load => load > 0);
+  if (!loads.length) return base;
+  return loads.reduce((best, load) => roundLoad(Math.abs(load - target)) < roundLoad(Math.abs(best - target)) ? load : best);
+}
+
 function deloadWeights(base, rule, e) {
   if (e.kind === 'bodyweight' || base == null) return [];
   const modern = rule.maxSteps != null;

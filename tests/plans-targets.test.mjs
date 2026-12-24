@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as core from '../src/core.mjs';
 import { parseBackup } from '../src/storage.mjs';
 import { mergeStates } from '../src/merge.mjs';
-import { activePlanId, planList, planProgram } from '../src/plans.mjs';
+import { PLANS_VERSION, activePlanId, planList, planProgram } from '../src/plans.mjs';
 import { copyPlan, removePlan, renamePlan, switchPlan } from '../src/plan-switch.mjs';
 import { planVersions } from '../src/plan-versions.mjs';
 import { archiveBefore, archiveOldSessions, verifyArchive } from '../src/retention.mjs';
@@ -29,7 +29,7 @@ function twoPlans() {
 test('備用課表：複製後各自記住練到第幾天，切換來回內容與升降重結果不變', () => {
   const before = twoPlans(), actions = progress(before);
   let state = roundTrip(copyPlan(before, '出差', '2026-11-05'));
-  assert.equal(state.schemaVersion, core.SCHEMA_VERSION);
+  assert.equal(state.schemaVersion, PLANS_VERSION);
   assert.deepEqual([planList(state).length, core.nextDay(state), core.nextDay(state, 'plan-1')], [2, 1, 3]);
   assert.ok(progress(state).flat().every(action => action === null), '新的一份沒有練過，不沿用原本的升降重');
   const ids = new Set(before.programs.flatMap(program => program.days.flatMap(day => day.items.map(item => item.id))));

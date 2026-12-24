@@ -64,7 +64,7 @@ export function sessionChartPoints(sessions, records = personalRecords(sessions)
       const line = { key, mode: exercise.mode, weightBasis: exercise.weightBasis, side: volume ? null : row.side,
         loadKind: primary ? 'bodyweight' : 'weighted', unit: primary ? UNITS[exercise.mode] : unit, volume,
         ...(exercise.loadEquipment ? { equipmentId: exercise.loadEquipment.id } : {}) };
-      const summary = volume ? summarizeRows(rows,unit) : {};
+      const summary = volume ? summarizeRows(rows,unit) : { rows: structuredClone(rows) };
       const bodyReps = exercise.mode === 'reps' && exercise.weightBasis === 'bodyweight';
       const value = volume ? summary.highest : bodyReps ? rows.reduce((sum, entry) => sum + (entry.actual.value ?? 0), 0)
         : primary ? row.actual.value : unit === 'lb' ? dumbbellDisplayWeight(row.actual.weight,unit,row.actual.weightLb) : row.actual.weight;

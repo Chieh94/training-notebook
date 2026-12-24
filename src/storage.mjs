@@ -6,13 +6,13 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ARCHIVE_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ARCHIVE_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, verifyArchive } from './retention.mjs';
 import { PLANS_VERSION, activePlanId, livePrograms, planIdOf } from './plans.mjs';
-import { validTargets } from './lift-targets.mjs';
+import { targetsVersion, validTargets } from './lift-targets.mjs';
 import { mergeStates, sameData } from './merge.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
@@ -272,8 +272,8 @@ function validateDocument(state, version) {
     for (const key of Object.values(state.profile.skippedSuggestions)) string(key, '個人資料');
   }
   if (Object.hasOwn(state.profile, 'liftTargets')) {
-    if (version < PLANS_VERSION) fail('不支援的資料格式版本');
     if (!validTargets(state.profile.liftTargets)) fail('目標重量');
+    if (version < targetsVersion(state.profile.liftTargets)) fail('不支援的資料格式版本');
   }
   if (Object.hasOwn(state.profile, 'progressionRolesInitialized')) {
     if (version < PROGRESSION_ROLES_VERSION) fail('不支援的資料格式版本');
@@ -417,6 +417,11 @@ function validateDocument(state, version) {
             Object.hasOwn(prefs,'weightUnit') && (!selectableWeight(move) || !isWeightUnit(prefs.weightUnit)) ||
             Object.hasOwn(prefs,'walkMode') && (!isWalk(move.mode) || !isWalk(prefs.walkMode))) fail('動作設定');
       }
+    }
+    if (Object.hasOwn(session, 'moveNotes')) {
+      if (version < MOVE_NOTES_VERSION) fail('不支援的資料格式版本');
+      object(session.moveNotes, '備註');
+      if (Object.entries(session.moveNotes).some(([id, note]) => !ids.has(id) || typeof note !== 'string' || !note.trim())) fail('備註');
     }
     const planIds = new Set(session.plannedItems.map(item => item.id));
     if (Object.hasOwn(session,'regrouped') && (version < CARD_MEASURES_VERSION || !Array.isArray(session.regrouped) ||

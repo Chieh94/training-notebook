@@ -74,7 +74,7 @@ export function reviewMarkdown(review) {
     lines.push('');
   }
   if (review.targets.length) {
-    lines.push('## 目標重量', '', '目標由使用者自己填；達成＝設定當天起，有一組正式組的重量與次數都做到。', '', '| 動作 | 目標 | 設定日 | 達成日 |', '|---|---:|---|---|');
+    lines.push('## 目標重量', '', '目標由使用者自己填；達成＝設定當天起，有一組正式組的重量與次數都做到（輔助重量越低越好，徒手只看單組次數）。', '', '| 動作 | 目標 | 設定日 | 達成日 |', '|---|---:|---|---|');
     for (const { name, lines: series, done, active, reached } of review.targets) for (const target of [...done, ...(active ? [{ ...active, doneAt: reached?.date }] : [])]) {
       lines.push(`| ${cell(name)}（${weightBasisLabel(series[0].points.at(-1).row.exercise)}） | ${targetText(target)} | ${target.setAt} | ${target.doneAt ?? '尚未'} |`);
     }

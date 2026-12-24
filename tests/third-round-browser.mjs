@@ -1,0 +1,165 @@
+// 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、整份調整、過去的訓練篩選。
+import assert from 'node:assert/strict';
+import { localDate, reviseProgram } from '../src/core.mjs';
+import { trainedState } from './data-safety-browser.mjs';
+
+export async function checkThirdRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+  const load = async state => {
+    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
+    await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')");
+  };
+  const tab = name => click(`[data-tab=${name}]`);
+  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
+  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
+  const count = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+  const closed = () => waitFor("!document.querySelector('dialog[open]')");
+  const show = async (selector, name) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }); window.scrollBy(0, -70)`); await screenshot(name); };
+  const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
+  const language = lang => evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
+  const fits = selector => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); return box.scrollWidth <= box.clientWidth; })()`);
+  const pageFits = async lang => assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, lang);
+  const pick = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const narrow = async inspect => {
+    try {
+      await width(320);
+      for (const lang of ['en', 'ja', 'zh-Hant']) { await language(lang); await inspect(lang); }
+    } finally { await width(390); }
+  };
+
+  await check('訓練中看得到目標與當天備註：做到當下打勾，摘要列出；引體向上可設目標', () => fresh(async () => {
+    const state = trainedState(0, 4), pull = state.exercises.find(move => move.name === '引體向上');
+    state.profile.historyChartIds = [pull.id];
+    await load(state);
+    await tab('history');
+    await click('[data-action=edit-target]');
+    await fill('#target-form [name=weight]', '30'); await fill('#target-form [name=value]', '6');
+    await screenshot('target-assisted-form.png');
+    await click('#target-form [type=submit]'); await closed(); await idle();
+    assert.match(await text('.target-row'), /目標 輔助 30 kg × 6/);
+    assert.equal(await count('.chart-target:not(.reached)'), 1);
+    assert.equal((await readState()).schemaVersion, 27);
+
+    const day = state.sessions.find(session => session.rows.some(row => row.exercise.id === pull.id)).day;
+    await tab('training');
+    await pick('#start-form [name=day]', String(day));
+    await click('#start-form button.primary'); await waitFor("document.querySelector('.session-card')");
+    const target = await evaluate("document.querySelector('.session-target').closest('[data-item-id]').dataset.itemId"), card = `[data-item-id="${target}"]`;
+    assert.equal(await count('.session-target'), 1);
+    assert.equal(await text('.session-target'), '目標 輔助 30 kg × 6');
+
+    await click(`${card} [data-action=session-options]`); await click('[data-action=advanced-page][data-page=today]');
+    await fill('#session-today-form [name=note]', '左肩有點緊，改窄握');
+    await screenshot('move-note-form.png');
+    await click('#session-today-form [type=submit]'); await closed(); await idle();
+    assert.equal(await text(`${card} .move-note`), '左肩有點緊，改窄握');
+
+    await fill(`${card} [data-row] [name=weight]`, '27.5'); await fill(`${card} [data-row] [name=value]`, '6');
+    await click(`${card} [data-row] [data-action=confirm-row]`); await idle();
+    assert.equal(await text('.session-target.target-reached'), '✓ 目標 輔助 30 kg × 6');
+    await show(card, 'session-target.png');
+    await narrow(async lang => {
+      await pageFits(lang);
+      await click(`${card} [data-action=session-options]`); await click('[data-action=advanced-page][data-page=today]');
+      assert.equal(await fits('dialog[open]'), true, lang); await click('dialog[open] .close');
+    });
+    await evaluate('window.confirm = () => true');
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#summary-title')?.closest('dialog').open");
+    assert.match(await text('.summary-targets'), /✓ 引體向上 · 輔助 30 kg × 6/);
+    await screenshot('summary-target.png');
+    await click('[data-action=close-summary]'); await idle();
+    const saved = (await readState()).sessions.at(-1);
+    assert.deepEqual(saved.moveNotes, { [target]: '左肩有點緊，改窄握' });
+  }));
+
+  await check('動作圖表：打開就在最近一次，點下方列 RPE，點開每一組都有 RPE', () => fresh(async () => {
+    const state = trainedState(0, 40), bench = state.exercises.find(move => move.name === '槓鈴臥推'), pull = state.exercises.find(move => move.name === '引體向上');
+    for (const session of state.sessions) for (const [i, row] of session.rows.entries()) row.actual.rpe = 7 + i % 3 / 2;
+    state.profile.historyChartIds = [bench.id, pull.id];
+    await load(state);
+    await tab('history');
+    const latest = () => evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth > box.clientWidth && box.scrollLeft + box.clientWidth >= box.scrollWidth - 1)");
+    assert.equal(await latest(), true);
+    await click('[data-action=chart-metric][data-metric=volume]');
+    assert.equal(await latest(), true);
+    await click('[data-action=chart-metric][data-metric=highest]');
+    assert.equal(await evaluate("[...document.querySelectorAll('.history-chart')].every(chart => chart.querySelectorAll('.chart-rpe').length === chart.querySelectorAll('.chart-point').length)"), true);
+    // 文字彼此不重疊。
+    assert.deepEqual(await evaluate(`(() => { const hits = []; for (const chart of document.querySelectorAll('.chart-scroll svg')) {
+      const boxes = [...chart.querySelectorAll('text')].map(node => [node.textContent, node.getBoundingClientRect()]);
+      boxes.forEach(([a, p], i) => boxes.slice(i + 1).forEach(([b, q]) => { if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 3 && q.top < p.bottom - 3) hits.push([a, b]); })); } return hits; })()`), []);
+    await show('.history-chart', 'chart-rpe.png');
+    for (const chart of [1, 2]) {
+      await evaluate(`[...document.querySelectorAll('.history-chart:nth-child(${chart}) .chart-point')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+      await waitFor("document.querySelector('#chart-point-dialog').open");
+      assert.equal(await evaluate("[...document.querySelectorAll('.point-rows li')].every(line => /RPE \\d/.test(line.innerText)) && document.querySelectorAll('.point-rows li').length > 1"), true);
+      await screenshot(`chart-point-${chart}.png`);
+      await click('[data-action=close-chart]');
+    }
+    await narrow(async lang => { await pageFits(lang); assert.equal(await latest(), true, lang); });
+  }));
+
+  await check('整份調整：先看前後差異，放進草稿後按儲存才生效', () => fresh(async () => {
+    let state = trainedState(0, 1); const plan = saved => saved.programs.find(entry => entry.id === saved.currentProgramId);
+    const days = structuredClone(plan(state).days);
+    for (const day of days) for (const item of day.items) for (const set of item.sets) {
+      const move = state.exercises.find(entry => entry.id === item.exerciseId);
+      if (move.weightBasis === 'barbell') set.weight = 100;
+      if (move.weightBasis === 'assisted') set.weight = 20;
+    }
+    state = reviseProgram(state, days, localDate());
+    await load(state);
+    const before = plan(await readState()), total = days => days.flatMap(day => day.items).flatMap(item => item.sets).length;
+    await tab('plan');
+    const open = async () => { await click('.plan-tools summary'); await click('[data-action=adjust-plan]'); };
+    await open();
+    assert.ok(await count('#adjust-changes .reply-change') > 5);
+    await fill('#plan-adjust-form [name=percent]', '90');
+    assert.equal(await evaluate("document.querySelector('#plan-adjust-form').elements.type.value"), 'weight');
+    assert.match(await text('#adjust-changes'), /槓鈴臥推[^]*100 kg → 90 kg/);
+    assert.doesNotMatch(await text('#adjust-changes'), /引體向上/);
+    await screenshot('plan-adjust.png');
+    await narrow(async lang => {
+      assert.equal(await fits('dialog[open]'), true, lang);
+      await click('dialog[open] .close'); await pageFits(lang); await open();
+      await fill('#plan-adjust-form [name=percent]', '90');
+    });
+    await fill('#plan-adjust-form [name=percent]', '100');
+    assert.equal(await evaluate("document.querySelector('#plan-adjust-form [type=submit]').hidden"), true);
+    await fill('#plan-adjust-form [name=percent]', '90');
+    await click('#plan-adjust-form [type=submit]'); await closed(); await idle();
+    assert.equal((await readState()).currentProgramId, before.id, '還沒儲存');
+    await click('[data-action=save-plan]'); await idle();
+    let saved = plan(await readState());
+    const loads = days => days.flatMap(day => day.items).filter(item => state.exercises.find(move => move.id === item.exerciseId).weightBasis === 'barbell').flatMap(item => item.sets.map(set => set.weight));
+    assert.ok(loads(saved.days).every(weight => weight === 90));
+    await open(); await click('#plan-adjust-form [type=submit]'); await closed();
+    await click('[data-action=save-plan]'); await idle();
+    saved = plan(await readState());
+    assert.equal(total(saved.days), total(before.days) - before.days.flatMap(day => day.items).filter(item => item.sets.length > 1).length);
+  }));
+
+  await check('過去的訓練：依月份、訓練日、動作篩選，進出訓練後仍保留，可一鍵清除', () => fresh(async () => {
+    const state = trainedState(0, 45);
+    await load(state);
+    await tab('history');
+    await evaluate("document.querySelector('#history-list').open = true");
+    const listed = () => count('#history-results .history-button');
+    assert.equal(await listed(), 45);
+    const month = state.sessions.at(-1).date.slice(0, 7), move = state.sessions[0].rows[0].exercise.id;
+    await pick('[data-history-filter=month]', month);
+    const inMonth = state.sessions.filter(session => session.date.startsWith(month));
+    assert.equal(await listed(), inMonth.length);
+    await pick('[data-history-filter=day]', await evaluate("document.querySelector('[data-history-filter=day]').options[1].value"));
+    const first = inMonth.filter(session => session.day === 1);
+    assert.equal(await listed(), first.length);
+    await show('#history-list', 'history-filter.png');
+    await narrow(pageFits);
+    await click('#history-results .history-button'); await waitFor("document.querySelector('.session-card')");
+    await click('[data-action=leave-session]'); await tab('history');
+    assert.equal(await listed(), first.length);
+    await click('[data-action=clear-history-filter]');
+    assert.equal(await listed(), 45);
+    await pick('[data-history-filter=move]', move);
+    assert.equal(await listed(), state.sessions.filter(session => session.rows.some(row => row.exercise.id === move)).length);
+  }));
+}

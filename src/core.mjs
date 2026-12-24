@@ -35,8 +35,10 @@ export const COMPACT_ROWS_VERSION = 23;
 export const ARCHIVE_VERSION = 24;
 // 格式 25：訓練中可把還沒做的計畫組改做別的動作（replacedBy／replaces）。
 export const SWAP_VERSION = 25;
-// 格式 26：備用課表（plans）與主項目標重量（profile.liftTargets）。
-export const SCHEMA_VERSION = PLANS_VERSION;
+// 格式 26：備用課表（plans，PLANS_VERSION）與主項目標重量（profile.liftTargets）。
+// 格式 27：單一動作的當天備註（moveNotes），以及輔助與徒手動作的目標。
+export const MOVE_NOTES_VERSION = 27;
+export const SCHEMA_VERSION = MOVE_NOTES_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -967,6 +969,20 @@ export function swapExercise(session, itemId, exercise, state) {
   return result;
 }
 
+// 單一動作的當天備註，只屬於這一場的這張卡；空白就拿掉。
+export function setMoveNote(session, itemId, note) {
+  const { [itemId]: removed, ...rest } = session.moveNotes ?? {}, text = note.trim();
+  const { moveNotes, ...next } = session;
+  if (text) rest[itemId] = text;
+  return Object.keys(rest).length ? { ...next, moveNotes: rest } : next;
+}
+
+// 這場留有當天備註的動作，依卡片順序。
+export function notedMoves(session) {
+  const moves = new Map([...session.rows.map(row => [row.itemId, row.exercise]), ...session.plannedItems.map(item => [item.id, item.exercise])]);
+  return [...moves].filter(([itemId]) => session.moveNotes?.[itemId]).map(([itemId, exercise]) => ({ itemId, exercise, note: session.moveNotes[itemId] }));
+}
+
 export function canRevertSwap(session, swapId) {
   const rows = session.rows.filter(row => row.itemId === swapId);
   return !session.ended && rows.some(isSwapped) && !rows.some(row => row.confirmed || row.confirmedAt || row.confirmedBeforeTracking);
@@ -979,11 +995,11 @@ export function revertSwap(session, swapId) {
     const { replacedBy, ...original } = row;
     return original;
   }) };
-  for (const key of ['rackPositions', 'cardMeasures']) {
+  for (const key of ['rackPositions', 'cardMeasures', 'moveNotes']) {
     if (!Object.hasOwn(session[key] ?? {}, swapId)) continue;
     const { [swapId]: removed, ...rest } = session[key];
     next[key] = rest;
-    if (key === 'cardMeasures' && !Object.keys(rest).length) delete next[key];
+    if (key !== 'rackPositions' && !Object.keys(rest).length) delete next[key];
   }
   return next;
 }
@@ -1064,7 +1080,7 @@ export function saveSession(state, session) {
     saved.rows.some(row => !isMainRow(row) || Object.hasOwn(row.exercise, 'sideRestSeconds'));
   const usesCardMeasures = saved.cardMeasures || saved.regrouped || saved.dropPlan || saved.rows.some(row => row.actual.walkMode || row.actual.stockUnit);
   const schemaVersion = Math.max(state.schemaVersion, usesCardMeasures ? CARD_MEASURES_VERSION : 0, hasCardEquipment ? EQUIPMENT_VERSION : 0, hasKettlebellStock ? KETTLEBELL_VERSION : 0, hasTrainingGroups ? TRAINING_GROUP_VERSION : 0, hasNewEquipment ? BAR_AND_ORIGIN_VERSION : 0, hasSetRack ? 7 : 0, hasMachineLb ? NATIVE_MACHINE_POUNDS_VERSION : 0,
-    usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0, saved.rows.some(isReplaced) ? SWAP_VERSION : 0);
+    usesNewRules ? MULTI_STEP_VERSION : 0, hasBodyweightPolicy ? BODYWEIGHT_PROGRESSION_VERSION : 0, saved.rows.some(isReplaced) ? SWAP_VERSION : 0, saved.moveNotes ? MOVE_NOTES_VERSION : 0);
   return { ...state, programs, currentProgramId, sessions, schemaVersion,
     progress: wasCounted ? state.progress : { lastDay: session.day, lastSessionId: session.id } };
 }
@@ -1363,22 +1379,31 @@ export function muscleIntervals(sessions) {
   });
 }
 
-// 過去的週用那一週結束時的課表；本週、以及早於封存界線（舊版本已清理）的週用目前課表。
-function weekProgram(state, end, asOf) {
+// 某一天結束時的課表；給 planId 就只看那一份。
+export function programAt(state, date, planId = null) {
+  const own = state.programs.filter(program => !program.autoClearedRpe && (planId === null || planIdOf(program) === planId));
+  return own.findLast(program => program.effectiveDate <= date) ?? own[0] ?? currentProgram(state);
+}
+
+// 過去的週用那一週練最多次的那份課表（次數相同用後練的），沒練就用該週結束時的；
+// 本週、以及早於封存界線（舊版本已清理）的週用目前課表。sessions 是該週的訓練，由舊到新。
+function weekProgram(state, sessions, end, asOf) {
   if (asOf <= end || state.archive && end < state.archive.before) return currentProgram(state);
-  const own = state.programs.filter(program => !program.autoClearedRpe);
-  return own.findLast(program => program.effectiveDate <= end) ?? own[0] ?? currentProgram(state);
+  if (!hasPlans(state) || !sessions.length) return programAt(state, end);
+  const trained = sessions.map(sessionPlans(state)), counts = new Map();
+  for (const id of trained) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return programAt(state, end, trained.findLast(id => counts.get(id) === Math.max(...counts.values())));
 }
 
 export function weeklySummary(state, date, asOf) {
   assertDate(asOf);
   const start = weekStart(date);
   const end = addDays(start, 6);
-  const program = weekProgram(state, end, asOf);
   const sessions = state.sessions.filter(session => session.counted && session.date >= start && session.date <= end && session.date <= asOf)
     .map((session, index) => ({ session, index }))
     .sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
     .map(({ session }) => session);
+  const program = weekProgram(state, sessions, end, asOf);
   const plans = sessionPlans(state);
   const doneDays = new Set(sessions.filter(session => plans(session) === planIdOf(program)).map(session => session.day));
   const missingDays = program.days.filter(day => !doneDays.has(day.day)).map(day => day.day);
@@ -1785,7 +1810,7 @@ export function exportWeekly(state, date, asOf) {
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];
-  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate + planTitle(state, planIdOf(program))))].join('、')}。已做訓練保留當時目標，${asOf > summary.end ? '沒做日使用該週結束時的課表' : '沒做日使用匯出當下課表'}。`, '');
+  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate + planTitle(state, planIdOf(program))))].join('、')}。已做訓練保留當時目標，${asOf > summary.end ? (hasPlans(state) ? '沒做日使用該週練最多次的課表' : '沒做日使用該週結束時的課表') : '沒做日使用匯出當下課表'}。`, '');
   lines.push('## 每次訓練：計畫與實際', '');
   if (!summary.sessions.length) lines.push('本週沒有已計次訓練。', '');
   for (const session of summary.sessions) {
@@ -1800,10 +1825,14 @@ export function exportWeekly(state, date, asOf) {
     lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
   }
   if (hasRules) lines.push(...weeklyProgression(state, summary));
-  const notedSessions = summary.sessions.filter(session => session.notes.trim());
+  const notedSessions = summary.sessions.filter(session => session.notes.trim() || session.moveNotes);
   if (notedSessions.length) {
     lines.push('## 訓練備註', '');
-    for (const session of notedSessions) lines.push(`- ${reportSessionLabel(state, session, summary.sessions)}：${markdownText(session.notes)}`);
+    for (const session of notedSessions) {
+      const label = reportSessionLabel(state, session, summary.sessions);
+      if (session.notes.trim()) lines.push(`- ${label}：${markdownText(session.notes)}`);
+      for (const { exercise, note } of notedMoves(session)) lines.push(`- ${label}・${markdownText(exercise.name)}：${markdownText(note)}`);
+    }
     lines.push('');
   }
   lines.push('## 統計', '', `正式組平均 RPE：${rpeText(summary.stats.rpe)}。`, '',

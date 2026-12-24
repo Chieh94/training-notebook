@@ -1,8 +1,8 @@
 // P312／P316：逐組紀錄保留最近 52 週（加上本週），更早且已結束的訓練壓成每週摘要。
 // 本機與雲端是同一份資料，所以裁切後兩邊一致；完整舊資料請用「下載備份檔」自行保存。
 // P325：封存時一併清理沒有任何現存資料會用到的舊課表版本。
-import { ARCHIVE_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, recordRows, personalRecords, weekStart } from './core.mjs';
-import { livePrograms, planIdOf } from './plans.mjs';
+import { ARCHIVE_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
+import { hasPlans, livePrograms, planIdOf, sessionPlans } from './plans.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { groupFields } from './training-groups.mjs';
 import { sessionChartPoints } from './history.mjs';
@@ -72,7 +72,12 @@ export function prunePrograms(state, before) {
     const replaced = programs[i + 1]?.effectiveDate;
     if (!(program.effectiveDate < before && replaced < before)) visit(i);
   });
-  for (const session of state.sessions) visit(index.get(session.programId));
+  const plans = sessionPlans(state);
+  for (const session of state.sessions) {
+    visit(index.get(session.programId));
+    // 週報用那一週練最多次的那份課表，取該週結束時的版本。
+    if (hasPlans(state)) visit(index.get(programAt(state, addDays(weekStart(session.date), 6), plans(session)).id));
+  }
   const anchors = new Set([...full].flatMap(i => programs[i].days.flatMap(day => day.items.map(item => item.progressionSince))));
   const result = programs.flatMap((program, i) => full.has(i) ? [program] : anchors.has(program.id) ? [anchorOnly(program)] : []);
   return result.length === programs.length && result.every((program, i) => program === programs[i]) ? programs : result;

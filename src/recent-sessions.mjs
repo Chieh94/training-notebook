@@ -14,7 +14,8 @@ export function recentSessions(state, exerciseId, current = null, limit = RECENT
     .sort((a, b) => b.session.date.localeCompare(a.session.date) || b.order - a.order)
     .flatMap(({ session }) => {
       const rows = session.rows.filter(row => row.exercise.id === exerciseId && isMainRow(row) && !row.warmup && !row.plannedWarmup && rowStatus(row).done);
-      return rows.length ? [{ id: session.id, date: session.date, lightDay: Boolean(session.lightDay), notes: (session.notes ?? '').trim(),
+      const moveNotes = [...new Set(rows.map(row => row.itemId))].map(id => session.moveNotes?.[id]).filter(Boolean);
+      return rows.length ? [{ id: session.id, date: session.date, lightDay: Boolean(session.lightDay), notes: (session.notes ?? '').trim(), moveNotes,
         rows, isPR: rows.some(row => records.get(session.id)?.has(row.id)) }] : [];
     }).slice(0, limit);
 }
