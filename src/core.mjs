@@ -8,8 +8,8 @@ import { progressionDefaults, activeProgressionProgram, validateProgressionDefau
 import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { archivedRecordRows } from './archive.mjs';
-import { PLANS_VERSION, activePlanId, hasPlans, planIdOf, planList, planProgram, sessionPlans } from './plans.mjs';
-import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
+import { activePlanId, hasPlans, planIdOf, planList, planProgram, sessionPlans } from './plans.mjs';
+import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isFormalRow, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
@@ -640,7 +640,7 @@ export function updateRow(row, actual, confirmed = row.confirmed, at) {
   if (usesBodyweightReference(row)) input.weight = row.actual.weight;
   const values = validateValues(input, row.exercise);
   const effectiveConfirmation = Boolean(confirmed && (filled(values.value) || row.confirmed));
-  const firstConfirmation = effectiveConfirmation && !row.confirmed && !row.confirmedAt && !row.confirmedBeforeTracking;
+  const firstConfirmation = effectiveConfirmation && !everConfirmed(row);
   const confirmedAt = firstConfirmation ? at ?? new Date().toISOString() : row.confirmedAt ?? null;
   const updated = { ...row, actual: values, confirmed: effectiveConfirmation, confirmedAt, weightInterpretation: weightInterpretation(row.exercise, values) };
   // 舊組沒有首次時刻。帶入上次會暫時取消確認，須保留它早已確認過的事實。
@@ -759,9 +759,11 @@ function previousRackPosition(earlier, exerciseId, itemId) {
   return null;
 }
 
+export const sessionItemExercise = (session, itemId) => session.plannedItems?.find(item => item.id === itemId)?.exercise
+  ?? session.rows.find(row => row.itemId === itemId)?.exercise;
+
 export function setRackPosition(session, itemId, value) {
-  const exercise = session.plannedItems?.find(item => item.id === itemId)?.exercise ??
-    session.rows.find(row => row.itemId === itemId)?.exercise;
+  const exercise = sessionItemExercise(session, itemId);
   if (!exercise?.trackRack) throw new Error(t('找不到這次訓練的動作項目'));
   if (value !== null && !isRackPosition(value)) throw new Error(t('架位須為非負整數'));
   const rackPositions = { ...session.rackPositions, [itemId]: value };
@@ -909,12 +911,15 @@ export function addSetToItem(session, itemId, state = { sessions: [] }) {
   return { ...session, rows: [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)] };
 }
 
+// 確認過一次就算開始；之後取消勾選也不變。
+export const everConfirmed = row => row.confirmed || row.confirmedAt || row.confirmedBeforeTracking;
+
 // P305：只移除還沒確認過的加做組（單側左右一起移除）。
 export function removeExtraSet(session, rowId) {
   const row = session.rows.find(entry => entry.id === rowId);
   if (!row?.added || isSwapped(row)) return session;
   const group = session.rows.filter(entry => entry.itemId === row.itemId && entry.setId === row.setId);
-  if (group.some(entry => entry.confirmed || entry.confirmedAt || entry.confirmedBeforeTracking)) return session;
+  if (group.some(everConfirmed)) return session;
   return { ...session, rows: session.rows.filter(entry => !group.includes(entry)) };
 }
 
@@ -940,7 +945,7 @@ export function addExtraRows(session, exercise, count = 1, history = [], bodywei
 // 可以改做的列：還沒開始的計畫組，含它的左右側與遞減段。
 export function swappableRows(session, itemId) {
   const rows = session.rows.filter(row => row.itemId === itemId && !row.added && !isReplaced(row));
-  const started = new Set(rows.filter(row => row.confirmed || row.confirmedAt || row.confirmedBeforeTracking).map(row => row.setId));
+  const started = new Set(rows.filter(everConfirmed).map(row => row.setId));
   return rows.filter(row => !started.has(row.setId));
 }
 
@@ -985,7 +990,7 @@ export function notedMoves(session) {
 
 export function canRevertSwap(session, swapId) {
   const rows = session.rows.filter(row => row.itemId === swapId);
-  return !session.ended && rows.some(isSwapped) && !rows.some(row => row.confirmed || row.confirmedAt || row.confirmedBeforeTracking);
+  return !session.ended && rows.some(isSwapped) && !rows.some(everConfirmed);
 }
 
 export function revertSwap(session, swapId) {
@@ -1286,13 +1291,15 @@ export function bestResults(rows, groupForRow) {
   return [...best.values()].map(({ weight, ...result }) => ({ ...result, row: clone(result.row) }));
 }
 
+// 已計次的訓練由舊到新；同一天依原本順序。
+export const countedByDate = sessions => sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
+
 // seeds：已封存的歷來最佳組（P312），先建立基準再比較現存訓練。
 export function personalRecords(sessions, seeds = []) {
   const best = new Map();
   for (const row of seeds) recordBestSet(best, interpretedRow(row));
   const records = new Map();
-  const ordered = sessions.filter(session => session.counted).sort((a, b) => a.date.localeCompare(b.date));
-  for (const session of ordered) {
+  for (const session of countedByDate(sessions)) {
     const marked = new Set();
     // P346：第一次練的那場只建立基準，不標 PR。
     const known = new Set(best.keys());
@@ -1304,6 +1311,8 @@ export function personalRecords(sessions, seeds = []) {
   }
   return records;
 }
+// 整份資料的個人紀錄，含已封存的基準。
+export const allRecords = state => personalRecords(state.sessions, archivedRecordRows(state));
 
 // 各比較口徑的歷來最佳組，回傳原始（未經判讀）的組，供封存後繼續當作 PR 基準。
 export function recordRows(sessions, seeds = []) {
@@ -1312,13 +1321,13 @@ export function recordRows(sessions, seeds = []) {
   // 組 id 只在同一場內唯一，另給比較用的序號才能找回原始組。
   const visit = row => { const tag = `record-${raw.size}`; raw.set(tag, row); recordBestSet(best, interpretedRow({ ...row, id: tag })); };
   seeds.forEach(visit);
-  for (const session of sessions.filter(entry => entry.counted).sort((a, b) => a.date.localeCompare(b.date))) session.rows.forEach(visit);
+  for (const session of countedByDate(sessions)) session.rows.forEach(visit);
   return [...best.values()].map(entry => clone(raw.get(entry.row.id)));
 }
 
 // 同一動作在課表出現兩次時才寫是第幾項。
 export function recordSetPosition(session, row, translate = sourceText) {
-  const rows = session.rows.filter(entry => isMainRow(entry) && !entry.warmup && !isReplaced(entry) && entry.exercise.id === row.exercise.id);
+  const rows = session.rows.filter(entry => isFormalRow(entry) && entry.exercise.id === row.exercise.id);
   const items = [...new Set(rows.map(entry => entry.itemId))];
   const sets = [...new Set(rows.filter(entry => entry.itemId === row.itemId).map(entry => entry.setId))];
   const item = items.length > 1 ? `${translate('項目 {number}', { number: items.indexOf(row.itemId) + 1 })} · ` : '';
@@ -1403,10 +1412,7 @@ export function weeklySummary(state, date, asOf) {
   assertDate(asOf);
   const start = weekStart(date);
   const end = addDays(start, 6);
-  const sessions = state.sessions.filter(session => session.counted && session.date >= start && session.date <= end && session.date <= asOf)
-    .map((session, index) => ({ session, index }))
-    .sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
-    .map(({ session }) => session);
+  const sessions = countedByDate(state.sessions.filter(session => session.date >= start && session.date <= end && session.date <= asOf));
   const program = weekProgram(state, sessions, end, asOf);
   const plans = sessionPlans(state);
   // 次數只算採用的那份課表；同一週也用了別份，另外列出場數。
@@ -1495,7 +1501,7 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
       const labels = [move.muscle, MODES[move.mode], exportWeightBasis(move)];
       if (move.unilateral) labels.push('單側（左右各一筆）');
       const seconds = move.restSeconds ?? DEFAULT_REST_SECONDS;
-      const rest = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      const rest = clockText(seconds);
       const note = move.note?.trim();
       const group = groups.get(item.id);
       if (group && group.head.id === item.id) lines.push('', '**' + exportGroupTitle(group) + '**', '');
@@ -1529,7 +1535,7 @@ function setTimeLines(session) {
 }
 
 function rowTable(session, plannedOnly = false) {
-  const rows = session.rows.filter(row => isMainRow(row) && !row.warmup && !isReplaced(row));
+  const rows = session.rows.filter(isFormalRow);
   const drops = dropsByParent(session.rows);
   if (!rows.length) return ['無。'];
   const includePlanRpe = session.planIncludesRpe !== false;
@@ -1866,7 +1872,7 @@ export function exportWeekly(state, date, asOf) {
   lines.push('', '### 同肌群相隔天數', '');
   if (!summary.intervals.length) lines.push('資料不足：本週沒有有做正式組的肌群訓練日。');
   for (const interval of summary.intervals) lines.push(`- ${interval.date} ${markdownText(interval.muscle)}：${interval.days === null ? '資料不足' : `相隔 ${interval.days} 天`}。`);
-  const records = personalRecords(state.sessions, archivedRecordRows(state));
+  const records = allRecords(state);
   const weeklyPRs = [];
   for (const session of summary.sessions) {
     const marked = records.get(session.id);

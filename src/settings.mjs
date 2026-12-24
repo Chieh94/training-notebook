@@ -1,10 +1,7 @@
-import { t, getLanguage } from './i18n.mjs';
+import { esc, t, getLanguage } from './i18n.mjs';
 import { dumbbellWeights, kettlebellWeights, plateInventory, zoneLabels } from './plates.mjs';
 import { SPECIAL_BAR_LABELS } from './plan-equipment.mjs';
 import { DEFAULT_REST_SOUND, REST_SOUND_IDS } from './rest-bell.mjs';
-
-const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,
-  char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 export const settingTitles = {
   cloud: '登入與雲端同步', ai: '本週訓練報告',
@@ -44,7 +41,7 @@ export function authorInfo() {
 function settingRow(page, detail = '', note = '') {
   return `<button type="button" class="setting-row" data-action="open-setting" data-section="${page}">
     <span>${t(settingTitles[page])}</span>
-    <span class="setting-detail">${note || escapeHTML(detail)}</span><span aria-hidden="true">›</span></button>`;
+    <span class="setting-detail">${note || esc(detail)}</span><span aria-hidden="true">›</span></button>`;
 }
 
 export function settingsList(profile, cloudNote, pushEnabled = false, checking = false, keepAwake) {
@@ -64,13 +61,13 @@ export function settingsList(profile, cloudNote, pushEnabled = false, checking =
 }
 
 function numberSetting(label, name, value, limits, unit = '') {
-  return `<label class="setting-field"><span>${t(label)}</span><span class="setting-value"><input type="number" name="${name}" value="${escapeHTML(value)}" inputmode="${name === 'birthYear' ? 'numeric' : 'decimal'}" ${limits}>${unit}</span></label>`;
+  return `<label class="setting-field"><span>${t(label)}</span><span class="setting-value"><input type="number" name="${name}" value="${esc(value)}" inputmode="${name === 'birthYear' ? 'numeric' : 'decimal'}" ${limits}>${unit}</span></label>`;
 }
 
 export function plateFields(plate, zones) {
   return `<div class="plate-line" data-plate>
-    <input aria-label="${t('槓片重量 kg')}" type="number" name="plateWeight" inputmode="decimal" min="0" step="any" value="${escapeHTML(plate.weight)}" required>
-    <input aria-label="${t('庫存對數')}" type="number" name="platePairs" inputmode="numeric" min="0" step="1" value="${escapeHTML(plate.pairs)}" required>
+    <input aria-label="${t('槓片重量 kg')}" type="number" name="plateWeight" inputmode="decimal" min="0" step="any" value="${esc(plate.weight)}" required>
+    <input aria-label="${t('庫存對數')}" type="number" name="platePairs" inputmode="numeric" min="0" step="1" value="${esc(plate.pairs)}" required>
     ${['squat', 'bench'].map(zone => `<label class="rack-membership"><input type="checkbox" name="${zone}"
       aria-label="${t(zoneLabels[zone])}" ${!zones || zones[zone].includes(plate.weight) ? 'checked' : ''}></label>`).join('')}
     <button type="button" class="quiet" data-action="remove-plate" aria-label="${t('移除此種槓片')}">✕</button></div>`;
@@ -143,13 +140,13 @@ export function exportPreview(kind, markdown, onlyIfCopyFails = false) {
   const label = week ? '預覽週報' : '課表匯出內容';
   return `<details id="${week ? 'week-export' : 'plan-export'}" class="disclosure"${onlyIfCopyFails ? ' hidden' : ''}>
     <summary>${t(label)}</summary><textarea id="${week ? 'weekly-markdown' : 'plan-markdown'}" class="export"
-    aria-label="${t(week ? '可選取的匯出文字' : label)}" readonly spellcheck="false">${escapeHTML(markdown)}</textarea></details>`;
+    aria-label="${t(week ? '可選取的匯出文字' : label)}" readonly spellcheck="false">${esc(markdown)}</textarea></details>`;
 }
 
 function personalText(name, label, example, value) {
   return `<div class="field"><label for="profile-${name}">${t(label)}</label>
-    <textarea id="profile-${name}" name="${name}" rows="2" placeholder="${escapeHTML(t(example))}">
-${escapeHTML(value)}</textarea></div>`;
+    <textarea id="profile-${name}" name="${name}" rows="2" placeholder="${esc(t(example))}">
+${esc(value)}</textarea></div>`;
 }
 
 function personalForm(profile) {
@@ -173,7 +170,7 @@ export function renderAiSettings({ weekPicker, profile, hasPlanEdits, weeklyMark
     ${exportPreview('week', weeklyMarkdown)}</section>
     <section class="card plan-reply-card"><h2 class="no-margin">${t('貼回課表修改')}</h2>
     <textarea id="plan-reply" rows="5" aria-label="${t('貼回課表修改')}" placeholder="${t('貼上 AI 回覆的「【課表修改】」那一段')}" spellcheck="false">
-${escapeHTML(planReply)}</textarea>
+${esc(planReply)}</textarea>
     <button type="button" class="primary" data-action="show-plan-reply">${t('查看修改')}</button></section>
     <details class="card disclosure" id="report-profile"><summary>${t('個人資料')}</summary>
     ${personalForm(profile)}
@@ -197,7 +194,7 @@ export function renderSettingForm(page, profile, extra = '') {
       <details class="card disclosure" id="shortcut-settings" open><summary>${t('iPhone 捷徑')}</summary><div id="shortcut-actions" class="row">${extra}</div>
       <label class="check"><input type="checkbox" name="shortcutEnabled" ${profile.shortcutEnabled ? 'checked' : ''}>${t('確認一組後同時開 iPhone 計時器')}</label>
       <p class="hint">${t('想在螢幕鎖定時用內建鈴聲，可在「時鐘 → 計時器 → 當計時結束」選音，再用捷徑測試 5 秒。')}</p>
-      <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${escapeHTML(profile.shortcutName)}" required></label></details>`;
+      <label class="field"><span>${t('捷徑名稱')}</span><input name="shortcutName" value="${esc(profile.shortcutName)}" required></label></details>`;
   } else throw new Error(t('找不到這一頁的設定。'));
   return `<form id="profile-form" data-section="${page}">${fields}
     <div class="setting-save"><button type="submit" class="primary">${t('儲存')}</button></div></form>`;

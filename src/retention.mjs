@@ -112,58 +112,56 @@ export function archiveOldSessions(state, today) {
   return { ...next, programs: prunePrograms(next, before) };
 }
 
+export function checkArchive(valid, reason) {
+  if (!valid) throw Object.assign(new Error(`Archive check failed: ${reason}`), { code: 'ARCHIVE_CHECK_FAILED' });
+}
+
 // 清理前後，現存訓練的課表、每張卡的升降重結果與一年內每週週報都必須相同。
 function verifyPrograms(previous, next, today) {
-  const check = (valid, reason) => {
-    if (!valid) throw Object.assign(new Error(`Archive check failed: ${reason}`), { code: 'ARCHIVE_CHECK_FAILED' });
-  };
   const before = archiveBefore(today);
   const full = { ...next, programs: previous.programs };
-  check(JSON.stringify(next.programs) === JSON.stringify(prunePrograms(full, before)), 'programs');
+  checkArchive(JSON.stringify(next.programs) === JSON.stringify(prunePrograms(full, before)), 'programs');
   if (JSON.stringify(next.programs) === JSON.stringify(previous.programs)) return;
   const kept = new Set(next.programs.map(program => program.id));
   const live = [...livePrograms(next)];
-  check(live.every(id => kept.has(id)) && next.sessions.every(session => kept.has(session.programId)), 'program references');
+  checkArchive(live.every(id => kept.has(id)) && next.sessions.every(session => kept.has(session.programId)), 'program references');
   const used = new Set([...live, ...next.sessions.map(session => session.programId)]);
   const content = programs => JSON.stringify(programs.filter(program => used.has(program.id)));
-  check(content(next.programs) === content(previous.programs), 'used programs');
+  checkArchive(content(next.programs) === content(previous.programs), 'used programs');
   const results = state => JSON.stringify(currentProgram(state).days.map(day => day.items.map(item => currentProgression(state, day.day, item.id, today))));
-  check(results(full) === results(next), 'progression');
+  checkArchive(results(full) === results(next), 'progression');
   for (let week = before; week <= today; week = addDays(week, 7)) {
-    check(exportWeekly(full, week, today) === exportWeekly(next, week, today), 'weekly report');
+    checkArchive(exportWeekly(full, week, today) === exportWeekly(next, week, today), 'weekly report');
   }
 }
 
 // 封存寫入前的核對：場次、逐組紀錄與摘要都要對得起來，任何一項不符就丟出錯誤，由呼叫端整筆回滾。
 export function verifyArchive(previous, next, today) {
-  const check = (valid, reason) => {
-    if (!valid) throw Object.assign(new Error(`Archive check failed: ${reason}`), { code: 'ARCHIVE_CHECK_FAILED' });
-  };
   const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
   const removed = archivableSessions(previous, today);
   const removedIds = new Set(removed.map(session => session.id));
   const rowCount = sessions => sessions.reduce((sum, session) => sum + session.rows.length, 0);
-  check(next.sessions.length === previous.sessions.length - removed.length, 'session count');
-  check(rowCount(next.sessions) === rowCount(previous.sessions) - rowCount(removed), 'set count');
-  check(same(next.sessions, previous.sessions.filter(session => !removedIds.has(session.id))), 'kept sessions');
+  checkArchive(next.sessions.length === previous.sessions.length - removed.length, 'session count');
+  checkArchive(rowCount(next.sessions) === rowCount(previous.sessions) - rowCount(removed), 'set count');
+  checkArchive(same(next.sessions, previous.sessions.filter(session => !removedIds.has(session.id))), 'kept sessions');
   const rest = ({ sessions, archive, schemaVersion, programs, ...others }) => others;
-  check(same(rest(next), rest({ ...previous, profile: freezeReached(previous, removedIds) })), 'other data');
+  checkArchive(same(rest(next), rest({ ...previous, profile: freezeReached(previous, removedIds) })), 'other data');
   verifyPrograms(previous, next, today);
 
   const before = expandArchive(previous.archive), after = expandArchive(next.archive);
   const weekKey = entry => JSON.stringify([entry.exerciseId, entry.line.key, weekStart(entry.point.date)]);
   const summaries = new Map(after.points.map(entry => [weekKey(entry), entry]));
-  check(summaries.size === after.points.length, 'duplicate summary');
+  checkArchive(summaries.size === after.points.length, 'duplicate summary');
   const sources = [...before.points, ...sessionChartPoints(removed, personalRecords(removed, before.records))];
   for (const entry of sources) {
     const kept = summaries.get(weekKey(entry));
-    check(kept && (same(kept.point.value, entry.point.value) || better(kept, entry, entry.line)), 'weekly summary');
+    checkArchive(kept && (same(kept.point.value, entry.point.value) || better(kept, entry, entry.line)), 'weekly summary');
   }
-  check(summaries.size === new Set(sources.map(weekKey)).size, 'summary count');
+  checkArchive(summaries.size === new Set(sources.map(weekKey)).size, 'summary count');
   const best = state => recordRows(state.sessions, expandArchive(state.archive).records).map(({ exercise, side, actual }) =>
     JSON.stringify([exercise.id, exercise.mode, exercise.weightBasis, side ?? null, actual.weight, actual.weightLb ?? null, actual.value])).sort();
-  check(same(best(previous), best(next)), 'personal records');
+  checkArchive(same(best(previous), best(next)), 'personal records');
   const weights = new Set(after.bodyweights.map(entry => weekStart(entry.date)));
   const weighed = [...before.bodyweights, ...removed.filter(session => session.bodyweight > 0)];
-  check(weighed.every(entry => weights.has(weekStart(entry.date))), 'bodyweights');
+  checkArchive(weighed.every(entry => weights.has(weekStart(entry.date))), 'bodyweights');
 }

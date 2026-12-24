@@ -1,6 +1,6 @@
 import { DEFAULT_REST_SECONDS, createPlanItem, currentProgram, planExercise } from './core.mjs';
 import { matchesExerciseName, similarExercises } from './library.mjs';
-import { inputWeightUnit, isWalk, physicalStock } from './card-measures.mjs';
+import { isWalk, physicalStock, planWeightUnit } from './card-measures.mjs';
 import { nearestLoad } from './progression.mjs';
 import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
@@ -121,7 +121,7 @@ function unavailableLoad(move, card, weight, { profile, defaults }) {
   return nearest === weight.value ? {} : { nearest: { weight: `${weight.value} ${unit}`, nearest: `${nearest} ${unit}` } };
 }
 
-const LOAD_KEYS = ['weight', 'weightLb', 'weightUnit', 'inputWeightBasis', 'stockUnit'];
+export const LOAD_KEYS = ['weight', 'weightLb', 'weightUnit', 'inputWeightBasis', 'stockUnit'];
 function changedSets(card, entry, fields, newId) {
   let formal = card.sets.filter(set => !set.warmup).map(set => ({ ...set }));
   if (entry.count) {
@@ -194,6 +194,6 @@ export function planReplyChanges(entries, { days, state, exerciseOf, newId, defa
 // 顯示與比較都用畫面上看得到的重量，忽略換算留下的欄位差異。
 export function setWeight(move, set) {
   if (set.weight == null) return null;
-  const unit = physicalStock(move) || set.weightUnit ? inputWeightUnit(move, set) : snapshotWeightUnit(move);
+  const unit = planWeightUnit(move, set);
   return `${dumbbellDisplayWeight(set.weight, unit, set.weightLb)} ${unit}`;
 }

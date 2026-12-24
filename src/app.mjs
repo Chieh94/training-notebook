@@ -1,7 +1,7 @@
 import { displayExerciseName, hasCatalogueName, matchesExerciseName } from './library.mjs';
 import { compareSessions, differenceList, sideDetails } from './differences.mjs';
-import { t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
-import { convertedStep, inputWeightUnit, interpretedRow, isWalk, originalWeight, physicalStock, rowMode, selectableWeight, sessionMeasure, switchPlanWalk, switchSessionMeasure, walkTarget } from './card-measures.mjs';
+import { esc, t, messageKey, getLanguage, setLanguage, dayName, formatDate } from './i18n.mjs';
+import { convertedStep, inputWeightUnit, interpretedRow, isWalk, originalWeight, physicalStock, rowMode, selectableWeight, sessionMeasure, switchPlanWalk, switchSessionMeasure } from './card-measures.mjs';
 import { editSessionGroup, planSessionDrops, remainingDropSets, writebackDays, writebackChanges, writebackOptions } from './session-card-settings.mjs';
 import * as core from './core.mjs';
 import { localDate } from './core.mjs';
@@ -11,7 +11,7 @@ import { createRestTimer, firstEffectiveConfirmation, restClock, shortcutURL } f
 import { createHomeGuide } from './home-guide.mjs';
 import { createRestAlarm, DEFAULT_REST_SOUND, playRestBell } from './rest-bell.mjs';
 import { createRestPush } from './rest-push.mjs';
-import { calculatePlates, plateButtonLabel, equipmentZone, snapshotDumbbellZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, matchesDumbbellKg, plateInventory, dumbbellWeights, kettlebellWeights, dumbbellDisplayWeight, dumbbellWeightFields, zoneLabels } from './plates.mjs';
+import { calculatePlates, plateButtonLabel, equipmentZone, snapshotWeightUnit, supportsMachineUnit, nativeWeightFields, plateInventory, dumbbellWeights, kettlebellWeights, dumbbellDisplayWeight, zoneLabels } from './plates.mjs';
 import { enablePlanDrag } from './plan-drag.mjs';
 import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, suggestionKey, usesProgressionPaths, choicePath, progressionChoiceLabel, bodyweightEditorChanges, updateAssistanceEditor } from './progression-ui.mjs';
 import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
@@ -37,19 +37,18 @@ import { planDifferences, planVersions, restoredDays } from './plan-versions.mjs
 import { archiveBefore } from './retention.mjs';
 import { recentSessions } from './recent-sessions.mjs';
 import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
-import { parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from './plan-import.mjs';
+import { LOAD_KEYS, parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from './plan-import.mjs';
 import { REVIEW_WEEKS, longReview, reviewMarkdown } from './review.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
 import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, personalSettings, renderAiSettings, exportPreview } from './settings.mjs';
 
 const MUSCLES = core.MUSCLES;
-const MODES = { reps: '重量×次數', steps: '重量×步數', seconds: '重量×秒數', distance: '重量×距離', time: '只記秒數' };
+const MODES = core.MODES;
 const UNITS = { reps: '次數', steps: '步數', seconds: '秒數', distance: '公尺', time: '秒數' };
 const BASES = core.WEIGHT_BASES;
 // 填入使用者分享的 iCloud 捷徑網址後，「設定 › 休息計時與捷徑」才會顯示加入按鈕。
 const SHORTCUT_SHARE_URL = 'https://www.icloud.com/shortcuts/08bafa786bb14c8c85b5349d7381dba2';
-const STATUSES = { 'not-done': '未完成', met: '達標', unmet: '未達標', 'no-target': '無目標', 'unknown-weight': '重量未填，無法判定' };
 const main = document.querySelector('#main');
 const googleCallback = hasGoogleCallback(location.href);
 const startup = window.googleReturn;
@@ -400,6 +399,12 @@ const machineDraft = new Map();
 const chartMetrics = new Map();
 const automaticDrafts = new WeakMap();
 function draftExercise(id) { return { ...exercise(id), ...machineDraft.get(id) }; }
+// 課表草稿：目前訓練日、其中一張卡、畫面元素所在的卡，以及那張卡實際用的動作設定。
+const selectedDraftDay = () => planDraft.find(day => day.day === selectedPlanDay);
+const draftItem = id => planItem(planDraft, selectedPlanDay, id);
+const draftCard = element => draftItem(element.closest('[data-item]').dataset.item);
+const draftMove = item => core.planExercise(draftExercise(item.exerciseId), item, state);
+const inputSet = (item, input) => item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
 let progressionDraft;
 const saveFeedback = new WeakMap();
 // A pound value stores kg to two decimals. Keep finer kg input while this draft set is being displayed in lb.
@@ -411,7 +416,6 @@ const cloudUI = createCloudUI({
   onError: message => notify(message, true),
 });
 
-function esc(value) { return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
 function number(value) { return value === '' || value == null ? null : Number(value); }
 function clone(value) { return structuredClone(value); }
 // 兩個分頁會各自新增，編號不能照順序取，否則不同的場次或動作會撞成同一筆。
@@ -422,9 +426,13 @@ function field(label, name, value, options = '') { return `<label class="field">
 function numeric(label, name, value, options = '') { return field(label, name, value, `type="number" inputmode="decimal" min="0" ${options.includes('step=') ? '' : 'step="any"'} ${options}`); }
 // 次數只收整數；舊資料若有小數仍可照常儲存。
 const countStep = (mode, value) => mode === 'reps' && (value == null || Number.isInteger(value)) ? 'step="1"' : 'step="any"';
-function weightField(label, value, move, attributes, editable = true) {
-  const manual = field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
-  return manual;
+const closeButton = () => `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>`;
+const cancelButton = () => `<button type="button" data-action="close-dialog">${t('取消')}</button>`;
+function reopenDetails(ids) {
+  for (const id of ids) { const details = document.getElementById(id); if (details) details.open = true; }
+}
+function weightField(label, value, move, attributes) {
+  return field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
 }
 function options(entries, selected) { return Object.entries(entries).map(([value, label]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(t(label))}</option>`).join(''); }
 function setSaveStatus(message, failed = false) {
@@ -488,6 +496,11 @@ function planHasEdits() {
 function planFingerprint(days, defaults) {
   return JSON.stringify([days, defaults ?? null]);
 }
+const weeklyMarkdown = () => withReplyFormat(core.exportWeekly(state, aiView.date, localDate()));
+const savedPlanMarkdown = () => withReplyFormat(core.exportPlan(state));
+const draftConflict = () => new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+function requireCurrentDraft() { if (draftOutdated) throw draftConflict(); }
+function dropPlanDraft() { planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); }
 function visiblePlanMarkdown() {
   const invalid = main.querySelectorAll('[data-plan-field]:invalid');
   let days = planDraft;
@@ -497,7 +510,7 @@ function visiblePlanMarkdown() {
     const day = days.find(day => day.day === selectedPlanDay);
     for (const input of invalid) {
       const item = day.items.find(item => item.id === input.closest('[data-item]').dataset.item);
-      const set = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
+      const set = inputSet(item, input);
       set[input.dataset.planField] = NaN;
     }
   }
@@ -523,6 +536,7 @@ function validPlan() {
   if (invalid) { invalid.reportValidity(); return false; }
   return true;
 }
+const syncSaved = () => syncController?.saved().catch(error => notify(error.message, true));
 function persist(next, { profilePatch, expectedState } = {}) {
   const editVersion = ++localEditVersion, generation = viewGeneration;
   const nextState = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
@@ -547,7 +561,7 @@ function persist(next, { profilePatch, expectedState } = {}) {
       meta: editVersion === localEditVersion ? saved.meta : state.meta };
     const shortcutActions = main.querySelector('#shortcut-actions');
     if (shortcutActions) shortcutActions.innerHTML = renderShortcutActions(savedProfile);
-    syncController?.saved().catch(error => notify(error.message, true));
+    syncSaved();
     if (editVersion === localEditVersion && noteTimer === null) {
       setSaveStatus('本機已存');
     }
@@ -621,7 +635,7 @@ function ensureDraft() {
 // Keep a separate copy of the links for the pre-drag order. Other card edits survive leaving the page.
 const orderBeforeDrag = new WeakMap();
 function editableItemOrders() {
-  const day = planDraft.find(day => day.day === selectedPlanDay);
+  const day = selectedDraftDay();
   const previous = orderBeforeDrag.get(day);
   return previous ? [day.items, previous] : [day.items];
 }
@@ -639,7 +653,7 @@ function discardDragOrders() {
   }
 }
 enablePlanDrag(main, (id, to) => {
-  const day = planDraft.find(day => day.day === selectedPlanDay);
+  const day = selectedDraftDay();
   const from = day.items.findIndex(item => item.id === id);
   if (from === to || from < 0) return;
   if (!orderBeforeDrag.has(day)) orderBeforeDrag.set(day, day.items.map(item => ({ ...item })));
@@ -720,10 +734,7 @@ function render() {
     ? [...main.querySelectorAll('details[open][id]')].map(element => element.id) : [];
   main.innerHTML = cloudUI.renderConflict() + (detail ? renderExerciseDetail(detail) : views[tab]());
   if (tab === 'plan') fitPlanSuggestionTitles(main);
-  for (const id of reportOpen) {
-    const disclosure = document.getElementById(id);
-    if (disclosure) disclosure.open = true;
-  }
+  reopenDetails(reportOpen);
   if (settingsPage === 'shortcut') refreshPushSettings();
   updatePlanSaveNote();
   scheduleDrafts();
@@ -735,18 +746,19 @@ function actualText(row) {
   // 上次明細會在成績後另標失敗；成績本身只列重量、主要值與 RPE。
   if (core.usesBodyweightReference(row) || row.actual.walkMode || ['added','assisted', 'weighted'].includes(row.exercise.weightBasis)) return core.formatRow({ ...row, failed: false }, false, t);
   const actual = row.actual;
-  const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填')) : core.formatWeight(row.exercise, actual.weight, actual.weightLb, actual.weightUnit);
+  const weight = row.exercise.mode === 'time' || row.exercise.weightBasis === 'bodyweight' ? t('徒手') : actual.weight == null ? blankWeight(row.exercise) : core.formatWeight(row.exercise, actual.weight, actual.weightLb, actual.weightUnit);
   return `${weight} × ${actual.value ?? '—'} ${t(UNITS[row.exercise.mode])}＠${actual.rpe ?? ''}`;
 }
 function recentText(exerciseId, excludedId = null) {
   const move = exercise(exerciseId);
   const matches = row => isMainRow(row) && row.exercise.id === exerciseId && row.exercise.mode === move.mode &&
     row.exercise.weightBasis === move.weightBasis && core.rowStatus(row).done;
-  const session = state.sessions.filter(item => item.id !== excludedId && item.rows.some(matches)).sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a))[0];
+  const session = historyOrder().find(item => item.id !== excludedId && item.rows.some(matches));
   if (!session) return t('尚無記錄');
   const rows = session.rows.filter(matches);
   return `${formatDate(session.date)}｜${rows.map(row => `${row.side ? `${row.side === 'left' ? t('左') : t('右')} ` : ''}${actualText(row)}`).join('；')}`;
 }
+const blankWeight = move => move.weightBasis === 'added' ? t('徒手') : t('重量未填');
 const moveNoteLabel = () => activeSession.date === localDate() ? '今天的備註' : '當天的備註';
 function renderMoveNote(itemId) {
   const note = activeSession.moveNotes?.[itemId];
@@ -837,8 +849,8 @@ function measureHeading(move, id, scope, key, value, label) {
 
 function showMeasure(id,scope,key) {
   const plan = scope === 'plan';
-  const item = plan && planItem(planDraft,selectedPlanDay,id);
-  const move = plan ? core.planExercise(draftExercise(item.exerciseId),item,state) : sessionItemExercise(id);
+  const item = plan && draftItem(id);
+  const move = plan ? draftMove(item) : sessionItemExercise(id);
   const walk = key === 'walkMode', stock = physicalStock(move);
   const shared = plan && !walk && !stock && !move.loadEquipment && ['machine','assisted'].includes(move.weightBasis);
   const value = plan ? (walk ? move.mode : snapshotWeightUnit(move)) : sessionMeasure(activeSession,id,move)[key];
@@ -848,7 +860,7 @@ function showMeasure(id,scope,key) {
     : stock ? '已填的組保留原本的重量與單位。新選的重量來自所選分區。' : '切換後顯示換算值，保留原輸入數字與單位。';
   const scopeText = plan ? (shared ? '同一動作的所有課表卡一起改。按頁底「儲存課表」後生效。' : '按頁底「儲存課表」後生效。') : '只影響本次訓練的這張卡。';
   modalContext = { type:'card-measure', id,scope,key,move,item,shared };
-  dialog.innerHTML = `<button class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <p class="hint">${esc(displayExerciseName(move))} · ${t(plan ? (shared ? '同一動作的所有課表卡' : '這張課表卡') : '本次訓練的這張卡')}</p>
     <h2 id="exercise-dialog-title">${t(title)}</h2><div class="unit-choices">${choices.map(([code,label]) => `<button data-action="select-measure" data-value="${code}" aria-pressed="${value === code}">${t(label)} ${value === code ? '✓' : ''}</button>`).join('')}</div>
     <p class="hint">${t(explanation)} ${t(scopeText)}</p>`;
@@ -919,10 +931,7 @@ function sessionEquipment(move, itemId) {
   const item = program.days[activeSession.day - 1].items.find(entry => entry.id === itemId);
   return item?.weightBasis === move.weightBasis ? move : null;
 }
-function sessionItemExercise(itemId) {
-  return activeSession.plannedItems.find(item => item.id === itemId)?.exercise
-    ?? activeSession.rows.find(row => row.itemId === itemId)?.exercise;
-}
+const sessionItemExercise = itemId => core.sessionItemExercise(activeSession, itemId);
 function loadSavedSession(id) {
   activeSession = core.replaceZeroBodyweight(clone(state.sessions.find(session => session.id === id)), state);
   if (!activeSession.ended) {
@@ -963,7 +972,7 @@ function previousSetText(row, zone, headed = null) {
     return `${legacyLabel}×${value}${rpe == null ? '' : `@${rpe}`}`;
   }
   const showWeight = row.exercise.mode !== 'time' && row.exercise.weightBasis !== 'bodyweight';
-  const load = weight == null ? (row.exercise.weightBasis === 'added' ? t('徒手') : t('重量未填'))
+  const load = weight == null ? blankWeight(row.exercise)
     : zone ? displayDumbbell(row.actual, zone) + (zone === headed ? '' : ` ${zone}`) : weight;
   return `${showWeight ? `${load}×` : ''}${value}${rpe == null ? '' : `@${rpe}`}`;
 }
@@ -983,7 +992,7 @@ function renderPlateButton(itemId, formalRows) {
     data-plate-row="${esc(row?.id ?? '')}" aria-haspopup="dialog" title="${t('槓片計算機')}">${esc(label)}</button>`;
 }
 function renderSession() {
-  const records = core.personalRecords(state.sessions, archivedRecordRows(state)).get(activeSession.id);
+  const records = core.allRecords(state).get(activeSession.id);
   const membership = groupMembership(activeSession.plannedItems);
   const drops = dropsByParent(activeSession.rows);
   const groups = new Map((activeSession.plannedItems || []).map(item => [item.id, []]));
@@ -1057,7 +1066,7 @@ function renderSessionTotals() {
   const summary = core.sessionSummary(activeSession);
   const duration = core.sessionDuration(activeSession);
   const minutes = Math.round(duration);
-  const clock = duration == null ? '—' : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+  const clock = duration == null ? '—' : clockText(minutes);
   return `<span aria-label="${esc(t('時長 {clock}', {clock}))}">${clock}</span>・<span>${t('完成 {done}／{total}', {done:summary.planned-summary.incomplete,total:summary.planned})}</span>`;
 }
 function refreshSessionTotals() {
@@ -1074,7 +1083,7 @@ const keepsStatusLine = row => !activeSession.ended && isMainRow(row) &&
 function statusLabel(row,result) {
   if (['met', 'unmet'].includes(result.status)) return '';
   if (result.status === 'unknown-weight' && ['assisted', 'weighted'].includes(row.exercise.weightBasis)) return t('重量未填，徒手請填 0');
-  return t(isWalk(row.exercise.mode) && result.status === 'no-target' ? '已記錄・此記法沒有目標' : STATUSES[result.status]);
+  return t(isWalk(row.exercise.mode) && result.status === 'no-target' ? '已記錄・此記法沒有目標' : core.STATUS_LABELS[result.status]);
 }
 // 剛做完主組、後面還有沒做的遞減段時，可以直接開始休息。
 const restedParents = new Set();
@@ -1088,7 +1097,7 @@ function skippableDrops(itemId) {
   return { firstDropId: pending.id, button: `<button type="button" class="skip-drops" data-action="skip-drops" data-id="${esc(parentId)}">${t('不接遞減，開始休息')}</button>` };
 }
 const removableExtra = row => row.added && !isSwapped(row) && isMainRow(row) && row.side !== 'right' && !activeSession.ended &&
-  activeSession.rows.every(entry => entry.itemId !== row.itemId || entry.setId !== row.setId || !(entry.confirmed || entry.confirmedAt || entry.confirmedBeforeTracking));
+  activeSession.rows.every(entry => entry.itemId !== row.itemId || entry.setId !== row.setId || !core.everConfirmed(entry));
 function renderSessionRow(row, setIndex, weightLabel, previous, isRecord, nativeUnit) {
   const result = core.rowStatus(row);
   const drop = !isMainRow(row);
@@ -1142,14 +1151,15 @@ const planLabel = (plan = planList(state).find(entry => entry.id === activePlanI
 const planNameOf = planId => planLabel(state.plans?.find(plan => plan.id === planId));
 const sessionPlanName = session => planNameOf(sessionPlans(state)(session));
 const sessionPlanLabel = session => hasPlans(state) ? `${sessionPlanName(session)} · ` : '';
+const dayCount = count => count === 1 ? t('1 天') : t('{count} 天', { count });
+const formalSetCount = days => days.flatMap(day => day.items).flatMap(item => item.sets).filter(set => !set.warmup).length;
 function planLine(program, extra) {
-  const sets = program.days.flatMap(day => day.items).flatMap(item => item.sets).filter(set => !set.warmup).length;
-  return [program.days.length === 1 ? t('1 天') : t('{count} 天', { count: program.days.length }), t('{count} 組', { count: sets }), extra].filter(Boolean).join(' · ');
+  return [dayCount(program.days.length), t('{count} 組', { count: formalSetCount(program.days) }), extra].filter(Boolean).join(' · ');
 }
 function showPlans() {
   const active = activePlanId(state), plans = planList(state);
   modalContext = { type: 'plans' };
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <h2 id="exercise-dialog-title">${t('選擇課表')}</h2><div class="version-list">${plans.map(plan => {
       const text = `<b>${esc(planLabel(plan))}</b><small>${esc(planLine(planProgram(state, plan.id), t('下次{day}', { day: dayName(core.nextDay(state, plan.id)) })))}</small>`;
       const current = plan.id === active;
@@ -1163,13 +1173,14 @@ function showPlans() {
 function showPlanName(planId = null) {
   const plan = planId && planList(state).find(entry => entry.id === planId);
   modalContext = { type: 'plan-name', planId };
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <h2 id="exercise-dialog-title">${t(plan ? '課表名稱' : '新的一份課表')}</h2><form id="plan-name-form"><label class="field"><span>${t('名稱')}</span>
       <input name="name" maxlength="${PLAN_NAME_LENGTH}" required autocomplete="off" value="${esc(plan ? planLabel(plan) : '')}"></label>
       <div class="actions end">${plan && planId !== activePlanId(state) ? `<button type="button" class="danger" data-action="remove-plan" data-id="${esc(planId)}">${t('刪除')}</button>` : ''}
       <button type="button" data-action="choose-plan">${t('返回')}</button><button type="submit" class="primary">${t(plan ? '儲存' : '建立')}</button></div></form>`;
   if (!plan) dialog.querySelector('input').focus();
 }
+const rolesPatch = (previous, next) => !previous.profile.progressionRolesInitialized && next.profile.progressionRolesInitialized ? { progressionRolesInitialized: true } : undefined;
 // 換課表前，還沒儲存的修改要先問；自動帶入的建議不算。
 const planEditsDropped = () => !currentDrafts().plan || confirm(t('要放棄課表所有未儲存的修改嗎？'));
 async function changePlans(change, message) {
@@ -1178,14 +1189,10 @@ async function changePlans(change, message) {
   dialog.inert = true;
   try {
     if (next !== previous) {
-      const profilePatch = !previous.profile.progressionRolesInitialized && next.profile.progressionRolesInitialized ? { progressionRolesInitialized: true } : undefined;
-      try { await persist(next, { expectedState: previous, profilePatch }); }
-      catch (error) {
-        if (error.code === 'STALE_DOCUMENT') { await refreshConflictedPlan(); return; }
-        throw error;
-      }
+      const profilePatch = rolesPatch(previous, next);
+      if (!await persistPlan(next, { expectedState: previous, profilePatch })) return;
       if (next.currentProgramId !== previous.currentProgramId) {
-        planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); closeUndo(); draftOutdated = false;
+        dropPlanDraft(); closeUndo(); draftOutdated = false;
         selectedPlanDay = core.nextDay(state);
       }
     }
@@ -1203,9 +1210,8 @@ function renderPlan() {
     const selected = item.day === day.day, name = dayName(item.day);
     return `<button type="button" data-action="select-plan-day" data-day="${item.day}" aria-label="${name}" aria-pressed="${selected}" class="${selected ? 'selected' : ''}">${name}</button>`;
   }).join('');
-  const countLabel = n => n === 1 ? t('1 天') : t('{count} 天', { count: n });
   const counts = Array.from({ length: 7 }, (_, i) => i + 1).map(n =>
-    `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${countLabel(n)}</option>`).join('');
+    `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${dayCount(n)}</option>`).join('');
   return `<div class="plan-page"><div class="plan-top"><button type="button" class="card plan-choice" data-action="choose-plan" aria-haspopup="dialog"><strong>${t('課表')}</strong><span><span class="plan-choice-name">${esc(planLabel())}</span> ⌄</span></button>
     <label class="week-days-control"><strong>${t('每週')}</strong><select id="day-count" aria-label="${t('每週訓練天數')}">${counts}</select></label></div>
     <div class="plan-day-row">
@@ -1232,7 +1238,7 @@ function renderPlanMenu(item, index, items) {
     <button type="button" data-action="progression-preferences" data-id="${id}" aria-haspopup="dialog">${t('套用偏好')}</button>
     ${index < items.length - 1 ? `<button type="button" data-action="link-next" data-id="${id}" ${item.group && item.group === items[index + 1].group ? 'disabled' : ''}>${t('與下一張連成一組')}</button>` : ''}
     ${item.group ? `<button type="button" data-action="unlink-card" data-id="${id}">${t('從組合移出這張')}</button>` : ''}
-    ${core.planExercise(draftExercise(item.exerciseId), item, state).unilateral && !item.sideRestSeconds ? `<button type="button" data-action="plan-side-edit" aria-haspopup="dialog">${t('換邊休息')}</button>` : ''}
+    ${draftMove(item).unilateral && !item.sideRestSeconds ? `<button type="button" data-action="plan-side-edit" aria-haspopup="dialog">${t('換邊休息')}</button>` : ''}
     <button type="button" data-action="plan-drops" data-id="${id}" aria-haspopup="dialog">${t('設定遞減組')}</button>
     <button type="button" data-action="remove-item" data-id="${id}">${t('移除動作')}</button></div></details>`;
 }
@@ -1477,8 +1483,8 @@ function equipmentZoneField(move) {
 function stockContext() {
   const {itemId,rowId,scope} = dumbbellDialog.dataset;
   if (scope === 'plan') {
-    const item = planItem(planDraft,selectedPlanDay,itemId);
-    const move = core.planExercise(draftExercise(item.exerciseId),item,state);
+    const item = draftItem(itemId);
+    const move = draftMove(item);
     return {move,values:item.sets.find(set => set.id === rowId),unit:snapshotWeightUnit(move),item};
   }
   const row = activeSession.rows.find(row => row.id === rowId);
@@ -1560,7 +1566,7 @@ function showTarget(exerciseId, series) {
   const { chart, lines } = targetContext(exerciseId, series), { active, reached, done } = targetStatus(state.profile.liftTargets?.[exerciseId], lines);
   const past = [...done.map(target => ({ target, date: target.doneAt })), ...(reached ? [{ target: active, date: reached.date }] : [])].reverse(), editing = active && !reached;
   modalContext = { type: 'target', exerciseId, series, past: past.map(entry => entry.target) };
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <p class="hint">${esc(chart.name)}</p><h2 id="exercise-dialog-title">${t(reached ? '下一個目標' : repsOnly(lines[0]) ? '目標次數' : '目標重量')}</h2>
     <form id="target-form"><div class="form-grid">${repsOnly(lines[0]) ? '' : `<label class="field"><span>${t(lines[0].weightBasis === 'assisted' ? '輔助重量' : '重量')}（${lines[0].unit}）</span><input name="weight" type="number" inputmode="decimal" min="0.01" step="any" required value="${editing ? active.weight : ''}"></label>`}
       <label class="field"><span>${t('次數')}</span><input name="value" type="number" inputmode="numeric" min="1" max="999" step="1" required value="${active?.value ?? ''}"></label></div>
@@ -1799,11 +1805,10 @@ function renderProfile() {
   if (settingsPage === 'exercises') return renderExercises();
   if (settingsPage === 'personal') return personalSettings({ ...savedProfile, ...aiView.drafts });
   if (settingsPage === 'ai') {
-    const today = localDate();
     return renderAiSettings({
       weekPicker: datePill(t('選擇週內任一天'), reportWeekRange(aiView.date), aiView.date, 'id="week-date"'),
       profile: { ...savedProfile, ...aiView.drafts }, hasPlanEdits: planHasEdits(),
-      weeklyMarkdown: withReplyFormat(core.exportWeekly(state, aiView.date, today)), planMarkdown: withReplyFormat(core.exportPlan(state)),
+      weeklyMarkdown: weeklyMarkdown(), planMarkdown: savedPlanMarkdown(),
       planReply: aiView.reply ?? '',
     });
   }
@@ -1850,6 +1855,12 @@ function weightBasisOptions(mode, selected, move) {
   const bases = Object.fromEntries(Object.entries(all).filter(([key]) => core.isWeightBasisAllowed(mode, key)));
   return options(bases, Object.hasOwn(bases, selected) ? selected : Object.hasOwn(bases, 'bodyweight') ? 'bodyweight' : Object.keys(bases)[0]);
 }
+// 寫入失敗且期間沒有別的修改時，畫面資料退回寫入前。要在開始存檔後立刻呼叫。
+async function savedOrReverted(saving, previous) {
+  const version = localEditVersion;
+  try { await saving; }
+  catch (error) { if (version === localEditVersion) state = previous; throw error; }
+}
 function persistExerciseChanges(next) {
   const ids = next.profile.historyChartIds;
   if (ids === state.profile.historyChartIds) return persist(next);
@@ -1888,7 +1899,7 @@ function showExerciseDialog(move, context) {
       ${field('休息秒數', 'restSeconds', move.restSeconds ?? core.DEFAULT_REST_SECONDS, 'type="number" inputmode="numeric" min="0" step="1" required')}
       <label class="check"><input type="checkbox" name="unilateral" ${move.unilateral ? 'checked' : ''}>${t('單側，左右各一筆')}</label></div>
       <p class="notice error" role="alert" data-dialog-error hidden></p>
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
+      <div class="actions end">${cancelButton()}
         <button type="submit" class="primary">${move.id ? t('儲存動作') : t('建立並加入')}</button></div></form>`;
   if (context.type === 'edit') {
     const inUse = core.exerciseInUse(state, move.id, { planDraft, activeSession });
@@ -1916,7 +1927,7 @@ function showAssistanceTarget(item) {
       <select name="unit" required><option value="">${t('請選擇機台單位')}</option><option>kg</option><option>lb</option></select></label>
       ${field(item.sets.some(s => !s.warmup) ? '各正式組的實際輔助量' : '第一個正式組的實際輔助量', 'load', '', 'type="number" min="0" step="any" required')}
       ${field('器材級距', 'step', '', 'type="number" min="0" step="any"')}
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary">${t('套用')}</button></div></form>`;
+      <div class="actions end">${cancelButton()}<button type="submit" class="primary">${t('套用')}</button></div></form>`;
   dialog.showModal();
 }
 function showCardEquipment(item) {
@@ -1927,7 +1938,7 @@ function showCardEquipment(item) {
         <option value="">${t('請選擇重量單位')}</option><option>kg</option><option>lb</option></select></label>
       ${field('器材級距', 'step', '', 'type="number" min="0" step="any"')}
       <p class="notice error" role="alert" data-dialog-error hidden></p>
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary">${t('套用')}</button></div></form>`;
+      <div class="actions end">${cancelButton()}<button type="submit" class="primary">${t('套用')}</button></div></form>`;
   dialog.showModal();
 }
 
@@ -1960,7 +1971,7 @@ function showPlanRestDialog(item, seconds, key = 'restSeconds') {
   dialog.innerHTML = `<p class="rest-context">${esc(displayExerciseName(exercise(item.exerciseId)))}</p><h2 id="exercise-dialog-title">${t(labels[key])}</h2>
     <form id="plan-rest-form"><div class="rest-presets">${times.map(value => `<button type="button" data-action="select-plan-rest" data-seconds="${value}" aria-pressed="${seconds === value}">${restClock(value)}</button>`).join('')}</div>
       ${field('自訂秒數', key, seconds, secondsAttributes)}
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
+      <div class="actions end">${cancelButton()}
         <button type="submit" class="primary">${t('套用')}</button></div></form>`;
   dialog.showModal();
   const input = dialog.querySelector('input');
@@ -1976,7 +1987,7 @@ function showPlanDrops(item) {
     <select name="${esc(set.id)}">${[0,1,2,3].map(n => `<option value="${n}" ${(set.dropCount ?? 0) === n ? 'selected' : ''}>${t('接 {count} 段', { count: n })}</option>`).join('')}</select></label>`).join('');
   dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('設定遞減組')} · ${esc(displayExerciseName(exercise(item.exerciseId)))}</h2>
     <form id="plan-drops-form" class="stack">${controls || `<p>${t('尚未設定正式組數')}</p>`}
-    <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
+    <div class="actions end">${cancelButton()}
       ${sets.length ? `<button type="submit" class="primary">${t('套用')}</button>` : ''}</div></form>`;
   dialog.showModal();
 }
@@ -2087,7 +2098,7 @@ function showProgressionPreferences(day, card) {
     <form id="progression-preferences-form" class="stack">
       ${automaticControl(Boolean(card.autoProgression))}
       <label class="field"><span>${t('調整方式')}</span><select name="preferredPath">${options({weight:'加重',reps:'加反覆'},card.autoProgression ?? 'weight')}</select></label>
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button class="primary" type="submit">${t('套用')}</button></div></form>`;
+      <div class="actions end">${cancelButton()}<button class="primary" type="submit">${t('套用')}</button></div></form>`;
   updateAutomaticControl(dialog.querySelector('form'));
   dialog.showModal();
 }
@@ -2346,6 +2357,15 @@ function keepSession(session) {
   if (session && !session.counted) activeSession = session;
   else if (session && state.sessions.some(entry => entry.id === session.id)) loadSavedSession(session.id);
 }
+// 課表已被別處改過時載入最新版並回傳 false，這次修改不寫入。
+async function persistPlan(next, options) {
+  try { await persist(next, options); return true; }
+  catch (error) {
+    if (error.code !== 'STALE_DOCUMENT') throw error;
+    await refreshConflictedPlan();
+    return false;
+  }
+}
 async function refreshConflictedPlan() {
   const latest = await store.load();
   const latestPlan = latest && activeProgressionProgram(core.currentProgram(latest));
@@ -2354,7 +2374,7 @@ async function refreshConflictedPlan() {
   if (dirty && savedPlan !== planFingerprint(latestPlan.days, latestPlan.progressionDefaults)) {
     // A competing plan edit can overlap a draft. Keep the editable draft and
     // block writes against its stale base so neither version is overwritten.
-    throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+    throw draftConflict();
   }
   const days = planDraft, defaults = progressionDraft, units = new Map(machineDraft);
   const session = activeSession;
@@ -2430,7 +2450,7 @@ function showSessionOptions(itemId, page = 'main') {
       ${drops.map(set=>check('drop',set.id,t('第 {number} 組',{number:formal.indexOf(set)+1})+' · '+t('接 {count} 段',{count:activeSession.dropPlan?.[set.id] ?? set.dropCount ?? 0}))).join('')}
       ${footer('套用到課表')}</form>`;
   }
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <p class="hint">${esc(displayExerciseName(move))} · ${t('本次訓練')}</p><h2 id="exercise-dialog-title">${t(titles[page])}</h2>${content}`;
   dialog.showModal();
 }
@@ -2485,9 +2505,7 @@ async function saveSessionWithSettings(next, session) {
   const updated = core.saveSession(next, session);
   if (updated !== state) {
     const previous = state;
-    const saving = persistExerciseChanges(updated), version = localEditVersion;
-    try { await saving; }
-    catch (error) { if (version === localEditVersion) state = previous; throw error; }
+    await savedOrReverted(persistExerciseChanges(updated), previous);
   }
   const saved = updated.sessions.find(entry => entry.id === session.id);
   if (saved) {
@@ -2499,14 +2517,13 @@ async function saveSessionWithSettings(next, session) {
 function blankPlanSet() { return { id: uid('set'), value: null, weight: null, rpe: null, warmup: false }; }
 // 填第一組時，其他空白組跟著同一個數字；自己改過的組不再跟。
 const followingSets = new WeakMap();
-const planWeightKeys = ['weight', 'weightLb', 'weightUnit', 'inputWeightBasis', 'stockUnit'];
 function stopFollowing(set, field) { followingSets.get(set)?.delete(field); }
 function fillBlankSets(item, source, field) {
   const formal = item.sets.filter(set => !set.warmup);
   if (formal[0] !== source) return [];
   const filled = formal.slice(1).filter(set => (set[field] == null && source[field] != null) || followingSets.get(set)?.has(field));
   for (const set of filled) {
-    for (const key of field === 'weight' ? planWeightKeys : [field]) {
+    for (const key of field === 'weight' ? LOAD_KEYS : [field]) {
       if (Object.hasOwn(source, key)) set[key] = source[key]; else delete set[key];
     }
     if (!followingSets.has(set)) followingSets.set(set, new Set());
@@ -2545,7 +2562,7 @@ function showExerciseMatches(matches, name, context) {
     <form id="exercise-match-form"><fieldset><legend>${esc(t('有多個動作符合「{name}」，請選擇要加入的動作。', { name }))}</legend>
       ${choices.join('')}</fieldset>
       <p class="notice error" role="alert" data-dialog-error hidden></p>
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button>
+      <div class="actions end">${cancelButton()}
         <button type="submit" class="primary">${context.type === 'extra' ? t('加一組') : t('選擇動作')}</button></div></form>`;
   dialog.showModal();
 }
@@ -2600,7 +2617,7 @@ async function archiveHistory(limit) {
   const waiting = saveQueue;
   const run = waiting.then(async () => {
     const result = await store.archiveOld({ limit });
-    if (result.status === 'done') syncController?.saved().catch(error => notify(error.message, true));
+    if (result.status === 'done') syncSaved();
     return result;
   });
   // 封存失敗不算存檔失敗；前一筆存檔的失敗仍要讓後續流程看得到。
@@ -2634,10 +2651,9 @@ async function deleteActiveSession() {
     const previous = state;
     const next = core.deleteSession(previous, session.id);
     if (next === previous) return;
-    const saving = persist(next), version = localEditVersion;
+    const saving = persist(next);
     saveQueue = saving.catch(() => {});
-    try { await saving; }
-    catch (error) { if (version === localEditVersion) state = previous; throw error; }
+    await savedOrReverted(saving, previous);
     stopRestIfSessionRemoved();
     activeSession = null;
     tab = 'training';
@@ -2647,9 +2663,7 @@ async function deleteActiveSession() {
     offerUndo('已刪除這次訓練', async () => {
       const current = state, restored = core.restoreSession(current, session, previous);
       if (restored === current) return false;
-      const saving = persist(restored), version = localEditVersion;
-      try { await saving; }
-      catch (error) { if (version === localEditVersion) state = current; throw error; }
+      await savedOrReverted(persist(restored), current);
       render();
     });
   } finally { shell.inert = false; }
@@ -2721,7 +2735,7 @@ function previousActual(row, previous) {
 }
 // 只給還沒確認的組，而且只列空白欄位；課表帶入或自己填過的數字一律不動。
 function blankFromPrevious(row, previous) {
-  if (!previous || row.confirmed || row.confirmedAt || row.confirmedBeforeTracking) return null;
+  if (!previous || core.everConfirmed(row)) return null;
   const { value, ...load } = previousActual(row, previous);
   const fields = {
     ...(row.actual.value == null && value != null ? { value } : {}),
@@ -2855,7 +2869,7 @@ function refreshEditedRow(input) {
   button.textContent = status.done ? '✓' : '';
   button.setAttribute('aria-label', t(status.done ? '更新這組' : '確認這組'));
   if (row.confirmed && input.dataset.actual !== 'rpe') {
-    const records = core.personalRecords(state.sessions, archivedRecordRows(state)).get(activeSession.id);
+    const records = core.allRecords(state).get(activeSession.id);
     for (const visible of main.querySelectorAll('[data-row]')) {
       const badge = visible.querySelector('.pr-badge');
       if (records?.has(visible.dataset.row)) {
@@ -2891,7 +2905,7 @@ function showLatest(next) {
   const before = state, draft = planHasEdits(), plan = planFingerprint(program().days, program().progressionDefaults);
   state = next; savedProfile = next.profile; base = next; behind = saveFailed = false;
   stopRestIfSessionRemoved();
-  if (!draft) { planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); }
+  if (!draft) { dropPlanDraft(); }
   else if (plan !== planFingerprint(program().days, program().progressionDefaults)) draftOutdated = true;
   if (!draft && selectedPlanDay > program().days.length) selectedPlanDay = 1;
   if (exerciseList?.detailId && !exercise(exerciseList.detailId)) exerciseList.detailId = null;
@@ -2967,9 +2981,10 @@ function describeSets(card, move) {
   const list = values => [...new Set(values)].join('／');
   const values = list(sets.map(set => set.value ?? '—'));
   return { sets: `${t('{count} 組', { count: sets.length })} × ${values} ${t(sessionUnits[move.mode])}`,
-    weight: move.mode === 'time' || move.weightBasis === 'bodyweight' ? '' : list(sets.map(set => setWeight(move, set) ?? (move.weightBasis === 'added' ? t('徒手') : t('重量未填')))),
+    weight: move.mode === 'time' || move.weightBasis === 'bodyweight' ? '' : list(sets.map(set => setWeight(move, set) ?? blankWeight(move))),
     rest: t('休 {time}', { time: restClock(card.restSeconds ?? move.restSeconds) }) };
 }
+const changedKeys = (now, next) => Object.keys(now).filter(key => now[key] !== next[key]);
 function describeChange(change) {
   const { nearest } = change;
   return describeEdit(change) + (nearest ? `<small class="near-load">⚠ ${esc(t('配不出 {weight}，最接近 {nearest}', nearest))}</small>` : '');
@@ -2981,13 +2996,13 @@ function describeEdit({ action, status, error, values, move, card, after }) {
   if (action === 'add') return `<em>${t('新增')} · ${esc([next.sets, next.weight, next.rest].filter(Boolean).join(' · '))}</em>`;
   if (status === 'same') return `<span class="muted">${t('和目前課表相同')}</span>`;
   const now = describeSets(card, move);
-  return Object.keys(now).filter(key => now[key] !== next[key]).map(key => `<span><s>${esc(now[key])}</s> → <em>${esc(next[key])}</em></span>`).join('');
+  return changedKeys(now, next).map(key => `<span><s>${esc(now[key])}</s> → <em>${esc(next[key])}</em></span>`).join('');
 }
 function showPlanReply() {
   replyEntries = parsePlanReply(main.querySelector('#plan-reply').value);
   if (!replyEntries.length) { notify('找不到課表修改。請貼上 AI 回覆裡「【課表修改】」那一段。', true); return; }
   ensureDraft();
-  if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+  requireCurrentDraft();
   // 自動帶入的升降重先放進草稿，前後差異才和課表頁看到的一致。
   for (const day of planDraft) if (replyEntries.some(entry => entry.day === day.day)) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
   modalContext = { type: 'plan-reply', draft: planDraft };
@@ -2996,7 +3011,7 @@ function showPlanReply() {
 }
 function renderPlanReply(skipped = new Set()) {
   replyChanges = planReplyChanges(replyEntries, { days: planDraft, state, exerciseOf: draftExercise, newId: uid, defaults: progressionDraft });
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <h2 id="exercise-dialog-title">${t('確認課表修改')}</h2><form id="plan-reply-form">${replyChanges.map((change, index) => {
       const ready = change.status === 'ready';
       const title = change.move ? displayExerciseName(change.move) : change.name ?? change.line;
@@ -3006,7 +3021,7 @@ function renderPlanReply(skipped = new Set()) {
       return `<div class="reply-choice">${row}<label class="field"><span>${esc(t('「{name}」相近的動作', { name: change.name }))}</span><select name="similar" data-index="${index}"><option value="">${t('請選擇動作')}</option>${change.options.map(move =>
         `<option value="${esc(move.id)}" ${move.id === change.exerciseId ? 'selected' : ''}>${esc(displayExerciseName(move))}</option>`).join('')}</select></label></div>`;
     }).join('')}
-      <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary"></button></div></form>`;
+      <div class="actions end">${cancelButton()}<button type="submit" class="primary"></button></div></form>`;
   countReplyChanges();
 }
 // 動作清單沒有同名的，從相近的動作挑一個；其他項的勾選不變。
@@ -3027,7 +3042,7 @@ function versionSummary(id, nextId) {
   let text = { order: t('動作順序'), add: t('新增'), remove: t('移除動作') }[action];
   if (action === 'change') {
     const now = describeSets(card, cardMove), next = describeSets(after, move);
-    text = Object.keys(now).filter(key => now[key] !== next[key]).map(key => `${now[key] || '—'} → ${next[key] || '—'}`).join(' · ') || t('其他設定');
+    text = changedKeys(now, next).map(key => `${now[key] || '—'} → ${next[key] || '—'}`).join(' · ') || t('其他設定');
   }
   const change = `${name} ${text}`;
   return `<small class="version-change">${esc(others.length ? t('後來改了 {change}，共 {count} 項', { change, count: others.length + 1 }) : t('後來改了 {change}', { change }))}</small>`;
@@ -3035,11 +3050,11 @@ function versionSummary(id, nextId) {
 // 以前的課表：選一版，看和目前草稿差在哪，再整份放進草稿；按「儲存課表」才生效。
 function showPlanVersions() {
   const versions = planVersions(state, archiveBefore(localDate())), active = program();
-  const line = ({ date, days, sets, id, nextId }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([days === 1 ? t('1 天') : t('{count} 天', { count: days }), t('{count} 組', { count: sets })].join(' · '))}</small>${nextId ? versionSummary(id, nextId) : ''}</span>`;
+  const line = ({ date, days, sets, id, nextId }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([dayCount(days), t('{count} 組', { count: sets })].join(' · '))}</small>${nextId ? versionSummary(id, nextId) : ''}</span>`;
   modalContext = { type: 'plan-versions' };
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <h2 id="exercise-dialog-title">${t('以前的版本')}${hasPlans(state) ? ` · ${esc(planLabel())}` : ''}</h2><div class="version-list">
-    <div class="version-row">${line({ date: active.effectiveDate, days: active.days.length, sets: active.days.flatMap(day => day.items).flatMap(item => item.sets).filter(set => !set.warmup).length })}<span class="muted">${t('目前')}</span></div>
+    <div class="version-row">${line({ date: active.effectiveDate, days: active.days.length, sets: formalSetCount(active.days) })}<span class="muted">${t('目前')}</span></div>
     ${versions.map(version => `<button type="button" class="version-row" data-action="show-plan-version" data-id="${esc(version.id)}">${line(version)}<span aria-hidden="true">›</span></button>`).join('')}</div>
     ${versions.length ? '' : `<p class="empty">${t('沒有以前的版本')}</p>`}`;
   if (!dialog.open) dialog.showModal();
@@ -3049,7 +3064,7 @@ function describeDifference({ action, card, cardMove, move, after }) {
   if (action === 'order') return `<em>${t('動作順序')}</em>`;
   if (action !== 'change') return describeChange({ action, card, move, after });
   const now = describeSets(card, cardMove), next = describeSets(after, move);
-  const lines = Object.keys(now).filter(key => now[key] !== next[key]).map(key => `<span><s>${esc(now[key] || '—')}</s> → <em>${esc(next[key] || '—')}</em></span>`);
+  const lines = changedKeys(now, next).map(key => `<span><s>${esc(now[key] || '—')}</s> → <em>${esc(next[key] || '—')}</em></span>`);
   return lines.join('') || `<em>${t('其他設定')}</em>`;
 }
 const differenceRow = (day, title, body, error = false) => `<div class="reply-change plain${error ? ' failed' : ''}"><span><b>${esc(title)}</b>${day ? `<small>${dayName(day)}</small>` : ''}${body}</span></div>`;
@@ -3057,11 +3072,11 @@ const differenceLine = change => change.move ? differenceRow(change.day, display
 // 整份課表一次少一組或乘上百分比；先列差異，放進草稿後照常儲存。
 function showPlanAdjust() {
   ensureDraft();
-  if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+  requireCurrentDraft();
   // 自動帶入的升降重先放進草稿，前後差異才和課表頁看到的一致。
   for (const day of planDraft) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
   modalContext = { type: 'plan-adjust', draft: planDraft, days: null };
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <h2 id="exercise-dialog-title">${t('整份調整')}</h2><form id="plan-adjust-form">
       <label class="adjust-choice"><input type="radio" name="type" value="sets" checked><span>${t('每個動作少 1 組')}</span></label>
       <label class="adjust-choice"><input type="radio" name="type" value="weight"><span>${t('重量乘上')}</span><input name="percent" type="number" inputmode="numeric" min="10" max="200" step="1" aria-label="${t('重量百分比')}"><span>%</span></label>
@@ -3073,7 +3088,7 @@ function showPlanAdjust() {
 function previewPlanAdjust(form) {
   const type = form.elements.type.value, percent = Number(form.elements.percent.value), ready = type === 'sets' || validPercent(percent);
   const days = ready ? adjustedDays(planDraft, { type, percent }, { state, exerciseOf: draftExercise, defaults: progressionDraft }) : null;
-  const changes = days ? planDifferences(planDraft, days, item => core.planExercise(draftExercise(item.exerciseId), item, state)) : [];
+  const changes = days ? planDifferences(planDraft, days, draftMove) : [];
   modalContext.days = changes.length ? days : null;
   form.elements.percent.required = type === 'weight';
   const empty = type === 'weight' && !hasScalableWeight(planDraft, { state, exerciseOf: draftExercise }) ? '課表還沒填可以調整的重量。輔助與徒手動作不會調整。'
@@ -3083,19 +3098,17 @@ function previewPlanAdjust(form) {
 }
 function showPlanVersion(id) {
   ensureDraft();
-  if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+  requireCurrentDraft();
   const version = state.programs.find(entry => entry.id === id);
   const { days, failed } = restoredDays(state, id, planDraft, localDate());
-  const changes = planDifferences(planDraft, days, item => core.planExercise(draftExercise(item.exerciseId), item, state));
+  const changes = planDifferences(planDraft, days, draftMove);
   modalContext = { type: 'plan-version', draft: planDraft, days };
-  const row = differenceRow;
-  const dayCount = count => count === 1 ? t('1 天') : t('{count} 天', { count });
   const lines = [
-    ...(planDraft.length === days.length ? [] : [row(null, t('每週訓練天數'), `<span><s>${dayCount(planDraft.length)}</s> → <em>${dayCount(days.length)}</em></span>`)]),
-    ...failed.map(({ day, move }) => row(day, displayExerciseName(move), `<span class="error">${t('器材設定已改版，無法還原')}</span>`, true)),
+    ...(planDraft.length === days.length ? [] : [differenceRow(null, t('每週訓練天數'), `<span><s>${dayCount(planDraft.length)}</s> → <em>${dayCount(days.length)}</em></span>`)]),
+    ...failed.map(({ day, move }) => differenceRow(day, displayExerciseName(move), `<span class="error">${t('器材設定已改版，無法還原')}</span>`, true)),
     ...changes.map(differenceLine),
   ];
-  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+  dialog.innerHTML = `${closeButton()}
     <p class="hint">${t('以前的版本')}</p><h2 id="exercise-dialog-title">${esc(t('改回 {date} 的課表', { date: shortDate(version.effectiveDate) }))}</h2>
     ${lines.join('') || `<p class="empty">${t('和目前課表相同')}</p>`}
     <div class="actions end"><button type="button" data-action="plan-versions">${t('返回')}</button>${changes.length || planDraft.length !== days.length ? `<button type="button" class="primary" data-action="restore-plan-version">${t('放進課表草稿')}</button>` : ''}</div>`;
@@ -3354,13 +3367,13 @@ document.addEventListener('click', async event => {
     }
     if (action === 'select-plan-day') { selectedPlanDay = Number(button.dataset.day); render(); }
     if (action === 'undo-auto-progression') {
-      undoAutomaticSuggestion(planItem(planDraft, selectedPlanDay, id), true);
+      undoAutomaticSuggestion(draftItem(id), true);
       render(); return;
     }
     if (['progression-item', 'progression-defaults', 'progression-preview', 'progression-preferences'].includes(action)) {
       if (!validPlan()) return;
       ensureDraft();
-      const item = action === 'progression-defaults' ? null : planItem(planDraft, selectedPlanDay, id);
+      const item = action === 'progression-defaults' ? null : draftItem(id);
       if (button.closest('details')) button.closest('details').open = false;
       if (action === 'progression-preferences') showProgressionPreferences(selectedPlanDay, item);
       else if (action === 'progression-preview') showProgressionPreview(selectedPlanDay, id);
@@ -3381,11 +3394,11 @@ document.addEventListener('click', async event => {
     if (action === 'skip-suggestion') { await skipSuggestion(); return; }
     if (action === 'mute-load-prompt') { await applyProgressionPreview(button.form, true); return; }
     if (action === 'convert-card-equipment' && validPlan()) {
-      showCardEquipment(planItem(planDraft, selectedPlanDay, button.closest('[data-item]').dataset.item));
+      showCardEquipment(draftCard(button));
       return;
     }
     if (action === 'plan-weight-basis' && validPlan()) {
-      const item = planItem(planDraft, selectedPlanDay, button.closest('[data-item]').dataset.item);
+      const item = draftCard(button);
       const basis = button.dataset.basis, original = exercise(item.exerciseId);
       if (basis === (item.weightBasis ?? defaultPlanEquipment(original))) { button.closest('details').open = false; return; }
       if (item.sets.some(set => !set.warmup && set.weight < 0)) throw new Error(t('請先調整目前課表中的負數目標重量，再變更記錄方式或重量口徑'));
@@ -3398,7 +3411,7 @@ document.addEventListener('click', async event => {
       changePlanEquipment(item, basis, patch);
       return;
     }
-    if (action === 'add-set') { planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === id).sets.push(blankPlanSet()); render(); }
+    if (action === 'add-set') { draftItem(id).sets.push(blankPlanSet()); render(); }
     if (action === 'link-next' || action === 'unlink-card') {
       const [current, previous] = editableItemOrders();
       const following = current[current.findIndex(item => item.id === id) + 1];
@@ -3412,13 +3425,13 @@ document.addEventListener('click', async event => {
       render(); return;
     }
     if (action === 'plan-drops' || action === 'edit-group-rest') {
-      const item = planItem(planDraft, selectedPlanDay, id);
+      const item = draftItem(id);
       if (action === 'plan-drops') showPlanDrops(item);
       else showPlanRestDialog(item, item[button.dataset.key], button.dataset.key);
       return;
     }
     if (action === 'plan-rest-edit' || action === 'plan-side-edit') {
-      const item = planItem(planDraft, selectedPlanDay, button.closest('[data-item]').dataset.item);
+      const item = draftCard(button);
       const side = action === 'plan-side-edit';
       showPlanRestDialog(item, side ? item.sideRestSeconds ?? 0 : item.restSeconds ?? exercise(item.exerciseId).restSeconds, side ? 'sideRestSeconds' : 'restSeconds');
       return;
@@ -3430,7 +3443,7 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'remove-set') removeFromPlan('已刪除這一組', () => {
-      const item = planItem(planDraft, selectedPlanDay, button.dataset.itemId);
+      const item = draftItem(button.dataset.itemId);
       item.sets = item.sets.filter(set => set.id !== id);
     });
     if (action === 'remove-item') removeFromPlan('已移除這個動作', orders => {
@@ -3439,7 +3452,7 @@ document.addEventListener('click', async event => {
     if (action === 'discard-plan') {
       if (!planHasEdits()) { notify('課表沒有未儲存的修改。'); return; }
       if (!confirm(t('要放棄課表所有未儲存的修改嗎？'))) return;
-      planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); closeUndo();
+      dropPlanDraft(); closeUndo();
       ensureDraft();
       selectedPlanDay = Math.min(selectedPlanDay, planDraft.length);
       render(); notify('已放棄未儲存的修改');
@@ -3464,7 +3477,7 @@ document.addEventListener('click', async event => {
           undoAutomaticSuggestion(card); render(); notify('資料已變更，請重新核對課表。', true); return;
         }
       }
-      if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+      requireCurrentDraft();
       const previous = state;
       let source = state;
       for (const [id,patch] of machineDraft) source = core.updateExercise(source,id,patch,planDraft);
@@ -3476,8 +3489,7 @@ document.addEventListener('click', async event => {
       button.disabled = true;
       shell.inert = true;
       try {
-        const profilePatch = !previous.profile.progressionRolesInitialized && next.profile.progressionRolesInitialized
-          ? { progressionRolesInitialized: true } : undefined;
+        const profilePatch = rolesPatch(previous, next);
         const saving = persist(next, { expectedState: previous, profilePatch }), version = localEditVersion;
         try { await saving; }
         catch (error) {
@@ -3584,7 +3596,7 @@ document.addEventListener('click', async event => {
       dialog.innerHTML = `<h2 id="exercise-dialog-title">${esc(title)}</h2>
         <form id="rack-form" class="stack">${field(perSet ? '槓位（孔）' : '架位', 'rack', position, `type="number" inputmode="numeric" min="0" max="${Number.MAX_SAFE_INTEGER}" step="1"`)}
           <p class="error" data-dialog-error role="alert" hidden></p>
-          <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary">${t('儲存')}</button></div></form>`;
+          <div class="actions end">${cancelButton()}<button type="submit" class="primary">${t('儲存')}</button></div></form>`;
       dialog.showModal();
       dialog.querySelector('[name=rack]').select();
     }
@@ -3686,7 +3698,7 @@ document.addEventListener('click', async event => {
     if (action === 'review-weeks') {
       const open = [...main.querySelectorAll('.review-card details[open]')].map(element => element.id);
       reviewWeeks = Number(button.dataset.weeks); render();
-      for (const id of open) { const disclosure = document.getElementById(id); if (disclosure) disclosure.open = true; }
+      reopenDetails(open);
       return;
     }
     if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期回顧已複製。'); return; }
@@ -3697,7 +3709,7 @@ document.addEventListener('click', async event => {
     if (action === 'export-damaged') download(damagedFile(damagedCopy), 'training-notebook-original.json', 'application/json');
     if (action === 'export-login-log') download(JSON.stringify(loginDiagnostics(localStorage), null, 2), 'login-diagnostics.json', 'application/json');
     if (action === 'refresh-backups') { await loadBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
-    if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); await loadBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
+    if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncSaved(); await loadBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
   } catch (error) { notify(error.message, true); }
 });
 
@@ -3854,9 +3866,7 @@ document.addEventListener('submit', async event => {
           const previous=state;
           const days=writebackDays(previous,activeSession,key,planHasEdits(),{rest:values.has('rest'),group:values.has('group'),drops:values.getAll('drop')});
           const next=core.reviseProgram(previous,days,localDate(),core.currentProgram(previous).progressionDefaults);
-          try { await persist(next,{expectedState:previous}); } catch(error) {
-            if(error.code==='STALE_DOCUMENT') {await refreshConflictedPlan();return;} throw error;
-          }
+          if (!await persistPlan(next, { expectedState: previous })) return;
           planDraft=null;notify('已儲存');
         }
         dialog.close();render();
@@ -3964,13 +3974,13 @@ document.addEventListener('submit', async event => {
           if (!(field in aiView.drafts) && fields[field].value !== value) fields[field].value = value;
         }
         if (settingsPage === 'ai') {
-          main.querySelector('#weekly-markdown').value = withReplyFormat(core.exportWeekly(state, aiView.date, localDate()));
-          main.querySelector('#plan-markdown').value = withReplyFormat(core.exportPlan(state));
+          main.querySelector('#weekly-markdown').value = weeklyMarkdown();
+          main.querySelector('#plan-markdown').value = savedPlanMarkdown();
         }
       }
       showSaved(form.querySelector('[type="submit"]')); notify('已儲存');
     }
-    if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncController?.saved().catch(error => notify(error.message, true)); await loadBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
+    if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncSaved(); await loadBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
   } catch (error) {
     const message = form.querySelector('[data-dialog-error]');
     if (message) { message.hidden = false; message.textContent = error.message; }
@@ -4021,7 +4031,7 @@ document.addEventListener('input', event => {
     saveActive().catch(() => {});
   }
   if (input.matches('[data-load-step]')) {
-    const item = planItem(planDraft, selectedPlanDay, input.closest('[data-item]').dataset.item);
+    const item = draftCard(input);
     const value = number(input.value);
     input.setCustomValidity(value != null && value <= 0 ? t('器材級距須為正數') : '');
     if (input.validity.valid) {
@@ -4035,14 +4045,14 @@ document.addEventListener('input', event => {
   }
   if (input.dataset.planField && input.type !== 'checkbox') {
     const card = input.closest('[data-item]');
-    const item = planDraft.find(day => day.day === selectedPlanDay).items.find(item => item.id === card.dataset.item);
+    const item = draftItem(card.dataset.item);
     if (!input.validity.valid) { updatePlanSuggestion(card, item); updatePlanSaveNote(); return; }
-    const set = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
+    const set = inputSet(item, input);
     if (input.dataset.planField === 'rackPosition' && !input.value) delete set.rackPosition;
     else if (input.dataset.planField === 'weight') {
       const weights = nativeWeightFields(number(input.value), input.dataset.unit, item.weightBasis ?? exercise(item.exerciseId).weightBasis);
       set.weight = weights.weight;
-      if (physicalStock(core.planExercise(draftExercise(item.exerciseId),item,state))) set.stockUnit = input.dataset.unit;
+      if (physicalStock(draftMove(item))) set.stockUnit = input.dataset.unit;
       if (weights.weightLb == null) delete set.weightLb;
       else set.weightLb = weights.weightLb;
       delete set.weightUnit;
@@ -4087,8 +4097,8 @@ document.addEventListener('change', async event => {
     }
     if (input.name === 'rackProgression') { input.form.querySelector('[data-hole-order]').hidden = !input.checked; return; }
     if (input.matches('[data-load-unit],[data-external-unit]')) {
-      const item = planItem(planDraft,selectedPlanDay,input.closest('[data-item]').dataset.item);
-      setPlanWeightUnit(item,core.planExercise(draftExercise(item.exerciseId),item,state),input.value,false);
+      const item = draftCard(input);
+      setPlanWeightUnit(item,draftMove(item),input.value,false);
       render();return;
     }
     if (input.name === 'progressionChoice') {
@@ -4166,8 +4176,8 @@ document.addEventListener('change', async event => {
     }
     if (['value', 'weight'].includes(input.dataset.planField) && input.validity.valid) {
       const card = input.closest('[data-item]');
-      const item = planItem(planDraft, selectedPlanDay, card.dataset.item);
-      const source = item.sets.find(set => set.id === input.closest('[data-set]').dataset.set);
+      const item = draftItem(card.dataset.item);
+      const source = inputSet(item, input);
       const filled = fillBlankSets(item, source, input.dataset.planField);
       for (const set of filled) {
         const target = card.querySelector(`[data-set="${CSS.escape(set.id)}"] [data-plan-field="${input.dataset.planField}"]`);
@@ -4211,7 +4221,7 @@ document.addEventListener('change', async event => {
       if (settingsPage === 'ai') {
         aiView.date = input.value;
         input.closest('label').querySelector('.pill-caption').textContent = reportWeekRange(input.value);
-        main.querySelector('#weekly-markdown').value = withReplyFormat(core.exportWeekly(state, aiView.date, localDate()));
+        main.querySelector('#weekly-markdown').value = weeklyMarkdown();
       } else {
         weekDate = input.value;
         render();

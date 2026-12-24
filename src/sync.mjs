@@ -59,6 +59,8 @@ export async function withSyncLock(operation, locks = globalThis.navigator?.lock
     return operation();
   } finally { clearTimeout(timer); }
 }
+// 寫入時核對：這份資料從讀取到現在都沒有別人改過。
+const unchanged = ({ editSeq, accountId, baseRevision }) => ({ editSeq, accountId, baseRevision });
 const localStatus = sync => sync.baseRevision > 0 && !pendingChanges(sync) ? '已同步' : '待同步';
 
 // 暫時連不上時自動再試的間隔；用完後等下一次存檔、連網或手動同步。
@@ -110,6 +112,7 @@ export function createSyncController({ store, api, createDefaultState, supported
   function emit(patch = {}) { view = { ...view, ...patch, account: api.getSession()?.user || null }; onStatus(structuredClone(view)); }
   function clearConflict() { conflict = null; onConflict(null); }
   function clearSwitch() { accountSwitch = null; onAccountSwitch(null); }
+  function syncSoon() { debounce = timers.setTimeout(() => { debounce = null; void sync(); }, 3000); }
   function cancelTimer() { if (debounce !== null) timers.clearTimeout(debounce); debounce = null; }
   async function showLocalStatus(preserveError = false) {
     const token = capture();
@@ -170,13 +173,16 @@ export function createSyncController({ store, api, createDefaultState, supported
     emit({ status: blocked ? '待同步' : localStatus(bundle.sync), error: blocked ? '這台有原帳號還沒上傳的修改，請先用原帳號登入同步。' : null });
     onAccountSwitch({ blocked, cloud: structuredClone(cloud), accountId: token.accountId, boundAccountId: bundle.sync.accountId });
   }
+  function showSynced(sync, token) {
+    emit({ status: localStatus(sync), lastSyncedAt: sync.lastSyncedAt, error: null });
+    wroteLoginData(token);
+  }
   async function acknowledge(bundle, cloud, token) {
     const result = await store.atomicSync({ accountId: bundle.sync.accountId, baseRevision: bundle.sync.baseRevision, inFlightUploadId: bundle.sync.inFlight.uploadId }, { sync: { accountId: token.accountId, baseRevision: cloud.revision, syncedSeq: bundle.sync.inFlight.editSeq, inFlight: null, lastSyncedAt: now() } }, guard(token));
     if (!current(token)) return false;
     if (!result) return true;
     clearConflict();
-    emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
-    wroteLoginData(token);
+    showSynced(result.sync, token);
     return pendingChanges(result.sync);
   }
   async function replacementGuard(token) {
@@ -188,19 +194,18 @@ export function createSyncController({ store, api, createDefaultState, supported
   async function replace(bundle, cloud, token, extraSync = {}) {
     const canReplace = await replacementGuard(token);
     if (!current(token)) return false;
-    const result = await store.atomicSync({ editSeq: bundle.sync.editSeq, accountId: bundle.sync.accountId, baseRevision: bundle.sync.baseRevision }, { state: cloud.data, backup: true, sync: { accountId: token.accountId, baseRevision: cloud.revision, syncedSeq: bundle.sync.editSeq, inFlight: null, lastSyncedAt: now(), modifiedAt: cloud.updated_at, ...extraSync } }, canReplace);
+    const result = await store.atomicSync(unchanged(bundle.sync), { state: cloud.data, backup: true, sync: { accountId: token.accountId, baseRevision: cloud.revision, syncedSeq: bundle.sync.editSeq, inFlight: null, lastSyncedAt: now(), modifiedAt: cloud.updated_at, ...extraSync } }, canReplace);
     if (!current(token)) return false;
     if (!result) return true;
     clearConflict(); clearSwitch(); onData(result.state);
-    emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
-    wroteLoginData(token);
+    showSynced(result.sync, token);
     if (pendingChanges(result.sync)) rerun = true;
     return false;
   }
   async function upload(bundle, baseRevision, token) {
     if (bundle.sync.accountId && bundle.sync.accountId !== token.accountId) throw new StaleRequestError();
     const uploadId = newUploadId();
-    const marked = await store.atomicSync({ editSeq: bundle.sync.editSeq, accountId: bundle.sync.accountId, baseRevision: bundle.sync.baseRevision }, { sync: { accountId: token.accountId, inFlight: { uploadId, editSeq: bundle.sync.editSeq } } }, guard(token));
+    const marked = await store.atomicSync(unchanged(bundle.sync), { sync: { accountId: token.accountId, inFlight: { uploadId, editSeq: bundle.sync.editSeq } } }, guard(token));
     if (!current(token)) return false;
     if (!marked) return true;
     const response = await api.upload(baseRevision, JSON.parse(exportJSON(marked.state, { compact: true })), uploadId, device);
@@ -219,8 +224,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     if (!current(token)) return false;
     if (!result) return true;
     clearConflict();
-    emit({ status: localStatus(result.sync), lastSyncedAt: result.sync.lastSyncedAt, error: null });
-    wroteLoginData(token);
+    showSynced(result.sync, token);
     return pendingChanges(result.sync);
   }
   async function step(token) {
@@ -288,13 +292,15 @@ export function createSyncController({ store, api, createDefaultState, supported
         catch (error) { retryLater(error, token); throw error; }
         if (conflict || accountSwitch) break;
       }
-      if (again && current(token) && !conflict && !accountSwitch) debounce = timers.setTimeout(() => { debounce = null; void sync(); }, 3000);
+      if (again && current(token) && !conflict && !accountSwitch) syncSoon();
       return again === false && !rerun && current(token) && !conflict && !accountSwitch;
     });
     syncPromise = result;
     result.finally(() => { if (syncPromise === result) syncPromise = null; }).catch(() => {});
     return result;
   }
+  // 處理期間又有修改時，接著再同步一次。
+  function syncAgain() { if (rerun) { rerun = false; return sync(); } }
   return {
     getSnapshot: () => structuredClone(view),
     async waitForFirstLogin() { await bindingCheck; await loginFinished; },
@@ -372,7 +378,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     sync,
     async saved() {
       await showLocalStatus(true); cancelTimer();
-      if (accountId()) debounce = timers.setTimeout(() => { debounce = null; void sync(); }, 3000);
+      if (accountId()) syncSoon();
     },
     cancelConflict() { clearConflict(); void showLocalStatus(); },
     resolveConflict(choice) {
@@ -395,7 +401,7 @@ export function createSyncController({ store, api, createDefaultState, supported
           if (!latestCloud || latestCloud.revision !== cloud.revision || copy.status === 'conflict') { if (latestCloud) presentConflict(await store.loadBundle(), latestCloud, token); return; }
           if (await replace(bundle, latestCloud, token)) { clearConflict(); rerun = true; }
         }
-      }).then(() => { if (rerun) { rerun = false; return sync(); } });
+      }).then(syncAgain);
     },
     resolveAccountSwitch(choice) {
       const displayed = accountSwitch;
@@ -412,12 +418,12 @@ export function createSyncController({ store, api, createDefaultState, supported
           const data = createDefaultState();
           const canReplace = await replacementGuard(token);
           if (!current(token)) return;
-          const result = await store.atomicSync({ editSeq: bundle.sync.editSeq, accountId: bundle.sync.accountId, baseRevision: bundle.sync.baseRevision }, { state: data, backup: true, sync: { accountId: token.accountId, baseRevision: 0, editSeq: 0, syncedSeq: 0, inFlight: null, modifiedAt: data.meta.updatedAt, lastSyncedAt: null } }, canReplace);
+          const result = await store.atomicSync(unchanged(bundle.sync), { state: data, backup: true, sync: { accountId: token.accountId, baseRevision: 0, editSeq: 0, syncedSeq: 0, inFlight: null, modifiedAt: data.meta.updatedAt, lastSyncedAt: null } }, canReplace);
           if (!current(token)) return;
           if (!result) { presentSwitch(await store.loadBundle(), null, token); return; }
           clearSwitch(); clearConflict(); onData(result.state); emit({ status: '待同步', lastSyncedAt: null, error: null });
         }
-      }).then(() => { if (rerun) { rerun = false; return sync(); } });
+      }).then(syncAgain);
     },
     listHistory() {
       return exclusive(async token => {
@@ -443,7 +449,7 @@ export function createSyncController({ store, api, createDefaultState, supported
         if (!current(token)) return;
         if (!result) throw new SyncRequestError('本機資料剛有修改，請重新選擇要還原的歷史。');
         clearConflict(); onData(result.state); emit({ status: '待同步', error: null }); rerun = true;
-      }).then(() => { if (rerun) { rerun = false; return sync(); } });
+      }).then(syncAgain);
     },
     dispose() { disposed = true; epoch++; cancelTimer(); closeLogin(); },
   };

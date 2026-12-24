@@ -137,18 +137,18 @@ export function moveGroupMember(items, from, to) {
   rebuildGroups(items, settings);
 }
 
-const done = row => row.confirmed && Number.isFinite(row.actual.value);
-const formal = row => isMainRow(row) && !row.warmup && !isReplaced(row);
+export const hasConfirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
+export const isFormalRow = row => isMainRow(row) && !row.warmup && !isReplaced(row);
 
 export function latestDropParent(session, itemId) {
-  const candidates = session.rows.filter(row => formal(row) && !row.plannedWarmup && row.itemId === itemId && done(row));
+  const candidates = session.rows.filter(row => isFormalRow(row) && !row.plannedWarmup && row.itemId === itemId && hasConfirmedResult(row));
   const time = row => Date.parse(row.confirmedAt) || 0;
   const last = candidates.reduce((latest, row) => !latest || time(row) >= time(latest) ? row : latest, null);
   return last && dropsOf(session.rows, last.id).length < 3 ? last : null;
 }
 
 export function setNumber(rows, row) {
-  const ids = rows.filter(other => formal(other) && other.itemId === row.itemId).map(other => other.setId);
+  const ids = rows.filter(other => isFormalRow(other) && other.itemId === row.itemId).map(other => other.setId);
   return [...new Set(ids)].indexOf(row.setId) + 1;
 }
 
@@ -163,7 +163,7 @@ export function nextRowLabel(session, row) {
 export function restAfterRow(session, row) {
   const rows = session.rows;
   const parent = isMainRow(row) ? row : rows.find(other => other.id === row.dropOf);
-  if (!isMainRow(row) && !done(parent)) return null;
+  if (!isMainRow(row) && !hasConfirmedResult(parent)) return null;
   const backfill = !isMainRow(row) && rows.some(other => other.id !== parent.id && other.dropOf !== parent.id &&
     Date.parse(other.confirmedAt) > (Date.parse(parent.confirmedAt) || 0));
   const decision = (kind, seconds, next) => ({ kind, seconds, sourceRowId: parent.id, nextRowId: next?.id ?? null });
@@ -175,12 +175,12 @@ export function restAfterRow(session, row) {
     if (backfill) next.preserveRest = true;
     return next;
   }
-  if (backfill || chain.some(other => !done(other))) return null;
+  if (backfill || chain.some(other => !hasConfirmedResult(other))) return null;
 
   const items = session.plannedItems;
   const card = items.find(item => item.id === parent.itemId);
-  const primary = rows.filter(formal);
-  const pending = candidate => !done(candidate) ? candidate : drops.get(candidate.id)?.find(other => !done(other));
+  const primary = rows.filter(isFormalRow);
+  const pending = candidate => !hasConfirmedResult(candidate) ? candidate : drops.get(candidate.id)?.find(other => !hasConfirmedResult(other));
   const otherSide = primary.find(other => other.itemId === parent.itemId && other.setId === parent.setId && other.side !== parent.side);
   const nextSide = otherSide && pending(otherSide);
   if (nextSide) return decision('side', card?.sideRestSeconds ?? parent.exercise.sideRestSeconds ?? 0, nextSide);

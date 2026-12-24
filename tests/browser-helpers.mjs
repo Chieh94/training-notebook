@@ -1,0 +1,31 @@
+// 瀏覽器驗收共用的操作；每份驗收只取用到的。
+import assert from 'node:assert/strict';
+
+export function pageHelpers({ evaluate, send, click, waitFor }) {
+  const reload = async () => { await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')"); };
+  const load = async state => {
+    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
+    await reload();
+  };
+  const tab = name => click(`[data-tab=${name}]`);
+  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
+  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
+  const count = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+  const closed = () => waitFor("!document.querySelector('dialog[open]')");
+  const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
+  const language = lang => evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
+  const fits = selector => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); return box.scrollWidth <= box.clientWidth; })()`);
+  const pageFits = async lang => assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, lang);
+  const pick = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  // 320 寬依序看三種語言，看完恢復 390。
+  const narrow = async inspect => {
+    try {
+      await width(320);
+      for (const lang of ['en', 'ja', 'zh-Hant']) { await language(lang); await inspect(lang); }
+    } finally { await width(390); }
+  };
+  // 依頁面自己的日期推算，和 App 看到的今天一致。
+  const today = () => evaluate("import('./src/core.mjs').then(core => core.localDate())");
+  const moved = async days => evaluate(`import('./src/core.mjs').then(core => core.addDays('${await today()}', ${days}))`);
+  return { reload, load, tab, idle, text, count, closed, width, language, fits, pageFits, pick, narrow, today, moved };
+}

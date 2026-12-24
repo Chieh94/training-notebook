@@ -72,3 +72,6 @@ export function formatDate(value, {short = false, year = !short} = {}) {
     year: year ? 'numeric' : undefined, month: language === 'en' ? 'short' : 'numeric', day: 'numeric',
   }).format(date);
 }
+
+// 放進 HTML 前的文字跳脫，各畫面共用。
+export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));

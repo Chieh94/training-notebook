@@ -1,5 +1,4 @@
-import { addDays, bestResults, formatRow, personalRecords, statistics, weekStart } from './core.mjs';
-import { archivedRecordRows } from './archive.mjs';
+import { addDays, allRecords, bestResults, countedByDate, formatRow, statistics, weekStart } from './core.mjs';
 import { inputWeightUnit, interpretedRow, rowMode } from './card-measures.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { clockText, setTimes } from './set-times.mjs';
@@ -17,10 +16,8 @@ function lineKey(row) {
 // 只列實際數字：期間內第一次與最後一次的最佳組、PR 組數、各肌群平均每週組數。
 export function longReview(state, { weeks, today, featured = [] }) {
   const thisWeek = weekStart(today), start = addDays(thisWeek, -7 * (weeks - 1));
-  const sessions = state.sessions.filter(session => session.counted && session.date >= start && session.date <= today)
-    .map((session, index) => ({ session, index })).sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
-    .map(({ session }) => session);
-  const records = personalRecords(state.sessions, archivedRecordRows(state));
+  const sessions = countedByDate(state.sessions.filter(session => session.date >= start && session.date <= today));
+  const records = allRecords(state);
   const lines = new Map(), rests = new Map();
   for (const session of sessions) {
     const rows = session.rows.map(interpretedRow);
@@ -46,11 +43,9 @@ export function longReview(state, { weeks, today, featured = [] }) {
     for (const key of sets.values()) lines.get(key).prs++;
   }
   const rank = line => { const index = featured.indexOf(line.exercise.id); return index < 0 ? featured.length : index; };
-  const moves = [...lines.values()].sort((a, b) => rank(a) - rank(b) || b.sessions - a.sessions)
+  const ranked = entries => [...entries.values()].sort((a, b) => rank(a) - rank(b) || b.sessions - a.sessions)
     .map(line => ({ ...line, featured: featured.includes(line.exercise.id) }));
-
-  const times = [...rests.values()].sort((a, b) => rank(a) - rank(b) || b.sessions - a.sessions)
-    .map(line => ({ ...line, featured: featured.includes(line.exercise.id) }));
+  const moves = ranked(lines), times = ranked(rests);
 
   // 本週還沒練完，只用完整的週；期間內還沒開始記錄的週也不算。
   const full = sessions.filter(session => session.date < thisWeek);

@@ -1,22 +1,14 @@
 // 第二輪功能驗收：最近紀錄、還原以前的課表、組間時間。
 import assert from 'node:assert/strict';
+import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkSecondRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
-  const reload = async () => { await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')"); };
-  const load = async state => {
-    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
-    await reload();
-  };
-  const tab = name => click(`[data-tab=${name}]`);
-  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
-  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
-  const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
+  const page = pageHelpers({ evaluate, send, click, waitFor });
+  const { load, tab, idle, text, width, moved, language } = page;
   const dialogFits = () => evaluate("(() => { const box = document.querySelector('dialog[open]'); return box.scrollWidth <= box.clientWidth; })()");
   const plan = state => state.programs.find(entry => entry.id === state.currentProgramId).days;
-  const today = await evaluate("import('./src/core.mjs').then(core => core.localDate())");
-  const moved = days => evaluate(`import('./src/core.mjs').then(core => core.addDays('${today}', ${days}))`);
-  const language = lang => evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
+  const today = await page.today();
 
   // 三場同一天的訓練，每組相隔 gap 秒。
   async function history(gaps) {

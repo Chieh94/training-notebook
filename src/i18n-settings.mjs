@@ -81,7 +81,6 @@ export const settingsStrings = {
   '磅啞鈴': ['Dumbbells (lb)', 'ダンベル（lb）'],
   '公斤啞鈴': ['Dumbbells (kg)', 'ダンベル（kg）'],
   '新增重量': ['New weight', '追加する重量'],
-  '加入': ['Add', '追加'],
   '移除 {weight} {unit}': ['Remove {weight} {unit}', '{weight} {unit}を削除'],
   '分區重量必須是相異的正數': ['Enter distinct positive weights for each zone.', '各エリアには重複のない正の重量を入力してください。'],
   '休息計時與捷徑': ['Rest timer and shortcut', '休憩タイマーとショートカット'],

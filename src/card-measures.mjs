@@ -27,6 +27,9 @@ export function inputWeightUnit(move, values) {
   return values.weightUnit ?? 'kg';
 }
 
+// 課表上的一組還沒選過單位時，看這張卡目前的單位。
+export const planWeightUnit = (move, set) => physicalStock(move) || set.weightUnit ? inputWeightUnit(move, set) : snapshotWeightUnit(move);
+
 export function convertedStep(value, from, to) {
   if (value == null || from === to) return value;
   return Number((to === 'lb' ? value / 0.45359237 : value * 0.45359237).toFixed(6));

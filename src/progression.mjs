@@ -1,6 +1,6 @@
 import { validStockList, calculatePlates, dumbbellDisplayWeight, dumbbellWeights, kettlebellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
-import { isMainRow, isReplaced } from './training-groups.mjs';
+import { hasConfirmedResult, isMainRow, isReplaced } from './training-groups.mjs';
 import { usesKettlebell, libraryEquipmentId, needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
 import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
@@ -189,8 +189,7 @@ export { same as sameProgressionConfig };
 const official = item => item.sets.filter(set => !set.warmup);
 const uniform = values => values.length && values[0] != null && values.every(v => v === values[0]) ? values[0] : null;
 import { isWalk, rowMode } from './card-measures.mjs';
-const confirmedResult = row => row.confirmed && Number.isFinite(row.actual.value);
-export const hasProgressionRecord = session => session.counted && session.rows.some(row => isMainRow(row) && confirmedResult(row));
+export const hasProgressionRecord = session => session.counted && session.rows.some(row => isMainRow(row) && hasConfirmedResult(row));
 
 // P181 A：同課表日後續已計次即可證明前場結束；同日期依首次計次順序，不寫回場次。
 // 有任何一組改做別的動作時，這張課表卡那一場不參與升降重判定。
@@ -256,7 +255,7 @@ function evidence(session, item, policy, options) {
   // Imported rows can appear in either order. Report each set in planned order and its left side first.
   const setOrder = new Map(sets.map((set, index) => [set.id, index]));
   rows.sort((a, b) => setOrder.get(a.setId) - setOrder.get(b.setId) || Number(a.side === 'right') - Number(b.side === 'right'));
-  const done = rows.filter(row => !row.warmup && confirmedResult(row));
+  const done = rows.filter(row => !row.warmup && hasConfirmedResult(row));
   const rpes = done.map(row => row.actual.rpe).filter(isRpe);
   const legacyAssistance = equipment.kind === 'added' && (sets.some(set => set.weight < 0) ||
     (allPlanBlank && done.some(row => row.actual.weight < 0)) ||
@@ -285,7 +284,7 @@ function evidence(session, item, policy, options) {
   const sameRack = measuredRack || rows.every((row, i) => row.target.rackPosition == null
     ? !Object.hasOwn(row.actual, 'rackPosition') || row.actual.rackPosition == null
     : rackSignature[i] === row.target.rackPosition);
-  let incomplete = rows.some(row => !confirmedResult(row) || row.warmup);
+  let incomplete = rows.some(row => !hasConfirmedResult(row) || row.warmup);
   let unknown = !expectedRows || rows.length !== expectedRows || item.exercise.mode !== 'reps';
   for (const row of done) {
     // P340：課表次數比區間下限低時，做滿課表就算完成。舊版快照照當時的規則。
@@ -559,7 +558,7 @@ function matchActualChoice(item, data, load, setIds, translate) {
 function allowsMainRepChanges(session, item, currentItem, base) {
   if (!ordinaryLoad(item, base) || item.progression.rule.role !== 'main' || item.exercise.unilateral) return false;
   if ([item, currentItem].some(card => card && (card.group || card.sets.some(set => set.dropCount > 0)))) return false;
-  return !session.rows.some(row => row.itemId === item.id && !row.warmup && (row.added || !isMainRow(row)) && confirmedResult(row));
+  return !session.rows.some(row => row.itemId === item.id && !row.warmup && (row.added || !isMainRow(row)) && hasConfirmedResult(row));
 }
 
 function sameWeightRepChoices(item, data, allowFixedSets, translate) {
@@ -958,7 +957,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
       priorLoad = null; raisedFrom = null; failedRaise = null;
       continue;
     }
-    if (isWalk(item.exercise.mode) && !entry.rows.some(row => row.itemId === itemId && isMainRow(row) && !row.added && !row.warmup && confirmedResult(row) && rowMode(row) === item.exercise.mode && row.target.value != null)) {
+    if (isWalk(item.exercise.mode) && !entry.rows.some(row => row.itemId === itemId && isMainRow(row) && !row.added && !row.warmup && hasConfirmedResult(row) && rowMode(row) === item.exercise.mode && row.target.value != null)) {
       if (entry === session) return null;
       continue;
     }

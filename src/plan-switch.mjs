@@ -1,6 +1,6 @@
 import { currentProgram, initializeActivePlan, nextProgramId } from './core.mjs';
 import { t } from './i18n.mjs';
-import { FIRST_PLAN, PLANS_VERSION, activePlanId, planIdOf, planList, planProgram } from './plans.mjs';
+import { FIRST_PLAN, PLANS_VERSION, activePlanId, planList, planProgram } from './plans.mjs';
 
 export const PLAN_NAME_LENGTH = 30;
 

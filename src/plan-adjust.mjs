@@ -1,6 +1,6 @@
 import { planExercise } from './core.mjs';
-import { inputWeightUnit, physicalStock } from './card-measures.mjs';
-import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
+import { planWeightUnit } from './card-measures.mjs';
+import { dumbbellDisplayWeight, nativeWeightFields } from './plates.mjs';
 import { nearestLoad } from './progression.mjs';
 
 export const validPercent = value => Number.isInteger(value) && value >= 10 && value <= 200 && value !== 100;
@@ -22,7 +22,7 @@ export const hasScalableWeight = (days, { state, exerciseOf }) => days.some(day 
 // 重量乘上百分比後，取這張卡的器材配得出來、最接近的重量。輔助與徒手不動。
 function scaledSet(set, move, card, percent, profile, defaults) {
   if (!scalable(set, move)) return set;
-  const unit = physicalStock(move) || set.weightUnit ? inputWeightUnit(move, set) : snapshotWeightUnit(move);
+  const unit = planWeightUnit(move, set);
   const base = dumbbellDisplayWeight(set.weight, unit, set.weightLb);
   const load = nearestLoad(base, base * percent / 100, { move, config: card.progression, defaults, profile, unit });
   if (load === base) return set;

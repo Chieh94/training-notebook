@@ -1,8 +1,7 @@
-import { t } from './i18n.mjs';
+import { esc, t } from './i18n.mjs';
 import { differenceList, sideDetails } from './differences.mjs';
 
 // 同步區獨立更新，網路回應不重新繪製正在輸入的課表或訓練。
-const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const dateText = value => value ? new Date(value).toLocaleString(document.documentElement.lang || 'zh-Hant', { hour12: false }) : '—';
 
 export function createCloudUI({ getController, beforeAction, onError }) {

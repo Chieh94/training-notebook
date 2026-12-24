@@ -1,25 +1,18 @@
 // 五項新功能驗收：訓練中螢幕不關、課表總覽、這次改做別的動作、貼回課表修改、長期回顧。
 import assert from 'node:assert/strict';
+import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
-  const reload = async () => { await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')"); };
-  const load = async state => {
-    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
-    await reload();
-  };
-  const tab = name => click(`[data-tab=${name}]`);
-  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
+  const page = pageHelpers({ evaluate, send, click, waitFor });
+  const { reload, load, tab, idle, text, width, moved } = page;
   const start = async () => {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await waitFor("document.querySelector('.session-toolbar')");
   };
-  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
   const fits = () => evaluate('document.documentElement.scrollWidth <= innerWidth');
-  const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
   const plan = state => state.programs.find(entry => entry.id === state.currentProgramId).days;
-  const today = await evaluate("import('./src/core.mjs').then(core => core.localDate())");
-  const moved = days => evaluate(`import('./src/core.mjs').then(core => core.addDays('${today}', ${days}))`);
+  const today = await page.today();
 
   await check('訓練中螢幕不關預設關閉；打開後只在訓練頁取得，離開釋放，重新開啟仍記得', () => fresh(async () => {
     const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `

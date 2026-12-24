@@ -1,10 +1,9 @@
-import { t } from './i18n.mjs';
+import { esc, t } from './i18n.mjs';
 import * as core from './core.mjs';
 import { displayExerciseName } from './library.mjs';
 import { dropsOf, isMainRow } from './training-groups.mjs';
 import { sameData } from './merge.mjs';
 
-const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const LIMIT = 4;
 const recorded = row => Boolean(row && core.rowStatus(row).done);
 const content = row => recorded(row) ? core.formatRow(row, false, t, row.actual.rpe != null) : '—';

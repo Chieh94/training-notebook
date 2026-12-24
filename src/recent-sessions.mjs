@@ -1,5 +1,4 @@
-import { archivedRecordRows } from './archive.mjs';
-import { personalRecords, rowStatus } from './core.mjs';
+import { allRecords, rowStatus } from './core.mjs';
 import { isMainRow } from './training-groups.mjs';
 
 export const RECENT_SESSIONS = 5;
@@ -7,7 +6,7 @@ export const RECENT_SESSIONS = 5;
 // 這個動作最近幾場實際做過的正式組，由新到舊；不分訓練日與課表。current 是正在看的那場，不列入，也不列比它晚的。
 export function recentSessions(state, exerciseId, current = null, limit = RECENT_SESSIONS) {
   const index = current ? state.sessions.findIndex(session => session.id === current.id) : -1;
-  const records = personalRecords(state.sessions, archivedRecordRows(state));
+  const records = allRecords(state);
   return state.sessions.map((session, order) => ({ session, order }))
     .filter(({ session, order }) => session.counted && session.id !== current?.id
       && (!current || session.date < current.date || session.date === current.date && (index < 0 || order < index)))

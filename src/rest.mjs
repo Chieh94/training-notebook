@@ -5,9 +5,7 @@ const storageKey = 'fitness.active-rest';
 const recoverKey = 'fitness.last-rest';
 const finishedDisplayMs = 4000;
 
-export function restClock(seconds) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
+export { clockText as restClock } from './set-times.mjs';
 
 export function firstEffectiveConfirmation(before, after) {
   return !before.confirmed && !before.confirmedAt && Boolean(after.confirmedAt) && rowStatus(after).done;

@@ -1,30 +1,12 @@
 // 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、整份調整、過去的訓練篩選。
 import assert from 'node:assert/strict';
 import { localDate, reviseProgram } from '../src/core.mjs';
+import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkThirdRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
-  const load = async state => {
-    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
-    await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')");
-  };
-  const tab = name => click(`[data-tab=${name}]`);
-  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
-  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
-  const count = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
-  const closed = () => waitFor("!document.querySelector('dialog[open]')");
+  const { load, tab, idle, text, count, closed, fits, pageFits, pick, narrow } = pageHelpers({ evaluate, send, click, waitFor });
   const show = async (selector, name) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }); window.scrollBy(0, -70)`); await screenshot(name); };
-  const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
-  const language = lang => evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
-  const fits = selector => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); return box.scrollWidth <= box.clientWidth; })()`);
-  const pageFits = async lang => assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, lang);
-  const pick = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  const narrow = async inspect => {
-    try {
-      await width(320);
-      for (const lang of ['en', 'ja', 'zh-Hant']) { await language(lang); await inspect(lang); }
-    } finally { await width(390); }
-  };
 
   await check('訓練中看得到目標與當天備註：做到當下打勾，摘要列出；引體向上可設目標', () => fresh(async () => {
     const state = trainedState(0, 4), pull = state.exercises.find(move => move.name === '引體向上');

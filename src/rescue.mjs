@@ -1,8 +1,7 @@
-import { getLanguage, t } from './i18n.mjs';
+import { esc, getLanguage, t } from './i18n.mjs';
 import { parseBackup } from './storage.mjs';
 import { checkedCloud, sessionCount } from './sync.mjs';
 
-const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const when = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? t('時間不明') : date.toLocaleString(getLanguage()); };
 
 // 原始內容照存，不整理也不檢查，之後才有機會人工修復。

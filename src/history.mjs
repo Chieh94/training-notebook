@@ -1,4 +1,4 @@
-import { bestResults, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
+import { bestResults, countedByDate, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
 
 import { inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
@@ -40,8 +40,7 @@ function summarizeRows(rows, unit) {
 // P312：每場訓練在各折線上的一點；封存時也用同一份計算，保證摘要點與原本畫出來的一樣。
 export function sessionChartPoints(sessions, records = personalRecords(sessions)) {
   const entries = [];
-  const ordered = sessions.filter(s => s.counted).sort((a,b) => a.date.localeCompare(b.date));
-  for (const session of ordered) {
+  for (const session of countedByDate(sessions)) {
     const buckets = new Map();
     for (const raw of session.rows) {
       if (!raw.confirmed || raw.warmup || raw.plannedWarmup) continue;
@@ -79,7 +78,7 @@ export function historyCharts(sessions, archive = null) {
   const charts = new Map();
   const archived = expandArchive(archive);
   const bodyweights = archived.bodyweights.filter(entry => entry.value > 0).map(entry => ({ sessionId: `archive-${entry.date}`, date: entry.date, value: entry.value, archived: true }));
-  for (const session of sessions.filter(s => s.counted).sort((a,b) => a.date.localeCompare(b.date))) {
+  for (const session of countedByDate(sessions)) {
     if (session.bodyweight > 0) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
   }
   const records = personalRecords(sessions, archived.records);

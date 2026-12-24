@@ -1,28 +1,13 @@
 // 第二輪功能驗收：備用課表、目標重量。
 import assert from 'node:assert/strict';
+import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkPlansAndTargets({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
-  const load = async state => {
-    await evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();await s.save(${JSON.stringify(state)});s.close()})()`);
-    await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')");
-  };
-  const tab = name => click(`[data-tab=${name}]`);
-  const idle = () => evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
-  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
-  const count = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
-  const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
-  const language = lang => evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
-  const fits = selector => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); return box.scrollWidth <= box.clientWidth; })()`);
+  const page = pageHelpers({ evaluate, send, click, waitFor });
+  const { load, tab, idle, text, count, fits, moved, narrow } = page;
   const plan = state => state.programs.find(entry => entry.id === state.currentProgramId);
-  const today = await evaluate("import('./src/core.mjs').then(core => core.localDate())");
-  const moved = days => evaluate(`import('./src/core.mjs').then(core => core.addDays('${today}', ${days}))`);
-  const narrow = async inspect => {
-    try {
-      await width(320);
-      for (const lang of ['en', 'ja', 'zh-Hant']) { await language(lang); await inspect(lang); }
-    } finally { await width(390); }
-  };
+  const today = await page.today();
 
   await check('備用課表：複製、修改、換回、改名與刪除，兩份內容與下次訓練日各自獨立', () => fresh(async () => {
     const state = trainedState(0, 1), original = structuredClone(plan(state).days);
