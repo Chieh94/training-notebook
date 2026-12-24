@@ -51,7 +51,7 @@ export function compareSessions(mine, theirs) {
 
 export function compareStates(mine, theirs) {
   const others = [
-    ['課表', state => [state.programs, state.currentProgramId]],
+    ['課表', state => [state.programs, state.currentProgramId, state.plans ?? null]],
     ['動作', state => state.exercises],
     ['體重', state => state.bodyweights],
     ['設定', state => state.profile],

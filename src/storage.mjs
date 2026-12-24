@@ -11,6 +11,8 @@ import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, va
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, verifyArchive } from './retention.mjs';
+import { PLANS_VERSION, activePlanId, livePrograms, planIdOf } from './plans.mjs';
+import { validTargets } from './lift-targets.mjs';
 import { mergeStates, sameData } from './merge.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
@@ -233,6 +235,28 @@ export function validateState(state) {
   return validateDocument(state, version);
 }
 
+function validatePlans(state, version) {
+  for (const program of state.programs) if (Object.hasOwn(program, 'planId')) {
+    if (version < PLANS_VERSION) fail('不支援的資料格式版本');
+    string(program.planId, '備用課表');
+  }
+  if (!Object.hasOwn(state, 'plans')) {
+    if (state.programs.some(program => program.planId)) fail('備用課表');
+    return;
+  }
+  if (version < PLANS_VERSION) fail('不支援的資料格式版本');
+  const ids = unique(state.plans, '備用課表'), programs = new Map(state.programs.map(program => [program.id, program]));
+  if (state.programs.some(program => !ids.has(planIdOf(program)))) fail('備用課表');
+  const active = activePlanId(state);
+  for (const plan of state.plans) {
+    string(plan.name, '備用課表', true);
+    if (Object.hasOwn(plan, 'deleted') && plan.deleted !== true) fail('備用課表');
+    const waiting = !plan.deleted && plan.id !== active;
+    if (plan.deleted && plan.id === active || Object.hasOwn(plan, 'programId') !== waiting) fail('備用課表');
+    if (waiting && (!programs.has(plan.programId) || planIdOf(programs.get(plan.programId)) !== plan.id)) fail('備用課表');
+  }
+}
+
 function validateDocument(state, version) {
   object(state, '整份資料');
   if (state.schemaVersion !== version) fail('不支援的資料格式版本');
@@ -246,6 +270,10 @@ function validateDocument(state, version) {
   if (Object.hasOwn(state.profile, 'skippedSuggestions')) {
     object(state.profile.skippedSuggestions, '個人資料');
     for (const key of Object.values(state.profile.skippedSuggestions)) string(key, '個人資料');
+  }
+  if (Object.hasOwn(state.profile, 'liftTargets')) {
+    if (version < PLANS_VERSION) fail('不支援的資料格式版本');
+    if (!validTargets(state.profile.liftTargets)) fail('目標重量');
   }
   if (Object.hasOwn(state.profile, 'progressionRolesInitialized')) {
     if (version < PROGRESSION_ROLES_VERSION) fail('不支援的資料格式版本');
@@ -297,6 +325,8 @@ function validateDocument(state, version) {
   const moves = new Map(state.exercises.map(move => [move.id, move]));
   const programIds = unique(state.programs, '課表版本');
   if (!programIds.has(state.currentProgramId)) fail('目前課表不存在');
+  validatePlans(state, version);
+  const live = livePrograms(state);
   for (const program of state.programs) {
     date(program.effectiveDate, '課表日期'); array(program.days, '課表天數');
     if (Object.hasOwn(program, 'progressionDefaults')) {
@@ -339,19 +369,19 @@ function validateDocument(state, version) {
           if (version < 6 || typeof item.weightBasis !== 'string' || (!legacy && !modern) || (version < 7 && item.weightBasis === 'added')) fail('動作設定');
         }
         if (Object.hasOwn(item, 'restSeconds') && (version < 6 || !Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0)) fail('休息秒數');
-        if (Object.hasOwn(item,'walkMode') && (version < CARD_MEASURES_VERSION || !isWalk(item.walkMode) || program.id === state.currentProgramId && !isWalk(originalMove.mode))) fail('動作設定');
+        if (Object.hasOwn(item,'walkMode') && (version < CARD_MEASURES_VERSION || !isWalk(item.walkMode) || live.has(program.id) && !isWalk(originalMove.mode))) fail('動作設定');
         if (Object.hasOwn(item,'stockUnit') && (version < CARD_MEASURES_VERSION || !isWeightUnit(item.stockUnit))) fail('重量單位');
         if (Object.hasOwn(item,'independentWeightUnits') && (version < CARD_MEASURES_VERSION || item.independentWeightUnits !== true)) fail('重量單位');
         const move = planExercise(originalMove, item, state);
-        if (item.stockUnit && move.weightBasis !== 'dumbbell' && program.id === state.currentProgramId) fail('重量單位');
+        if (item.stockUnit && move.weightBasis !== 'dumbbell' && live.has(program.id)) fail('重量單位');
         unique(item.sets, '計畫組');
         for (const set of item.sets) {
           if (setIds.has(set.id)) fail('課表組 id 重複');
           setIds.add(set.id);
           // 封存版本沒有動作口徑；歷史訓練另以自己保存的快照驗證。
-          const signed = program.id !== state.currentProgramId || canAssist(move);
+          const signed = !live.has(program.id) || canAssist(move);
           values(set, '計畫組', move, version, signed); bool(set.warmup, '計畫組熱身設定');
-          if (item.independentWeightUnits && set.weightUnit && set.inputWeightBasis !== move.weightBasis && program.id === state.currentProgramId) fail('原始磅數與公斤數不符');
+          if (item.independentWeightUnits && set.weightUnit && set.inputWeightBasis !== move.weightBasis && live.has(program.id)) fail('原始磅數與公斤數不符');
           if (!item.independentWeightUnits && (item.loadEquipment || item.weightBasis === 'weighted' && version >= EQUIPMENT_VERSION) && !validCardLoad(move, set)) fail('原始磅數與公斤數不符');
           if (version < EXACT_PLAN_POUNDS_VERSION && needsExactPlanPounds(set)) fail('不支援的資料格式版本');
         }
@@ -568,6 +598,7 @@ function cleanState(state) {
     exercises: state.exercises,
     programs: state.programs,
     currentProgramId: state.currentProgramId,
+    ...(Object.hasOwn(state, 'plans') ? { plans: state.plans } : {}),
     sessions: state.sessions,
     progress: state.progress,
     ...(Object.hasOwn(state, 'archive') ? { archive: state.archive } : {}),

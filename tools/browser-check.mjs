@@ -29,6 +29,7 @@ import { checkSaveSpeed } from '../tests/save-speed-browser.mjs';
 import { checkUsability } from '../tests/usability-browser.mjs';
 import { checkFiveFeatures } from '../tests/five-features-browser.mjs';
 import { checkSecondRound } from '../tests/second-round-browser.mjs';
+import { checkPlansAndTargets } from '../tests/plans-targets-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
@@ -339,6 +340,7 @@ try {
   if (runs('features')) {
     await checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkSecondRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+    await checkPlansAndTargets({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   }
   if (runs('cards')) {
   await onFixtureDate(() => checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot}));

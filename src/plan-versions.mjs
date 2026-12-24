@@ -1,16 +1,17 @@
 import { clearedProgram, createPlanItem, currentProgram, planExercise, reviseProgram } from './core.mjs';
+import { planIdOf } from './plans.mjs';
 import { clearGroup, validGroups } from './training-groups.mjs';
 
 const formalSets = day => day.items.reduce((sum, item) => sum + item.sets.filter(set => !set.warmup).length, 0);
 // 只比課表內容；升降重從哪一版起算、是否自動帶入過，不算課表改動。
 const content = program => JSON.stringify(clearedProgram(program).days.map(day => day.items.map(({ progressionSince, autoProgressionSession, ...item }) => item)));
 
-// 由新到舊；和相鄰的下一版內容相同就不重複列。封存後只剩一張卡的舊版本不能還原。
+// 同一份課表的舊版，由新到舊；和相鄰的下一版內容相同就不重複列。封存後只剩一張卡的舊版本不能還原。
 export function planVersions(state, trimmedBefore) {
   const current = currentProgram(state), list = [];
   let last = content(current);
   for (const program of state.programs.slice(0, state.programs.indexOf(current)).reverse()) {
-    if (program.autoClearedRpe) continue;
+    if (program.autoClearedRpe || planIdOf(program) !== planIdOf(current)) continue;
     const text = content(program);
     if (text === last) continue;
     last = text;

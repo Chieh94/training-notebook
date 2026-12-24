@@ -1,6 +1,8 @@
 // P320：兩個分頁各自改過時的三方合併。base 是這一頁上次看到的資料，theirs 是資料庫現況，mine 是這一頁要存的。
 // 只有一邊改就採用那一邊；同一筆兩邊都改且不同時列為衝突，由使用者選，不自動取捨。
 
+import { livePrograms, normalizePlans, planList } from './plans.mjs';
+
 export function sameData(left, right) {
   if (left === right) return true;
   if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(left) !== Array.isArray(right)) return false;
@@ -10,7 +12,7 @@ export function sameData(left, right) {
 const byId = list => new Map(list.map(entry => [entry.id, entry]));
 
 function referencedIds(state) {
-  const exercises = new Set(), programs = new Set([state.currentProgramId]);
+  const exercises = new Set(), programs = livePrograms(state);
   for (const program of state.programs) for (const day of program.days) for (const item of day.items) exercises.add(item.exerciseId);
   for (const session of state.sessions) {
     programs.add(session.programId);
@@ -50,6 +52,11 @@ export function mergeStates(base, theirs, mine, accepted = []) {
   const archive = pick('archive', null, base.archive, theirs.archive, mine.archive);
   if (archive === undefined) delete merged.archive;
   else merged.archive = archive;
+  if (theirs.plans || mine.plans) {
+    const [before, their, my] = [base, theirs, mine].map(state => byId(state.plans ?? planList(state)));
+    merged.plans = [...new Set([...before.keys(), ...their.keys(), ...my.keys()])]
+      .map(id => pick('program', id, before.get(id), their.get(id), my.get(id))).filter(Boolean);
+  }
   // 一邊刪掉的動作或課表版本，另一邊的新紀錄仍在用時留著。
   const used = referencedIds(merged);
   for (const key of ['exercises', 'programs']) {
@@ -69,5 +76,5 @@ export function mergeStates(base, theirs, mine, accepted = []) {
     const latest = merged.sessions.at(-1);
     merged.progress = { lastDay: latest?.day ?? null, lastSessionId: latest?.id ?? null };
   }
-  return { state: merged, conflicts };
+  return { state: normalizePlans(merged), conflicts };
 }

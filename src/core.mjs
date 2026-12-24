@@ -8,6 +8,7 @@ import { progressionDefaults, activeProgressionProgram, validateProgressionDefau
 import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { archivedRecordRows } from './archive.mjs';
+import { PLANS_VERSION, activePlanId, hasPlans, planIdOf, planList, planProgram, sessionPlans } from './plans.mjs';
 import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
@@ -34,7 +35,8 @@ export const COMPACT_ROWS_VERSION = 23;
 export const ARCHIVE_VERSION = 24;
 // 格式 25：訓練中可把還沒做的計畫組改做別的動作（replacedBy／replaces）。
 export const SWAP_VERSION = 25;
-export const SCHEMA_VERSION = SWAP_VERSION;
+// 格式 26：備用課表（plans）與主項目標重量（profile.liftTargets）。
+export const SCHEMA_VERSION = PLANS_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -372,7 +374,7 @@ export function updateExercise(state, exerciseId, patch, planDraft = []) {
   if ((input.machineUnit ?? 'kg') !== (existing.machineUnit ?? 'kg')) input.machineStep = patch.machineStep;
   const editsEquipment = ['mode', 'weightBasis', 'machineUnit', 'machineStep', 'equipmentZone'].some(key => Object.hasOwn(patch, key));
   const updated = validateExercise(input, editsEquipment);
-  const days = [...currentProgram(state).days, ...(planDraft ?? [])];
+  const days = [...planList(state).flatMap(plan => planProgram(state, plan.id).days), ...(planDraft ?? [])];
   if (updated.mode !== existing.mode && updated.mode === 'time') {
     for (const day of days) for (const item of day.items) {
       if (item.exerciseId === exerciseId) validateCardMode(updated, item);
@@ -603,14 +605,17 @@ export function reviseProgram(state, days, date, defaults) {
   }));
   if (normalizedDays.some(day => !validGroups(day.items))) throw new Error(t('組合設定不完整'));
   const program = { id: programId, effectiveDate: date, days: normalizedDays };
+  if (stored.planId) program.planId = stored.planId;
   if (defaults !== undefined) program.progressionDefaults = clone(defaults);
   return { ...state, schemaVersion,
     programs: [...state.programs, program], currentProgramId: program.id };
 }
 
-export function nextDay(state) {
-  const last = state.progress.lastDay;
-  const count = currentProgram(state).days.length;
+// 每一份課表各自接著自己的上一次；只有一份時就是最後一次計次。
+export function nextDay(state, planId = activePlanId(state)) {
+  const plans = sessionPlans(state);
+  const last = hasPlans(state) ? state.sessions.findLast(session => session.counted && plans(session) === planId)?.day ?? null : state.progress.lastDay;
+  const count = planProgram(state, planId).days.length;
   return last === null || last >= count ? 1 : last + 1;
 }
 
@@ -783,10 +788,10 @@ function programsBeforeActivation(programs, day, plan) {
   if (!plan.progression) return null;
   const index = programs.findIndex(program => program.id === plan.progressionSince);
   if (index < 1) return null;
+  const activation = programs[index];
   const sameCard = program => program?.days.find(entry => entry.day === day)?.items
     .find(card => card.id === plan.id && card.exerciseId === plan.exerciseId);
-  const activation = programs[index];
-  const prior = sameCard(programs.slice(0, index).findLast(program => !program.autoClearedRpe));
+  const prior = sameCard(programs.slice(0, index).findLast(program => !program.autoClearedRpe && planIdOf(program) === planIdOf(activation)));
   if (!prior || prior.progression || activation.autoClearedRpe || sameCard(activation)?.progressionSince !== activation.id) return null;
   const older = new Set(programs.slice(0, index).map(program => program.id));
   // A workout opened before activation can be saved later as an RPE-cleared copy.
@@ -820,7 +825,9 @@ export function currentProgression(state, day, itemId, asOf, translate = sourceT
   if (program.progressionDefaults?.enabled === false) return { item, session: null, result: null, ongoing: false };
   const beforeActivation = programsBeforeActivation(state.programs, day, plan);
   let latest = null;
+  const plans = sessionPlans(state), planId = planIdOf(program);
   for (const session of state.sessions) {
+    if (plans(session) !== planId) continue;
     if (session.progressionPaused || session.lightDay || hasSwap(session, itemId) || session.day !== day || session.date > asOf || (latest && session.date < latest.date) || !hasProgressionRecord(session)) continue;
     if (isWalk(item.exercise.mode) && !session.rows.some(row => row.itemId === itemId && isMainRow(row) && row.confirmed && rowMode(row) === item.exercise.mode && walkTarget(row) != null)) continue;
     if (beforeActivation || session.plannedItems.some(entry => entry.id === itemId && entry.exercise.id === plan.exerciseId)) latest = session;
@@ -1372,7 +1379,8 @@ export function weeklySummary(state, date, asOf) {
     .map((session, index) => ({ session, index }))
     .sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
     .map(({ session }) => session);
-  const doneDays = new Set(sessions.map(session => session.day));
+  const plans = sessionPlans(state);
+  const doneDays = new Set(sessions.filter(session => plans(session) === planIdOf(program)).map(session => session.day));
   const missingDays = program.days.filter(day => !doneDays.has(day.day)).map(day => day.day);
   const missingSessions = missingDays.map(day => startSession({ ...state, currentProgramId: program.id }, day, start, `missing-day-${day}`));
   const totals = [...sessions, ...missingSessions].map(sessionSummary).reduce((total, entry) => {
@@ -1436,7 +1444,8 @@ function exportGroupTitle({ name, letter, head, members }) {
 }
 
 export function exportPlan(state, { days = currentProgram(state).days, draft = false } = {}) {
-  const title = draft ? '課表草稿（尚未儲存）' : `目前課表（自 ${currentProgram(state).effectiveDate} 起）`;
+  const name = planTitle(state, activePlanId(state));
+  const title = draft ? `課表草稿${name}（尚未儲存）` : `目前課表${name}（自 ${currentProgram(state).effectiveDate} 起）`;
   const lines = [`# ${title}`, '', ...trainingBackground(state.profile),
     `一週 ${days.length} 練，依序循環，不綁星期。重量依器材以 kg 或 lb 表示。課表不設定目標 RPE，RPE 於訓練當次記錄。`];
   const muscles = new Map();
@@ -1578,10 +1587,15 @@ export function weeklyBodyweights(state, start, end, asOf) {
   return { latest: points.at(-1), count: week.length, average: mean === null ? null : Number(mean.toFixed(2)) };
 }
 
-function reportSessionLabel(session, sessions) {
+// 有備用課表時，匯出要寫明是哪一份。
+function planTitle(state, planId) {
+  const plan = state.plans?.find(entry => entry.id === planId);
+  return plan ? `「${markdownText(plan.name || '平常')}」` : '';
+}
+function reportSessionLabel(state, session, sessions) {
   const sameDay = sessions.filter(other => other.date === session.date);
   const order = sameDay.length > 1 ? `（同日第 ${sameDay.indexOf(session) + 1} 場）` : '';
-  return `${session.date} ${trainingDayLabel(session.day)}${order}`;
+  return `${session.date} ${planTitle(state, sessionPlans(state)(session))}${trainingDayLabel(session.day)}${order}`;
 }
 
 function weeklyBodyData(state, summary) {
@@ -1604,7 +1618,7 @@ function weeklyBodyData(state, summary) {
     }
   }
   for (const session of summary.sessions) {
-    if (session.bodyweight > 0) lines.push(`- ${reportSessionLabel(session, summary.sessions)}：體重 ${session.bodyweight} kg`);
+    if (session.bodyweight > 0) lines.push(`- ${reportSessionLabel(state, session, summary.sessions)}：體重 ${session.bodyweight} kg`);
   }
   const hasNewLoad = [...summary.sessions, ...summary.missingSessions].some(session =>
     session.rows.some(row => !row.warmup && ['assisted', 'weighted'].includes(row.exercise.weightBasis)));
@@ -1715,7 +1729,7 @@ function weeklyProgression(state, summary) {
     lines.push('');
   }
   for (const session of summary.sessions) {
-    lines.push(`### ${reportSessionLabel(session, summary.sessions)}・當時規則`, '');
+    lines.push(`### ${reportSessionLabel(state, session, summary.sessions)}・當時規則`, '');
     const currentDay = program.days.find(day => day.day === session.day);
     const source = state.programs.find(entry => entry.id === session.programId);
     if (session.lightDay) lines.push('本場為輕量日，不計入升降重。', '');
@@ -1771,7 +1785,7 @@ export function exportWeekly(state, date, asOf) {
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];
-  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate))].join('、')}。已做訓練保留當時目標，${asOf > summary.end ? '沒做日使用該週結束時的課表' : '沒做日使用匯出當下課表'}。`, '');
+  if (summary.changes.length) lines.push(`本週課表改動日期：${[...new Set(summary.changes.map(program => program.effectiveDate + planTitle(state, planIdOf(program))))].join('、')}。已做訓練保留當時目標，${asOf > summary.end ? '沒做日使用該週結束時的課表' : '沒做日使用匯出當下課表'}。`, '');
   lines.push('## 每次訓練：計畫與實際', '');
   if (!summary.sessions.length) lines.push('本週沒有已計次訓練。', '');
   for (const session of summary.sessions) {
@@ -1789,7 +1803,7 @@ export function exportWeekly(state, date, asOf) {
   const notedSessions = summary.sessions.filter(session => session.notes.trim());
   if (notedSessions.length) {
     lines.push('## 訓練備註', '');
-    for (const session of notedSessions) lines.push(`- ${reportSessionLabel(session, summary.sessions)}：${markdownText(session.notes)}`);
+    for (const session of notedSessions) lines.push(`- ${reportSessionLabel(state, session, summary.sessions)}：${markdownText(session.notes)}`);
     lines.push('');
   }
   lines.push('## 統計', '', `正式組平均 RPE：${rpeText(summary.stats.rpe)}。`, '',
@@ -1813,7 +1827,7 @@ export function exportWeekly(state, date, asOf) {
   for (const session of summary.sessions) {
     const marked = records.get(session.id);
     if (!marked?.size) continue;
-    const label = reportSessionLabel(session, summary.sessions);
+    const label = reportSessionLabel(state, session, summary.sessions);
     for (const row of session.rows) {
       if (marked.has(row.id)) weeklyPRs.push(`- ${label} · ${markdownText(recordSetLabel(session, row))}：${formatRow(row)}`);
     }

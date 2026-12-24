@@ -3,6 +3,7 @@ import { archivedRecordRows } from './archive.mjs';
 import { inputWeightUnit, interpretedRow, rowMode } from './card-measures.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { clockText, setTimes } from './set-times.mjs';
+import { targetSummary, targetText } from './lift-targets.mjs';
 import { weightBasisLabel } from './plan-equipment.mjs';
 
 export const REVIEW_WEEKS = [4, 8, 12];
@@ -59,7 +60,7 @@ export function longReview(state, { weeks, today, featured = [] }) {
   const muscles = fullWeeks ? statistics(full).muscles.filter(entry => entry.sets)
     .map(entry => ({ muscle: entry.muscle, average: Math.round(entry.sets / fullWeeks * 10) / 10 }))
     .sort((a, b) => b.average - a.average) : [];
-  return { weeks, start, end: today, count: sessions.length, moves, times, fullWeeks, muscles };
+  return { weeks, start, end: today, count: sessions.length, moves, times, fullWeeks, muscles, targets: targetSummary(state) };
 }
 
 const cell = value => String(value).replace(/\|/g, '\\|').replace(/\s*[\r\n]+\s*/g, ' ');
@@ -70,6 +71,13 @@ export function reviewMarkdown(review) {
   if (review.moves.length) {
     lines.push('## 各動作', '', '期初與期末是期間內第一次與最後一次訓練的最佳組。', '', '| 動作 | 期初 | 期末 | 次數 | PR 組數 |', '|---|---|---|---:|---:|');
     for (const line of review.moves) lines.push(`| ${cell(line.exercise.name)}（${weightBasisLabel(line.exercise)}） | ${cell(result(line.first))} | ${cell(result(line.last))} | ${line.sessions} | ${line.prs} |`);
+    lines.push('');
+  }
+  if (review.targets.length) {
+    lines.push('## 目標重量', '', '目標由使用者自己填；達成＝設定當天起，有一組正式組的重量與次數都做到。', '', '| 動作 | 目標 | 設定日 | 達成日 |', '|---|---:|---|---|');
+    for (const { name, lines: series, done, active, reached } of review.targets) for (const target of [...done, ...(active ? [{ ...active, doneAt: reached?.date }] : [])]) {
+      lines.push(`| ${cell(name)}（${weightBasisLabel(series[0].points.at(-1).row.exercise)}） | ${targetText(target)} | ${target.setAt} | ${target.doneAt ?? '尚未'} |`);
+    }
     lines.push('');
   }
   if (review.times.length) {

@@ -1,4 +1,5 @@
 import { MUSCLES, planExercise, sessionDuration } from './core.mjs';
+import { activePlanId, sessionPlans } from './plans.mjs';
 
 // 課表總覽：主要肌群 × 訓練日的正式組數。單側動作左右算一組，和課表匯出相同。
 export function planOverview(days, state) {
@@ -14,8 +15,9 @@ export function planOverview(days, state) {
   const sum = list => list.reduce((total, value) => total + value, 0);
   const rows = [...muscles].map(([muscle, sets]) => ({ muscle, sets, total: sum(sets) })).filter(row => row.total)
     .sort((a, b) => b.total - a.total || MUSCLES.indexOf(a.muscle) - MUSCLES.indexOf(b.muscle));
+  const plans = sessionPlans(state), planId = activePlanId(state);
   const durations = days.map(({ day }) => {
-    const done = state.sessions.filter(session => session.counted && session.ended && session.day === day && sessionDuration(session) != null);
+    const done = state.sessions.filter(session => session.counted && session.ended && session.day === day && plans(session) === planId && sessionDuration(session) != null);
     return done.length ? sessionDuration(done.reduce((last, session) => session.date >= last.date ? session : last)) : null;
   });
   return { rows, totals, total: sum(totals), durations };

@@ -2,6 +2,7 @@
 // 本機與雲端是同一份資料，所以裁切後兩邊一致；完整舊資料請用「下載備份檔」自行保存。
 // P325：封存時一併清理沒有任何現存資料會用到的舊課表版本。
 import { ARCHIVE_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, recordRows, personalRecords, weekStart } from './core.mjs';
+import { livePrograms, planIdOf } from './plans.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { groupFields } from './training-groups.mjs';
 import { sessionChartPoints } from './history.mjs';
@@ -58,13 +59,14 @@ export function prunePrograms(state, before) {
   };
   // 第一版是週報判斷「有沒有改課表」的起點。
   visit(0);
-  visit(index.get(state.currentProgramId));
-  // 目前課表每張卡的升降重從哪一版起算，要看那一版與它的前一版。
-  for (const day of currentProgram(state).days) for (const item of day.items) {
+  const live = [...livePrograms(state)].map(id => index.get(id));
+  live.forEach(visit);
+  // 目前與備用課表每張卡的升降重從哪一版起算，要看那一版與它的前一版。
+  for (const day of live.flatMap(i => programs[i].days)) for (const item of day.items) {
     const i = index.get(item.progressionSince);
     if (i === undefined) continue;
     visit(i);
-    visit(programs.slice(0, i).findLastIndex(program => !program.autoClearedRpe));
+    visit(programs.slice(0, i).findLastIndex(program => !program.autoClearedRpe && planIdOf(program) === planIdOf(programs[i])));
   }
   programs.forEach((program, i) => {
     const replaced = programs[i + 1]?.effectiveDate;
@@ -114,8 +116,9 @@ function verifyPrograms(previous, next, today) {
   check(JSON.stringify(next.programs) === JSON.stringify(prunePrograms(full, before)), 'programs');
   if (JSON.stringify(next.programs) === JSON.stringify(previous.programs)) return;
   const kept = new Set(next.programs.map(program => program.id));
-  check(kept.has(next.currentProgramId) && next.sessions.every(session => kept.has(session.programId)), 'program references');
-  const used = new Set([next.currentProgramId, ...next.sessions.map(session => session.programId)]);
+  const live = [...livePrograms(next)];
+  check(live.every(id => kept.has(id)) && next.sessions.every(session => kept.has(session.programId)), 'program references');
+  const used = new Set([...live, ...next.sessions.map(session => session.programId)]);
   const content = programs => JSON.stringify(programs.filter(program => used.has(program.id)));
   check(content(next.programs) === content(previous.programs), 'used programs');
   const results = state => JSON.stringify(currentProgram(state).days.map(day => day.items.map(item => currentProgression(state, day.day, item.id, today))));

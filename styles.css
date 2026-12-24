@@ -1125,3 +1125,30 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .setting-row .switch::after { content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 22px; height: 22px; border-radius: 50%; background: white; }
 .setting-row[aria-checked=true] .switch { background: var(--green); }
 .setting-row[aria-checked=true] .switch::after { inset-inline-start: 21px; }
+
+.plan-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; margin-bottom: 8px; padding: 8px 16px; }
+.plan-choice span { min-width: 0; overflow-wrap: anywhere; text-align: end; color: var(--green); }
+.plan-option { padding: 0; gap: 8px; }
+.plan-pick { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; min-height: 64px; padding: 10px 0; border: 0; border-radius: 0; background: none; text-align: start; overflow-wrap: anywhere; }
+.plan-check { color: var(--green); font-size: 1.1rem; }
+.plan-edit { min-width: 44px; padding: 0; }
+.wide-button { width: 100%; margin-top: 16px; }
+
+.chart-target line { stroke: #c98a2b; stroke-width: 2; stroke-dasharray: 6 5; }
+.chart-target text { fill: #8a5c14; stroke: var(--card); stroke-width: 4; paint-order: stroke; stroke-linejoin: round; font-size: 13px; font-weight: 700; }
+.chart-target ~ .chart-extreme { stroke: var(--card); stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+.chart-target.reached line { stroke: #8fc39b; stroke-width: 2.5; }
+.chart-target.reached text { fill: #3d7a4e; }
+.target-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.target-row div { min-width: 0; }
+.target-row div > span { display: block; font-weight: 650; }
+.target-row div > .muted { font-weight: 450; }
+.target-row small { margin-inline-start: 6px; color: var(--muted); font-weight: 450; }
+.target-row button { flex: none; }
+.target-reached, .review-table .review-target { color: #3d7a4e; }
+.review-table .review-target { font-weight: 650; }
+.review-target span { display: inline-block; white-space: nowrap; }
+.target-history { margin: 14px 0 0; padding: 0; list-style: none; }
+.target-history li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.target-history span { color: #3d7a4e; font-weight: 650; }
+.target-history small { color: var(--muted); }
