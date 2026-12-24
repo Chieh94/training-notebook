@@ -28,6 +28,7 @@ import { legacyState } from '../tests/fixtures.mjs';
 import { checkSaveSpeed } from '../tests/save-speed-browser.mjs';
 import { checkUsability } from '../tests/usability-browser.mjs';
 import { checkFiveFeatures } from '../tests/five-features-browser.mjs';
+import { checkSecondRound } from '../tests/second-round-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
@@ -335,7 +336,10 @@ try {
   if (runs('speed')) await checkSaveSpeed({ check, fresh, evaluate, send, click, waitFor, readState });
   keepDrafts = false;
   if (runs('usability')) await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset });
-  if (runs('features')) await checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+  if (runs('features')) {
+    await checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+    await checkSecondRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+  }
   if (runs('cards')) {
   await onFixtureDate(() => checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot}));
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });

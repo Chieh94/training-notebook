@@ -1079,6 +1079,22 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .count-table .none { color: var(--muted); opacity: .6; }
 .count-table tfoot tr:first-child > * { border-top-width: 2px; font-weight: 650; }
 .count-table .durations > * { color: var(--muted); font-size: .78rem; }
+.time-table { width: 100%; margin-bottom: 10px; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.time-table :is(th, td) { padding: 7px 0 7px 8px; border-top: 1px solid var(--line); text-align: end; font-weight: 450; white-space: nowrap; }
+.time-table thead th { border-top: 0; color: var(--muted); font-size: .76rem; }
+.time-table :is(th, td):first-child { padding-inline-start: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.review-card h3 { margin: 14px 0 0; }
+.recent-sessions section { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.recent-sessions h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.recent-sessions .light-badge { padding: 2px 7px; border-radius: 6px; background: var(--pale); color: var(--green); font-size: .76rem; }
+.recent-sessions ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.recent-sessions li { padding: 6px 4px; border-radius: 8px; background: var(--pale); font-size: .8rem; text-align: center; }
+.recent-sessions li small { display: block; color: var(--muted); font-size: .76rem; }
+.recent-sessions p { margin: 8px 0 0; font-size: .88rem; }
+.version-row { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 60px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: start; }
+.version-row b, .version-row small { display: block; }
+.version-row small { color: var(--muted); font-weight: 450; }
+.reply-change.plain { grid-template-columns: minmax(0, 1fr); }
 .review-weeks { grid-template-columns: repeat(3, 1fr); margin: 12px 0 8px; }
 .review-table { table-layout: fixed; font-size: .84rem; }
 .review-table :is(th, td) { padding: 9px 4px 9px 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); font-weight: 450; overflow-wrap: anywhere; }

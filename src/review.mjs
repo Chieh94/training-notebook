@@ -2,6 +2,7 @@ import { addDays, bestResults, formatRow, personalRecords, statistics, weekStart
 import { archivedRecordRows } from './archive.mjs';
 import { inputWeightUnit, interpretedRow, rowMode } from './card-measures.mjs';
 import { isMainRow } from './training-groups.mjs';
+import { clockText, setTimes } from './set-times.mjs';
 import { weightBasisLabel } from './plan-equipment.mjs';
 
 export const REVIEW_WEEKS = [4, 8, 12];
@@ -19,7 +20,7 @@ export function longReview(state, { weeks, today, featured = [] }) {
     .map((session, index) => ({ session, index })).sort((a, b) => a.session.date.localeCompare(b.session.date) || a.index - b.index)
     .map(({ session }) => session);
   const records = personalRecords(state.sessions, archivedRecordRows(state));
-  const lines = new Map();
+  const lines = new Map(), rests = new Map();
   for (const session of sessions) {
     const rows = session.rows.map(interpretedRow);
     for (const { row } of bestResults(rows, row => [lineKey(row)])) {
@@ -29,6 +30,13 @@ export function longReview(state, { weeks, today, featured = [] }) {
       if (line.first) line.last = entry; else line.first = entry;
       line.exercise = row.exercise;
       line.sessions++;
+    }
+    for (const { exercise, rest, gap } of setTimes(session)) {
+      if (gap === null) continue;
+      if (!rests.has(exercise.id)) rests.set(exercise.id, { exercise, first: null, last: null, sessions: 0 });
+      const line = rests.get(exercise.id);
+      if (line.first === null) line.first = gap; else line.last = gap;
+      Object.assign(line, { exercise, rest, sessions: line.sessions + 1 });
     }
     const marked = records.get(session.id);
     // 左右各一筆的組只算一次。
@@ -40,6 +48,9 @@ export function longReview(state, { weeks, today, featured = [] }) {
   const moves = [...lines.values()].sort((a, b) => rank(a) - rank(b) || b.sessions - a.sessions)
     .map(line => ({ ...line, featured: featured.includes(line.exercise.id) }));
 
+  const times = [...rests.values()].sort((a, b) => rank(a) - rank(b) || b.sessions - a.sessions)
+    .map(line => ({ ...line, featured: featured.includes(line.exercise.id) }));
+
   // 本週還沒練完，只用完整的週；期間內還沒開始記錄的週也不算。
   const full = sessions.filter(session => session.date < thisWeek);
   const from = full.length ? weekStart(full[0].date) : null;
@@ -48,7 +59,7 @@ export function longReview(state, { weeks, today, featured = [] }) {
   const muscles = fullWeeks ? statistics(full).muscles.filter(entry => entry.sets)
     .map(entry => ({ muscle: entry.muscle, average: Math.round(entry.sets / fullWeeks * 10) / 10 }))
     .sort((a, b) => b.average - a.average) : [];
-  return { weeks, start, end: today, count: sessions.length, moves, fullWeeks, muscles };
+  return { weeks, start, end: today, count: sessions.length, moves, times, fullWeeks, muscles };
 }
 
 const cell = value => String(value).replace(/\|/g, '\\|').replace(/\s*[\r\n]+\s*/g, ' ');
@@ -59,6 +70,11 @@ export function reviewMarkdown(review) {
   if (review.moves.length) {
     lines.push('## 各動作', '', '期初與期末是期間內第一次與最後一次訓練的最佳組。', '', '| 動作 | 期初 | 期末 | 次數 | PR 組數 |', '|---|---|---|---:|---:|');
     for (const line of review.moves) lines.push(`| ${cell(line.exercise.name)}（${weightBasisLabel(line.exercise)}） | ${cell(result(line.first))} | ${cell(result(line.last))} | ${line.sessions} | ${line.prs} |`);
+    lines.push('');
+  }
+  if (review.times.length) {
+    lines.push('## 組間時間', '', '打 ✓ 到下一個 ✓ 的時間，取每場中位數；含做下一組的時間，不是純休息。', '', '| 動作 | 設定休息 | 期初 | 期末 |', '|---|---:|---:|---:|');
+    for (const line of review.times) lines.push(`| ${cell(line.exercise.name)} | ${line.rest === null ? '—' : clockText(line.rest)} | ${clockText(line.first)} | ${line.last === null ? '—' : clockText(line.last)} |`);
     lines.push('');
   }
   if (review.muscles.length) {

@@ -1,3 +1,4 @@
+import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises, displayExerciseName, isEarlySeedOrigin, libraryFamilyId } from './library.mjs';
 import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, usesKettlebell, weightBasisLabel } from './plan-equipment.mjs';
@@ -1478,6 +1479,13 @@ function bestLoadLabel(result) {
   return result.loadKind === 'bodyweight' ? '徒手' : '加重';
 }
 
+function setTimeLines(session) {
+  const times = setTimes(session);
+  if (!hasSetTimes(times)) return [];
+  return [`組間時間（打 ✓ 到下一個 ✓，含做下一組的時間，不是純休息）：${times.map(({ exercise, rest, gap, grouped, seconds }) =>
+    `${markdownText(exercise.name)} ${[grouped ? '組合動作' : rest === null ? '' : `設定休 ${clockText(rest)}`, gap === null ? '' : `實際 ${clockText(gap)}`, `共花 ${Math.round(seconds / 60)} 分`].filter(Boolean).join('、')}`).join('；')}。`, ''];
+}
+
 function rowTable(session, plannedOnly = false) {
   const rows = session.rows.filter(row => isMainRow(row) && !row.warmup && !isReplaced(row));
   const drops = dropsByParent(session.rows);
@@ -1772,7 +1780,7 @@ export function exportWeekly(state, date, asOf) {
     lines.push(`### ${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
       `時長 ${duration === null ? '—' : `${duration} 分`}`, '',
       `計畫 ${totals.planned} 組；實際 ${totals.actual} 組；未完成 ${totals.incomplete} 組；未達標 ${totals.unmet} 組；加做 ${totals.added} 組。`, '',
-      ...rowTable(session), '', ...emptyPlannedItems(session, session.rackPositions), '');
+      ...rowTable(session), '', ...setTimeLines(session), ...emptyPlannedItems(session, session.rackPositions), '');
   }
   for (const missing of summary.missingSessions) {
     lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');

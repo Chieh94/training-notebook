@@ -29,6 +29,10 @@ import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
 import { createKeepAwake } from './wake-lock.mjs';
 import { planOverview } from './plan-overview.mjs';
+import { planDifferences, planVersions, restoredDays } from './plan-versions.mjs';
+import { archiveBefore } from './retention.mjs';
+import { recentSessions } from './recent-sessions.mjs';
+import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
 import { parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from './plan-import.mjs';
 import { REVIEW_WEEKS, longReview, reviewMarkdown } from './review.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
@@ -1023,6 +1027,7 @@ function renderSession() {
       ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `data-session-field="manualDuration" placeholder="${t('自動計算')}"`)}
       ${activeSession.plannedItems.some(item => item.progression) ? `<label class="check wide"><input type="checkbox" data-session-field="lightDay" ${activeSession.lightDay ? 'checked' : ''}>${t('本次訓練為輕量日，不計入升降重。')}</label>` : ''}
       <label class="field wide"><span>${t('本次備註')}</span><textarea name="notes" data-session-field="notes" placeholder="${t('記下今天的感受')}">${esc(activeSession.notes)}</textarea></label></div>
+    ${activeSession.ended ? setTimeTable(activeSession) : ''}
     ${rpeGuide()}<button type="button" class="danger quiet" data-action="delete-session"${activeSession.counted ? '' : ' hidden'}>${t('刪除這次訓練')}</button></section></div>`;
 }
 function renderSessionTotals() {
@@ -1121,7 +1126,8 @@ function renderPlan() {
     <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
-      <details class="plan-tools"><summary>⋯ ${t('課表工具')}</summary><div><button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
+      <details class="plan-tools"><summary>⋯ ${t('課表工具')}</summary><div>${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('以前的版本')}</button>` : ''}
+      <button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
       <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button>
       <button type="button" data-action="discard-plan">${t('放棄未儲存的修改')}</button></div></details></div>
     ${exportPreview('plan', '')}
@@ -1503,11 +1509,14 @@ function renderReview() {
   const best = entry => entry ? `${esc(core.formatRow(entry.row, false, t, false))}${entry.row.actual.rpe == null ? '' : `<small>RPE ${entry.row.actual.rpe}</small>`}<small>${esc(shortDate(entry.date))}</small>` : '—';
   const table = moves => `<table class="review-table"><thead><tr><th scope="col">${t('動作')}</th><th scope="col">${t('期初')}</th><th scope="col">${t('期末')}</th><th scope="col">PR</th></tr></thead><tbody>${moves.map(line =>
     `<tr><th scope="row">${esc(displayExerciseName(line.exercise))}${names.get(line.exercise.id) > 1 ? `<small>${esc(t(weightBasisLabel(line.exercise)))}</small>` : ''}</th><td>${best(line.first)}</td><td>${best(line.last)}</td><td>${line.prs || '–'}</td></tr>`).join('')}</tbody></table>`;
+  const times = review.times.some(line => line.featured) ? review.times.filter(line => line.featured) : review.times.slice(0, 5);
   const featured = review.moves.filter(line => line.featured), others = review.moves.filter(line => !line.featured);
   return `<section class="card review-card"><div class="row between"><h2 class="no-margin">${t('長期回顧')}</h2><span class="muted">${esc(shortDate(review.start))}–${esc(shortDate(review.end))}</span></div>
     <div class="unit-choices review-weeks">${REVIEW_WEEKS.map(weeks => `<button type="button" data-action="review-weeks" data-weeks="${weeks}" aria-pressed="${weeks === reviewWeeks}">${t('{count} 週', { count: weeks })}</button>`).join('')}</div>
     ${review.moves.length ? `${featured.length ? table(featured) : ''}${others.length ? `<details id="review-others"><summary>${t(featured.length ? '其他 {count} 個動作' : '{count} 個動作', { count: others.length })}</summary>${table(others)}</details>` : ''}
     ${review.muscles.length ? `<details id="review-muscles"><summary>${t('各肌群平均每週組數')}</summary><table class="data-table"><tbody>${review.muscles.map(entry => `<tr><td>${esc(t(entry.muscle))}</td><td>${entry.average}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    ${times.length ? `<h3>${t('組間時間')}</h3><table class="time-table"><thead><tr><th scope="col">${t('動作')}</th><th scope="col">${t('設定')}</th><th scope="col">${t('期初')}</th><th scope="col">${t('期末')}</th></tr></thead><tbody>${times.map(line =>
+      `<tr><th scope="row">${esc(displayExerciseName(line.exercise))}</th><td>${line.rest === null ? '–' : clockText(line.rest)}</td><td>${clockText(line.first)}</td><td>${line.last === null ? '–' : clockText(line.last)}</td></tr>`).join('')}</tbody></table>` : ''}
     <button type="button" class="primary" data-action="copy-review">${t('複製給 AI')}</button>` : `<p class="muted">${t('這段期間沒有訓練')}</p>`}</section>`;
 }
 function renderShortcutActions(profile) {
@@ -2172,7 +2181,7 @@ function showSessionOptions(itemId, page = 'main') {
   const formal = (card?.sets ?? []).filter(set => !set.warmup);
   const last = latestDropParent(activeSession,itemId);
   const side = card?.sideRestSeconds ?? move.sideRestSeconds ?? 0;
-  const titles = {main:'進階選項',swap:'這次改做',rest:'休息時間',group:'組合動作',drops:'遞減組',note:'動作備註',write:'也套用到課表'};
+  const titles = {main:'進階選項',recent:'最近紀錄',swap:'這次改做',rest:'休息時間',group:'組合動作',drops:'遞減組',note:'動作備註',write:'也套用到課表'};
   const actionRow = (to,label,value,scope) => `<button class="advanced-row" data-action="advanced-page" data-page="${to}"><b>${t(label)}</b><span>${esc(value)}</span><small>${t(scope)}</small></button>`;
   const back = `<button type="button" data-action="advanced-page" data-page="main">${t('返回')}</button>`;
   const footer = label => `<div class="advanced-footer">${back}<button type="submit" class="primary">${t(label)}</button></div>`;
@@ -2181,6 +2190,7 @@ function showSessionOptions(itemId, page = 'main') {
   if (page === 'main') {
     const swappable = !activeSession.ended && core.swappableRows(activeSession,itemId).some(row => isMainRow(row) && !row.warmup);
     content = `<p class="hint">${[move.muscle,MODES[move.mode],weightBasisLabel(move,state)].map(key=>esc(t(key))).join(' · ')}</p>
+      <button class="advanced-row" data-action="advanced-page" data-page="recent"><b>${t('最近紀錄')}</b><span>›</span></button>
       ${swappable ? actionRow('swap','這次改做別的動作','›','本次') : ''}
       ${actionRow('rest','組間休息',restClock(move.restSeconds),'本次')}
       ${actionRow('group','組合動作',groupName,'本次')}
@@ -2188,6 +2198,8 @@ function showSessionOptions(itemId, page = 'main') {
       ${actionRow('note','動作備註',move.note || t('新增'),'所有課表')}
       ${reason ? `<p class="hint">${t(reason)}</p>` : ''}
       <div class="advanced-footer"><button data-action="advanced-plan" ${write.target ? '' : 'disabled'}>${t('編輯這張課表')}</button><button data-action="advanced-page" data-page="write" ${reason ? 'disabled' : ''}>${t('也套用到課表')}</button></div>`;
+  } else if (page === 'recent') {
+    content = renderRecentSessions(move)+footerBack(back);
   } else if (page === 'swap') {
     content = group ? `<p>${t('先從組合移出這張，才能改做別的動作。')}</p>${footerBack(back)}`
       : `<label class="field"><span>${t('搜尋動作')}</span><input id="swap-search" type="search" autocomplete="off" placeholder="${t('輸入動作名稱')}"></label><div id="swap-choices">${swapChoices(itemId)}</div>${footerBack(back)}`;
@@ -2221,6 +2233,13 @@ function showSessionOptions(itemId, page = 'main') {
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
     <p class="hint">${esc(displayExerciseName(move))} · ${t('本次訓練')}</p><h2 id="exercise-dialog-title">${t(titles[page])}</h2>${content}`;
   dialog.showModal();
+}
+function renderRecentSessions(move) {
+  const list = recentSessions(state, move.id, activeSession);
+  if (!list.length) return `<p class="empty">${t('沒有紀錄')}</p>`;
+  return `<div class="recent-sessions">${list.map(entry => `<section><h3><time datetime="${esc(entry.date)}">${esc(shortDate(entry.date))}</time>${entry.lightDay ? `<small class="light-badge">${t('輕量日')}</small>` : ''}${entry.isPR ? prBadge() : ''}</h3>
+    <ul>${entry.rows.map(row => `<li>${row.side ? t(row.side === 'left' ? '左' : '右')+' ' : ''}${esc(core.formatRow(row,false,t,false))}${row.actual.rpe == null ? '' : `<small>RPE ${row.actual.rpe}</small>`}</li>`).join('')}</ul>
+    ${entry.notes ? `<p class="muted">${esc(entry.notes)}</p>` : ''}</section>`).join('')}</div>`;
 }
 const footerBack = back => `<div class="advanced-footer">${back}</div>`;
 // 沒輸入時列同肌群、做過的排前面；輸入後找全部動作。
@@ -2460,6 +2479,12 @@ function adjustableCount(session) {
     return source?.id === session.id && choices.length && !isSkipped(card.id, preview) && planSuggestion(item, result, choices, state);
   }).length;
 }
+function setTimeTable(session) {
+  const times = setTimes(session);
+  if (!hasSetTimes(times)) return '';
+  return `<h3>${t('組間時間')}</h3><table class="time-table"><thead><tr><th scope="col">${t('動作')}</th><th scope="col">${t('設定')}</th><th scope="col">${t('實際')}</th><th scope="col">${t('共花')}</th></tr></thead><tbody>${times.map(({ exercise: move, rest, gap, grouped, seconds }) =>
+    `<tr><th scope="row">${esc(displayExerciseName(move))}</th><td>${grouped ? t('組合') : rest === null ? '–' : clockText(rest)}</td><td>${gap === null ? '–' : clockText(gap)}</td><td>${esc(durationText(Math.round(seconds / 60)))}</td></tr>`).join('')}</tbody></table>`;
+}
 function showSessionSummary(summary) {
   const adjustable = adjustableCount(activeSession);
   const records = summary.prRows.map(row =>
@@ -2469,6 +2494,7 @@ function showSessionSummary(summary) {
     ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `placeholder="${t('自動')}"`)}
     <div class="soft-divider"></div><p>${t('完成')} <strong>${summary.completed}／${summary.planned}</strong></p>
     <p>${t('未完成 {incomplete} 組　未達標 {unmet} 組　加做 {added} 組',summary)}</p>
+    ${setTimeTable(activeSession)}
     ${records.length ? `<h3>${t('本次 PR')}</h3><ul>${records.join('')}</ul>` : ''}
     ${summary.bodyweight == null ? '' : `<p>${t('體重 {value} kg',{value:summary.bodyweight})}</p>`}
     ${adjustable ? `<button type="button" class="rule-line" data-action="summary-plan">${esc(t('{count} 個動作可調整', { count: adjustable }))} ›</button>` : ''}
@@ -2766,6 +2792,55 @@ function showPlanReply() {
       <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary"></button></div></form>`;
   countReplyChanges();
   dialog.showModal();
+}
+// 以前的課表：選一版，看和目前草稿差在哪，再整份放進草稿；按「儲存課表」才生效。
+function showPlanVersions() {
+  const versions = planVersions(state, archiveBefore(localDate())), active = program();
+  const line = ({ date, days, sets }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([days === 1 ? t('1 天') : t('{count} 天', { count: days }), t('{count} 組', { count: sets })].join(' · '))}</small></span>`;
+  modalContext = { type: 'plan-versions' };
+  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+    <h2 id="exercise-dialog-title">${t('以前的版本')}</h2><div class="version-list">
+    <div class="version-row">${line({ date: active.effectiveDate, days: active.days.length, sets: active.days.flatMap(day => day.items).flatMap(item => item.sets).filter(set => !set.warmup).length })}<span class="muted">${t('目前')}</span></div>
+    ${versions.map(version => `<button type="button" class="version-row" data-action="show-plan-version" data-id="${esc(version.id)}">${line(version)}<span aria-hidden="true">›</span></button>`).join('')}</div>
+    ${versions.length ? '' : `<p class="empty">${t('沒有以前的版本')}</p>`}`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+function describeDifference({ action, card, cardMove, move, after }) {
+  if (action === 'order') return `<em>${t('動作順序')}</em>`;
+  if (action !== 'change') return describeChange({ action, card, move, after });
+  const now = describeSets(card, cardMove), next = describeSets(after, move);
+  const lines = Object.keys(now).filter(key => now[key] !== next[key]).map(key => `<span><s>${esc(now[key] || '—')}</s> → <em>${esc(next[key] || '—')}</em></span>`);
+  return lines.join('') || `<em>${t('其他設定')}</em>`;
+}
+function showPlanVersion(id) {
+  ensureDraft();
+  if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+  const version = state.programs.find(entry => entry.id === id);
+  const { days, failed } = restoredDays(state, id, planDraft, localDate());
+  const changes = planDifferences(planDraft, days, item => core.planExercise(draftExercise(item.exerciseId), item, state));
+  modalContext = { type: 'plan-version', draft: planDraft, days };
+  const row = (day, title, body, error = false) => `<div class="reply-change plain${error ? ' failed' : ''}"><span><b>${esc(title)}</b>${day ? `<small>${dayName(day)}</small>` : ''}${body}</span></div>`;
+  const dayCount = count => count === 1 ? t('1 天') : t('{count} 天', { count });
+  const lines = [
+    ...(planDraft.length === days.length ? [] : [row(null, t('每週訓練天數'), `<span><s>${dayCount(planDraft.length)}</s> → <em>${dayCount(days.length)}</em></span>`)]),
+    ...failed.map(({ day, move }) => row(day, displayExerciseName(move), `<span class="error">${t('器材設定已改版，無法還原')}</span>`, true)),
+    ...changes.map(change => change.move ? row(change.day, displayExerciseName(change.move), describeDifference(change)) : row(null, dayName(change.day), describeDifference(change))),
+  ];
+  dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
+    <p class="hint">${t('以前的版本')}</p><h2 id="exercise-dialog-title">${esc(t('改回 {date} 的課表', { date: shortDate(version.effectiveDate) }))}</h2>
+    ${lines.join('') || `<p class="empty">${t('和目前課表相同')}</p>`}
+    <div class="actions end"><button type="button" data-action="plan-versions">${t('返回')}</button>${changes.length || planDraft.length !== days.length ? `<button type="button" class="primary" data-action="restore-plan-version">${t('放進課表草稿')}</button>` : ''}</div>`;
+  dialog.scrollTop = 0;
+}
+function restorePlanVersion() {
+  const { draft, days } = modalContext;
+  if (draft !== planDraft) throw new Error(t('資料已變更，請重新核對課表。'));
+  planDraft = days;
+  selectedPlanDay = Math.min(selectedPlanDay, planDraft.length);
+  dialog.close(); closeUndo();
+  render(); window.scrollTo(0, 0);
+  notify('已放進課表草稿，按「儲存課表」後生效。');
 }
 function countReplyChanges() {
   const form = dialog.querySelector('#plan-reply-form'), count = form.querySelectorAll('[name=change]:checked').length;
@@ -3308,6 +3383,9 @@ document.addEventListener('click', async event => {
       if (action === 'summary-plan') { tab = 'plan'; exerciseList = null; selectedPlanDay = day; }
       render(); window.scrollTo({ top: 0 });
     }
+    if (action === 'plan-versions') { showPlanVersions(); return; }
+    if (action === 'show-plan-version') { showPlanVersion(id); return; }
+    if (action === 'restore-plan-version') { restorePlanVersion(); return; }
     if (action === 'show-plan-reply') { if (mayLeaveSettings()) showPlanReply(); return; }
     if (action === 'review-weeks') {
       const open = [...main.querySelectorAll('.review-card details[open]')].map(element => element.id);
