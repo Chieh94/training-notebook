@@ -131,5 +131,6 @@ export function createRestTimer({ storage, sourceStorage, recoverStorage, now = 
       return !!active && active.sessionId === sessionId && sourceRowId === rowId && active.endsAt === endsAt && endsAt > now();
     },
     get kind() { return active?.kind; }, get nextRowId() { return active?.nextRowId; },
+    get sourceRowId() { return active ? sourceRowId : undefined; },
     get sessionId() { return active?.sessionId; }, get pushOwner() { return active?.pushOwner; }, get endsAt() { return active?.endsAt; } };
 }

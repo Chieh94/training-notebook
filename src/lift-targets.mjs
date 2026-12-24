@@ -8,9 +8,10 @@ import { isMainRow } from './training-groups.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
 
 // 目標（格式 26；輔助與徒手是格式 27），存在 profile.liftTargets：
-// { 動作 id: [{ weightBasis, equipmentId?, unit, weight?, value, setAt, doneAt? }] }
+// { 動作 id: [{ weightBasis, equipmentId?, unit, weight?, value, setAt, doneAt?, reachedAt? }] }
 // 同一動作換了器材或單位各有各的目標；輔助重量越低越好，徒手只看單組次數、沒有 weight。
-// doneAt 是填下一個目標時記下的達成日期，正在追的那個由紀錄即時推算。
+// doneAt 是填下一個目標時記下的達成日期，正在追的那個由紀錄即時推算；
+// 做到的那場被封存成每週摘要前，先把達成日期存成 reachedAt，之後就以它為準。
 const LINE_FIELDS = ['weightBasis', 'equipmentId', 'unit'];
 const LOADED = ['barbell', 'dumbbell', 'machine', 'weighted'];
 const BASES = [...LOADED, 'assisted', 'bodyweight'];
@@ -26,7 +27,7 @@ export function validTargets(targets) {
     Array.isArray(list) && list.length > 0 && list.every((target, index) => target && typeof target === 'object' && BASES.includes(target.weightBasis)
       && validLoad(target) && (target.equipmentId === undefined || typeof target.equipmentId === 'string')
       && Number.isSafeInteger(target.value) && target.value > 0
-      && isDate(target.setAt) && (target.doneAt === undefined ? !list.slice(0, index).some(other => other.doneAt === undefined && sameLine(other, target)) : isDate(target.doneAt))));
+      && isDate(target.setAt) && (target.reachedAt === undefined || isDate(target.reachedAt)) && (target.doneAt === undefined ? !list.slice(0, index).some(other => other.doneAt === undefined && sameLine(other, target)) : isDate(target.doneAt))));
 }
 export const targetsVersion = targets => Object.values(targets).flat().some(target => !LOADED.includes(target?.weightBasis)) ? MOVE_NOTES_VERSION : PLANS_VERSION;
 
@@ -36,13 +37,15 @@ const weightIn = (row, line) => repsOnly(line) ? 0 : line.unit === 'lb' ? dumbbe
 const meets = (row, target) => row.actual.value >= target.value && (repsOnly(target)
   || (target.weightBasis === 'assisted' ? weightIn(row, target) <= target.weight : weightIn(row, target) >= target.weight));
 
+const frozenReach = target => target?.reachedAt ? { sessionId: `archive-${target.reachedAt}`, date: target.reachedAt } : null;
+
 // lines 是同一個動作裡能設目標的折線。只算設定當天起的訓練。
 export function targetStatus(targets, lines) {
   const line = lines[0], own = (targets ?? []).filter(target => sameLine(target, line));
   const active = own.find(target => target.doneAt === undefined) ?? null;
   const points = lines.flatMap(entry => entry.points).sort((a, b) => a.date.localeCompare(b.date));
   const lighter = line.weightBasis === 'assisted' ? -1 : 1;
-  let best = null, reached = null;
+  let best = null, reached = frozenReach(active);
   for (const point of points) for (const row of rowsOf(point, line)) {
     const gain = best ? (weightIn(row, line) - weightIn(best, line)) * lighter || row.actual.value - best.actual.value : 1;
     if (gain > 0) best = row;
@@ -62,6 +65,7 @@ function rowLine(session, row) {
 const formal = row => isMainRow(row) && !row.warmup && !row.plannedWarmup;
 
 function firstReach(state, session, exerciseId, target) {
+  if (target.reachedAt) return frozenReach(target);
   // 目標設在封存界線之前才需要看封存的每週最佳。
   const archived = state.archive && target.setAt < state.archive.before ? expandArchive(state.archive).points.find(entry =>
     entry.exerciseId === exerciseId && sameLine(entry.line, target) && entry.point.date >= target.setAt && rowsOf(entry.point, target).some(row => meets(row, target))) : null;
@@ -90,14 +94,16 @@ export function reachedTargets(state, session) {
 }
 
 // 達成後再填，前一個連同達成日期留著；還沒達成就直接換掉。
+const withoutReach = ({ reachedAt, ...target }) => target;
 export function setTarget(targets, exerciseId, lines, { weight, value }, date) {
   const line = lineOf(lines[0]), list = targets?.[exerciseId] ?? [], { active, reached } = targetStatus(list, lines);
-  const kept = list.flatMap(target => target !== active ? [target] : reached ? [{ ...target, doneAt: reached.date }] : []);
+  const kept = list.flatMap(target => target !== active ? [target] : reached ? [{ ...withoutReach(target), doneAt: reached.date }] : []);
   return { ...targets, [exerciseId]: [...kept, { ...line, ...(repsOnly(line) ? {} : { weight }), value, setAt: date }] };
 }
-export function removeTarget(targets, exerciseId, lines) {
-  const { active } = targetStatus(targets?.[exerciseId], lines), next = { ...targets };
-  next[exerciseId] = next[exerciseId].filter(target => target !== active);
+// 沒指定就是正在追的那個；已達成的由清單指定。
+export function removeTarget(targets, exerciseId, lines, chosen = targetStatus(targets?.[exerciseId], lines).active) {
+  const next = { ...targets };
+  next[exerciseId] = next[exerciseId].filter(target => target !== chosen);
   if (!next[exerciseId].length) delete next[exerciseId];
   return next;
 }
@@ -126,5 +132,14 @@ export function targetSummary(state) {
   return historyCharts(state.sessions, state.archive).filter(chart => targets[chart.exerciseId]).flatMap(chart =>
     targetLines(chart).map(lines => ({ exerciseId: chart.exerciseId, name: chart.name, lines, ...targetStatus(targets[chart.exerciseId], lines) }))
       .filter(entry => entry.active || entry.done.length));
+}
+
+// 封存前呼叫：做到目標的那場即將只剩每週最佳，先把達成日期存進目標。removedIds 是要封存的場次。
+export function freezeReached(state, removedIds) {
+  const dates = new Map(targetSummary(state).filter(({ active, reached }) => active && reached && !active.reachedAt
+    && (removedIds.has(reached.sessionId) || !state.sessions.some(session => session.id === reached.sessionId))).map(({ active, reached }) => [active, reached.date]));
+  if (!dates.size) return state.profile;
+  return { ...state.profile, liftTargets: Object.fromEntries(Object.entries(state.profile.liftTargets).map(([id, list]) =>
+    [id, list.map(target => dates.has(target) ? { ...target, reachedAt: dates.get(target) } : target)])) };
 }
 export const bestText = (row, translate) => formatRow(row, false, translate, false);

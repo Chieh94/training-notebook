@@ -5,6 +5,7 @@ import { ARCHIVE_VERSION, addDays, clearedProgram, currentProgression, currentPr
 import { hasPlans, livePrograms, planIdOf, sessionPlans } from './plans.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { groupFields } from './training-groups.mjs';
+import { freezeReached } from './lift-targets.mjs';
 import { sessionChartPoints } from './history.mjs';
 import { expandArchive, packArchive } from './archive.mjs';
 
@@ -107,7 +108,7 @@ export function archiveOldSessions(state, today) {
     bodyweights: [...bodyweights.values()].sort((a, b) => a.date.localeCompare(b.date)),
   });
   const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ARCHIVE_VERSION),
-    sessions: state.sessions.filter(session => !archived.has(session.id)), archive };
+    sessions: state.sessions.filter(session => !archived.has(session.id)), archive, profile: freezeReached(state, archived) };
   return { ...next, programs: prunePrograms(next, before) };
 }
 
@@ -146,7 +147,7 @@ export function verifyArchive(previous, next, today) {
   check(rowCount(next.sessions) === rowCount(previous.sessions) - rowCount(removed), 'set count');
   check(same(next.sessions, previous.sessions.filter(session => !removedIds.has(session.id))), 'kept sessions');
   const rest = ({ sessions, archive, schemaVersion, programs, ...others }) => others;
-  check(same(rest(next), rest(previous)), 'other data');
+  check(same(rest(next), rest({ ...previous, profile: freezeReached(previous, removedIds) })), 'other data');
   verifyPrograms(previous, next, today);
 
   const before = expandArchive(previous.archive), after = expandArchive(next.archive);

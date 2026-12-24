@@ -9,14 +9,16 @@ const content = program => JSON.stringify(clearedProgram(program).days.map(day =
 // 同一份課表的舊版，由新到舊；和相鄰的下一版內容相同就不重複列。封存後只剩一張卡的舊版本不能還原。
 export function planVersions(state, trimmedBefore) {
   const current = currentProgram(state), list = [];
-  let last = content(current);
+  let last = content(current), nextId = current.id;
   for (const program of state.programs.slice(0, state.programs.indexOf(current)).reverse()) {
     if (program.autoClearedRpe || planIdOf(program) !== planIdOf(current)) continue;
     const text = content(program);
     if (text === last) continue;
     last = text;
+    const newer = nextId;
+    nextId = program.id;
     if (program.effectiveDate < trimmedBefore && !program.progressionDefaults && program.days.length === 1 && program.days[0].items.length === 1) continue;
-    list.push({ id: program.id, date: program.effectiveDate, days: program.days.length, sets: program.days.reduce((sum, day) => sum + formalSets(day), 0) });
+    list.push({ id: program.id, nextId: newer, date: program.effectiveDate, days: program.days.length, sets: program.days.reduce((sum, day) => sum + formalSets(day), 0) });
   }
   return list;
 }

@@ -1,4 +1,5 @@
 import { plannedDrop, currentProgram } from './core.mjs';
+import { activePlanId, sessionPlans } from './plans.mjs';
 import { clearGroup, dropsOf, groupMembership, groupFields, isMainRow, linkNext, removeGroupMember, isReplaced, isSwapped, validDropCount, validSeconds } from './training-groups.mjs';
 
 const findCard = (items, id) => items.find(item => item.id === id);
@@ -55,7 +56,8 @@ export function writebackOptions(state, session, id, dirty) {
   const card = findCard(session.plannedItems, id);
   const day = currentProgram(state).days.find(day => day.day === session.day);
   const target = day && findCard(day.items, id);
-  const reason = !card ? (session.rows.some(row => row.itemId === id && isSwapped(row)) ? '這次改做的動作沒有對應的課表卡' : '臨時加做沒有對應的課表卡') : !target || target.exerciseId !== card.exercise.id ? '課表已找不到這張卡' : dirty ? '課表有未儲存的草稿，請先回課表儲存' : '';
+  const otherPlan = sessionPlans(state)(session) !== activePlanId(state);
+  const reason = !card ? (session.rows.some(row => row.itemId === id && isSwapped(row)) ? '這次改做的動作沒有對應的課表卡' : '臨時加做沒有對應的課表卡') : otherPlan ? '這場用的是「{plan}」課表，要先在課表頁換到那一份才能修改' : !target || target.exerciseId !== card.exercise.id ? '課表已找不到這張卡' : dirty ? '課表有未儲存的草稿，請先回課表儲存' : '';
   const sourceDay = state.programs.find(program => program.id === session.programId)?.days.find(day => day.day === session.day);
   const peers = session.regrouped?.find(keys => keys.includes(id)) ?? groupIds(session.plannedItems, id);
   const ordered = session.plannedItems.filter(member => peers.includes(member.id)).map(member => member.id);
@@ -68,7 +70,7 @@ export function writebackOptions(state, session, id, dirty) {
   });
   const groupReason = reason || (outOfOrder || wrongGroup ? '課表成員已移動或不再相鄰' : '');
   const sets = remainingDropSets(session,id).filter(set => target?.sets.some(other => other.id === set.id && !other.warmup));
-  return { reason, groupReason, card, ordered, sets, target };
+  return { reason, groupReason, card, ordered, sets, target: otherPlan ? undefined : target };
 }
 
 export function writebackDays(state, session, id, dirty, selected) {

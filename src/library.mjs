@@ -302,6 +302,25 @@ export function matchesExerciseName(move, query, exact = false) {
   return names.some(name => exact ? normalizeSearch(name) === target : normalizeSearch(name).includes(target));
 }
 
+// 名單裡沒有同名動作時的相近選項：名稱互相包含的在前，其次常見別名，最後是字面接近的。
+export function similarExercises(moves, query, limit = 20) {
+  const target = normalizeSearch(query);
+  if (!target) return [];
+  const pairs = text => new Set(Array.from({ length: Math.max(0, text.length - 1) }, (_, i) => text.slice(i, i + 2)));
+  const wanted = pairs(target);
+  const score = move => {
+    const names = (hasCatalogueName(move) ? [move.name, ...exerciseNames[move.name]] : [move.name]).map(normalizeSearch);
+    if (names.some(name => name.includes(target) || name.length > 1 && target.includes(name))) return 3;
+    if (matchesExerciseName(move, query)) return 2;
+    return Math.max(...names.map(name => {
+      const own = pairs(name), shared = [...own].filter(pair => wanted.has(pair)).length;
+      return own.size && wanted.size ? 2 * shared / (own.size + wanted.size) : 0;
+    }));
+  };
+  return moves.map(move => ({ move, score: score(move) })).filter(entry => entry.score >= 0.5)
+    .sort((a, b) => b.score - a.score || a.move.name.length - b.move.name.length).slice(0, limit).map(entry => entry.move);
+}
+
 function historicalIds(sessions) {
   if (!Array.isArray(sessions)) return;
   if (!recordedOrigins.has(sessions)) {

@@ -13,9 +13,15 @@ function withoutLastSet(sets) {
   return sets.filter(set => set !== removed);
 }
 
+const scalable = (set, move) => !set.warmup && set.weight > 0 && move.mode !== 'time' && !['assisted', 'bodyweight'].includes(move.weightBasis);
+export const hasScalableWeight = (days, { state, exerciseOf }) => days.some(day => day.items.some(card => {
+  const move = planExercise(exerciseOf(card.exerciseId), card, state);
+  return card.sets.some(set => scalable(set, move));
+}));
+
 // 重量乘上百分比後，取這張卡的器材配得出來、最接近的重量。輔助與徒手不動。
 function scaledSet(set, move, card, percent, profile, defaults) {
-  if (set.warmup || !(set.weight > 0) || move.mode === 'time' || ['assisted', 'bodyweight'].includes(move.weightBasis)) return set;
+  if (!scalable(set, move)) return set;
   const unit = physicalStock(move) || set.weightUnit ? inputWeightUnit(move, set) : snapshotWeightUnit(move);
   const base = dumbbellDisplayWeight(set.weight, unit, set.weightLb);
   const load = nearestLoad(base, base * percent / 100, { move, config: card.progression, defaults, profile, unit });

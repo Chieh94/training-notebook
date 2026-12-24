@@ -1,6 +1,7 @@
-import { DEFAULT_REST_SECONDS, createPlanItem, planExercise } from './core.mjs';
-import { matchesExerciseName } from './library.mjs';
+import { DEFAULT_REST_SECONDS, createPlanItem, currentProgram, planExercise } from './core.mjs';
+import { matchesExerciseName, similarExercises } from './library.mjs';
 import { inputWeightUnit, isWalk, physicalStock } from './card-measures.mjs';
+import { nearestLoad } from './progression.mjs';
 import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
 const START = '【課表修改】', END = '【結束】';
@@ -113,6 +114,13 @@ function weightFields(move, weight) {
   return { fields };
 }
 
+// 器材配不出來的重量照收，另外標出最接近的，讓使用者自己決定。
+function unavailableLoad(move, card, weight, { profile, defaults }) {
+  if (!(weight?.value > 0) || move.weightBasis === 'bodyweight') return {};
+  const unit = snapshotWeightUnit(move), nearest = nearestLoad(weight.value, weight.value, { move, config: card.progression, defaults, profile, unit });
+  return nearest === weight.value ? {} : { nearest: { weight: `${weight.value} ${unit}`, nearest: `${nearest} ${unit}` } };
+}
+
 const LOAD_KEYS = ['weight', 'weightLb', 'weightUnit', 'inputWeightBasis', 'stockUnit'];
 function changedSets(card, entry, fields, newId) {
   let formal = card.sets.filter(set => !set.warmup).map(set => ({ ...set }));
@@ -132,18 +140,26 @@ function changedSets(card, entry, fields, newId) {
 }
 
 // 對照目前草稿，產生可勾選的修改；status 為 ready、same（沒有變動）或 error。
-export function planReplyChanges(entries, { days, state, exerciseOf, newId }) {
+// 新增的動作不在清單時附上 options（名稱相近的動作），選好後在該行填 exerciseId 再算一次。
+export function planReplyChanges(entries, { days, state, exerciseOf, newId, defaults = currentProgram(state).progressionDefaults }) {
+  const stock = { profile: state.profile, defaults };
   const touched = new Set();
   return entries.map(entry => {
     if (entry.error) return { ...entry, status: 'error' };
-    const fail = (error, values) => ({ ...entry, status: 'error', error, values });
+    let options;
+    const fail = (error, values) => ({ ...entry, status: 'error', error, values, options });
     const day = days.find(item => item.day === entry.day);
     if (!day) return fail('課表沒有這一天');
     const cards = findByName(day.items, item => exerciseOf(item.exerciseId), entry.name);
     if (entry.action === 'add') {
       if (cards.length) return fail('這天已經有這個動作');
-      const moves = findByName(state.exercises, move => move, entry.name);
-      if (!moves.length) return fail('動作清單沒有這個動作');
+      let moves = findByName(state.exercises, move => move, entry.name);
+      if (!moves.length) {
+        options = similarExercises(state.exercises, plainName(entry.name));
+        moves = options.filter(move => move.id === entry.exerciseId);
+        if (!moves.length) return fail(options.length ? '動作清單沒有這個名稱，請選相近的動作' : '動作清單沒有這個動作');
+        if (day.items.some(item => item.exerciseId === moves[0].id)) return fail('這天已經有這個動作');
+      }
       if (moves.length > 1) return fail('有多個同名動作，請到課表頁新增');
       const key = `${entry.day}:${moves[0].id}`;
       if (touched.has(key)) return fail('同一個動作寫了兩次');
@@ -154,7 +170,7 @@ export function planReplyChanges(entries, { days, state, exerciseOf, newId }) {
       card.sets = changedSets(card, entry, load.fields, newId);
       if (entry.restSeconds !== undefined && entry.restSeconds !== (moves[0].restSeconds ?? DEFAULT_REST_SECONDS)) card.restSeconds = entry.restSeconds;
       touched.add(key);
-      return { ...entry, status: 'ready', move, card, after: card };
+      return { ...entry, status: 'ready', move, card, after: card, options, ...unavailableLoad(move, card, entry.weight, stock) };
     }
     if (!cards.length) return fail('這天沒有這個動作');
     if (cards.length > 1) return fail('這天有兩張同名的卡，請到課表頁修改');
@@ -171,7 +187,7 @@ export function planReplyChanges(entries, { days, state, exerciseOf, newId }) {
       else after.restSeconds = entry.restSeconds;
     }
     const view = item => JSON.stringify([item.restSeconds ?? null, item.sets.map(set => [set.value, setWeight(move, set)])]);
-    return { ...entry, status: view(after) === view(card) ? 'same' : 'ready', move, card, after };
+    return { ...entry, status: view(after) === view(card) ? 'same' : 'ready', move, card, after, ...unavailableLoad(move, card, entry.weight, stock) };
   });
 }
 

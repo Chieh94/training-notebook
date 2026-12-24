@@ -32,7 +32,7 @@ import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
 import { createKeepAwake } from './wake-lock.mjs';
 import { planOverview } from './plan-overview.mjs';
-import { adjustedDays, validPercent } from './plan-adjust.mjs';
+import { adjustedDays, hasScalableWeight, validPercent } from './plan-adjust.mjs';
 import { planDifferences, planVersions, restoredDays } from './plan-versions.mjs';
 import { archiveBefore } from './retention.mjs';
 import { recentSessions } from './recent-sessions.mjs';
@@ -194,6 +194,15 @@ function refreshRestPushState() {
   label.hidden = status === 'off';
   label.textContent = label.hidden ? '' : t(messages[status]);
 }
+// 倒數開始後才改做別的動作或改回，原本記下的那一組就不做了，重新找下一組。
+function upcomingRow(session) {
+  if (!session || !restTimer.nextRowId) return null;
+  const row = session.rows.find(entry => entry.id === restTimer.nextRowId);
+  if (row && !isReplaced(row)) return row;
+  const source = session.rows.find(entry => entry.id === restTimer.sourceRowId);
+  const id = source && restAfterRow(session, source)?.nextRowId;
+  return session.rows.find(entry => entry.id === id) ?? null;
+}
 function refreshRest(options) {
   clearTimeout(restRefresh);
   recordRestSound();
@@ -208,7 +217,7 @@ function refreshRest(options) {
   const titles = { side: '左右之間', transition: '換動作', round: '輪間休息' };
   restBar.querySelector('#rest-label').textContent = timer.finished ? t('休息結束') : t(titles[restTimer.kind] ?? '組間休息');
   const session = state?.sessions.find(entry => entry.id === restTimer.sessionId);
-  const next = restTimer.nextRowId && session?.rows.find(row => row.id === restTimer.nextRowId);
+  const next = upcomingRow(session);
   const hint = restBar.querySelector('#rest-next');
   hint.hidden = !next || timer.finished;
   if (!hint.hidden) hint.textContent = t('下一個：{row}', { row: nextRowLabel(session, next) });
@@ -763,6 +772,7 @@ function dayExercises(day) {
   return day.items.map(item => displayExerciseName(exercise(item.exerciseId))).join(' · ') || t('先在課表加入動作');
 }
 function homeOverview(day) {
+  if (!day.items.length) return esc(dayExercises(day));
   const names = day.items.slice(0,2).map(item => displayExerciseName(exercise(item.exerciseId)));
   return esc(t('{names} 等 {count} 個動作',{ names:names.join('、'), count:day.items.length }));
 }
@@ -1029,7 +1039,7 @@ function renderSession() {
   }).join('');
   return `<header class="session-toolbar">
     <button type="button" class="quiet" data-action="leave-session">${t('‹ 返回')}</button>
-    <div class="session-progress"><h1>${dayName(activeSession.day)}</h1>
+    <div class="session-progress">${planList(state).length > 1 ? `<small class="session-plan">${esc(sessionPlanName(activeSession))}</small>` : ''}<h1>${dayName(activeSession.day)}</h1>
       <div id="session-totals">${renderSessionTotals()}</div>${activeSession.date === localDate() ? '' : `<time datetime="${esc(activeSession.date)}">${esc(shortDate(activeSession.date))}</time>`}</div>
     <button type="button" class="primary" data-action="end-session">${t('結束')}</button>
   </header><div class="session-card">${content || `<p class="empty">${t('這天還沒有計畫組。')}</p>`}
@@ -1121,10 +1131,9 @@ function renderPlanOverview() {
 }
 // 備用課表：同時只用一份，各自記住練到第幾天。
 const planLabel = (plan = planList(state).find(entry => entry.id === activePlanId(state))) => plan?.name || t('平常');
-const sessionPlanLabel = session => {
-  const plan = hasPlans(state) && state.plans.find(entry => entry.id === sessionPlans(state)(session));
-  return plan ? `${planLabel(plan)} · ` : '';
-};
+const planNameOf = planId => planLabel(state.plans?.find(plan => plan.id === planId));
+const sessionPlanName = session => planNameOf(sessionPlans(state)(session));
+const sessionPlanLabel = session => hasPlans(state) ? `${sessionPlanName(session)} · ` : '';
 function planLine(program, extra) {
   const sets = program.days.flatMap(day => day.items).flatMap(item => item.sets).filter(set => !set.warmup).length;
   return [program.days.length === 1 ? t('1 天') : t('{count} 天', { count: program.days.length }), t('{count} 組', { count: sets }), extra].filter(Boolean).join(' · ');
@@ -1538,13 +1547,13 @@ function targetContext(exerciseId, series) {
 }
 function showTarget(exerciseId, series) {
   const { chart, lines } = targetContext(exerciseId, series), { active, reached, done } = targetStatus(state.profile.liftTargets?.[exerciseId], lines);
-  const past = [...done, ...(reached ? [{ ...active, doneAt: reached.date }] : [])].reverse(), editing = active && !reached;
-  modalContext = { type: 'target', exerciseId, series };
+  const past = [...done.map(target => ({ target, date: target.doneAt })), ...(reached ? [{ target: active, date: reached.date }] : [])].reverse(), editing = active && !reached;
+  modalContext = { type: 'target', exerciseId, series, past: past.map(entry => entry.target) };
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
     <p class="hint">${esc(chart.name)}</p><h2 id="exercise-dialog-title">${t(reached ? '下一個目標' : repsOnly(lines[0]) ? '目標次數' : '目標重量')}</h2>
     <form id="target-form"><div class="form-grid">${repsOnly(lines[0]) ? '' : `<label class="field"><span>${t(lines[0].weightBasis === 'assisted' ? '輔助重量' : '重量')}（${lines[0].unit}）</span><input name="weight" type="number" inputmode="decimal" min="0.01" step="any" required value="${editing ? active.weight : ''}"></label>`}
       <label class="field"><span>${t('次數')}</span><input name="value" type="number" inputmode="numeric" min="1" max="999" step="1" required value="${active?.value ?? ''}"></label></div>
-      ${past.length ? `<ul class="target-history">${past.map(target => `<li><span>✓ ${esc(targetText(target, t))}</span><small>${esc(t('{date} 達成', { date: formatDate(target.doneAt) }))}</small></li>`).join('')}</ul>` : ''}
+      ${past.length ? `<ul class="target-history">${past.map(({ target, date }, index) => `<li><span>✓ ${esc(targetText(target, t))}</span><small>${esc(t('{date} 達成', { date: formatDate(date) }))}</small><button type="button" class="quiet" data-action="remove-past-target" data-index="${index}" aria-label="${esc(t('刪除目標 {target}', { target: targetText(target, t) }))}">×</button></li>`).join('')}</ul>` : ''}
       <div class="actions end">${editing ? `<button type="button" class="danger" data-action="remove-target">${t('刪除')}</button>` : ''}<button type="submit" class="primary">${t('儲存')}</button></div></form>`;
   dialog.showModal();
 }
@@ -1653,8 +1662,11 @@ function renderWeek() {
   const summary = core.weeklySummary(state, weekDate, today);
   const rows = summary.stats.muscles.map(item =>
     `<tr><td>${esc(t(item.muscle))}</td><td>${item.planned}</td><td>${item.sets}</td></tr>`).join('');
+  const plans = summary.otherPlans.length ? [t('{plan} {actual}／{expected} 次', { plan: planNameOf(summary.planId), actual: summary.actualCount, expected: summary.expectedCount }),
+    ...summary.otherPlans.map(({ planId, count }) => t('{plan} {count} 次', { plan: planNameOf(planId), count }))] : [];
   return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('本週 {actual}／{expected} 次',{actual:summary.actualCount,expected:summary.expectedCount})}</h2>${datePill(t('選擇週內任一天'), `${shortDate(summary.start)}–${shortDate(summary.end)}`, weekDate, 'id="week-date"')}</div>
+    ${plans.length ? `<p class="muted week-plans">${esc(plans.join(' · '))}</p>` : ''}
     <button type="button" class="primary" data-action="open-history-ai">${t(settingTitles.ai)} <span aria-hidden="true">›</span></button>
     <details id="week-muscles"><summary>${t('各肌群組數')}</summary>${rows ? `<table class="data-table"><thead><tr><th>${t('肌群')}</th><th>${t('計畫')}</th><th>${t('實際')}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted">${t('還沒有記錄')}</p>`}</details>
   </section>`;
@@ -2342,6 +2354,7 @@ function showSessionOptions(itemId, page = 'main') {
   modalContext = { type:'session-options', id:move.id, itemId, page };
   const write = writebackOptions(state,activeSession,itemId,planHasEdits());
   const {card,reason,groupReason} = write;
+  const reasonValues = { plan: sessionPlanName(activeSession) };
   const group = groupMembership(activeSession.plannedItems).get(itemId);
   const groupName = group ? t(group.name)+' '+group.letter : t('未連結');
   const formal = (card?.sets ?? []).filter(set => !set.warmup);
@@ -2363,7 +2376,7 @@ function showSessionOptions(itemId, page = 'main') {
       ${actionRow('drops','遞減組',last ? t('第 {number} 組可接',{number:setNumber(activeSession.rows,last)}) : t('設定'),'本次')}
       ${actionRow('today',moveNoteLabel(),activeSession.moveNotes?.[itemId] || t('新增'),'本次')}
       ${actionRow('note','動作備註',move.note || t('新增'),'所有課表')}
-      ${reason ? `<p class="hint">${t(reason)}</p>` : ''}
+      ${reason ? `<p class="hint">${esc(t(reason, reasonValues))}</p>` : ''}
       <div class="advanced-footer"><button data-action="advanced-plan" ${write.target ? '' : 'disabled'}>${t('編輯這張課表')}</button><button data-action="advanced-page" data-page="write" ${reason ? 'disabled' : ''}>${t('也套用到課表')}</button></div>`;
   } else if (page === 'recent') {
     content = renderRecentSessions(move)+footerBack(back);
@@ -2926,7 +2939,7 @@ main.addEventListener('toggle', event => {
 }, true);
 
 // 貼回 AI 的課表修改：先列出每一項的前後差異，勾選後只改課表草稿，按「儲存課表」才生效。
-let replyChanges = [];
+let replyEntries = [], replyChanges = [];
 function describeSets(card, move) {
   const sets = card.sets.filter(set => !set.warmup);
   const list = values => [...new Set(values)].join('／');
@@ -2935,7 +2948,11 @@ function describeSets(card, move) {
     weight: move.mode === 'time' || move.weightBasis === 'bodyweight' ? '' : list(sets.map(set => setWeight(move, set) ?? (move.weightBasis === 'added' ? t('徒手') : t('重量未填')))),
     rest: t('休 {time}', { time: restClock(card.restSeconds ?? move.restSeconds) }) };
 }
-function describeChange({ action, status, error, values, move, card, after }) {
+function describeChange(change) {
+  const { nearest } = change;
+  return describeEdit(change) + (nearest ? `<small class="near-load">⚠ ${esc(t('配不出 {weight}，最接近 {nearest}', nearest))}</small>` : '');
+}
+function describeEdit({ action, status, error, values, move, card, after }) {
   if (error) return `<span class="error">${esc(t(error, values))}</span>`;
   if (action === 'remove') return `<em class="removal">${t('移除動作')}</em>`;
   const next = describeSets(after, move);
@@ -2945,29 +2962,58 @@ function describeChange({ action, status, error, values, move, card, after }) {
   return Object.keys(now).filter(key => now[key] !== next[key]).map(key => `<span><s>${esc(now[key])}</s> → <em>${esc(next[key])}</em></span>`).join('');
 }
 function showPlanReply() {
-  const entries = parsePlanReply(main.querySelector('#plan-reply').value);
-  if (!entries.length) { notify('找不到課表修改。請貼上 AI 回覆裡「【課表修改】」那一段。', true); return; }
+  replyEntries = parsePlanReply(main.querySelector('#plan-reply').value);
+  if (!replyEntries.length) { notify('找不到課表修改。請貼上 AI 回覆裡「【課表修改】」那一段。', true); return; }
   ensureDraft();
   if (draftOutdated) throw new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
   // 自動帶入的升降重先放進草稿，前後差異才和課表頁看到的一致。
-  for (const day of planDraft) if (entries.some(entry => entry.day === day.day)) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
-  replyChanges = planReplyChanges(entries, { days: planDraft, state, exerciseOf: draftExercise, newId: uid });
+  for (const day of planDraft) if (replyEntries.some(entry => entry.day === day.day)) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
   modalContext = { type: 'plan-reply', draft: planDraft };
+  renderPlanReply();
+  dialog.showModal();
+}
+function renderPlanReply(skipped = new Set()) {
+  replyChanges = planReplyChanges(replyEntries, { days: planDraft, state, exerciseOf: draftExercise, newId: uid, defaults: progressionDraft });
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
     <h2 id="exercise-dialog-title">${t('確認課表修改')}</h2><form id="plan-reply-form">${replyChanges.map((change, index) => {
       const ready = change.status === 'ready';
       const title = change.move ? displayExerciseName(change.move) : change.name ?? change.line;
-      return `<label class="reply-change${change.error ? ' failed' : ''}"><input type="checkbox" name="change" value="${index}" ${ready ? 'checked' : 'disabled'}>
+      const row = `<label class="reply-change${change.error ? ' failed' : ''}"><input type="checkbox" name="change" value="${index}" ${ready ? skipped.has(index) ? '' : 'checked' : 'disabled'}>
         <span><b>${esc(title)}</b>${change.day ? `<small>${dayName(change.day)}</small>` : ''}${describeChange(change)}</span></label>`;
+      if (!change.options?.length) return row;
+      return `<div class="reply-choice">${row}<label class="field"><span>${esc(t('「{name}」相近的動作', { name: change.name }))}</span><select name="similar" data-index="${index}"><option value="">${t('請選擇動作')}</option>${change.options.map(move =>
+        `<option value="${esc(move.id)}" ${move.id === change.exerciseId ? 'selected' : ''}>${esc(displayExerciseName(move))}</option>`).join('')}</select></label></div>`;
     }).join('')}
       <div class="actions end"><button type="button" data-action="close-dialog">${t('取消')}</button><button type="submit" class="primary"></button></div></form>`;
   countReplyChanges();
-  dialog.showModal();
+}
+// 動作清單沒有同名的，從相近的動作挑一個；其他項的勾選不變。
+function chooseSimilar(select) {
+  const index = Number(select.dataset.index), scroll = dialog.scrollTop;
+  const skipped = new Set([...dialog.querySelectorAll('[name=change]:not(:checked):not(:disabled)')].map(input => Number(input.value)).filter(entry => entry !== index));
+  replyEntries[index] = { ...replyEntries[index], exerciseId: select.value || undefined };
+  renderPlanReply(skipped);
+  dialog.scrollTop = scroll;
+  dialog.querySelector(`[name=similar][data-index="${index}"]`)?.focus({ preventScroll: true });
+}
+// 這一版後來改了什麼，讓同一天的幾版分得出來。
+function versionSummary(id, nextId) {
+  const [days, nextDays] = [id, nextId].map(key => core.clearedProgram(state.programs.find(entry => entry.id === key)).days);
+  const [first, ...others] = planDifferences(days, nextDays, item => core.planExercise(exercise(item.exerciseId), item, state));
+  if (!first) return '';
+  const { action, card, cardMove, move, after } = first, name = move ? displayExerciseName(move) : dayName(first.day);
+  let text = { order: t('動作順序'), add: t('新增'), remove: t('移除動作') }[action];
+  if (action === 'change') {
+    const now = describeSets(card, cardMove), next = describeSets(after, move);
+    text = Object.keys(now).filter(key => now[key] !== next[key]).map(key => `${now[key] || '—'} → ${next[key] || '—'}`).join(' · ') || t('其他設定');
+  }
+  const change = `${name} ${text}`;
+  return `<small class="version-change">${esc(others.length ? t('後來改了 {change}，共 {count} 項', { change, count: others.length + 1 }) : t('後來改了 {change}', { change }))}</small>`;
 }
 // 以前的課表：選一版，看和目前草稿差在哪，再整份放進草稿；按「儲存課表」才生效。
 function showPlanVersions() {
   const versions = planVersions(state, archiveBefore(localDate())), active = program();
-  const line = ({ date, days, sets }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([days === 1 ? t('1 天') : t('{count} 天', { count: days }), t('{count} 組', { count: sets })].join(' · '))}</small></span>`;
+  const line = ({ date, days, sets, id, nextId }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([days === 1 ? t('1 天') : t('{count} 天', { count: days }), t('{count} 組', { count: sets })].join(' · '))}</small>${nextId ? versionSummary(id, nextId) : ''}</span>`;
   modalContext = { type: 'plan-versions' };
   dialog.innerHTML = `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>
     <h2 id="exercise-dialog-title">${t('以前的版本')}${hasPlans(state) ? ` · ${esc(planLabel())}` : ''}</h2><div class="version-list">
@@ -3008,7 +3054,9 @@ function previewPlanAdjust(form) {
   const changes = days ? planDifferences(planDraft, days, item => core.planExercise(draftExercise(item.exerciseId), item, state)) : [];
   modalContext.days = changes.length ? days : null;
   form.elements.percent.required = type === 'weight';
-  form.querySelector('#adjust-changes').innerHTML = changes.map(differenceLine).join('') || (ready ? `<p class="empty">${t('和目前課表相同')}</p>` : '');
+  const empty = type === 'weight' && !hasScalableWeight(planDraft, { state, exerciseOf: draftExercise }) ? '課表還沒填可以調整的重量。輔助與徒手動作不會調整。'
+    : ready || percent === 100 ? '和目前課表相同' : '請填 10–200 的整數';
+  form.querySelector('#adjust-changes').innerHTML = changes.map(differenceLine).join('') || `<p class="empty">${t(empty)}</p>`;
   form.querySelector('[type=submit]').hidden = !changes.length;
 }
 function showPlanVersion(id) {
@@ -3062,7 +3110,7 @@ function applyPlanReply(form) {
     }
     if (action === 'add') expandedCards.add(card.id);
   }
-  replyChanges = [];
+  replyEntries = []; replyChanges = [];
   selectedPlanDay = Math.min(...chosen.map(change => change.day));
   dialog.close();
   aiView = null; settingsPage = null; exerciseList = null; tab = 'plan';
@@ -3123,6 +3171,13 @@ document.addEventListener('click', async event => {
     }
     if (action === 'edit-target') { showTarget(id, Number(button.dataset.series)); return; }
     if (action === 'remove-target') { await saveTargets(removeTarget); return; }
+    if (action === 'remove-past-target') {
+      const target = modalContext.past[Number(button.dataset.index)];
+      if (confirm(t('要刪除已達成的目標「{target}」嗎？訓練紀錄會保留。', { target: targetText(target, t) }))) {
+        await saveTargets((targets, exerciseId, lines) => removeTarget(targets, exerciseId, lines, target));
+      }
+      return;
+    }
     if (action === 'chart-metric') {
       chartMetrics.set(id,button.dataset.metric);main.querySelector('.history-charts').innerHTML=historyChartCards();showLatestPoints();
       main.querySelector(`[data-action=chart-metric][data-id="${CSS.escape(id)}"][aria-pressed=true]`)?.focus({preventScroll:true});return;
@@ -3995,6 +4050,7 @@ document.addEventListener('input', event => {
 dialog.addEventListener('change', event => {
   if (['autoProgression','preferredPath'].includes(event.target.name)) updateAutomaticControl(event.target.form);
   if (event.target.name === 'change') countReplyChanges();
+  if (event.target.name === 'similar') chooseSimilar(event.target);
 });
 document.addEventListener('change', async event => {
   const input = event.target;

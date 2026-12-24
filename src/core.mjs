@@ -1405,7 +1405,10 @@ export function weeklySummary(state, date, asOf) {
     .map(({ session }) => session);
   const program = weekProgram(state, sessions, end, asOf);
   const plans = sessionPlans(state);
-  const doneDays = new Set(sessions.filter(session => plans(session) === planIdOf(program)).map(session => session.day));
+  // 次數只算採用的那份課表；同一週也用了別份，另外列出場數。
+  const planId = planIdOf(program), own = sessions.filter(session => plans(session) === planId), others = new Map();
+  for (const session of sessions) if (plans(session) !== planId) others.set(plans(session), (others.get(plans(session)) ?? 0) + 1);
+  const doneDays = new Set(own.map(session => session.day));
   const missingDays = program.days.filter(day => !doneDays.has(day.day)).map(day => day.day);
   const missingSessions = missingDays.map(day => startSession({ ...state, currentProgramId: program.id }, day, start, `missing-day-${day}`));
   const totals = [...sessions, ...missingSessions].map(sessionSummary).reduce((total, entry) => {
@@ -1413,7 +1416,8 @@ export function weeklySummary(state, date, asOf) {
     return total;
   }, { planned: 0, actual: 0, incomplete: 0, unmet: 0, added: 0 });
   return {
-    ...totals, start, end, asOf, actualCount: sessions.length, expectedCount: program.days.length,
+    ...totals, start, end, asOf, actualCount: own.length, expectedCount: program.days.length, planId,
+    otherPlans: [...others].map(([id, count]) => ({ planId: id, count })),
     missingDays, nextDay: nextDay(state), missingLabel: asOf > end ? '本週沒做' : '本週尚未做',
     sessions, missingSessions,
     changes: state.programs.filter((entry, index) => index > 0 && entry.autoClearedRpe !== true
@@ -1726,7 +1730,8 @@ function progressionResultText(item, result) {
 function weeklyProgression(state, summary) {
   const program = currentProgram(state);
   const cutoff = summary.asOf < summary.end ? summary.asOf : summary.end;
-  const lines = ['## 升降重規則與進度', '', `目前課表自 ${program.effectiveDate} 起。訓練結果統計至 ${cutoff}。`,
+  const plans = sessionPlans(state);
+  const lines = ['## 升降重規則與進度', '', `目前課表${planTitle(state, planIdOf(program))}自 ${program.effectiveDate} 起。訓練結果統計至 ${cutoff}。`,
     '逐組表依當次目標標記「未達標」。雙重漸進的連續未完成以區間下限、處方負荷及正式組確認狀態判定。', ''];
   const rules = new Map();
   if (program.progressionDefaults?.enabled === false) lines.push('目前全域升降重已關閉。訓練照常記錄。', '');
@@ -1755,12 +1760,14 @@ function weeklyProgression(state, summary) {
   }
   for (const session of summary.sessions) {
     lines.push(`### ${reportSessionLabel(state, session, summary.sessions)}・當時規則`, '');
-    const currentDay = program.days.find(day => day.day === session.day);
+    // 別份課表的訓練和那一份目前的版本比；那一份已刪除就不比。
+    const own = planProgram(state, plans(session)), active = own === program;
+    const currentDay = own?.days.find(day => day.day === session.day);
     const source = state.programs.find(entry => entry.id === session.programId);
     if (session.lightDay) lines.push('本場為輕量日，不計入升降重。', '');
     for (const [index, item] of session.plannedItems.entries()) {
-      const removed = !currentDay?.items.some(entry => entry.id === item.id && entry.exerciseId === item.exercise.id);
-      const title = `- 項目 ${index + 1} ${markdownText(item.exercise.name)}${removed ? '（已從目前課表移除）' : ''}：`;
+      const removed = own && !currentDay?.items.some(entry => entry.id === item.id && entry.exerciseId === item.exercise.id);
+      const title = `- 項目 ${index + 1} ${markdownText(item.exercise.name)}${removed ? active ? '（已從目前課表移除）' : '（已從那份課表移除）' : ''}：`;
       if (!item.progression) {
         const reason = session.progressionPaused ? '當時全域升降重已關閉。'
           : source?.progressionDefaults ? '當時未啟用升降重。' : '當時未記錄規則。';
@@ -1787,6 +1794,10 @@ function weeklyProgression(state, summary) {
 
 export function exportWeekly(state, date, asOf) {
   const summary = weeklySummary(state, date, asOf);
+  const plans = sessionPlans(state), weekPlan = planTitle(state, summary.planId);
+  const otherPlans = summary.otherPlans.map(({ planId, count }) => `${planTitle(state, planId)}${count} 次`).join('、');
+  const dayTitle = session => `${session.date} ${planTitle(state, plans(session))}${trainingDayLabel(session.day)}${
+    plans(session) === summary.planId && session.day > summary.expectedCount ? '（已從課表移除）' : ''}`;
   const hasRules = state.programs.some(program => program.progressionDefaults);
   const reportSessions = [...summary.sessions, ...summary.missingSessions];
   const reportMoves = reportSessions.flatMap(session => [
@@ -1803,10 +1814,10 @@ export function exportWeekly(state, date, asOf) {
     ...weeklyBodyData(state, summary),
     `## 本週 ${summary.start}～${summary.end}`, '',
     ...(asOf <= summary.end ? [`截至 ${asOf}。`, ''] : []),
-    `預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。`,
-    `依序訓練：${summary.sessions.length ? summary.sessions.map(session => `${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`).join('、') : '無'}。`,
-    `${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(trainingDayLabel).join('、') : '無'}。`,
-    `下一個預設（目前）：${trainingDayLabel(summary.nextDay)}。`,
+    `${weekPlan}預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。${otherPlans && `另外用其他課表練了：${otherPlans}。`}`,
+    `依序訓練：${summary.sessions.length ? summary.sessions.map(dayTitle).join('、') : '無'}。`,
+    `${weekPlan}${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(trainingDayLabel).join('、') : '無'}。`,
+    `下一個預設（目前）：${planTitle(state, activePlanId(state))}${trainingDayLabel(summary.nextDay)}。`,
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];
@@ -1816,13 +1827,13 @@ export function exportWeekly(state, date, asOf) {
   for (const session of summary.sessions) {
     const totals = sessionSummary(session);
     const duration = sessionDuration(session);
-    lines.push(`### ${session.date} ${trainingDayLabel(session.day)}${session.day > summary.expectedCount ? '（已從課表移除）' : ''}`, '',
+    lines.push(`### ${dayTitle(session)}`, '',
       `時長 ${duration === null ? '—' : `${duration} 分`}`, '',
       `計畫 ${totals.planned} 組；實際 ${totals.actual} 組；未完成 ${totals.incomplete} 組；未達標 ${totals.unmet} 組；加做 ${totals.added} 組。`, '',
       ...rowTable(session), '', ...setTimeLines(session), ...emptyPlannedItems(session, session.rackPositions), '');
   }
   for (const missing of summary.missingSessions) {
-    lines.push(`### ${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
+    lines.push(`### ${weekPlan}${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
   }
   if (hasRules) lines.push(...weeklyProgression(state, summary));
   const notedSessions = summary.sessions.filter(session => session.notes.trim() || session.moveNotes);
