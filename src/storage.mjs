@@ -750,6 +750,40 @@ export async function storagePersistence(storage = globalThis.navigator?.storage
   } catch { return 'unsupported'; }
 }
 
+// Safari 核心（iPhone 上各家瀏覽器也是）會把離開的頁面原樣暫停，進行中的交易因此永遠不結束，
+// 之後開的頁面全部排在它後面，卡在讀取（WebKit bug 226547）。離開時中止進行中的交易，
+// 暫停期間不開新的，回到這一頁再重做。其他瀏覽器會自行處理，不套用。
+export function createPageGate(target = globalThis, webkit = globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
+  const active = new Set();
+  let away = null, back = null, leaves = 0;
+  if (webkit) {
+    target.addEventListener?.('pagehide', event => {
+      if (!event.persisted) return;
+      leaves++;
+      away ??= new Promise(resolve => { back = resolve; });
+      for (const transaction of active) try { transaction.abort(); } catch { /* 已經完成。 */ }
+    });
+    target.addEventListener?.('pageshow', () => { back?.(); away = back = null; });
+  }
+  return {
+    track(transaction) {
+      if (webkit) {
+        active.add(transaction);
+        for (const type of ['complete', 'abort']) transaction.addEventListener(type, () => active.delete(transaction));
+      }
+      return transaction;
+    },
+    async run(operation) {
+      while (true) {
+        while (away) await away;
+        const started = leaves;
+        try { return await operation(); }
+        catch (error) { if (started === leaves) throw error; }
+      }
+    },
+  };
+}
+
 export async function openStore(name = DB_NAME, today = localDate) {
   if (!globalThis.indexedDB) throw new Error(t('這個瀏覽器無法使用 IndexedDB，資料尚未保存。'));
   const db = await new Promise((resolve, reject) => {
@@ -764,6 +798,8 @@ export async function openStore(name = DB_NAME, today = localDate) {
     request.onblocked = () => reject(new Error(t('資料庫更新被其他分頁阻擋，請關閉其他 App 分頁後重開。')));
   });
   db.onversionchange = () => db.close();
+  const gate = createPageGate();
+  const begin = (...options) => gate.track(db.transaction(...options));
   // P320：記住交給畫面的每份資料對應資料庫的哪一版，存檔時才知道其他分頁有沒有先寫入。
   const versions = new WeakMap();
   const versionKey = sync => [sync.editSeq, sync.modifiedAt, sync.accountId].join('|');
@@ -788,20 +824,20 @@ export async function openStore(name = DB_NAME, today = localDate) {
   channel?.unref?.();
   const announce = value => { if (value) channel?.postMessage('changed'); return value; };
   function read(storeName, key) {
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction(storeName, 'readonly');
+    return gate.run(() => new Promise((resolve, reject) => {
+      const transaction = begin(storeName, 'readonly');
       const request = key === undefined ? transaction.objectStore(storeName).getAll() : transaction.objectStore(storeName).get(key);
       let result;
       request.onsuccess = () => { result = request.result; };
       transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(transaction.error || new Error(t('讀取本機資料失敗。')));
       transaction.onerror = () => {};
-    });
+    }));
   }
   // 回呼完全同步，所有讀取、比對、恢復副本及替換均留在同一筆交易。
   function transact(operation, backup = false, guard = () => true) {
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction(backup ? ['documents', 'backups'] : ['documents'], 'readwrite');
+    return gate.run(() => new Promise((resolve, reject) => {
+      const transaction = begin(backup ? ['documents', 'backups'] : ['documents'], 'readwrite');
       const documents = transaction.objectStore('documents');
       let result = null, operationError = null, cancelled = false;
       const current = documents.get('current');
@@ -829,7 +865,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
       };
       transaction.onabort = () => cancelled ? resolve(null) : reject(writeFailure(transaction, operationError));
       transaction.onerror = () => {};
-    });
+    }));
   }
   const writeFailure = (transaction, error) => error || transaction.error || new Error(t('本機保存失敗，原有資料未被取代。'));
   function trimBackups(backups) {
@@ -841,8 +877,8 @@ export async function openStore(name = DB_NAME, today = localDate) {
   // P318：封存前先寫入完整備份並讀回核對，封存後再核對場次、逐組與摘要。
   // 全部在同一筆交易；任何一步失敗都整筆回滾，原始資料不變。
   function archiveOld({ limit = AUTO_ARCHIVE_LIMIT } = {}) {
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction(['documents', 'backups'], 'readwrite', { durability: 'strict' });
+    return gate.run(() => new Promise((resolve, reject) => {
+      const transaction = begin(['documents', 'backups'], 'readwrite', { durability: 'strict' });
       const documents = transaction.objectStore('documents'), backups = transaction.objectStore('backups');
       let result = { status: 'none' }, operationError = null;
       const step = operation => event => {
@@ -883,7 +919,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
       transaction.oncomplete = () => { announce(result.status === 'done'); resolve(result); };
       transaction.onabort = () => reject(writeFailure(transaction, operationError));
       transaction.onerror = () => {};
-    });
+    }));
   }
   const tabError = (message, code, details) => Object.assign(new Error(t(message)), { code, ...details });
   function mergeWith(previous, base, snapshot, accepted) {
@@ -953,8 +989,8 @@ export async function openStore(name = DB_NAME, today = localDate) {
   // 沒有帶同步資訊時一律視為尚未同步，雲端已有資料就會請使用者選，不會直接蓋掉雲端。
   function replaceDamaged(state, cloud = null) {
     const snapshot = cleanState(state);
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction('documents', 'readwrite', { durability: 'strict' });
+    return gate.run(() => new Promise((resolve, reject) => {
+      const transaction = begin('documents', 'readwrite', { durability: 'strict' });
       const documents = transaction.objectStore('documents');
       let operationError = null;
       documents.get('current').onsuccess = event => {
@@ -973,7 +1009,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
       transaction.oncomplete = () => { announce(true); resolve(); };
       transaction.onabort = () => reject(writeFailure(transaction, operationError));
       transaction.onerror = () => {};
-    });
+    }));
   }
   return {
     inspectDamage, replaceDamaged,
@@ -1012,18 +1048,18 @@ export async function openStore(name = DB_NAME, today = localDate) {
     // 清單只需要時間與筆數。備份寫入後不會再改，算過的摘要另存，之後只讀新增的那幾份。
     async backupSummaries() {
       const known = new Map(((await read('documents', 'backup-summaries'))?.items ?? []).map(item => [item.id, item]));
-      const ids = await new Promise((resolve, reject) => {
-        const request = db.transaction('backups', 'readonly').objectStore('backups').getAllKeys();
+      const ids = await gate.run(() => new Promise((resolve, reject) => {
+        const request = begin('backups', 'readonly').objectStore('backups').getAllKeys();
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
-      });
+      }));
       const items = [];
       for (const id of ids.sort((a, b) => b - a)) {
         const backup = known.get(id) ?? await read('backups', id);
         if (backup) items.push(known.get(id) ?? { id, createdAt: backup.createdAt, sessions: backup.state.sessions.length, plans: backup.state.programs.length });
       }
       if (items.some(item => !known.has(item.id)) || known.size !== items.length) {
-        const transaction = db.transaction('documents', 'readwrite');
+        const transaction = begin('documents', 'readwrite');
         transaction.objectStore('documents').put({ key: 'backup-summaries', items });
       }
       return items;

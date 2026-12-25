@@ -50,12 +50,13 @@ function fakeServer() {
   const server = {
     documents, histories, calls, beforeRead: null, afterRead: null, beforeUpload: null, afterUpload: null, beforeCopy: null,
     client(user = 'a') {
-      let session = user ? { user: { id: user, email: `${user}@example.test` } } : null;
+      let session = user ? { user: { id: user, email: `${user}@example.test` } } : null, signedOut = false;
       const api = {
+        signedOutByUser: () => signedOut,
         getSession: () => clone(session), clearSession: () => { session = null; },
         async requestOTP() {},
-        async verifyOTP(email, token) { if (token !== '123456') throw new SyncRequestError('驗證碼錯誤或已過期'); session = { user: { id: email[0], email } }; return clone(session); },
-        async signOut() { session = null; },
+        async verifyOTP(email, token) { if (token !== '123456') throw new SyncRequestError('驗證碼錯誤或已過期'); session = { user: { id: email[0], email } }; signedOut = false; return clone(session); },
+        async signOut({ byUser = true } = {}) { session = null; signedOut = byUser; },
         async readCloudMeta() {
           const id = session?.user.id; if (!id) throw new SyncRequestError('expired', 'AUTH_EXPIRED');
           calls.meta++; if (server.beforeRead) await server.beforeRead(id);
@@ -1120,4 +1121,36 @@ test('R8 在背景時不重試', async () => {
   const reads = a.server.calls.meta;
   a.timers.flush(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(a.server.calls.meta, reads);
+});
+
+test('P391 被登出後重開仍提醒重新登入；自己登出或沒登入過則不提醒', async () => {
+  const synced = memoryStore('S1', { accountId: 'a', baseRevision: 1, editSeq: 1, syncedSeq: 1 });
+  const reopened = setup({ store: synced, user: null }); await reopened.controller.sync();
+  assert.equal(reopened.controller.getSnapshot().status, '需重新登入');
+  await synced.save(state('S2')); await reopened.controller.sync();
+  assert.equal(reopened.controller.getSnapshot().status, '需重新登入');
+  await reopened.controller.verifyOTP('a@example.test', '123456');
+  assert.notEqual(reopened.controller.getSnapshot().status, '需重新登入');
+  await reopened.controller.logout(true); await reopened.controller.sync();
+  assert.notEqual(reopened.controller.getSnapshot().status, '需重新登入');
+  const never = setup({ user: null }); await never.controller.sync();
+  assert.notEqual(never.controller.getSnapshot().status, '需重新登入');
+});
+
+test('P391 換帳號按取消會登出，並繼續提醒重新登入', async () => {
+  const a = setup({ store: memoryStore('S1', { accountId: 'a', baseRevision: 1, editSeq: 1, syncedSeq: 1 }), user: 'b' });
+  await a.controller.sync(); assert.equal(a.events.switches.at(-1).blocked, false);
+  await a.controller.resolveAccountSwitch('cancel');
+  assert.equal(a.api.getSession(), null);
+  assert.equal(a.controller.getSnapshot().status, '需重新登入');
+});
+
+test('P391 登入到沒有雲端紀錄的帳號會標示，雲端有紀錄則不標示', async () => {
+  for (const local of [memoryStore(), memoryStore('S1', { editSeq: 1 })]) {
+    const a = setup({ store: local }); await a.controller.sync();
+    assert.equal(a.controller.getSnapshot().emptyCloud, true);
+    await a.controller.logout(true); assert.equal(a.controller.getSnapshot().emptyCloud, false);
+  }
+  const b = setup({ store: memoryStore() }); b.server.publish('a', 'cloud', 2); await b.controller.sync();
+  assert.equal(b.controller.getSnapshot().emptyCloud, false);
 });

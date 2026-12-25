@@ -27,7 +27,7 @@ import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { sameData } from './merge.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
-import { createCloudUI } from './cloud-ui.mjs';
+import { createCloudUI, embeddedBrowser } from './cloud-ui.mjs';
 import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
 import { createKeepAwake } from './wake-lock.mjs';
@@ -824,6 +824,7 @@ function renderTraining() {
   return `<section class="card hero home-hero">${latest ? resumeHero(latest) : start}</section>
     ${latest ? `<details class="new-training"><summary>${t('改開新的訓練（{day}）', {day:dayName(next)})}</summary><div class="card hero">${start}</div></details>` : ''}
     <div class="home-edit"><button type="button" data-action="go-plan">✎ ${t('編輯這天課表')}</button></div>
+    ${state.sessions.length || state.archive ? '' : `<div id="home-login" class="home-edit" ${cloudApi.getSession() ? 'hidden' : ''}><button type="button" data-action="open-login">${t('以前用過？登入取回紀錄')}</button></div>`}
     ${older.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${older.map(session =>
       `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`
@@ -3336,6 +3337,7 @@ document.addEventListener('click', async event => {
     if (action === 'remove-dumbbell' || action === 'remove-kettlebell') button.remove();
     if (action === 'chart-point') { showChartPoint(button); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
+    if (action === 'open-login') { tab = 'profile'; settingsPage = 'cloud'; render(); }
     if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); }
     if (action === 'exercise-list' || action === 'choose-plan-exercise') {
       startExerciseList(action === 'choose-plan-exercise');
@@ -4558,6 +4560,9 @@ function translateShell() {
   document.querySelector('[name=description]').content = t('自己的課表、逐組記錄與每週整理。資料保存在這台裝置。');
   for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = t(element.dataset.i18n);
   for (const element of document.querySelectorAll('[data-i18n-aria]')) element.setAttribute('aria-label', t(element.dataset.i18nAria));
+  const embedded = document.querySelector('#embedded-browser');
+  embedded.hidden = !embeddedBrowser(navigator.userAgent);
+  embedded.textContent = embedded.hidden ? '' : t('這是其他 App 內建的瀏覽器，紀錄會和 Chrome、Safari 分開存，也可能無法用 Google 登入。請改用 Chrome 或 Safari 開啟。');
   const saved = document.querySelector('#save-status');
   saved.textContent = t(saved.dataset.label || '正在讀取本機資料');
   const notice = document.querySelector('#notice');

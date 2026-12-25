@@ -186,6 +186,71 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
   };
   const draftKeys = () => evaluate("Object.keys(localStorage).filter(name=>name.startsWith('training-notebook-draft-v1:')).length");
 
+  const alert = () => evaluate("document.querySelector('#sync-alert').hidden ? '' : document.querySelector('#sync-alert').textContent");
+  const fits = () => evaluate('document.documentElement.scrollWidth <= innerWidth');
+  const authSaved = () => evaluate("Boolean(localStorage.getItem('training-notebook-auth-v1'))");
+
+  await check('P391 雲端回一次 401 仍保持登入；換憑證被拒才登出，重開後持續提醒，按下可登入', () => fresh(async () => {
+    fixture.rows.clear();
+    await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
+    await signIn();
+    await reloadSynced('#start-form');
+    const refreshes = () => fixture.calls.filter(call => call.method === 'POST' && call.pathname === '/auth/v1/token').length, before = refreshes();
+    const denied = pathname => fixture.faults.push({ pathname, method: pathname === RETRY_URL ? 'GET' : 'POST', status: 401 });
+    denied(RETRY_URL);
+    await reloadSynced('#start-form');
+    assert.equal(fixture.faults.length, 0);
+    assert.equal(refreshes(), before + 1);
+    assert.equal(await authSaved(), true);
+    assert.equal(await alert(), '');
+    denied(RETRY_URL); denied('/auth/v1/token');
+    await reload('#start-form'); await waitFor(async () => /已登出/.test(await alert()));
+    assert.equal(await authSaved(), false);
+    await reload('#start-form'); await waitFor(async () => /已登出，新紀錄只存在這台/.test(await alert()));
+    assert.equal((await readState()).sessions.length, 2);
+    assert.equal(await fits(), true);
+    await screenshot('signed-out-alert.png');
+    await click('#sync-alert'); await waitFor("document.querySelector('[data-action=cloud-google]')");
+    fixture.faults.length = 0;
+  }));
+
+  await check('P391 沒有紀錄時首頁可取回；登入到空帳號會說明；自己登出不提醒', () => fresh(async () => {
+    fixture.rows.clear();
+    await waitFor("document.querySelector('#home-login:not([hidden])')");
+    assert.equal(await fits(), true);
+    await screenshot('home-login.png');
+    await click('[data-action=open-login]');
+    await waitFor("document.querySelector('#cloud-email-form')");
+    await evaluate("(()=>{const f=document.querySelector('#cloud-email-form');f.email.value='a@example.test';f.requestSubmit()})()");
+    await waitFor("document.querySelector('#cloud-code-form')");
+    await evaluate("(()=>{const f=document.querySelector('#cloud-code-form');f.code.value='123456';f.requestSubmit()})()");
+    await waitFor("document.querySelector('#cloud-empty')", 15000);
+    await waitFor("!document.querySelector('dialog[open]')", 15000);
+    await screenshot('empty-account.png');
+    await click('[data-tab=training]');
+    assert.equal(await evaluate("document.querySelector('#home-login')?.hidden ?? true"), true);
+    await click('[data-tab=profile]');
+    await waitFor("document.querySelector('[data-section=cloud], [data-action=cloud-logout]')");
+    if (await evaluate("Boolean(document.querySelector('[data-section=cloud]'))")) await click('[data-section=cloud]');
+    await waitFor("document.querySelector('[data-action=cloud-logout]')");
+    await click('[data-action=cloud-logout]'); await waitFor("document.querySelector('[data-action=cloud-google]')");
+    await reload('#start-form');
+    await waitFor("document.querySelector('#home-login:not([hidden])')");
+    assert.equal(await alert(), '');
+  }));
+
+  await check('P391 LINE 內建瀏覽器顯示提示且不超出畫面', () => fresh(async () => {
+    assert.equal(await evaluate("document.querySelector('#embedded-browser').hidden"), true);
+    const agent = await evaluate('navigator.userAgent');
+    await send('Emulation.setUserAgentOverride', { userAgent: agent + ' Line/15.1.0/IAB' });
+    try {
+      await reload('#start-form');
+      assert.match(await evaluate("document.querySelector('#embedded-browser').innerText"), /Chrome 或 Safari/);
+      assert.equal(await fits(), true);
+      await screenshot('embedded-browser.png');
+    } finally { await send('Emulation.setUserAgentOverride', { userAgent: agent }); }
+  }));
+
   await check('R6 訓練填了數字未確認就重新整理：內容回來、不計次、雲端沒有上傳', () => fresh(async () => {
     fixture.rows.clear();
     await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);

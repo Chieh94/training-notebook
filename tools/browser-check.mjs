@@ -1280,7 +1280,9 @@ try {
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-sync]').disabled"), true);
     await checkOutsideCloud();
     manualSync.release(); await synced();
-    cloudFixture.failNext('/rest/v1/training_documents', 401);
+    // 換發超過一分鐘的憑證被拒，更新憑證也被拒絕，才會登出。
+    await evaluate('(()=>{const now=Date.now;Date.now=()=>now()+120000})()');
+    cloudFixture.failNext('/rest/v1/training_documents', 401); cloudFixture.failNext('/auth/v1/token', 400);
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
     const retrySync = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
@@ -1504,7 +1506,9 @@ try {
   });
   await checkEquipmentSync({check, evaluate, waitFor, openSetting, click, synced, cloudFixture, readState}, equipmentBackup);
   await check('階段二假 API：登入過期仍保留本機，Supabase 回應不進離線快取', async () => {
-    cloudFixture.failNext('/rest/v1/training_documents', 401);
+    // 換發超過一分鐘的憑證被拒，更新憑證也被拒絕，才會登出。
+    await evaluate('(()=>{const now=Date.now;Date.now=()=>now()+120000})()');
+    cloudFixture.failNext('/rest/v1/training_documents', 401); cloudFixture.failNext('/auth/v1/token', 400);
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]') !== null"), true);

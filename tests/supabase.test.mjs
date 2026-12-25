@@ -262,7 +262,7 @@ test('驗證碼錯誤/過期回應保留中文可操作訊息、不保存登入'
   for (const status of [400, 403]) {
     const a = setup(() => response({ message: 'Token expired secret internals' }, status));
     await assert.rejects(a.client.verifyOTP('a@example.test', '123456'), /驗證碼錯誤或已過期/);
-    assert.equal(a.client.getSession(), null); assert.equal(a.saved.values.size, 0);
+    assert.equal(a.client.getSession(), null); assert.equal(a.saved.getItem(SESSION_KEY), null);
   }
 });
 
@@ -291,7 +291,7 @@ test('登入驗證途中登出，舊驗證回應不得恢復登入', async () =>
   const request = a.client.verifyOTP('a@example.test', '123456');
   await a.client.signOut(); pending.resolve(response(auth()));
   await assert.rejects(request, error => error.code === 'STALE_REQUEST');
-  assert.equal(a.client.getSession(), null); assert.equal(a.saved.values.size, 0);
+  assert.equal(a.client.getSession(), null); assert.equal(a.saved.getItem(SESSION_KEY), null);
 });
 
 test('兩個過期權杖請求共用一次 refresh，資料請求使用新 token', async () => {
@@ -324,7 +324,7 @@ test('refresh 途中登出，舊回應不寫 session，也不送資料請求', a
   release.resolve(); await signingOut;
   await assert.rejects(reading, error => error.code === 'STALE_REQUEST');
   assert.equal(a.calls.filter(call => call.url.includes('/rest/')).length, 0);
-  assert.equal(a.saved.values.size, 0);
+  assert.equal(a.saved.getItem(SESSION_KEY), null);
 });
 
 test('refresh 被拒需重新登入；離線 refresh 不清除可稍後重試的登入', async () => {
@@ -367,10 +367,81 @@ test('RPC 與歷史路徑只傳資料與依據，絕不傳使用者 id 參數', 
   assert.ok(a.calls.every(call => call.url.startsWith(`${PROJECT_URL}/`)));
 });
 
-test('登入有效但 REST 401 與網路逾時可以區別', async () => {
-  const denied = setup(url => url.endsWith('/verify') ? response(auth()) : response({}, 401));
-  await denied.client.verifyOTP('a@example.test', '123456');
-  await assert.rejects(denied.client.readCloud(), error => error.code === 'AUTH_EXPIRED');
+// 沿用已存的登入開啟 App；憑證不是這次換發的。
+function signedIn(handler, { session = auth() } = {}) {
+  const waits = [], saved = storage(), calls = [];
+  saved.setItem(SESSION_KEY, JSON.stringify(session));
+  const client = createSupabaseClient({ storage: saved, now: () => 100000, wait: async ms => { waits.push(ms); },
+    fetchImpl: async (url, options) => { const kind = url.includes('/token?') ? 'refresh' : 'data'; calls.push([kind, kind === 'data' ? options.headers.Authorization : JSON.parse(options.body).refresh_token]); return handler(kind, calls.length, saved, options); } });
+  return { client, saved, calls, waits };
+}
+const renewedAuth = { ...auth(), access_token: 'access-new', refresh_token: 'refresh-new', expires_in: 3600, expires_at: 1 };
+
+test('P391 雲端回一次 401：換新憑證重試，登入保留', async () => {
+  const a = signedIn((kind, count) => kind === 'refresh' ? response(renewedAuth) : count === 1 ? response({ code: 'PGRST303' }, 401) : response([]));
+  assert.equal(await a.client.readCloud(), null);
+  assert.deepEqual(a.calls.map(call => call[0]), ['data', 'refresh', 'data']);
+  assert.equal(a.calls[2][1], 'Bearer access-new');
+  assert.equal(a.client.getSession().expires_at, 3700, '到期時間以這台的時鐘計算');
+  assert.deepEqual(a.waits, []);
+});
+
+test('P391 剛換發的憑證被拒：等一下用同一張再試，不再換一次', async () => {
+  const a = signedIn((kind, count) => kind === 'refresh' ? response(renewedAuth) : count < 4 ? response({ code: 'PGRST303' }, 401) : response([]), { session: auth('a', 90) });
+  assert.equal(await a.client.readCloud(), null);
+  assert.deepEqual(a.calls.map(call => call[0]), ['refresh', 'data', 'data', 'data']);
+  assert.deepEqual(a.waits, [2000, 5000]);
+});
+
+test('P391 資料介面一直回 401：不登出，視為稍後再試；換憑證被拒絕才登出', async () => {
+  const stuck = signedIn(kind => kind === 'refresh' ? response(renewedAuth) : response({}, 401));
+  await assert.rejects(stuck.client.readCloud(), error => error.code === 'TOKEN_REJECTED' && error.transient === true);
+  assert.equal(stuck.client.getSession().refresh_token, 'refresh-new');
+  assert.equal(stuck.calls.filter(call => call[0] === 'refresh').length, 1);
+  const revoked = signedIn(kind => response({}, kind === 'refresh' ? 400 : 401));
+  await assert.rejects(revoked.client.readCloud(), error => error.code === 'AUTH_EXPIRED');
+  assert.equal(revoked.client.getSession(), null);
+  assert.equal(revoked.client.signedOutByUser(), false);
+});
+
+test('P391 換憑證時斷線或伺服器忙線：登入保留', async () => {
+  for (const failure of [() => { throw new Error('offline'); }, () => response({}, 503), () => response({}, 429)]) {
+    const a = signedIn(kind => kind === 'refresh' ? failure() : response({}, 401));
+    await assert.rejects(a.client.readCloud(), error => error.code !== 'AUTH_EXPIRED');
+    assert.equal(a.client.getSession().refresh_token, 'refresh-a');
+  }
+});
+
+test('P391 另一個視窗已換過憑證：直接沿用，不刪掉新的登入', async () => {
+  const other = { ...auth(), access_token: 'access-other', refresh_token: 'refresh-other' };
+  const before = signedIn(() => response([]), { session: auth('a', 90) });
+  before.saved.setItem(SESSION_KEY, JSON.stringify(other));
+  await before.client.readCloud();
+  assert.deepEqual(before.calls, [['data', 'Bearer access-other']]);
+  const during = signedIn((kind, count, saved) => {
+    if (kind === 'data') return response([]);
+    saved.setItem(SESSION_KEY, JSON.stringify(other));
+    return response({}, 400);
+  }, { session: auth('a', 90) });
+  await during.client.readCloud();
+  assert.deepEqual(during.calls.at(-1), ['data', 'Bearer access-other']);
+  assert.equal(during.client.getSession().refresh_token, 'refresh-other');
+  const stranger = signedIn(kind => response({}, kind === 'refresh' ? 400 : 200), { session: auth('a', 90) });
+  stranger.saved.setItem(SESSION_KEY, JSON.stringify(auth('b')));
+  await assert.rejects(stranger.client.readCloud(), error => error.code === 'AUTH_EXPIRED', '別的帳號的登入不沿用');
+});
+
+test('P391 記得是不是自己按登出，重新登入後清除', async () => {
+  const a = setup(url => url.endsWith('/verify') ? response(auth()) : response({}));
+  assert.equal(a.client.signedOutByUser(), false);
+  await a.client.verifyOTP('a@example.test', '123456');
+  await a.client.signOut({ byUser: false }); assert.equal(a.client.signedOutByUser(), false);
+  await a.client.verifyOTP('a@example.test', '123456');
+  await a.client.signOut(); assert.equal(a.client.signedOutByUser(), true);
+  await a.client.verifyOTP('a@example.test', '123456'); assert.equal(a.client.signedOutByUser(), false);
+});
+
+test('網路逾時會說明', async () => {
   const saved = storage();
   const slow = createSupabaseClient({ storage: saved, timeoutMs: 1, fetchImpl: async (url, options) => new Promise((resolve, reject) => { options.signal.addEventListener('abort', () => reject(new Error('aborted'))); }) });
   await assert.rejects(slow.requestOTP('a@example.test'), /連線逾時/);

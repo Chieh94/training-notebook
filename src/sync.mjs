@@ -69,7 +69,7 @@ export const RETRY_DELAYS = [10_000, 30_000, 120_000];
 export function createSyncController({ store, api, createDefaultState, supportedVersion = SCHEMA_VERSION, beforeReplace = async () => {}, beforeLogout, onFirstLogin, onStatus = () => {}, onData = () => {}, onConflict = () => {}, onAccountSwitch = () => {}, now = () => new Date().toISOString(), newUploadId = () => crypto.randomUUID(), device = globalThis.navigator?.platform || '', timers = globalThis, online = () => globalThis.navigator?.onLine !== false, lock = withSyncLock, visible = () => !globalThis.document?.hidden } = {}) {
   let epoch = 0, disposed = false, debounce = null, operationQueue = Promise.resolve(), syncPromise = null, rerun = false, retries = 0;
   let conflict = null, accountSwitch = null;
-  let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null };
+  let view = { status: '待同步', lastSyncedAt: null, account: api.getSession()?.user || null, busy: false, error: null, emptyCloud: false };
   const accountId = () => api.getSession()?.user.id ?? null;
   const capture = () => ({ epoch, accountId: accountId() });
   let loginTask = null, confirmedLogin = null, bindingCheck, loginFinished, finishWaiting;
@@ -114,11 +114,14 @@ export function createSyncController({ store, api, createDefaultState, supported
   function clearSwitch() { accountSwitch = null; onAccountSwitch(null); }
   function syncSoon() { debounce = timers.setTimeout(() => { debounce = null; void sync(); }, 3000); }
   function cancelTimer() { if (debounce !== null) timers.clearTimeout(debounce); debounce = null; }
+  // 登入過的裝置沒有登入、也不是使用者自己登出：重開後仍要提醒，新紀錄不會上傳。
+  const needsLogin = sync => !accountId() && Boolean(sync.accountId) && api.signedOutByUser?.() === false;
   async function showLocalStatus(preserveError = false) {
     const token = capture();
     const bundle = await store.loadBundle();
     if (!current(token)) return;
-    const status = preserveError && ['失敗', '衝突', '需重新登入', '請更新 App'].includes(view.status) ? view.status : localStatus(bundle.sync);
+    const kept = accountId() ? ['失敗', '衝突', '請更新 App'] : ['失敗', '衝突', '需重新登入', '請更新 App'];
+    const status = needsLogin(bundle.sync) ? '需重新登入' : preserveError && kept.includes(view.status) ? view.status : localStatus(bundle.sync);
     emit({ status, lastSyncedAt: bundle.sync.lastSyncedAt, ...(!preserveError ? { error: null } : {}) });
   }
   function fail(error, token) {
@@ -256,7 +259,10 @@ export function createSyncController({ store, api, createDefaultState, supported
       case 'blocked-account': case 'switch-account': presentSwitch(bundle, cloud, token); return false;
       case 'acknowledge': return acknowledge(bundle, cloud, token);
       case 'download': return replace(bundle, cloud, token);
-      case 'upload': return upload(bundle, bundle.sync.baseRevision, token);
+      case 'upload':
+        // 登入時雲端是空的：上傳後仍說明，用錯帳號的人才看得到。
+        if (!cloud) emit({ emptyCloud: true });
+        return upload(bundle, bundle.sync.baseRevision, token);
       case 'conflict': {
         const latest = await store.loadBundle();
         if (latest.sync.baseRevision !== bundle.sync.baseRevision) return true;
@@ -268,13 +274,13 @@ export function createSyncController({ store, api, createDefaultState, supported
         if (!current(token)) return false;
         if (!result) return true;
         wroteLoginData(token);
-        emit({ status: '待同步', error: null, lastSyncedAt: result.sync.lastSyncedAt }); return false;
+        emit({ status: '待同步', error: null, lastSyncedAt: result.sync.lastSyncedAt, emptyCloud: true }); return false;
       }
       default: {
         const latest = await store.loadBundle();
         if (!current(token)) return false;
         clearConflict();
-        emit({ status: localStatus(latest.sync), error: null, lastSyncedAt: latest.sync.lastSyncedAt });
+        emit({ status: localStatus(latest.sync), error: null, lastSyncedAt: latest.sync.lastSyncedAt, emptyCloud: view.emptyCloud || !cloud });
         return pendingChanges(latest.sync);
       }
     }
@@ -361,7 +367,7 @@ export function createSyncController({ store, api, createDefaultState, supported
       } catch (error) { if (attempt !== epoch || error.code === 'STALE_REQUEST') return; throw error; }
       finally { if (task && loginTask === task) closeLogin(); }
     },
-    async logout(force = false) {
+    async logout(force = false, { byUser = true } = {}) {
       const token = capture();
       const bundle = await store.loadBundle();
       if (!current(token)) return;
@@ -370,8 +376,8 @@ export function createSyncController({ store, api, createDefaultState, supported
       if (!current(token)) return;
       closeLogin();
       epoch++; cancelTimer(); rerun = false; clearConflict(); clearSwitch();
-      const request = api.signOut(); // client 在任何 await 前清除登入，使舊回應失效。
-      emit({ status: localStatus(bundle.sync), error: null, busy: false });
+      const request = api.signOut({ byUser }); // client 在任何 await 前清除登入，使舊回應失效。
+      emit({ status: needsLogin(bundle.sync) ? '需重新登入' : localStatus(bundle.sync), error: null, busy: false, emptyCloud: false });
       await request.catch(() => {});
       return { loggedOut: true };
     },
@@ -406,7 +412,7 @@ export function createSyncController({ store, api, createDefaultState, supported
     resolveAccountSwitch(choice) {
       const displayed = accountSwitch;
       if (!displayed) return Promise.resolve();
-      if (choice !== 'accept') return this.logout(true);
+      if (choice !== 'accept') return this.logout(true, { byUser: false });
       return exclusive(async token => {
         if (!current(displayed.token)) return;
         const bundle = await store.loadBundle();

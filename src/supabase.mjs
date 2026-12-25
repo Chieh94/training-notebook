@@ -6,7 +6,12 @@ export const PUBLISHABLE_KEY = 'sb_publishable_5UqCDK-nu-to9oKW6qkPNA_FX8Jpusq';
 export const SESSION_KEY = 'training-notebook-auth-v1';
 const PKCE_KEY = 'training-notebook-google-pkce-v1';
 export const ATTEMPT_KEY = 'training-notebook-google-attempt-v1';
+// 使用者自己按過登出就記下來，才分得出是不是被登出。
+const SIGNED_OUT_KEY = 'training-notebook-signed-out-v1';
 const receiptLifetime = 120000;
+// 剛換發的憑證被雲端暫時拒絕時，等一下用同一張再試。
+const FRESH_TOKEN_MS = 60000;
+const REJECTED_WAITS = [2000, 5000];
 const googleSignInError = () => new SyncRequestError('Google 登入沒有完成，請再試一次。', 'GOOGLE_SIGN_IN_FAILED');
 // 與 supabase/signup-limit.sql 回傳的代碼一致。
 const SIGNUP_FULL = 'SIGNUP_FULL';
@@ -80,8 +85,8 @@ export function hasGoogleCallback(href) { return googleCallback(href) !== null; 
 
 export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(globalThis), storage = browserStorage(),
   location = globalThis.location, history = globalThis.history, now = () => Date.now(), timeoutMs = 15000,
-  online = () => globalThis.navigator?.onLine !== false } = {}) {
-  let session = null, generation = 0, refreshPromise = null, googleOwner = null, joinedAttempt = null;
+  online = () => globalThis.navigator?.onLine !== false, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+  let session = null, generation = 0, refreshPromise = null, googleOwner = null, joinedAttempt = null, issued = null;
   function savedSession() {
     const saved = JSON.parse(storage?.getItem(SESSION_KEY) || 'null');
     return validSession(saved) ? saved : null;
@@ -121,12 +126,15 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
   const isCurrent = (epoch, userId) => generation === epoch && (session?.user.id ?? null) === userId;
   function storeSession(value) {
     if (value && !validSession(value)) throw new SyncRequestError('登入回應不完整，請重新登入。', 'AUTH_EXPIRED');
-    if (value && !value.expires_at) value = { ...value, expires_at: Math.floor(now() / 1000) + Number(value.expires_in || 3600) };
+    // 到期時間以這台的時鐘計算；手機時間不準時才不會誤判。
+    if (value && (value.expires_in || !value.expires_at)) value = { ...value, expires_at: Math.floor(now() / 1000) + Number(value.expires_in || 3600) };
     try {
       if (value) storage?.setItem(SESSION_KEY, JSON.stringify(value));
       else storage?.removeItem(SESSION_KEY);
     } catch { throw new SyncRequestError('無法保存登入狀態，請確認瀏覽器還有儲存空間。'); }
     session = value;
+    issued = value && { token: value.access_token, at: now() };
+    try { storage?.removeItem(SIGNED_OUT_KEY); } catch { /* 只影響提醒。 */ }
   }
   function clearSession() {
     generation++;
@@ -162,10 +170,21 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       throw Object.assign(new SyncRequestError(abort.signal.aborted ? '連線逾時，請稍後再試。' : '無法連線，資料仍保留在這台裝置。'), { transient: true });
     } finally { clearTimeout(timer); }
   }
-  async function accessToken() {
+  // 同一個帳號在另一個視窗已換過憑證時直接沿用，不拿舊的去換，也不刪掉新的登入。
+  function newerSession(userId, refreshToken) {
+    try {
+      const saved = savedSession();
+      if (saved?.user.id !== userId || saved.refresh_token === refreshToken) return false;
+      session = saved;
+      return true;
+    } catch { return false; }
+  }
+  // rejected：雲端剛拒絕的憑證，不論到期時間都要換一張。
+  async function accessToken(rejected = null) {
     if (!session) throw new SyncRequestError('請重新登入。', 'AUTH_EXPIRED');
     const epoch = generation, userId = session.user.id;
-    if (Number(session.expires_at) * 1000 > now() + 30000) return session.access_token;
+    const usable = () => session.access_token !== rejected && Number(session.expires_at) * 1000 > now() + 30000;
+    if (usable() || (newerSession(userId, session.refresh_token) && usable())) return session.access_token;
     if (!refreshPromise) {
       const refreshToken = session.refresh_token;
       const pending = (async () => {
@@ -178,6 +197,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
         } catch (error) {
           if (!isCurrent(epoch, userId)) throw new StaleRequestError();
           if (error.status === 400 || error.status === 401 || error.code === 'AUTH_EXPIRED') {
+            if (newerSession(userId, refreshToken)) return session.access_token;
             clearSession(); throw new SyncRequestError('登入已過期，請重新登入。', 'AUTH_EXPIRED');
           }
           throw error;
@@ -192,15 +212,28 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
   }
   async function authenticated(path, options = {}) {
     const epoch = generation, userId = session?.user.id ?? null;
-    const token = await accessToken();
-    if (!isCurrent(epoch, userId)) throw new StaleRequestError();
-    try {
-      const data = await request(path, { ...options, token, auth: true });
+    let token = await accessToken(), renewed = false;
+    const waits = [...REJECTED_WAITS];
+    while (true) {
       if (!isCurrent(epoch, userId)) throw new StaleRequestError();
-      return data;
-    } catch (error) {
-      if (!isCurrent(epoch, userId)) throw new StaleRequestError();
-      throw error;
+      try {
+        const data = await request(path, { ...options, token, auth: true });
+        if (!isCurrent(epoch, userId)) throw new StaleRequestError();
+        return data;
+      } catch (error) {
+        if (!isCurrent(epoch, userId)) throw new StaleRequestError();
+        if (error.code !== 'AUTH_EXPIRED') throw error;
+      }
+      // 資料介面說憑證無效不代表登入失效；只有換憑證被拒絕才登出（accessToken 內處理）。
+      const fresh = issued?.token === token && Math.abs(now() - issued.at) < FRESH_TOKEN_MS;
+      if (!fresh && !renewed) {
+        renewed = true;
+        token = await accessToken(token);
+      } else if (waits.length) {
+        await wait(waits.shift());
+        if (!isCurrent(epoch, userId)) throw new StaleRequestError();
+        token = await accessToken();
+      } else throw Object.assign(new SyncRequestError('雲端暫時無法確認登入，稍後會再試。', 'TOKEN_REJECTED', 401), { transient: true });
     }
   }
   async function readOne(path) {
@@ -351,9 +384,14 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
         throw error;
       }
     },
-    async signOut() {
+    // 這台是不是由使用者自己按了登出。
+    signedOutByUser() {
+      try { return storage?.getItem(SIGNED_OUT_KEY) === '1'; } catch { return true; }
+    },
+    async signOut({ byUser = true } = {}) {
       const token = session?.access_token;
       clearSession();
+      try { if (byUser) storage?.setItem(SIGNED_OUT_KEY, '1'); } catch { /* 只影響提醒。 */ }
       if (token) await request('/auth/v1/logout?scope=local', { method: 'POST', token, auth: true });
     },
     readCloudMeta() { return readOne(`/rest/v1/training_documents?user_id=eq.${encodeURIComponent(session?.user.id || '')}&select=revision,upload_id,updated_at,session_count,schema_version`); },
