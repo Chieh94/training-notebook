@@ -33,6 +33,7 @@ import { checkPlansAndTargets } from '../tests/plans-targets-browser.mjs';
 import { checkDayNames } from '../tests/day-names-browser.mjs';
 import { checkThirdRound } from '../tests/third-round-browser.mjs';
 import { checkUsageFixes } from '../tests/usage-fixes-browser.mjs';
+import { checkUnitFix } from '../tests/unit-fix-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
@@ -328,9 +329,9 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
-  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、cards、login、main 九部分互不相依，可同時各跑一份。
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、units、cards、login、main 十部分互不相依，可同時各跑一份。
   const part = process.env.BROWSER_CHECK_PART;
-  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'units', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
   const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
   if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
@@ -348,6 +349,7 @@ try {
     await checkDayNames({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkUsageFixes({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   }
+  if (runs('units')) await checkUnitFix({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   if (runs('cards')) {
   await onFixtureDate(() => checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot}));
   await checkHistoryCharts({ check, fresh, send, evaluate, click, fill, waitFor, readState, openSetting, screenshot, fixture: cloudFixture });

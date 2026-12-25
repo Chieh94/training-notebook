@@ -7,7 +7,7 @@ import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
-  const controls=cardControls({click,fill,waitFor});
+  const controls=cardControls({click,fill,waitFor,evaluate});
   const stored = await readState();
   const fixture = legacyState('2026-11-23');
   const days = currentProgram(fixture).days;

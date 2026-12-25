@@ -33,7 +33,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
   const label = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').textContent.trim()');
   const rowId = (i,n,side = 'both') => 'row-test-set-' + i + '-' + n + '-' + side + '-1';
   const row = id => '[data-row=' + JSON.stringify(id) + ']';
-  const controls = cardControls({click, fill, waitFor});
+  const controls = cardControls({click, fill, waitFor, evaluate});
   const tick = async (id, value, weight) => {
     if (weight != null) {
       await controls.manual(row(id), weight); await saved();

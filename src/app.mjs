@@ -3,6 +3,7 @@ import { compareSessions, differenceList, sideDetails } from './differences.mjs'
 import { esc, t, messageKey, getLanguage, setLanguage, dayName, dayTitle, formatDate } from './i18n.mjs';
 import { DAY_NAME_LENGTH, copiedDay, dayNameIn, renamedDay, sessionDayName } from './plan-days.mjs';
 import { convertedStep, inputWeightUnit, interpretedRow, isWalk, originalWeight, physicalStock, rowMode, selectableWeight, sessionMeasure, switchPlanWalk, switchSessionMeasure } from './card-measures.mjs';
+import { archivedUnit, correctUnits, fixableUnit, unitFixSessions } from './unit-fix.mjs';
 import { editSessionGroup, planSessionDrops, remainingDropSets, writebackDays, writebackChanges, writebackOptions } from './session-card-settings.mjs';
 import * as core from './core.mjs';
 import { localDate } from './core.mjs';
@@ -897,9 +898,71 @@ async function selectMeasure(value) {
   if (scope === 'plan') {
     if (key === 'walkMode') switchPlanWalk(item,move.mode,value);
     else setPlanWeightUnit(item,move,value,shared);
+  } else if (key === 'weightUnit' && fixableUnit(move) && !modalContext.once && sessionMeasure(activeSession,id,move).weightUnit !== value) {
+    // P409：標錯單位和臨時換一台機器是兩回事，由使用者選。
+    modalContext = { ...modalContext, value };
+    dialog.innerHTML = `${closeButton()}<p class="hint">${esc(displayExerciseName(move))}</p>
+      <h2 id="exercise-dialog-title">${t('為什麼改成{unit}？', { unit: t(unitNames[value]) })}</h2><div class="unit-choices">
+      <button type="button" data-action="open-unit-fix" data-value="${value}"><span>${t('單位標錯了')}<small>${t('數字不變，課表一起改，舊紀錄可選')}</small></span></button>
+      <button type="button" data-action="measure-once" data-value="${value}"><span>${t('只有這次用{unit}', { unit: t(unitNames[value]) })}<small>${t('課表和舊紀錄不變')}</small></span></button></div>`;
+    dialog.querySelector('[data-action=open-unit-fix]').focus();
+    return;
   } else await applySessionEdit(switchSessionMeasure(activeSession,id,move,key,value));
   dialog.close(); render();
   main.querySelector(`[data-action=card-measure][data-id="${CSS.escape(id)}"][data-measure="${key}"]`)?.focus({preventScroll:true});
+}
+// P408：機器上的單位標錯時，數字不變、只換單位；課表一起改，舊場次由使用者勾選。
+const unitNames = { kg: '公斤', lb: '磅' };
+const fixValues = (rows, to) => {
+  const label = values => { const unit = values.weightUnit === 'lb' ? 'lb' : 'kg'; return `${dumbbellDisplayWeight(values.weight, unit, values.weightLb)} ${unit}`; };
+  const pick = key => [...new Set(rows.map(row => row[key]).filter(values => values.weight != null && (values.weightUnit ?? 'kg') !== to).map(label))].join('、');
+  const actual = pick('actual');
+  return actual || t('目標 {weight}', { weight: pick('target') });
+};
+function showUnitFix(move, to) {
+  const target = { exerciseId: move.id, weightBasis: move.weightBasis, to }, from = to === 'lb' ? 'kg' : 'lb';
+  const list = unitFixSessions(state, target);
+  const blocked = planHasEdits();
+  const names = { from: t(unitNames[from]), to: t(unitNames[to]) };
+  modalContext = { type: 'unit-fix', move, target };
+  dialog.innerHTML = `${closeButton()}<p class="hint">${esc(displayExerciseName(move))}</p>
+    <h2 id="exercise-dialog-title">${t('更正單位')}</h2>
+    <div class="unit-direction" role="group" aria-label="${t('更正單位')}">${['lb', 'kg'].map(unit => `<button type="button" data-action="unit-fix-direction" data-value="${unit}" aria-pressed="${unit === to}">${t('{from}改成{to}', { from: t(unitNames[unit === 'lb' ? 'kg' : 'lb']), to: t(unitNames[unit]) })}</button>`).join('')}</div>
+    <p>${t('數字不變，例如 40 {from} 改成 40 {to}。這個動作的課表會一起改。', { from, to })}</p>
+    <form id="unit-fix-form">${list.length ? `<h3>${t('要更正的訓練')}</h3><div class="unit-fix-list">${list.map(({ session, rows }) => `<label class="check"><input type="checkbox" name="session" value="${esc(session.id)}" checked><span>${esc(formatDate(session.date))}<small>${esc(fixValues(rows, to))}</small></span></label>`).join('')}</div>`
+      : `<p class="hint">${t('沒有以{from}記錄的訓練。', names)}</p>`}
+      ${archivedUnit(state, target) ? `<p class="hint">${t('一年以前的紀錄只留每週摘要，不會更正。')}</p>` : ''}
+      ${blocked ? `<p class="notice error" role="alert">${t('課表有未儲存的草稿，請先回課表儲存')}</p>` : ''}
+      <div class="actions end">${cancelButton()}<button type="submit" class="primary" ${blocked ? 'disabled' : ''}>${t('更正')}</button></div></form>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+// 從選單打開時，先列紀錄裡還在用的單位。
+function openUnitFix(move) {
+  const count = to => unitFixSessions(state, { exerciseId: move.id, weightBasis: move.weightBasis, to }).length;
+  showUnitFix(move, count('lb') || !count('kg') && snapshotWeightUnit(move) === 'kg' ? 'lb' : 'kg');
+}
+async function saveUnitFix(sessionIds) {
+  const { target } = modalContext;
+  if (activeSession) { await saveActive(); await saveQueue; }
+  const previous = state, session = activeSession, draft = session && !session.counted ? session : null;
+  const { state: next, session: fixedDraft } = correctUnits(previous, target, sessionIds, draft && clone(draft));
+  const profilePatch = next.profile === previous.profile ? undefined : { liftTargets: next.profile.liftTargets };
+  if (!await persistPlan(next, { expectedState: previous, profilePatch })) return;
+  const after = state;
+  // 只換單位，不關掉正在看的訓練。
+  const reopen = kept => { dropPlanDraft(); if (draft && activeSession?.id === draft.id) activeSession = kept; else if (activeSession) keepSession(activeSession); editedRows.clear(); weightColumns.clear(); };
+  reopen(fixedDraft);
+  dialog.close(); render(); notify('單位已更正');
+  offerUndo('單位已更正', async () => {
+    const same = ['programs', 'sessions', 'exercises', 'plans', 'currentProgramId'].every(key => state[key] === after[key]);
+    if (!same || planHasEdits() || draft && activeSession !== fixedDraft) return false;
+    const restored = { ...state };
+    for (const key of ['programs', 'sessions', 'exercises', 'currentProgramId']) restored[key] = previous[key];
+    if (previous.plans) restored.plans = previous.plans;
+    if (!await persistPlan(restored, { expectedState: state, profilePatch: profilePatch && { liftTargets: previous.profile.liftTargets } })) return;
+    reopen(draft); render();
+  });
 }
 function displayedUnit(move,values,unit,confirmed) {
   if (values.weight != null && (physicalStock(move) || confirmed)) return inputWeightUnit(move,values);
@@ -1244,6 +1307,7 @@ function renderPlanMenu(item, index, items) {
     ${item.group ? `<button type="button" data-action="unlink-card" data-id="${id}">${t('從組合移出這張')}</button>` : ''}
     ${draftMove(item).unilateral && !item.sideRestSeconds ? `<button type="button" data-action="plan-side-edit" aria-haspopup="dialog">${t('換邊休息')}</button>` : ''}
     <button type="button" data-action="plan-drops" data-id="${id}" aria-haspopup="dialog">${t('設定遞減組')}</button>
+    ${fixableUnit(draftMove(item)) ? `<button type="button" data-action="plan-unit-fix" data-id="${id}" aria-haspopup="dialog">${t('更正單位')}</button>` : ''}
     <button type="button" data-action="remove-item" data-id="${id}">${t('移除動作')}</button></div></details>`;
 }
 function defaultPlanEquipment(move) {
@@ -2415,6 +2479,7 @@ function showSessionOptions(itemId, page = 'main') {
       ${actionRow('drops','遞減組',last ? t('第 {number} 組可接',{number:setNumber(activeSession.rows,last)}) : t('設定'))}
       ${actionRow('today',moveNoteLabel(),activeSession.moveNotes?.[itemId] || t('新增'))}
       ${actionRow('note','動作備註',move.note || t('新增'),'所有課表')}
+      ${fixableUnit(move) ? `<button class="advanced-row" data-action="session-unit-fix"><b>${t('更正單位')}</b><span>${sessionMeasure(activeSession,itemId,move).weightUnit} ›</span></button>` : ''}
       ${reason ? `<p class="hint">${esc(t(reason, reasonValues))}</p>` : ''}
       <div class="advanced-footer"><button data-action="advanced-plan" ${write.target ? '' : 'disabled'}>${t('編輯這張課表')}</button><button data-action="advanced-page" data-page="write" ${reason ? 'disabled' : ''}>${t('也套用到課表')}</button></div>`;
   } else if (page === 'recent') {
@@ -3291,6 +3356,19 @@ document.addEventListener('click', async event => {
       try { await selectMeasure(button.dataset.value); } finally {dialog.inert=false;}
       return;
     }
+    if (action === 'measure-once') {
+      if (dialog.inert) return;
+      dialog.inert=true; modalContext.once = true;
+      try { await selectMeasure(button.dataset.value); } finally {dialog.inert=false;}
+      return;
+    }
+    if (action === 'open-unit-fix') { showUnitFix(modalContext.move, button.dataset.value); return; }
+    if (action === 'unit-fix-direction') {
+      showUnitFix(modalContext.move, button.dataset.value);
+      dialog.querySelector(`[data-action=unit-fix-direction][data-value=${button.dataset.value}]`).focus(); return;
+    }
+    if (action === 'session-unit-fix') { openUnitFix(sessionItemExercise(modalContext.itemId)); return; }
+    if (action === 'plan-unit-fix') { openUnitFix(draftMove(draftItem(id))); return; }
     if (action === 'rpe-help') {
       dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('什麼是 RPE？')}</h2>${[10,9,8,7,6].map(n => `<p class="rpe-level"><b>RPE ${n}</b> ${n === 10 ? t('已無法再做') : t('還能做 {count} 次',{count:10-n})}</p>`).join('')}<p class="hint">${t('可留白或填半分。點組號可標記或取消失敗。')}</p><p class="hint">${t('步數、秒數與距離型動作，填寫主觀吃力程度。')}</p><button class="primary" data-action="close-dialog">${t('知道了')}</button>`;
       dialog.showModal();return;
@@ -3932,6 +4010,12 @@ document.addEventListener('submit', async event => {
         }
         dialog.close();render();
       } finally {dialog.inert=false;} return;
+    }
+    if (form.id === 'unit-fix-form') {
+      if (dialog.inert) return;
+      dialog.inert = true;
+      try { await saveUnitFix(values.getAll('session').map(String)); } finally { dialog.inert = false; }
+      return;
     }
     if (form.id === 'card-equipment-form') {
       const { item } = modalContext;

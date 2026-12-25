@@ -22,7 +22,7 @@ async function importFile(evaluate, waitFor, openSetting, backup) {
 }
 
 export async function checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting}) {
-  const controls=cardControls({click,fill,waitFor});
+  const controls=cardControls({click,fill,waitFor,evaluate});
   const initial = await readState();
   const legacy = legacyState(date);
   const exercises = [

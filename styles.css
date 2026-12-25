@@ -960,6 +960,10 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .history-chart-tools h2 { margin:0; }
 .unit-choices,.advanced-footer { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .unit-choices button[aria-pressed=true] { color:white; background:var(--green); }
+.unit-choices small,.unit-fix-list small { display:block; font-weight:400; }
+.unit-direction { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+.unit-direction button[aria-pressed=true] { color:white; background:var(--green); }
+.unit-fix-list { display:grid; max-height:40vh; overflow:auto; }
 .advanced-footer { margin-top:12px; }
 .advanced-row { display:flex; align-items:center; width:100%; text-align:start; padding:10px 0; gap:5px; border:0; border-bottom:1px solid var(--line); border-radius:0; }
 .advanced-row span { margin-inline-start:auto; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

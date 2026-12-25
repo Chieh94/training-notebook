@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createPlanItem, createState, currentProgram, reviseProgram } from '../src/core.mjs';
 
-export function cardControls({click,fill,waitFor}) {
+export function cardControls({click,fill,waitFor,evaluate}) {
   return {
     async unit(card,value,field='weightUnit') {
       await click(card+' [data-action=card-measure][data-measure='+field+']');
       await click('[data-action=select-measure][data-value='+value+']');
+      if (await evaluate("Boolean(document.querySelector('[data-action=measure-once]'))")) await click('[data-action=measure-once]');
       await waitFor("!document.querySelector('#exercise-dialog').open");
     },
     async stock(card,value) {
@@ -24,7 +25,7 @@ export function cardControls({click,fill,waitFor}) {
 }
 
 export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,waitFor,readState,saved,screenshot}) {
-  const {unit,stock}=cardControls({click,fill,waitFor});
+  const {unit,stock}=cardControls({click,fill,waitFor,evaluate});
   await check('定稿課表與訓練入口可從鍵盤操作，儲存範圍、原單位及混記依組保留',()=>fresh(async () => {
     const date='2026-12-10', state=createState(date);
     const items=['上斜啞鈴臥推','單手屈肘壺鈴行走','腿彎舉'].map((name,i) => {
