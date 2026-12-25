@@ -236,6 +236,17 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
     } finally { token.release(); read.release(); fixture.googleAccount = 'a'; }
   }));
 
+  await check('名額已滿時 Google 與 Email 登入都顯示額滿', () => cold(async () => {
+    const message = "document.querySelector('.cloud-error')?.textContent === '目前名額已滿，暫時無法註冊。'";
+    fixture.googleAccount = null; fixture.signupFull = true;
+    try {
+      await start(); await waitFor(message);
+      assert.equal(await evaluate('location.search + location.hash'), '');
+      await evaluate("(()=>{document.querySelector('#cloud-email-form [name=email]').value='new@example.test';document.querySelector('#cloud-email-form').requestSubmit();})()");
+      await waitFor("!document.querySelector('#cloud-panel [disabled]')"); await waitFor(message);
+    } finally { fixture.googleAccount = 'a'; fixture.signupFull = false; }
+  }));
+
   await check('原視窗在沒有回傳碼時讀回登入，同次前景事件保留課表草稿並合併同步', () => cold(async () => {
     await click('[data-tab=plan]');
     await waitFor("document.querySelector('[data-plan-field=value]')");

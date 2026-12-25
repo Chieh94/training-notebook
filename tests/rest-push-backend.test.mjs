@@ -49,7 +49,8 @@ test('排程 SQL 同裝置鎖定後比版號，建立/延長/取代只留最新�
 });
 
 test('單一五秒 Cron 查到期後合併呼叫；空輪不查 Vault、不叫 Edge，冷啟動期間暫緩重新分派', () => {
-  assert.equal((cron.match(/cron\.schedule\(/g) || []).length, 1);
+  assert.equal((cron.match(/cron\.schedule\(/g) || []).length, 2);
+  assert.match(cron, /cron\.schedule\('purge-cron-history', '0 19 \* \* \*',\s+\$\$delete from cron\.job_run_details where end_time < now\(\) - interval '3 days'\$\$\)/);
   assert.match(cron, /cron\.schedule\('rest-push-due', '5 seconds'/);
   assert.match(cron, /delete from public\.rest_push_schedules where deadline < now\(\) - interval '1 minute'[\s\S]*and deadline >= now\(\) - interval '1 minute'[\s\S]*net\.http_post/);
   assert.match(cron, /set retry_after = now\(\) \+ interval '30 seconds'\s+where deadline <= now\(\) and retry_after <= now\(\)/);

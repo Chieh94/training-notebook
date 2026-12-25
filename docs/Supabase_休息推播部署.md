@@ -27,7 +27,7 @@
 
 ## 4. 啟用唯一的 5 秒 Cron
 
-在專案確認可使用 **Cron（pg_cron）**、**pg_net** 和 **Vault**。回到 SQL Editor，貼上整份 [rest-push-cron.sql](../supabase/rest-push-cron.sql)，以同一管理帳號執行。這會建立名為 `rest-push-due` 的工作。用以下查詢驗證只有一列、`active` 為真、`schedule` 是 `5 seconds`。
+在專案確認可使用 **Cron（pg_cron）**、**pg_net** 和 **Vault**。回到 SQL Editor，貼上整份 [rest-push-cron.sql](../supabase/rest-push-cron.sql)，以同一管理帳號執行。這會建立名為 `rest-push-due` 的工作，以及每天清理執行紀錄的 `purge-cron-history`。用以下查詢驗證 `rest-push-due` 只有一列、`active` 為真、`schedule` 是 `5 seconds`。
 
 ```sql
 select jobid, jobname, schedule, active

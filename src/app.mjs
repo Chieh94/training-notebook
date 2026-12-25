@@ -86,9 +86,9 @@ async function exchangeGoogle() {
     loginReturn?.mark(duplicateReturn ? 'duplicate' : 'authenticated');
     loginReturn?.checkStartup?.();
     return null;
-  } catch {
+  } catch (error) {
     loginReturn?.mark('authError');
-    return 'Google 登入沒有完成，請再試一次。';
+    return error.messageKey || 'Google 登入沒有完成，請再試一次。';
   }
 }
 const googleExchange = googleCallback && !loginReturn?.failed ? exchangeGoogle() : null;

@@ -34,4 +34,8 @@ revoke all on function public.dispatch_due_rest_push() from public, anon, authen
 
 -- 同一 SQL Editor 帳號重貼時，pg_cron 依相同名稱更新既有工作。
 select cron.schedule('rest-push-due', '5 seconds', 'select public.dispatch_due_rest_push()');
+
+-- pg_cron 不會自動清執行紀錄；每天台灣時間 03:00 清掉 3 天前的紀錄。
+select cron.schedule('purge-cron-history', '0 19 * * *',
+  $$delete from cron.job_run_details where end_time < now() - interval '3 days'$$);
 commit;

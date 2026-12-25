@@ -93,6 +93,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - 「設定 › 登入與雲端同步」提供 Google 登入與原有的 Email 驗證碼。兩種方式共用 Supabase 登入狀態，訓練同步與休息推播都依目前的帳號 ID 運作。
 - `src/cloud-ui.mjs`：設定中的登入、衝突、帳號切換與雲端歷史。
 - `supabase/schema.sql`：使用者在指定專案 SQL Editor 執行的建表、函式及權限。
+- `supabase/signup-limit.sql`：註冊人數上限（70 人）。在 SQL Editor 執行後，還要到 Authentication → Hooks 啟用才會生效。
 - `src/app.mjs`、`styles.css`：手機與桌面操作。
 - `src/pwa.mjs`、`sw.js`：離線殼與更新檢查；不修改訓練資料。
 - 本版可讀取資料格式 1–27（`src/core.mjs` 的 `SCHEMA_VERSION`）。格式 1–4 讀入時會升級；新建資料是格式 19，用到較新的功能時才升到需要的格式，例如封存每週摘要用 24，訓練中改做別的動作用 25，備用課表與目標重量用 26，單一動作的當天備註、輔助與徒手動作的目標用 27。舊版 App 遇到較新格式會提示更新。改動格式時要同時更新 `src/storage.mjs` 的檢查與相容測試。

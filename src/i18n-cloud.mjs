@@ -26,6 +26,7 @@ export const cloudStrings = {
   '使用雲端': ['Use cloud copy', 'クラウドのデータを使う'],
   '用 Google 登入': ['Sign in with Google', 'Google でログイン'],
   'Google 登入沒有完成，請再試一次。': ['Google sign-in didn’t finish. Please try again.', 'Google ログインが完了しませんでした。もう一度お試しください。'],
+  '目前名額已滿，暫時無法註冊。': ['Sign-ups are full right now, so new accounts can’t be created.', '現在は定員に達しているため、新規登録できません。'],
   '請先儲存目前的修改，再用 Google 登入。': ['Save your changes before signing in with Google.', '変更を保存してから Google でログインしてください。'],
   'Email': ['Email', 'メールアドレス'],
   '寄送中…': ['Sending…', '送信中…'],

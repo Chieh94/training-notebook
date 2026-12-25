@@ -8,6 +8,9 @@ const PKCE_KEY = 'training-notebook-google-pkce-v1';
 export const ATTEMPT_KEY = 'training-notebook-google-attempt-v1';
 const receiptLifetime = 120000;
 const googleSignInError = () => new SyncRequestError('Google 登入沒有完成，請再試一次。', 'GOOGLE_SIGN_IN_FAILED');
+// 與 supabase/signup-limit.sql 回傳的代碼一致。
+const SIGNUP_FULL = 'SIGNUP_FULL';
+const signupFullError = () => new SyncRequestError('目前名額已滿，暫時無法註冊。', SIGNUP_FULL, 403);
 
 export class SyncRequestError extends Error {
   constructor(messageKey, code = 'REQUEST_FAILED', status = 0) {
@@ -64,12 +67,13 @@ function googleCallback(href) {
   if (!inFragment && !fields.some(key => url.searchParams.has(key))) return null;
   const code = url.searchParams.get('code') ?? fragment.get('code');
   const failed = errorFields.some(key => url.searchParams.has(key) || fragment.has(key));
+  const full = [url.searchParams, fragment].some(params => params.get('error_description') === SIGNUP_FULL);
   for (const key of fields) {
     url.searchParams.delete(key);
     fragment.delete(key);
   }
   if (inFragment) url.hash = fragment.toString();
-  return { code, failed, cleanUrl: url.href };
+  return { code, failed, full, cleanUrl: url.href };
 }
 
 export function hasGoogleCallback(href) { return googleCallback(href) !== null; }
@@ -144,6 +148,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
       let data = null;
       try { const text = await response.text(); data = text ? JSON.parse(text) : null; } catch { throw new SyncRequestError('雲端回應無法讀取，請稍後再試。'); }
       if (!response.ok) {
+        if (data?.msg === SIGNUP_FULL) throw signupFullError();
         const expired = auth && response.status === 401;
         if (data?.code === '23514' && /_data_size\b/.test(String(data.message))) {
           throw new SyncRequestError('雲端空間已達上限（10 MB），這次沒有上傳；本機資料仍保留，請先匯出 JSON 備份。', 'DATA_TOO_LARGE', response.status);
@@ -275,7 +280,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
         let attempt = googleAttempt();
         if (!callback.code || callback.failed) {
           if (!storage?.getItem(PKCE_KEY)?.startsWith('exchange:') && !attempt?.digest) forgetGoogle();
-          throw googleSignInError();
+          throw callback.full ? signupFullError() : googleSignInError();
         }
         if (attempt?.previous?.until > now() && attempt.previous.digest === await digestText(callback.code)) throw googleSignInError();
         function claimVerifier() {
@@ -312,7 +317,7 @@ export function createSupabaseClient({ fetchImpl = globalThis.fetch?.bind(global
           storage.setItem(ATTEMPT_KEY, JSON.stringify({ id: attempt.id, first: attempt.first, digest, userId: session.user.id, until: now() + receiptLifetime }));
         } catch { /* The authenticated session is durable. A duplicate without a receipt must fail. */ }
         return structuredClone(session);
-      } catch { throw googleSignInError(); }
+      } catch (error) { throw error?.code === SIGNUP_FULL ? error : googleSignInError(); }
       finally {
         if (exchangeId && storage.getItem(PKCE_KEY) === exchangeId) {
           storage.removeItem(PKCE_KEY);

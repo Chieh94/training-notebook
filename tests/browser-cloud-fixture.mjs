@@ -85,6 +85,7 @@ export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
       expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer',
       user: { ...owner, aud: 'authenticated', role: 'authenticated' } });
     if (url.pathname === '/auth/v1/otp' && method === 'POST') {
+      if (fixture.signupFull && !account(body.email)) return send(403, { code: 403, msg: 'SIGNUP_FULL' });
       return account(body.email) ? send(200, {}) : send(400, { msg: 'Unknown test email' });
     }
     if (url.pathname === '/auth/v1/verify' && method === 'POST') {
@@ -106,7 +107,7 @@ export function createCloudFixture(redirectTo = 'http://127.0.0.1:1234/') {
         callback.searchParams.set('code', code);
       } else {
         callback.searchParams.set('error', 'access_denied');
-        callback.searchParams.set('error_description', 'Fixture sign-in cancelled');
+        callback.searchParams.set('error_description', fixture.signupFull ? 'SIGNUP_FULL' : 'Fixture sign-in cancelled');
       }
       fixture.lastGoogleReturn = callback.href;
       return { status: 302, body: '', headers: { Location: callback.href, 'Cache-Control': 'no-store' } };

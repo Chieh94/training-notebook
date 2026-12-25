@@ -102,6 +102,23 @@ test('一般開啟保留可能在途的 verifier，回程缺碼、缺 verifier �
   assert.equal(calls.length, 0);
 });
 
+test('名額已滿時 Google 與 Email 都說明原因，仍可再登入', async () => {
+  const full = error => error.code === 'SIGNUP_FULL' && error.messageKey === '目前名額已滿，暫時無法註冊。' && !error.transient;
+  const query = 'error=access_denied&error_code=&error_description=SIGNUP_FULL';
+  for (const suffix of [`?${query}`, `#${query}`, `?${query}#${query}`]) {
+    const { client, location, saved } = googleBrowser();
+    saved.setItem(pkceKey, 'pending');
+    location.href = appUrl + suffix;
+    await assert.rejects(client.completeGoogleSignIn(), full);
+    assert.equal(location.href, appUrl);
+    assert.equal(saved.getItem(pkceKey), null);
+  }
+  const { client } = googleBrowser(() => response({ code: 403, msg: 'SIGNUP_FULL' }, 403));
+  await assert.rejects(client.requestOTP('new@example.test'), full);
+  const other = googleBrowser(() => response({ code: 403, msg: 'Forbidden' }, 403));
+  await assert.rejects(other.client.requestOTP('new@example.test'), error => error.code === 'REQUEST_FAILED');
+});
+
 test('兩個視窗收到同碼時共用在途結果，先完成換碼不等於同步完成', async () => {
   const gate = deferred(), first = googleBrowser(() => gate.promise);
   await first.client.signInWithGoogle({ first: true });
