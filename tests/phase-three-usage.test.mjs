@@ -45,6 +45,21 @@ test('P352 主項保留課表次數；單側兩邊都要做到；輔助機往較
     ['matchActual', [[30, 10], [30, 10], [30, 10]]]);
 });
 
+test('P393 課表各組重量不同，至少 2 組比該組課表重且達標：逐組更新成實做重量', () => {
+  const lift = extra => attempt({ role: 'main', kind: 'barbell', load: [125, 115, 115], target: [3, 3, 3], done: [3, 3, 3], rpes: [7, 7.5, 7.5], ...extra });
+  assert.deepEqual(plan(lift({ actual: [135, 135, 135] })), ['matchActual', [[135, 3], [135, 3], [135, 3]]]);
+  assert.deepEqual(plan(lift({ actual: [135, 125, 125] })), ['matchActual', [[135, 3], [125, 3], [125, 3]]]);
+  assert.equal(lift({ actual: [135, 125, 125] }).choices[0].loadText, '135／125／125');
+  assert.deepEqual(plan(attempt({ kind: 'assisted', load: [40, 45, 45], actual: [35, 40, 40], done: [10, 11, 20] })),
+    ['matchActual', [[35, 10], [40, 11], [40, 12]]]);
+  assert.equal(lift({ actual: [135, 115, 115] }).action, 'insufficient', '只有 1 組較重');
+  assert.equal(lift({ actual: [125, 115, 115] }).action, 'insufficient', '照課表完成');
+  assert.equal(lift({ actual: [135, 135, 135], rpes: [7, 8.5, 8] }).action, 'insufficient', 'RPE 超過 8');
+  assert.equal(lift({ actual: [135, 135, 135], rpes: [7, null, 8] }).action, 'insufficient', '漏填 RPE');
+  assert.equal(lift({ actual: [120, 135, 135] }).action, 'incomplete', '有組比課表輕');
+  assert.equal(lift({ actual: [135, 135, 135], done: [3, 3, 2] }).action, 'incomplete', '次數沒做到');
+});
+
 test('U4 課表各組重量不同時，說明不自動建議的原因', () => {
   const result = attempt({ load: [20, 15, 15], actual: [20, 15, 15], done: [10, 10, 10] });
   assert.deepEqual([result.action, result.reason], ['insufficient', '各組重量不同，不自動建議升降重。']);

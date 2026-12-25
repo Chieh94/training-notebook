@@ -320,13 +320,21 @@ function evidence(session, item, policy, options) {
   const performedLoad = planBase != null && actualBase != null && done.every(row => row.target.value != null && row.actual.value >= row.target.value) &&
     (equipment.kind === 'assisted' ? actualBase < planBase : actualBase > planBase) ? actualBase : null;
   // P352：中途才加重也算。每組都達課表次數、RPE 都有填且不超過 8，至少 2 組用同一個更重的重量。
+  // P393：課表各組重量不同時逐組比較，至少 2 組比該組課表重就採認每一組的實績。
   let raised = null;
-  if (item.progression.version === 2 && planBase > 0 && done.length === expectedRows && comparable && !zeroAssistance &&
+  if (item.progression.version === 2 && plannedLoad.length && plannedLoad.every(load => load > 0) && done.length === expectedRows && comparable && !zeroAssistance &&
       result.rpeCount === expectedRows && result.maxRpe <= 8 && !['bodyweight'].includes(equipment.kind) &&
       done.every(row => row.target.value != null && row.actual.value >= row.target.value)) {
     const lighterAssist = equipment.kind === 'assisted';
     const perSet = sets.map(set => uniform(done.filter(row => row.setId === set.id).map(actualLoad)));
-    const heavier = [...new Set(perSet)].filter(load => load != null && load > 0 && (lighterAssist ? load < planBase : load > planBase) &&
+    const better = (load, planned) => lighterAssist ? load < planned : load > planned;
+    if (planBase == null) {
+      const raisedSets = perSet.filter((load, i) => load > 0 && better(load, plannedLoad[i]));
+      if (raisedSets.length >= 2 && perSet.every((load, i) => load > 0 && !better(plannedLoad[i], load))) {
+        raised = { loads: perSet, count: raisedSets.length, setIds: sets.map(set => set.id) };
+      }
+    }
+    const heavier = planBase == null ? [] : [...new Set(perSet)].filter(load => load != null && load > 0 && better(load, planBase) &&
       perSet.filter(other => other === load).length >= 2);
     if (heavier.length && done.every(row => actualLoad(row) != null && (lighterAssist ? actualLoad(row) <= planBase : actualLoad(row) >= planBase))) {
       const load = lighterAssist ? Math.min(...heavier) : Math.max(...heavier);
@@ -544,9 +552,15 @@ function loadChoice(item, load, resetReps, equipment, translate) {
 }
 
 // P353：輔助動作的次數用實際做到的，最多到區間上限；主項維持課表次數。
-function matchActualChoice(item, data, load, setIds, translate) {
+function matchActualChoice(item, data, load, setIds, translate, loads) {
   const { rule, equipment, reps, sets } = data;
   const choice = loadChoice(item, load, null, equipment, translate);
+  if (loads && uniform(loads) == null) {
+    const byId = new Map(sets.map((set, i) => [set.id, loads[i]]));
+    choice.sets = choice.sets.map(set => set.warmup ? set : setLoad(set, byId.get(set.id), equipment));
+    choice.loadText = loads.join('／');
+    choice.label = `${choice.loadText} ${equipment.unit}`;
+  }
   if (rule.role !== 'accessory') return choice;
   const done = new Map(sets.map((set, i) => [set.id, Math.min(...reps[i])]));
   const lowest = Math.min(...setIds.map(id => done.get(id)));
@@ -748,6 +762,11 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   if (!sameRack && data.policy?.rack && data.hole == null)
     return finish('insufficient', '請補記全數正式組的同一孔位，再比較難度。');
   if (!comparable || !sameRack) return finish('insufficient', '器材、單位或槓位改變，缺少可比較的基準');
+  if (data.raised?.loads && canAdjustLoad) {
+    const { loads, setIds, count } = data.raised;
+    r.choices = [matchActualChoice(item, data, loads[0], setIds, translate, loads)];
+    return finish('matchActual', '有 {count} 組比課表重且達標，可先將課表更新至本次實績。', { count });
+  }
   if (data.raised && data.performedLoad == null && sets.length && canAdjustLoad) {
     r.choices = [matchActualChoice(item, data, data.raised.load, data.raised.setIds, translate)];
     return finish('matchActual', '有 {count} 組以 {weight} 達標，可先將課表更新至本次實績。', { count: data.raised.setIds.length, weight: `${data.raised.load} ${equipment.unit}` });

@@ -23,10 +23,10 @@ export function progressionChoiceLabel(choice, result) {
       (choice.load == null && !choice.repScheme && result.action !== 'reps')) return choice.label;
   const load = choice.load ?? result.baseWeight;
   if (load == null) return choice.label;
-  const weight = `${load} ${result.unit}`;
+  const weight = `${choice.loadText ?? load} ${result.unit}`;
   const reps = choice.sets.filter(set => !set.warmup).map(set => set.value);
   let label;
-  if (reps.some(value => value !== reps[0])) label = t('{weight}，{reps} 下', { weight, reps: reps.join('／') });
+  if (choice.loadText || reps.some(value => value !== reps[0])) label = t('{weight}，{reps} 下', { weight, reps: reps.join('／') });
   else if (result.action === 'reps' && !choice.repScheme && choice.load == null) label = t('{weight}，各組 {reps} 下', { weight, reps: reps[0] });
   else label = t('{weight}，{sets} × {reps}', { weight, sets: reps.length, reps: reps[0] });
   return choice.kind === 'rackLoadStep' ? t('同孔加重至 {target}', { target: label }) : label;
@@ -73,7 +73,7 @@ export function planSuggestion(item, result, choices, catalog) {
   }
   if (result.unassistedNext) return hint(t('下次試徒手，輔助 0 {unit}', { unit }));
   if (action === 'matchActual') {
-    return hint(t(assistance ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: weightText(first.load) }));
+    return hint(t(assistance ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: first.loadText ? `${first.loadText} ${unit}` : weightText(first.load) }));
   }
   const weightChoice = choices.find(choice => choice.load != null);
   if (!weightChoice) return hint(t('增加反覆'));

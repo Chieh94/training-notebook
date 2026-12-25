@@ -1,6 +1,6 @@
 // 模擬使用測試（225）找到的問題，在畫面上的驗收。
 import assert from 'node:assert/strict';
-import { addDays, createState, currentProgram, exportWeekly, localDate, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { addDays, createPlanItem, createState, currentProgram, exportWeekly, localDate, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { copyPlan } from '../src/plan-switch.mjs';
 import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
@@ -31,6 +31,37 @@ export async function checkUsageFixes({ check, fresh, evaluate, send, click, fil
     await screenshot('fix-rest-next.png');
     await click('[data-action=revert-swap]'); await idle();
     await waitFor(`document.querySelector('#rest-next').innerText.includes(${JSON.stringify(`${name} 第 1 組`)})`);
+  }));
+
+  await check('P393 課表 125／115／115，三組都做 135：提示更新，套用後三組都是 135', () => fresh(async () => {
+    const plannedState = () => {
+      const base = createState(localDate());
+      const days = structuredClone(currentProgram(base).days);
+      const card = createPlanItem(base.exercises.find(move => move.name === '硬舉'), 'mixed-load', base);
+      card.sets = [125, 115, 115].map((weight, i) => ({ id: 'mixed-' + i, value: 3, weight, rpe: null, warmup: false }));
+      days[0].items = [card];
+      return reviseProgram(base, days, localDate());
+    };
+    const trained = loads => {
+      const state = plannedState(), session = startSession(state, 1, localDate(), 'mixed-session');
+      session.rows = session.rows.map((row, i) => updateRow(row, { weight: loads[i], value: 3, rpe: [7, 7.5, 7.5][i] }, true));
+      session.ended = true;
+      return saveSession(state, session);
+    };
+    await load(trained([135, 125, 125]));
+    await tab('plan');
+    assert.match(await text('.plan-suggestion strong'), /135／125／125 kg/);
+    await narrow(async () => { await tab('plan'); await waitFor("document.querySelector('.plan-suggestion')"); });
+    await load(trained([135, 135, 135]));
+    await tab('plan');
+    assert.equal(await text('.plan-suggestion strong'), '課表可更新為實做的 135 kg');
+    await screenshot('mixed-load-card.png');
+    await click('.plan-suggestion'); await waitFor("document.querySelector('#progression-apply-form')");
+    await screenshot('mixed-load-preview.png');
+    await click('#progression-apply-form [type=submit]'); await closed(); await idle();
+    const saved = currentProgram(await readState()).days[0].items[0].sets;
+    assert.deepEqual(saved.map(set => [set.weight, set.value]), [[135, 3], [135, 3], [135, 3]]);
+    assert.equal(await count('.plan-suggestion'), 0);
   }));
 
   await check('整份調整：沒有可乘的重量、百分比不對時都有說明', () => fresh(async () => {
