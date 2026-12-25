@@ -62,6 +62,8 @@ export function dayName(day) {
   const number = language === 'zh-Hant' ? (['','一','二','三','四','五','六','七'][day] ?? day) : day;
   return t('訓練{day}', {day:number});
 }
+// 純文字，放進 HTML 要先跳脫。
+export const dayTitle = (day, name) => name ? `${dayName(day)} · ${name}` : dayName(day);
 export function formatDate(value, {short = false, year = !short} = {}) {
   const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!parts) return value;

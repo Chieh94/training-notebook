@@ -6,13 +6,14 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ARCHIVE_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, checkArchive, verifyArchive } from './retention.mjs';
 import { PLANS_VERSION, activePlanId, livePrograms, planIdOf } from './plans.mjs';
 import { targetsVersion, validTargets } from './lift-targets.mjs';
+import { validDayName } from './plan-days.mjs';
 import { mergeStates, sameData } from './merge.mjs';
 import { TRAINING_GROUP_VERSION, groupKeys, isMainRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 
@@ -340,6 +341,7 @@ function validateDocument(state, version) {
     for (const [index, day] of program.days.entries()) {
       object(day, '課表日');
       if (day.day !== index + 1) fail('課表日必須依序為第 1～N 天');
+      if (Object.hasOwn(day, 'name') && (version < DAY_NAMES_VERSION || !validDayName(day.name))) fail('訓練日名稱');
       unique(day.items, '課表項目');
       validateTrainingCards(day.items, version);
       for (const item of day.items) {

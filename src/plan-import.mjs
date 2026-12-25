@@ -28,7 +28,8 @@ const digits = '一二三四五六七';
 const halfWidth = text => text.replace(/[０-９Ａ-Ｚａ-ｚ．：／（）＊＋－]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
 
 function readDay(text) {
-  const match = /^訓練\s*([一二三四五六七]|[1-7])$/.exec(text);
+  // 取過名稱的訓練日匯出成「訓練一（胸）」，AI 常連名稱一起抄。
+  const match = /^訓練\s*([一二三四五六七]|[1-7])\s*(?:\(.*\)|[·・].*)?$/.exec(text);
   return match ? digits.indexOf(match[1]) + 1 || Number(match[1]) : null;
 }
 const readSets = text => /^(\d+)\s*組?\s*[×xX*✕]\s*(\d+(?:\.\d+)?)\s*(?:下|次|秒|步|公尺|m)?$/.exec(text);

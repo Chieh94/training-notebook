@@ -56,9 +56,11 @@ const signature = ({ id, progressionSince, autoProgressionSession, sets, ...item
 
 // before 改成 after 會動到什麼，依訓練日列出；moveOf(item) 給出那張卡的動作。
 export function planDifferences(before, after, moveOf) {
-  const changes = [];
+  const changes = [], names = [];
   for (let index = 0; index < Math.max(before.length, after.length); index++) {
     const day = index + 1, from = before[index]?.items ?? [], to = after[index]?.items ?? [];
+    const [oldName, newName] = [before, after].map(days => days[index]?.name ?? '');
+    if (oldName !== newName && before[index] && after[index]) names.push({ day, action: 'name', from: oldName, to: newName });
     const pairs = new Map(), used = new Set();
     for (const matches of [(a, b) => a.id === b.id && a.exerciseId === b.exerciseId, (a, b) => a.exerciseId === b.exerciseId]) {
       for (const item of to) {
@@ -78,5 +80,5 @@ export function planDifferences(before, after, moveOf) {
     const kept = to.filter(item => pairs.has(item)).map(item => pairs.get(item));
     if (kept.some((item, i) => i && from.indexOf(item) < from.indexOf(kept[i - 1]))) changes.push({ day, action: 'order' });
   }
-  return changes;
+  return [...changes, ...names];
 }

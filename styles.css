@@ -1190,3 +1190,10 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .adjust-changes h3 { margin: 14px 0 0; color: var(--muted); font-size: .88rem; }
 .login-help { margin-top: 14px; }
 .login-help summary { min-height: 44px; align-content: center; color: var(--muted); cursor: pointer; }
+/* 訓練日名稱：編號下面一行小字，太長截斷。 */
+.plan-day-row .day-tabs button:has(small) { min-height: 48px; line-height: 1.2; }
+.plan-day-row .day-tabs button:has(small)::before { inset: 2px 1px; border-radius: 14px; }
+.day-tabs small { display: block; overflow: hidden; padding-inline: 5px; font-size: 11px; font-weight: 500; text-overflow: ellipsis; }
+.home-choices h2 { min-width: 0; overflow-wrap: anywhere; }
+#day-copy-form { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 360px) { :lang(ja) .plan-day-row .day-tabs button { font-size: 10px; letter-spacing: -.06em; padding-inline: 0; } }

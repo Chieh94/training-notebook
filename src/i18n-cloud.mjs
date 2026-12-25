@@ -170,6 +170,7 @@ export const cloudStrings = {
   '課表日期': ['Plan date', 'プランの日付'],
   '課表天數': ['Number of plan days', 'プランの日数'],
   '課表至少一天': ['A plan must contain at least one day', 'プランには少なくとも1日必要です'],
+  '訓練日名稱': ['Training day name', 'トレーニング日の名前'],
   '課表日': ['Plan day', 'プランの日'],
   '課表日必須依序為第 1～N 天': ['Plan days must be numbered in order starting at 1', 'プランの日は1から順番に設定してください'],
   '課表項目': ['Plan item', 'プラン項目'],

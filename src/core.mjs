@@ -1,3 +1,4 @@
+import { cleanDayName, dayNameIn, sessionDayName } from './plan-days.mjs';
 import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises, displayExerciseName, isEarlySeedOrigin, libraryFamilyId } from './library.mjs';
@@ -38,7 +39,9 @@ export const SWAP_VERSION = 25;
 // 格式 26：備用課表（plans，PLANS_VERSION）與主項目標重量（profile.liftTargets）。
 // 格式 27：單一動作的當天備註（moveNotes），以及輔助與徒手動作的目標。
 export const MOVE_NOTES_VERSION = 27;
-export const SCHEMA_VERSION = MOVE_NOTES_VERSION;
+// 格式 28：訓練日可以另外取名（days[].name）。
+export const DAY_NAMES_VERSION = 28;
+export const SCHEMA_VERSION = DAY_NAMES_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -84,8 +87,8 @@ const clone = value => structuredClone(value);
 const filled = value => value !== null && value !== undefined && value !== '';
 const emptyValues = () => ({ value: null, weight: null, rpe: null });
 
-export function trainingDayLabel(day) {
-  return `訓練${['', '一', '二', '三', '四', '五', '六', '七'][day] ?? day}`;
+export function trainingDayLabel(day, name = '') {
+  return `訓練${['', '一', '二', '三', '四', '五', '六', '七'][day] ?? day}${name && `（${markdownText(name)}）`}`;
 }
 
 export function id(prefix, existingIds = []) {
@@ -604,7 +607,9 @@ export function reviseProgram(state, days, date, defaults) {
       }
       return normalized;
     }),
+    ...(cleanDayName(day.name) ? { name: cleanDayName(day.name) } : {}),
   }));
+  if (normalizedDays.some(day => day.name)) schemaVersion = Math.max(schemaVersion, DAY_NAMES_VERSION);
   if (normalizedDays.some(day => !validGroups(day.items))) throw new Error(t('組合設定不完整'));
   const program = { id: programId, effectiveDate: date, days: normalizedDays };
   if (stored.planId) program.planId = stored.planId;
@@ -1491,7 +1496,7 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
   const exercises = new Map(state.exercises.map(move => [move.id, move]));
   for (const day of days) {
     const groups = groupMembership(day.items);
-    lines.push('', `## ${trainingDayLabel(day.day)}`, '');
+    lines.push('', `## ${trainingDayLabel(day.day, day.name)}`, '');
     if (!day.items.length) lines.push('尚未安排動作。');
     for (const [index, item] of day.items.entries()) {
       const move = planExercise(exercises.get(item.exerciseId), item, state);
@@ -1634,7 +1639,7 @@ function planTitle(state, planId) {
 function reportSessionLabel(state, session, sessions) {
   const sameDay = sessions.filter(other => other.date === session.date);
   const order = sameDay.length > 1 ? `（同日第 ${sameDay.indexOf(session) + 1} 場）` : '';
-  return `${session.date} ${planTitle(state, sessionPlans(state)(session))}${trainingDayLabel(session.day)}${order}`;
+  return `${session.date} ${planTitle(state, sessionPlans(state)(session))}${trainingDayLabel(session.day, sessionDayName(state, session))}${order}`;
 }
 
 function weeklyBodyData(state, summary) {
@@ -1751,7 +1756,7 @@ function weeklyProgression(state, summary) {
     return `規則 ${rules.get(text)}`;
   }
   for (const day of program.days) {
-    lines.push(`### ${trainingDayLabel(day.day)}・目前處方`, '');
+    lines.push(`### ${trainingDayLabel(day.day, day.name)}・目前處方`, '');
     for (const [index, plan] of day.items.entries()) {
       const { item, session, result, ongoing } = currentProgression(state, day.day, plan.id, cutoff);
       const sets = item.sets.filter(set => !set.warmup);
@@ -1806,7 +1811,7 @@ export function exportWeekly(state, date, asOf) {
   const summary = weeklySummary(state, date, asOf);
   const plans = sessionPlans(state), weekPlan = planTitle(state, summary.planId);
   const otherPlans = summary.otherPlans.map(({ planId, count }) => `${planTitle(state, planId)}${count} 次`).join('、');
-  const dayTitle = session => `${session.date} ${planTitle(state, plans(session))}${trainingDayLabel(session.day)}${
+  const dayTitle = session => `${session.date} ${planTitle(state, plans(session))}${trainingDayLabel(session.day, sessionDayName(state, session))}${
     plans(session) === summary.planId && session.day > summary.expectedCount ? '（已從課表移除）' : ''}`;
   const hasRules = state.programs.some(program => program.progressionDefaults);
   const reportSessions = [...summary.sessions, ...summary.missingSessions];
@@ -1826,8 +1831,8 @@ export function exportWeekly(state, date, asOf) {
     ...(asOf <= summary.end ? [`截至 ${asOf}。`, ''] : []),
     `${weekPlan}預計 ${summary.expectedCount} 次；實際 ${summary.actualCount}／${summary.expectedCount} 次。${otherPlans && `另外用其他課表練了：${otherPlans}。`}`,
     `依序訓練：${summary.sessions.length ? summary.sessions.map(dayTitle).join('、') : '無'}。`,
-    `${weekPlan}${summary.missingLabel}：${summary.missingDays.length ? summary.missingDays.map(trainingDayLabel).join('、') : '無'}。`,
-    `下一個預設（目前）：${planTitle(state, activePlanId(state))}${trainingDayLabel(summary.nextDay)}。`,
+    `${weekPlan}${summary.missingLabel}：${summary.missingDays.length ? summary.missingSessions.map(session => trainingDayLabel(session.day, sessionDayName(state, session))).join('、') : '無'}。`,
+    `下一個預設（目前）：${planTitle(state, activePlanId(state))}${trainingDayLabel(summary.nextDay, dayNameIn(currentProgram(state), summary.nextDay))}。`,
     `計畫 ${summary.planned} 組；實際 ${summary.actual} 組；未完成 ${summary.incomplete} 組；未達標 ${summary.unmet} 組；加做 ${summary.added} 組。`, '',
     '組數均為正式組折算組數；單側左右各一筆各算 0.5 組。加做不抵未完成。', '',
   ];
@@ -1843,7 +1848,7 @@ export function exportWeekly(state, date, asOf) {
       ...rowTable(session), '', ...setTimeLines(session), ...emptyPlannedItems(session, session.rackPositions), '');
   }
   for (const missing of summary.missingSessions) {
-    lines.push(`### ${weekPlan}${trainingDayLabel(missing.day)}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
+    lines.push(`### ${weekPlan}${trainingDayLabel(missing.day, sessionDayName(state, missing))}：${summary.missingLabel}`, '', ...rowTable(missing, true), '', ...emptyPlannedItems(missing), '');
   }
   if (hasRules) lines.push(...weeklyProgression(state, summary));
   const notedSessions = summary.sessions.filter(session => session.notes.trim() || session.moveNotes);
