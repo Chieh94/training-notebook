@@ -808,6 +808,8 @@ html:has(#history-chart-dialog[open]) { overflow: hidden; }
 .plan-menu summary { display: grid; place-items: center; min-width: 40px; min-height: 36px; cursor: pointer; font-weight: bold; list-style: none; }
 .plan-menu summary::-webkit-details-marker { display: none; }
 .plan-menu[open] > div { position: absolute; top: 100%; right: 0; min-width: max-content; background: var(--card); border: 1px solid var(--line); box-shadow: 0 3px 15px #19382c1c; z-index: 3; border-radius: 10px; padding: 4px; }
+/* 選單下方留出底部列的高度，頁面才能把最後一項捲到底部列上方。 */
+.plan-menu[open] > div::after { content: ''; position: absolute; top: 100%; right: 0; width: 1px; height: var(--menu-clearance, 0px); pointer-events: none; }
 .plan-menu button { display: block; width: 100%; border: 0; text-align: start; white-space: nowrap; }
 .plan-grid {
   display: grid; align-items: center;

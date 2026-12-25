@@ -423,6 +423,43 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     assert.equal(await rest(), null);
   }));
 
+  await check('課表卡的選單打開後，最後一項不被底部列蓋住，一次只開一張', () => fresh(async () => {
+    const sets = [{ value: 8, weight: 20 }];
+    await load(withCards([['腿推', sets], ['腿伸展', sets], ['腿推', sets], ['腿伸展', sets]]));
+    await click('[data-tab=plan]'); await waitFor("document.querySelector('.plan-item')");
+    const remove = '.plan-menu[open] [data-action=remove-item]';
+    const reachable = () => evaluate(`(() => { const box = document.querySelector('${remove}')?.getBoundingClientRect();
+      return Boolean(box && document.elementFromPoint(box.left + box.width / 2, box.bottom - 2)?.closest('${remove}')); })()`);
+    const open = async id => {
+      await evaluate('scrollTo(0, 0)');
+      await evaluate(`document.querySelector('[data-item="${id}"] .plan-menu summary').click()`);
+      await waitFor(`document.querySelector('[data-item="${id}"] .plan-menu').open && document.querySelectorAll('.plan-menu[open]').length === 1`);
+    };
+    try {
+      for (const [width, height] of [[412, 700], [320, 568]]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+        for (const id of ['card2', 'card3']) {
+          await open(id);
+          await waitFor(`scrollY > 0`);
+          assert.equal(await reachable(), true, `${width}x${height} ${id} 打開就看得到移除動作`);
+        }
+      }
+      // 改動課表後多出「儲存課表」列，也要讓開。
+      await click('[data-item="card3"] .plan-menu [data-action=move-item]'); await idle();
+      await waitFor("!document.querySelector('.plan-save').hidden");
+      await open('card2');
+      await waitFor('scrollY > 0');
+      assert.equal(await reachable(), true, '有儲存列時也看得到移除動作');
+      // 橫放放不下整張選單，往下捲要能碰到最後一項。
+      await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
+      await open('card3');
+      await evaluate('scrollTo(0, document.documentElement.scrollHeight)');
+      await waitFor(`document.elementFromPoint(...(box => [box.left + box.width / 2, box.bottom - 2])(document.querySelector('${remove}').getBoundingClientRect()))?.closest('${remove}')`);
+    } finally {
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    }
+  }));
+
   await check('U16 重量超過 2 倍勾選時問一次；次數不收小數；U17 已勾的組輸入負數會恢復原值', () => fresh(async () => {
     await load(withCards([['腿推', [{ value: 10, weight: 60 }, { value: 10, weight: 60 }]]]));
     await start(1);

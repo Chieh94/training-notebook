@@ -2967,7 +2967,19 @@ document.addEventListener('pointerdown', event => {
 }, { capture: true, passive: true });
 // P310：記住「過去的訓練」上次是展開或收合。
 function historyListOpen() { try { return timerSourceStorage?.getItem('training-notebook-history-list-open') === '1'; } catch { return false; } }
+// 一次只開一張選單，並捲到整張選單都在底部列上方；動作名稱仍留在畫面內。
+function revealPlanMenu(menu) {
+  for (const other of main.querySelectorAll('.plan-menu[open]')) if (other !== menu) other.open = false;
+  const list = menu.querySelector('div');
+  const docks = [bottomNav, restBar, main.querySelector('.plan-save')].filter(dock => dock?.offsetHeight);
+  const limit = Math.min(innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
+  list.style.setProperty('--menu-clearance', `${innerHeight - limit}px`);
+  const hidden = list.getBoundingClientRect().bottom - limit;
+  const room = menu.getBoundingClientRect().top - 8;
+  if (hidden > 0 && room > 0) window.scrollBy(0, Math.min(hidden, room));
+}
 main.addEventListener('toggle', event => {
+  if (event.target.open && event.target.matches('.plan-menu')) revealPlanMenu(event.target);
   if (event.target.id === 'plan-overview') planOverviewOpen = event.target.open;
   if (event.target.id === 'history-list') { try { timerSourceStorage?.setItem('training-notebook-history-list-open', event.target.open ? '1' : '0'); } catch {} }
   if (tab === 'plan' && event.target.id === 'plan-export' && event.target.open) {
