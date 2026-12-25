@@ -124,6 +124,7 @@ export const planStrings = {
   '這張卡可使用有重量刻度的輔助器材': ['Assistance equipment with marked weights is available for this card', 'このカードで補助重量を指定できる器具が使える'],
   '輔助器材設定': ['Assistance equipment', '補助器具の設定'],
   '下次從徒手轉用輔助機時，會使用這組設定。': ['These settings apply the next time you switch from bodyweight to machine assistance.', '次に自重から補助マシンに切り替えるとき、この設定を使います。'],
+  '實做比課表重且達標，最高 RPE {rpe}，可從實做重量再加一階。': ['Sets met the target above the planned load, max RPE {rpe}. You can go one step up from the load you completed.', 'プランより重い重量で目標を達成しました（最高 RPE {rpe}）。実際の重量からさらに1段階上げられます。'],
   '有 {count} 組比課表重且達標，可先將課表更新至本次實績。': ['{count} sets met the target above their planned loads. You can update the plan to the loads you completed.', '{count}セットがプランより重い重量で目標を達成しました。プランを今回の実績に更新できます。'],
   '有 {count} 組以 {weight} 達標，可先將課表更新至本次實績。': ['{count} sets met the target at {weight}. You can update the plan to the load you completed.', '{count}セットが{weight}で目標を達成しました。プランを今回の実績に更新できます。'],
   '各組重量不同，不自動建議升降重。': ['Sets use different loads, so no automatic suggestion is made.', 'セットごとに重量が異なるため、増減は自動提案しません。'],

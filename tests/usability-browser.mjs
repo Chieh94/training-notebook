@@ -367,7 +367,7 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
   const status = id => evaluate(`document.querySelector('[data-row="${id}"] .row-status').textContent`);
   const done = id => evaluate(`document.querySelector('[data-row="${id}"]').classList.contains('done')`);
 
-  await check('P352／P353 課表 10 kg×10，第 2、3 組做到 15 kg×15：課表提示 15 kg，套用後下次帶入 15 kg×12', () => fresh(async () => {
+  await check('P352／P353 課表 10 kg×10，第 2、3 組做到 15 kg×15：提示再加一階到 17.5 kg，套用後下次帶入 17.5 kg×8', () => fresh(async () => {
     await load(withCards([['腿推', [10, 10, 10].map(value => ({ value, weight: 10 }))]]));
     await start(1);
     const ids = await rowIds();
@@ -376,13 +376,13 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await setRow(ids[2], { weight: 15, value: 15, rpe: 8 });
     await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
     await click('[data-action=summary-plan]'); await waitFor("document.querySelector('.plan-suggestion')");
-    assert.match(await evaluate("document.querySelector('.plan-suggestion').textContent"), /15 kg/);
+    assert.match(await evaluate("document.querySelector('.plan-suggestion').textContent"), /17\.5 kg/);
     await screenshot('phase-three-raised.png');
     await click('[data-plan-suggestion] button'); await waitFor("document.querySelector('#progression-apply-form')");
     await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle();
     await click('[data-tab=training]'); await start(1);
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].map(row => ['weight','value'].map(key => row.querySelector('[data-actual='+key+']').value))"),
-      [['15', '12'], ['15', '12'], ['15', '12']]);
+      [['17.5', '8'], ['17.5', '8'], ['17.5', '8']]);
   }));
 
   await check('U3／U4 調整規則寫出沒有建議的原因與高次數提示，課表卡不多文字', () => fresh(async () => {

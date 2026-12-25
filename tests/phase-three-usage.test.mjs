@@ -17,7 +17,8 @@ function attempt({ role = 'accessory', kind = 'machine', target = [10, 10, 10], 
   const session = { id: 'one', date: '2026-12-22', day: 1, ended: true, counted: true, plannedItems: [{ id: 'slot', exercise, sets, progression, progressionSince: 'p' }], rows };
   return evaluateProgression([session], session, 'slot');
 }
-const plan = result => [result.action, result.choices[0]?.sets.map(set => [set.weight, set.value])];
+// 最後一個選項是實做重量本身。
+const plan = result => [result.action, result.choices.at(-1)?.sets.map(set => [set.weight, set.value])];
 
 test('P352／P353 課表 10 kg×10，實做 15 kg×15 且 RPE 不超過 8：更新成 15 kg，次數用實際的、最多到上限', () => {
   assert.deepEqual(plan(attempt({ actual: [15, 15, 15], done: [15, 15, 15] })), ['matchActual', [[15, 12], [15, 12], [15, 12]]]);
@@ -26,10 +27,10 @@ test('P352／P353 課表 10 kg×10，實做 15 kg×15 且 RPE 不超過 8：更�
   assert.deepEqual(plan(attempt({ actual: [10, 15, 15], done: [10, 12, 12] }))[0], 'matchActual');
 });
 
-test('P352 只有 1 組較重、RPE 超過 8、RPE 沒填或有組沒達標，都不提示更新', () => {
+test('P352 只有 1 組較重、RPE 超過 8.5、RPE 沒填或有組沒達標，都不提示更新', () => {
   assert.equal(attempt({ actual: [10, 10, 15], done: [10, 10, 15] }).action, 'insufficient');
   assert.equal(attempt({ actual: [10, 12.5, 15], done: [10, 10, 15] }).action, 'insufficient', '兩組較重但重量不同');
-  assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, 8, 8.5] }).action, 'insufficient');
+  assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, 8, 9] }).action, 'insufficient');
   assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, null, 8] }).action, 'insufficient');
   assert.notEqual(attempt({ actual: [10, 15, 15], done: [10, 15, 9] }).action, 'matchActual');
   assert.notEqual(attempt({ actual: [7.5, 15, 15], done: [15, 15, 15] }).action, 'matchActual', '有組比課表輕');
@@ -49,15 +50,31 @@ test('P393 課表各組重量不同，至少 2 組比該組課表重且達標：
   const lift = extra => attempt({ role: 'main', kind: 'barbell', load: [125, 115, 115], target: [3, 3, 3], done: [3, 3, 3], rpes: [7, 7.5, 7.5], ...extra });
   assert.deepEqual(plan(lift({ actual: [135, 135, 135] })), ['matchActual', [[135, 3], [135, 3], [135, 3]]]);
   assert.deepEqual(plan(lift({ actual: [135, 125, 125] })), ['matchActual', [[135, 3], [125, 3], [125, 3]]]);
-  assert.equal(lift({ actual: [135, 125, 125] }).choices[0].loadText, '135／125／125');
+  assert.equal(lift({ actual: [135, 125, 125] }).choices.at(-1).loadText, '135／125／125');
   assert.deepEqual(plan(attempt({ kind: 'assisted', load: [40, 45, 45], actual: [35, 40, 40], done: [10, 11, 20] })),
     ['matchActual', [[35, 10], [40, 11], [40, 12]]]);
   assert.equal(lift({ actual: [135, 115, 115] }).action, 'insufficient', '只有 1 組較重');
   assert.equal(lift({ actual: [125, 115, 115] }).action, 'insufficient', '照課表完成');
-  assert.equal(lift({ actual: [135, 135, 135], rpes: [7, 8.5, 8] }).action, 'insufficient', 'RPE 超過 8');
+  assert.equal(lift({ actual: [135, 135, 135], rpes: [7, 9, 8] }).action, 'insufficient', 'RPE 超過 8.5');
   assert.equal(lift({ actual: [135, 135, 135], rpes: [7, null, 8] }).action, 'insufficient', '漏填 RPE');
   assert.equal(lift({ actual: [120, 135, 135] }).action, 'incomplete', '有組比課表輕');
   assert.equal(lift({ actual: [135, 135, 135], done: [3, 3, 2] }).action, 'incomplete', '次數沒做到');
+});
+
+test('P396 做到更重的重量且最高 RPE 在 8.5 以內：從實做重量再加一階，實做重量留作選項', () => {
+  const lift = extra => attempt({ role: 'main', kind: 'machine', load: [125, 115, 115], target: [3, 3, 3], actual: [135, 135, 135], done: [3, 3, 3], rpes: [7, 7.5, 7.5], ...extra });
+  const options = result => result.choices.map(choice => choice.sets.map(set => set.weight));
+  const all = weight => [weight, weight, weight];
+  for (const rpes of [[7, 7.5, 7.5], [7, 8, 8.5]]) {
+    assert.deepEqual(options(lift({ rpes })), [all(137.5), all(135)]);
+    assert.deepEqual(options(lift({ rpes, load: [125, 125, 125] })), [all(137.5), all(135)], '課表各組同重量也一樣');
+  }
+  assert.deepEqual(options(lift({ load: [125, 125, 125], rpes: [8, 9, 9] })), [all(135)], 'RPE 9 只更新到實做重量');
+  assert.deepEqual(options(lift({ actual: [135, 125, 125] })), [[137.5, 127.5, 127.5], [135, 125, 125]]);
+  assert.deepEqual(options(attempt({ actual: [15, 15, 15], done: [11, 10, 10] })), [all(15)], '輔助動作還沒到次數上限');
+  const top = attempt({ actual: [15, 15, 15], done: [15, 15, 15] });
+  assert.deepEqual([options(top), top.choices[0].sets.map(set => set.value)], [[all(17.5), all(15)], [8, 8, 8]]);
+  assert.deepEqual(options(attempt({ actual: [15, 15, 15], done: [15, 15, 15], overrides: { maxIncreasePct: 10 } })), [all(15)], '超過本卡明訂的增幅上限');
 });
 
 test('U4 課表各組重量不同時，說明不自動建議的原因', () => {

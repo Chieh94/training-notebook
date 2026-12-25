@@ -77,15 +77,15 @@ test('同重實做高於處方時只採認實績，保留熱身；2 組同一較
   item.sets.unshift({id:'warm',warmup:true,value:10,weight:20,rpe:null});
   const result = evaluation([entry]);
   assert.equal(result.action,'matchActual');
-  assert.deepEqual(result.choices.map(c=>c.sets.map(s=>s.weight)),[[20,65,65,65]]);
+  assert.deepEqual(result.choices.map(c=>c.sets.map(s=>s.weight)),[[20,67.5,67.5,67.5],[20,70,70,70],[20,65,65,65]]);
   assert.deepEqual(item.sets.map(s=>s.weight),[20,60,60,60]);
   const mixed = evaluation([attempt('mixed',{...options,actual:[65,65,60]})]);
-  assert.deepEqual([mixed.action, mixed.choices[0].load],['matchActual',65]);
+  assert.deepEqual([mixed.action, mixed.choices.at(-1).load],['matchActual',65]);
   assert.equal(evaluation([attempt('once',{...options,actual:[60,60,65]})]).action,'insufficient');
   assert.equal(evaluation([attempt('missing',{...options,rpes:[6,6,null]})]).action,'insufficient');
   assert.equal(evaluation([attempt('miss',{...options,done:[4,4,3]})]).action,'incomplete');
   const assist = evaluation([attempt('pull',{...options,kind:'assisted',actual:[50,50,50]})]);
-  assert.deepEqual([assist.action,assist.choices[0].load],['matchActual',50]);
+  assert.deepEqual([assist.action,assist.choices.map(c => c.load)],['matchActual',[47.5,50]]);
 });
 
 test('課表卡依實際可套用的處方顯示磅數、輔助方向、逐組次數或減組', () => {
@@ -308,7 +308,7 @@ test('P233、P235 器械與外加重量用原單位進半格，加反覆及採�
   assert.equal(evaluation([reps]).choices[0].sets[0].weight,52.3);
   const performed = attempt('performed', {kind:'machine', loads:[50], actual:[52.3], reps:[6], rpes:[7]});
   assert.equal(evaluation([performed]).action,'matchActual');
-  assert.equal(evaluation([performed]).choices[0].load,52.3);
+  assert.deepEqual(evaluation([performed]).choices.map(c => c.load),[55,52.3]);
 });
 
 test('P234 槓片 106.3 往上補到 107.5，微型片沒有半格時只列同重反覆', () => {

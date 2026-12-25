@@ -182,7 +182,7 @@ test('#16–#19 引體減輔助、明確零、卸重後再累計、划船實體�
 
 test('#20–#23 採認實績優先，器械主項與組合、遞減的正式主列', () => {
   const performed=latest(train(bench({load:100}),{actual:102.5}));
-  assert.deepEqual([performed.action,loads(performed)],['matchActual',[102.5]]);
+  assert.deepEqual([performed.action,loads(performed)],['matchActual',[105,102.5]]);
   for (const [count,reps,expected] of [[4,6,[]],[5,3,reshape]]) {
     const press=latest(train(plan('腿推',{load:100,count,reps,role:'main',machineStep:5})));
     assert.deepEqual(loads(press),[105]);
@@ -391,7 +391,7 @@ test('P226、P229 全域上限可越一格，單卡明訂含同值須手選，�
   assert.deepEqual(loads(latest(train(gap,{rpe:9}))),[30]);
   assert.equal(latest(train(twice,{done:[12,11,12],rpe:[9,null,9]})).successes,0);
   assert.equal(latest(train(twice,{actual:30,rpe:[9,null,9]})).successes,0);
-  assert.deepEqual(loads(latest(train(dumbbell({weights:[25,30,35]}),{actual:30,rpe:8}))),[30]);
+  assert.deepEqual(loads(latest(train(dumbbell({weights:[25,30,35]}),{actual:30,rpe:8}))),[35,30]);
   const grouped = latest(train(dumbbell({ group: true, drop: true }), { rpe: 8, dropReps: 2 }));
   assert.deepEqual(grouped.choices.map(c => [c.load, !!c.manual, counts(c)]), [[30, false, [8,8,8]]]);
 });

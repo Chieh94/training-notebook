@@ -33,7 +33,7 @@ export async function checkUsageFixes({ check, fresh, evaluate, send, click, fil
     await waitFor(`document.querySelector('#rest-next').innerText.includes(${JSON.stringify(`${name} 第 1 組`)})`);
   }));
 
-  await check('P393 課表 125／115／115，三組都做 135：提示更新，套用後三組都是 135', () => fresh(async () => {
+  await check('P393 課表 125／115／115，三組都做 135：提示再加一階到 140，也可改選 135', () => fresh(async () => {
     const plannedState = () => {
       const base = createState(localDate());
       const days = structuredClone(currentProgram(base).days);
@@ -50,17 +50,19 @@ export async function checkUsageFixes({ check, fresh, evaluate, send, click, fil
     };
     await load(trained([135, 125, 125]));
     await tab('plan');
-    assert.match(await text('.plan-suggestion strong'), /135／125／125 kg/);
+    assert.match(await text('.plan-suggestion strong'), /140／130／130 kg/);
     await narrow(async () => { await tab('plan'); await waitFor("document.querySelector('.plan-suggestion')"); });
     await load(trained([135, 135, 135]));
     await tab('plan');
-    assert.equal(await text('.plan-suggestion strong'), '課表可更新為實做的 135 kg');
+    assert.equal(await text('.plan-suggestion strong'), '加重至 140 kg');
     await screenshot('mixed-load-card.png');
     await click('.plan-suggestion'); await waitFor("document.querySelector('#progression-apply-form')");
     await screenshot('mixed-load-preview.png');
+    const options = await evaluate("[...document.querySelectorAll('[name=progressionChoice] option')].map(option => option.textContent)");
+    assert.deepEqual(options, ['140 kg，3 × 3', '137.5 kg，3 × 3', '135 kg，3 × 3']);
     await click('#progression-apply-form [type=submit]'); await closed(); await idle();
     const saved = currentProgram(await readState()).days[0].items[0].sets;
-    assert.deepEqual(saved.map(set => [set.weight, set.value]), [[135, 3], [135, 3], [135, 3]]);
+    assert.deepEqual(saved.map(set => [set.weight, set.value]), [[140, 3], [140, 3], [140, 3]]);
     assert.equal(await count('.plan-suggestion'), 0);
   }));
 

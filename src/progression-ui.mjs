@@ -72,6 +72,10 @@ export function planSuggestion(item, result, choices, catalog) {
     return hint(t('降重（{count} 個可用重量）', { count: loads.length }));
   }
   if (result.unassistedNext) return hint(t('下次試徒手，輔助 0 {unit}', { unit }));
+  if (first.raised) {
+    const weight = first.loadText ? `${first.loadText} ${unit}` : weightText(first.load);
+    return hint(t(assistance ? '減少輔助量至 {weight}' : '加重至 {weight}', { weight }));
+  }
   if (action === 'matchActual') {
     return hint(t(assistance ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: first.loadText ? `${first.loadText} ${unit}` : weightText(first.load) }));
   }
