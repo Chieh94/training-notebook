@@ -44,16 +44,17 @@ function settingRow(page, detail = '', note = '') {
     <span class="setting-detail">${note || esc(detail)}</span><span aria-hidden="true">›</span></button>`;
 }
 
-export function settingsList(profile, cloudNote, pushEnabled = false, checking = false, keepAwake) {
+export function settingsList(profile, cloudNote, pushEnabled = false, checking = false, keepAwake, dark = false) {
   const awake = keepAwake?.supported
     ? `<button type="button" class="setting-row switch-row" data-action="keep-awake" role="switch" aria-checked="${keepAwake.enabled()}"><span>${t('訓練中螢幕不關')}</span><span class="switch" aria-hidden="true"></span></button>`
     : `<button type="button" class="setting-row switch-row" disabled><span>${t('訓練中螢幕不關')}</span><span class="setting-detail">${t('這台裝置不支援')}</span></button>`;
+  const theme = `<button type="button" class="setting-row switch-row" data-action="toggle-theme" role="switch" aria-checked="${dark}"><span>${t('黑色背景')}</span><span class="switch" aria-hidden="true"></span></button>`;
   const progression = `<button type="button" class="setting-row" data-action="progression-defaults" aria-haspopup="dialog">
     <span>${t('全域升降重規則')}</span><span class="setting-detail"></span><span aria-hidden="true">›</span></button>`;
   const personal = `<button type="button" class="setting-row" data-action="personal-info"><span>${t('個人資料')}</span><span aria-hidden="true">›</span></button>`;
   const update = `<button type="button" class="setting-row update-check" data-action="check-update" ${checking ? 'disabled' : ''}><span>${t('App 版本')}</span><span class="setting-detail">${t(checking ? '檢查中…' : '檢查更新')}</span><span aria-hidden="true">›</span></button>`;
   const groups = [
-    ['系統設定', settingRow('cloud', '', cloudNote) + update + settingRow('language', languages[getLanguage()]) + settingRow('backups') + settingRow('author')],
+    ['系統設定', settingRow('cloud', '', cloudNote) + update + settingRow('language', languages[getLanguage()]) + theme + settingRow('backups') + settingRow('author')],
     ['訓練',personal + settingRow('exercises') + progression
       + settingRow('equipment', t('槓鈴、槓片、啞鈴、壺鈴'))
       + settingRow('shortcut', t(profile.shortcutEnabled && !pushEnabled ? '已設定' : '推播、鈴聲與捷徑')) + awake],  ];

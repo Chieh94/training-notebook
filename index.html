@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-O9fWq1Ix5I81MGOA2yCygK8pd/MjYtY3psOXAwqNgDE=' 'sha256-/w31oKaOC9DfhgeYU9g7Q4UaMc4FqjnnhTaEUET15YU=' 'sha256-kHl8QTYKw0XoXM8ZLMN5Nzp138OGzg9lLq4SKgPdnKI='; style-src 'self' 'sha256-jHEIILmk4WfniHN5g7f5vQ/nXy/0096LGLCH0cn2bDo='; img-src 'self' data:; connect-src 'self' https://qdpiguoxuchtuzbdcohz.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-nX8iv9nF1YI38N3FUrfqwIqqjSD0b/TyyDkdcNDOQXg=' 'sha256-/w31oKaOC9DfhgeYU9g7Q4UaMc4FqjnnhTaEUET15YU=' 'sha256-kHl8QTYKw0XoXM8ZLMN5Nzp138OGzg9lLq4SKgPdnKI='; style-src 'self' 'sha256-WUtgpSODPhbhnPQmbBXwYL8M80gyqwZHYkT7kllacwg='; img-src 'self' data:; connect-src 'self' https://qdpiguoxuchtuzbdcohz.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#214b3b">
   <meta name="description" content="自己的課表、逐組記錄與每週整理。資料保存在這台裝置。">
@@ -29,10 +29,13 @@
     #login-recovery button { min-height: 44px; padding: 8px 16px; font: inherit; }
     #login-recovery button:focus-visible { outline: 3px solid #9f6a24; outline-offset: 3px; }
     html[data-login-unstyled] { background: #f5f4ef; }
+    html[data-theme=dark] { color-scheme: dark; background: #000; --card: #141715; --ink: #eef2ee; --pale: #202a23; --green: #9fd6aa; }
+    html[data-theme=dark] #task-progress::backdrop { background: #000000b0; }
     html[data-login-unstyled] :is(.app-shell, .skip-link) { visibility: hidden; }
   </style>
   <script data-login-bootstrap>
     // This part must run without the stylesheet, module graph or IndexedDB.
+    try { if (localStorage.getItem('training-notebook-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* Keep the light theme. */ }
     window.googleReturn = (() => {
       const started = Date.now(), url = new URL(location.href);
       const hash = new URLSearchParams(url.hash.slice(1));
@@ -221,6 +224,10 @@
         <span id="offline-status"></span>
       </div>
       <button type="button" id="page-action" class="header-action" hidden></button>
+      <div id="theme-choice" role="group" data-i18n-aria="背景顏色" aria-label="背景顏色" hidden>
+        <button type="button" data-action="set-theme" data-theme-value="light" data-i18n-aria="亮色背景" aria-label="亮色背景" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-sun"/></svg></button>
+        <button type="button" data-action="set-theme" data-theme-value="dark" data-i18n-aria="黑色背景" aria-label="黑色背景" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-moon"/></svg></button>
+      </div>
     </header>
     <div id="update-panel"></div>
     <button id="sync-alert" class="notice sync-alert" type="button" hidden></button>
@@ -240,6 +247,8 @@
     </aside>
     <a id="rest-shortcut" hidden></a>
     <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+      <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></symbol>
       <symbol id="icon-training" viewBox="0 0 24 24"><path d="M2 9v6m4-10v14m0-7h12m0-7v14m4-10v6M2 12h4m12 0h4"/></symbol>
       <symbol id="icon-plan" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r=".8"/><circle cx="3" cy="12" r=".8"/><circle cx="3" cy="18" r=".8"/></symbol>
       <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 20h18M3 16l6-7 5 3 7-9"/></symbol>

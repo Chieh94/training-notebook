@@ -8,6 +8,7 @@ import { createServer } from './serve.mjs';
 import { parseBackup } from '../src/storage.mjs';
 import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkBeginnerCards } from '../tests/beginner-controls-browser.mjs';
+import { checkTheme } from '../tests/theme-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
 import { checkTrainingGroups } from '../tests/training-groups-browser.mjs';
 import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
@@ -404,6 +405,7 @@ try {
   await onFixtureDate(() => checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }));
   await checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting });
   await onFixtureDate(() => checkLanguages({ check, evaluate, send, waitFor, click, fill, readState, screenshot }));
+  await checkTheme({ check, evaluate, send, waitFor, click, screenshot });
   await checkRedesignedHome({ check, evaluate, send, waitFor, click, fill, readState, screenshot });
   await onFixtureDate(() => checkTrainingGroups({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }));
   await checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot });
@@ -1399,13 +1401,13 @@ try {
     assert.equal(await evaluate("window.p61DraftInput === document.querySelector('[data-plan-field=weight]')"), true);
     const backgrounds = [];
     for (const scheme of ['light', 'dark']) {
-      await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:scheme }] });
+      await evaluate(`document.documentElement.dataset.theme = '${scheme}'`);
       await evaluate('new Promise(resolve => setTimeout(resolve, 180))'); // 等既有按鈕背景轉場完成再檢查與截圖。
       backgrounds.push((await attentionColors('#cloud-conflict')).background);
       await screenshot(`mobile-cloud-conflict-${scheme}.png`);
     }
     assert.notEqual(backgrounds[0], backgrounds[1], '深色模式有獨立提醒色');
-    await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:'light' }] });
+    await evaluate("document.documentElement.dataset.theme = 'light'");
     assert.deepEqual(await readBundle(), unchanged, '只顯示建議不改本機資料與同步序號');
     assert.equal(cloudFixture.uploads.length, uploadsBefore, '建議不自動上傳');
     await click('[data-action=cloud-cancel]');
@@ -1480,13 +1482,13 @@ try {
     await login('b');
     await waitFor("document.querySelector('#cloud-account-choice') !== null");
     for (const scheme of ['light', 'dark']) {
-      await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:scheme }] });
+      await evaluate(`document.documentElement.dataset.theme = '${scheme}'`);
       await evaluate('new Promise(resolve => setTimeout(resolve, 180))');
       await attentionColors('#cloud-account-choice');
       await evaluate("document.querySelector('#cloud-account-choice').scrollIntoView({block:'center'})");
       await screenshot(`mobile-cloud-account-${scheme}.png`);
     }
-    await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:'light' }] });
+    await evaluate("document.documentElement.dataset.theme = 'light'");
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-account-accept]') !== null"), false);
     assert.equal(cloudFixture.rows.has(cloudFixture.accounts.b.id), false);
     assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);

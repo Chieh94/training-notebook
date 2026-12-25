@@ -55,7 +55,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       ['系統設定', '訓練']);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
-      ['cloud', 'check-update', 'language', 'backups', 'author'],
+      ['cloud', 'check-update', 'language', 'toggle-theme', 'backups', 'author'],
       ['personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut', 'keep-awake'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);

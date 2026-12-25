@@ -42,7 +42,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     const unsupported = await send('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: undefined });" });
     await reload(); await tab('profile');
-    assert.equal(await evaluate("[...document.querySelectorAll('.switch-row')].map(row => row.disabled + row.innerText.replace(/\\s+/g, ' ')).join()"), 'true訓練中螢幕不關 這台裝置不支援');
+    assert.equal(await evaluate("[...document.querySelectorAll('.switch-row:not([data-action=toggle-theme])')].map(row => row.disabled + row.innerText.replace(/\\s+/g, ' ')).join()"), 'true訓練中螢幕不關 這台裝置不支援');
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: unsupported.identifier });
   }));
 

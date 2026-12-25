@@ -37,7 +37,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       return .2126 * r + .7152 * g + .0722 * b;
     };
     for (const scheme of ['dark', 'light']) {
-      await send('Emulation.setEmulatedMedia', { features:[{name:'prefers-color-scheme', value:scheme}] });
+      await evaluate(`document.documentElement.dataset.theme = '${scheme}'`);
       // 按鈕背景有 120 ms 轉場；等轉場結束再量，才是使用者實際看到的配色。
       await evaluate(`Promise.all(document.querySelector('${selector}').getAnimations().map(a => a.finished)).then(() => true)`);
       const colors = await evaluate(`(() => {
@@ -630,7 +630,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       }
     });
     await check('105 kg 深蹲兩邊切換均預選第一項，四個選項的對照與套用處方逐組相符', async () => {
-      await send('Emulation.setEmulatedMedia', { features:[{name:'prefers-color-scheme',value:'light'}] });
+      await evaluate("document.documentElement.dataset.theme = 'light'");
       for (const [path, position, weight, reps] of [
         ['weight', 1, 110, [3,3,3,3,3]], ['weight', 2, 107.5, [3,3,3,3,3]],
         ['reps', 1, 105, [4,4,4,3]], ['reps', 2, 105, [4,4,4,4]],
@@ -908,7 +908,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
       await evaluate("import('./src/i18n.mjs').then(m => m.setLanguage('zh-Hant'))");
       await send('Emulation.setDeviceMetricsOverride', { width:320, height:844, deviceScaleFactor:1, mobile:true });
-      await send('Emulation.setEmulatedMedia', { features:[{ name:'prefers-color-scheme', value:'light' }] });
+      await evaluate("document.documentElement.dataset.theme = 'light'");
       const toggle = itemButton(squat.id, 'expand-card');
       assert.equal(await evaluate(`document.querySelector('${toggle}').ariaExpanded`), 'false');
       assert.equal(await evaluate(`document.querySelector('${squatHint}').checkVisibility()`), true, '編輯課表時直接顯示調整建議');
@@ -922,7 +922,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         for (const width of [320, 375, 390]) {
           await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
           for (const scheme of ['light', 'dark']) {
-            await send('Emulation.setEmulatedMedia', { features:[{ name:'prefers-color-scheme', value:scheme }] });
+            await evaluate(`document.documentElement.dataset.theme = '${scheme}'`);
             await evaluate(`document.querySelector('${squatCard}').scrollIntoView({block:'start',behavior:'instant'})`);
             await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
             const layout = await evaluate(`(() => {
@@ -961,7 +961,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
           }
         }
       }
-      await send('Emulation.setEmulatedMedia', { features:[{ name:'prefers-color-scheme', value:'light' }] });
+      await evaluate("document.documentElement.dataset.theme = 'light'");
       await evaluate("(async()=>{(await import('./src/i18n.mjs')).setLanguage('zh-Hant')})()");
     });
     await check('升降重預覽及取消不改處方，確認只建一個版本且保留其他草稿', async () => {

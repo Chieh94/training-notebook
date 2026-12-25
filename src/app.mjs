@@ -32,6 +32,7 @@ import { createSyncController } from './sync.mjs';
 import { createCloudUI, embeddedBrowser } from './cloud-ui.mjs';
 import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
+import { isDark, setDark } from './theme.mjs';
 import { createKeepAwake } from './wake-lock.mjs';
 import { planOverview } from './plan-overview.mjs';
 import { adjustedDays, hasScalableWeight, validPercent } from './plan-adjust.mjs';
@@ -677,6 +678,7 @@ function renderPageHeader(detail) {
   document.querySelector('#settings-back').textContent = t(backLabel);
   document.querySelector('#settings-back').hidden = !inSettings;
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
+  document.querySelector('#theme-choice').hidden = tab !== 'training';
   const action = document.querySelector('#page-action');
   action.hidden = tab !== 'plan' && !detail;
   if (detail) {
@@ -1865,7 +1867,7 @@ export function setUpdateChecking(value) {
   }
 }
 function renderProfile() {
-  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled, updateChecking, keepAwake);
+  if (!settingsPage) return settingsList(savedProfile, cloudUI.cloudNote(), restPush.status().enabled, updateChecking, keepAwake, isDark());
   if (settingsPage === 'language') return languageSettings();
   if (settingsPage === 'cloud') return cloudUI.render();
   if (settingsPage === 'backups') return renderBackupPage();
@@ -3378,6 +3380,8 @@ document.addEventListener('click', async event => {
       button.setAttribute('aria-checked', String(keepAwake.enabled()));
       return;
     }
+    if (action === 'set-theme') { setDark(button.dataset.themeValue === 'dark'); return; }
+    if (action === 'toggle-theme') { setDark(!isDark()); return; }
     if (action === 'open-home-guide') { homeGuide.open(); return; }
     if (action === 'set-language') { setLanguage(button.dataset.lang); return; }
     if (action === 'preview-rest-sound') {

@@ -1,4 +1,7 @@
 export const settingsStrings = {
+  '黑色背景': ['Black background', '黒い背景'],
+  '亮色背景': ['Light background', '明るい背景'],
+  '背景顏色': ['Background color', '背景色'],
   '這台裝置已允許永久保存，瀏覽器不會因空間不足自動清除資料。': ['This device allows persistent storage, so the browser won’t clear your data when space runs low.', 'この端末は永続保存が許可されているため、空き容量が少なくなってもブラウザがデータを消去しません。'],
   '這個瀏覽器可能在空間不足時清除本機資料。建議登入雲端同步，或定期匯出 JSON。': ['This browser may clear local data when space runs low. Sign in to cloud sync or export JSON regularly.', 'このブラウザは空き容量が少ないとローカルデータを消去することがあります。クラウド同期にログインするか、定期的にJSONを書き出してください。'],
   '排課、訓練與臨時加做都從對應單位的壺鈴庫存選重。': ['Plans, workouts and extra exercises use the kettlebell stock for the selected unit.', 'プラン・トレーニング・追加種目では、選んだ単位のケトルベル在庫を使います。'],
