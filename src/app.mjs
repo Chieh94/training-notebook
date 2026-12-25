@@ -3109,6 +3109,34 @@ function openMenu(menu) {
   if (document.activeElement?.matches('input, textarea')) document.activeElement.blur();
   placeMenu(menu);
 }
+function closeMenu(menu) {
+  if (menu.querySelector('div').contains(document.activeElement)) menu.querySelector('summary').focus({ preventScroll: true });
+  menu.open = false;
+}
+// 選單開著時點旁邊只收起選單，不會誤觸底下的按鈕或輸入格；滑動頁面時選單不收。
+// iPhone 點空白處不會產生 click，所以用 pointer 事件判斷。底部列與其他選單的按鈕照常作用。
+let dismissedMenu = null;
+document.addEventListener('pointerdown', event => {
+  const menu = main.querySelector(FLOATING_MENUS_OPEN);
+  const elsewhere = menu && !menu.contains(event.target) &&
+    !event.target.closest('.bottom-nav, .plan-menu > summary, .plan-tools > summary');
+  dismissedMenu = elsewhere ? menu : null;
+}, { capture: true, passive: true });
+document.addEventListener('mousedown', event => { if (dismissedMenu) event.preventDefault(); }, true);
+document.addEventListener('pointerup', () => { if (dismissedMenu) closeMenu(dismissedMenu); }, true);
+document.addEventListener('pointercancel', () => { dismissedMenu = null; }, true);
+document.addEventListener('click', event => {
+  // detail 為 0 是鍵盤或輔助工具觸發，不是剛才那一下。
+  const swallow = dismissedMenu && event.detail > 0;
+  dismissedMenu = null;
+  if (swallow) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+  const chosen = event.target.closest(`${FLOATING_MENUS_OPEN} > div button`);
+  if (chosen) closeMenu(chosen.closest('details'));
+}, true);
+document.addEventListener('keydown', event => {
+  const menu = event.key === 'Escape' && !document.querySelector('dialog[open]') && main.querySelector(FLOATING_MENUS_OPEN);
+  if (menu) { closeMenu(menu); menu.querySelector('summary').focus({ preventScroll: true }); }
+});
 main.addEventListener('toggle', event => {
   if (event.target.matches(FLOATING_MENUS_OPEN)) openMenu(event.target);
   if (event.target.id === 'plan-overview') planOverviewOpen = event.target.open;

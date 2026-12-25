@@ -109,6 +109,60 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     await click('[data-action=close-dialog]');
   }));
 
+  await check('課表選單點旁邊就收起，不誤觸底下的控制項；滑動不收，選了項目也會收', () => fresh(async () => {
+    const isOpen = () => evaluate("!!document.querySelector(':is(.plan-menu, .plan-tools)[open]')");
+    // 取第一個沒被選單或底部列蓋住的點。
+    const point = selector => evaluate(`(() => { for (const item of document.querySelectorAll(${JSON.stringify(selector)})) {
+      const { left, top, width, height } = item.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
+      if (item.contains(document.elementFromPoint(x, y))) return { x, y };
+    } })()`);
+    const touch = (type, at) => send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [] });
+    const tap = async at => { await touch('touchStart', at); await touch('touchEnd'); await wait(80); };
+    const mouse = async at => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }); await wait(80); };
+    await tab('plan');
+    await click('.plan-item [data-action=expand-card]');
+    const open = async (selector = '.plan-menu') => { await click(`${selector} > summary`); await wait(60); assert.equal(await isOpen(), true); };
+    const plan = () => evaluate("document.querySelector('.plan-page').querySelectorAll('.plan-grid').length + '/' + document.querySelector('.day-tabs [aria-pressed=true], .day-tabs .active')?.textContent");
+    const targets = { 空白處: '.plan-page .plan-item-heading', 輸入格: '.plan-grid .field', 按鈕: '.day-tabs button:last-of-type' };
+    for (const press of [tap, mouse]) for (const [label, selector] of Object.entries(targets)) {
+      await evaluate('scroller.scrollTo(0, 0); document.activeElement.blur()');
+      const before = await plan();
+      await open();
+      const at = await point(selector);
+      assert.ok(at, `${label} 沒被選單蓋住`);
+      await press(at);
+      assert.equal(await isOpen(), false, `${label} 收起`);
+      assert.equal(await evaluate("document.activeElement.matches('input')"), false, `${label} 不跳鍵盤`);
+      assert.equal(await plan(), before, `${label} 不觸發`);
+    }
+    // 收起後下一次點擊恢復正常。
+    await tap(await point(targets.輸入格));
+    assert.equal(await evaluate("document.activeElement.matches('.plan-grid input')"), true);
+    await evaluate('document.activeElement.blur()');
+    // 再點一次 ⋯ 仍可收起；滑動頁面不收。
+    await open(); await tap(await point('.plan-menu > summary')); assert.equal(await isOpen(), false);
+    await open();
+    const from = await point('.day-tabs button:last-of-type');
+    await touch('touchStart', from);
+    for (let step = 1; step <= 6; step += 1) await touch('touchMove', { x: from.x, y: from.y - step * 15 });
+    await touch('touchEnd'); await wait(200);
+    assert.ok(await evaluate('scroller.scrollTop') > 0, '頁面有滑動');
+    assert.equal(await isOpen(), true, '滑動不收');
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    assert.equal(await isOpen(), false, 'Esc 收起');
+    // 選了會開彈窗的項目，選單不留在後面。
+    for (const [selector, action] of [['.plan-menu', 'plan-drops'], ['.plan-tools', 'adjust-plan']]) {
+      await open(selector);
+      await click(`${selector}[open] [data-action=${action}]`);
+      await waitFor("document.querySelector('#exercise-dialog').open");
+      assert.equal(await isOpen(), false, action);
+      await click('[data-action=close-dialog]');
+    }
+    // 底部列照常一次切換。
+    await open(); await tap(await point('[data-tab=history]'));
+    assert.equal(await evaluate("document.querySelector('[data-tab=history]').getAttribute('aria-current')"), 'page');
+  }));
+
   // iOS 26 會讓 position: fixed 的元素跟著文件位移（WebKit 297779），電腦瀏覽器重現不了，所以守住結構。
   await check('整份文件不捲動；導覽列、倒數、儲存列與彈窗都不用 position: fixed', () => fresh(async () => {
     const still = async label => {
