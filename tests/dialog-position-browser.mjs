@@ -113,8 +113,8 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     const isOpen = () => evaluate("!!document.querySelector(':is(.plan-menu, .plan-tools)[open]')");
     // 取第一個沒被選單或底部列蓋住的點。
     const point = selector => evaluate(`(() => { for (const item of document.querySelectorAll(${JSON.stringify(selector)})) {
-      const { left, top, width, height } = item.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
-      if (item.contains(document.elementFromPoint(x, y))) return { x, y };
+      const { left, top, width, height } = item.getBoundingClientRect(), y = top + height / 2;
+      for (const x of [left + width / 2, left + 6]) if (item.contains(document.elementFromPoint(x, y))) return { x, y };
     } })()`);
     const touch = (type, at) => send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [] });
     const tap = async at => { await touch('touchStart', at); await touch('touchEnd'); await wait(80); };

@@ -1162,6 +1162,19 @@ export function previousExercise(sessions, current, exercise) {
   return null;
 }
 
+// 課表一張卡逐組對應的上次成績，取法和訓練中相同。set.id → 上次的列；左右分開時最多兩列。
+export function previousPlanSets(sessions, item, exercise, date) {
+  const sets = item.sets.filter(set => !set.warmup);
+  const rows = sets.flatMap(set => makeRows(exercise, item.id, { id: set.id }, true).map(row => {
+    // 只看單位是否相同，草稿裡還沒填好的數字不檢查。
+    for (const key of ['weight', 'weightLb', 'weightUnit', 'stockUnit']) if (set[key] != null) row.actual[key] = set[key];
+    return row;
+  }));
+  const previous = previousExercise(sessions, { id: null, date, rows }, exercise);
+  return new Map(sets.map(set => [set.id, rows.filter(row => row.setId === set.id)
+    .map(row => previous?.byRowId.get(row.id)).filter(Boolean)]));
+}
+
 export function formatWeight(exercise, kg, weightLb, inputUnit) {
   if (!filled(kg)) return '';
   if (inputUnit === 'lb' || snapshotDumbbellZone(exercise) === 'lb') {

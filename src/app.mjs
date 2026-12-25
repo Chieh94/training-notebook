@@ -1092,6 +1092,17 @@ function previousSetText(row, zone, headed = null) {
     : zone ? displayDumbbell(row.actual, zone) + (zone === headed ? '' : ` ${zone}`) : weight;
   return `${showWeight ? `${load}×` : ''}${value}${rpe == null ? '' : `@${rpe}`}`;
 }
+// 課表上的「上次」只供對照。左右成績相同時寫一次，不同才分兩行；今天還沒結束的訓練不算上次。
+function planPreviousTexts(item, move) {
+  const today = localDate();
+  const unit = selectableWeight(move) ? snapshotWeightUnit(move) : null;
+  const previous = core.previousPlanSets(state.sessions.filter(session => session.ended || session.date !== today), item, move, today);
+  return new Map([...previous].map(([setId, rows]) => {
+    const texts = rows.map(row => previousSetText(row, unit, unit));
+    const same = texts.length === (move.unilateral ? 2 : 1) && new Set(texts).size === 1;
+    return [setId, same ? [texts[0]] : texts.map((text, i) => `${rows[i].side === 'left' ? t('左') : t('右')}\u00a0${text}`)];
+  }));
+}
 const prBadge = () => `<small class="pr-badge" aria-label="${t('個人紀錄')}">PR</small>`;
 function sessionPlateZone(move, itemId) {
   const equipment = sessionEquipment(move, itemId) ?? exercise(move.id);
@@ -1409,9 +1420,10 @@ function renderPlanItem(item, index, items, group) {
   const weightUnit = needsWeight ? snapshotWeightUnit(move) : 'kg';
   const weightLabel = needsWeight ? weightHeading(move, weightUnit) : hasOldWeight ? 'kg' : '';
   const rack = core.supportsSetRack(move,state);
-  const table = `<div class="plan-grid plan-grid-head"><span>${t('組')}</span>${rack ? `<span>${t('槓位（孔）')}</span>` : ''}
+  const previous = planPreviousTexts(item, move);
+  const table = `<div class="plan-grid plan-grid-head"><span>${t('組')}</span><span class="plan-previous">${t('上次')}</span>${rack ? `<span>${t('槓位（孔）')}</span>` : ''}
     <span>${measureHeading(move, id, 'plan', 'walkMode', move.mode)}</span>${!rack ? `<span>${measureHeading(move,id,'plan','weightUnit',weightUnit,weightLabel)}</span>` : ''}</div>
-    ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight, weightUnit)).join('')}`;
+    ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight, weightUnit, previous.get(set.id))).join('')}`;
   const warmups = item.sets.filter(set => set.warmup).map(set =>
     `<div class="old-warmup"><span>${esc(t('原有熱身組（不計入合計）：{set}', { set: core.formatRow({ exercise: move, target: set }, true, t, false) }))}</span><button type="button" data-action="remove-set" data-item-id="${id}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}', { set: t('熱身') }))}">✕</button></div>`).join('');
   return `<section class="card plan-item${group ? ' '+groupClass(group,item.id) : ''}${rack ? ' rack-card' : ''}${expandedCards.has(item.id) ? ' expanded' : ''}" data-item="${id}" tabindex="-1">
@@ -1449,7 +1461,7 @@ function planCardSummary(move,sets) {
   const value = values.length > 1 ? Math.min(...values) + '–' + Math.max(...values) : values[0];
   return esc(t('{count} 組',{count:sets.length}) + (value != null ? ' × ' + (move.unilateral ? t('每側') + ' ' : '') + value + ' ' + unit : move.unilateral ? ' · ' + t('單側') : ''));
 }
-function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
+function renderPlanSet(item, move, set, position, needsWeight, weightUnit, previous) {
   const label = t('{name} 第 {number} 組', { name: displayExerciseName(move), number: position });
   const rack = core.supportsSetRack(move,state);
   const weight = displayDumbbell(set,weightUnit);
@@ -1458,6 +1470,7 @@ function renderPlanSet(item, move, set, position, needsWeight, weightUnit) {
   const hasWeight = needsWeight || set.weight != null;
   const weightCell = `<div class="plan-weight-cell">${rack && hasWeight ? measureHeading(move,esc(item.id),'plan','weightUnit',weightUnit,weightHeading(move,weightUnit)) : ''}${hasWeight ? field+originalHint(move,set,weightUnit) : ''}</div>`;
   return `<div class="plan-grid set-editor" data-set="${esc(set.id)}"><span>${position}${set.dropCount ? `<small class="drop-count">${t('接 {count} 段',{count:set.dropCount})}</small>` : ''}</span>
+    <span class="plan-previous">${previous.map(text => `<span>${esc(text).replace('@', '<wbr>@')}</span>`).join('') || '—'}</span>
     ${rack ? `<label class="field set-hole"><span>${t('槓位（孔）')}</span><input type="number" min="0" max="${Number.MAX_SAFE_INTEGER}" step="1" inputmode="numeric" data-plan-field="rackPosition" aria-label="${esc(t('{set} 槓位（孔）',{set:label}))}" value="${esc(set.rackPosition)}"></label>` : ''}
     ${numeric(t('{set} 目標{unit}',{set:label,unit:t(measureLabel(move,state) ?? UNITS[move.mode])}),'value',set.value,`data-plan-field="value" ${countStep(move.mode, set.value)}`)}
     ${!rack ? weightCell : ''}<button type="button" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}',{set:label}))}">✕</button>${rack && hasWeight ? weightCell : ''}</div>`;
