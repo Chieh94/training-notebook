@@ -27,6 +27,7 @@ import { checkExerciseList } from '../tests/exercise-list-browser.mjs';
 import { runStorageChecks } from '../tests/storage-browser-check.mjs';
 import { legacyState } from '../tests/fixtures.mjs';
 import { checkSaveSpeed } from '../tests/save-speed-browser.mjs';
+import { checkDialogPositions } from '../tests/dialog-position-browser.mjs';
 import { checkUsability } from '../tests/usability-browser.mjs';
 import { checkFiveFeatures } from '../tests/five-features-browser.mjs';
 import { checkSecondRound } from '../tests/second-round-browser.mjs';
@@ -341,7 +342,10 @@ try {
   if (runs('rescue')) await checkRescue({ check, fresh, secondWindow, evaluate, send, click, fill, waitFor, saved, readState, screenshot, origin, fixture: cloudFixture });
   if (runs('speed')) await checkSaveSpeed({ check, fresh, evaluate, send, click, waitFor, readState });
   keepDrafts = false;
-  if (runs('usability')) await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset });
+  if (runs('usability')) {
+    await checkUsability({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot, holdAsset });
+    await checkDialogPositions({ check, fresh, evaluate, send, click, waitFor });
+  }
   if (runs('features')) {
     await checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkSecondRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });

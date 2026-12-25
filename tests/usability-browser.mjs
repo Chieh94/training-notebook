@@ -434,13 +434,14 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       await evaluate('scrollTo(0, 0)');
       await evaluate(`document.querySelector('[data-item="${id}"] .plan-menu summary').click()`);
       await waitFor(`document.querySelector('[data-item="${id}"] .plan-menu').open && document.querySelectorAll('.plan-menu[open]').length === 1`);
+      // 展開方向在開啟後的下一個畫面決定。
+      await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
     };
     try {
       for (const [width, height] of [[412, 700], [320, 568]]) {
         await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
         for (const id of ['card2', 'card3']) {
           await open(id);
-          await waitFor(`scrollY > 0`);
           assert.equal(await reachable(), true, `${width}x${height} ${id} 打開就看得到移除動作`);
         }
       }
@@ -448,7 +449,6 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       await click('[data-item="card3"] .plan-menu [data-action=move-item]'); await idle();
       await waitFor("!document.querySelector('.plan-save').hidden");
       await open('card2');
-      await waitFor('scrollY > 0');
       assert.equal(await reachable(), true, '有儲存列時也看得到移除動作');
       // 橫放放不下整張選單，往下捲要能碰到最後一項。
       await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });

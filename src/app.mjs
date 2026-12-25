@@ -64,6 +64,15 @@ export const progress = createProgress(view => {
   drawProgress(view);
 });
 const dialog = document.querySelector('#exercise-dialog');
+// 先收鍵盤再開彈窗；同一個彈窗換內容時也從頂端開始看。
+function showDialog(box) {
+  const field = document.activeElement;
+  if (!box.open) {
+    if (field?.matches('input, textarea') && !box.contains(field)) field.blur();
+    box.showModal();
+  }
+  box.scrollTop = 0;
+}
 const historyChartDialog = document.querySelector('#history-chart-dialog');
 const historyEditor = createHistoryChartEditor(historyChartDialog, { escapeHtml: esc, save: saveHistoryChartIds });
 const summaryDialog = document.querySelector('#session-summary');
@@ -279,13 +288,26 @@ function revealWorkoutRow(rowId) {
   element.classList.add('next-workout-row');
   element.scrollIntoView({ block: 'center', behavior: 'instant' });
 }
+// 以可視高度辨識鍵盤，排除單純聚焦（實體鍵盤）與雙指縮放。
+// iPhone 收起鍵盤後可能沒有回報新高度；離開輸入格一段時間就當作已收起，置底列才不會停在半空中。
+const KEYBOARD_CLOSE_MS = 500;
+let lastEditedAt = -Infinity;
+function softKeyboardHeight() {
+  const viewport = window.visualViewport;
+  const height = viewport ? document.documentElement.clientHeight - viewport.height * viewport.scale : 0;
+  const editing = document.activeElement?.matches('input, textarea, select') || performance.now() - lastEditedAt < KEYBOARD_CLOSE_MS;
+  return height > 80 && editing ? height : 0;
+}
 function updateViewportOffsets() {
   const root = document.documentElement;
   const viewport = window.visualViewport;
-  const bottom = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop) : 0;
-  root.style.setProperty('--viewport-bottom', `${bottom}px`);
+  const covered = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop) : 0;
+  // 彈窗一律留在回報的可視範圍內；置底列只在鍵盤真的開著時才往上讓。
+  root.style.setProperty('--covered-bottom', `${covered}px`);
+  root.style.setProperty('--viewport-bottom', `${softKeyboardHeight() ? covered : 0}px`);
   root.style.setProperty('--viewport-top', `${viewport?.offsetTop ?? 0}px`);
 }
+const FLOATING_MENUS_OPEN = ':is(.plan-menu, .plan-tools)[open]';
 let keyboardField = null;
 let lastEditingViewportHeight = 0;
 let userScrolledWhileEditing = false;
@@ -316,22 +338,30 @@ function positionRestControls(viewportResized = false) {
   const root = document.documentElement;
   const viewport = window.visualViewport;
   const input = document.activeElement;
-  // 以可視高度辨識鍵盤，排除單純聚焦（實體鍵盤）與雙指縮放。
-  const keyboardHeight = viewport ? root.clientHeight - viewport.height * viewport.scale : 0;
-  const keyboardOpen = keyboardHeight > 80;
+  const keyboardHeight = softKeyboardHeight();
+  const keyboardOpen = keyboardHeight > 0;
+  const keyboardClosed = !keyboardOpen && root.classList.contains('soft-keyboard');
   root.classList.toggle('soft-keyboard', keyboardOpen);
-  root.style.setProperty('--keyboard-height', `${keyboardOpen ? keyboardHeight : 0}px`);
+  root.style.setProperty('--keyboard-height', `${keyboardHeight}px`);
   const field = keyboardOpen && input?.matches('.session-card :is(input, textarea), #report-profile :is(input, textarea)') ? input : null;
   const newFocus = field !== keyboardField;
   keyboardField = field;
   if (newFocus) userScrolledWhileEditing = false;
-  root.classList.toggle('training-keyboard', Boolean(field?.closest('.session-card')));
+  // 離開輸入格到鍵盤收完之間維持原位，倒數和導覽列不會先跳到畫面中間。
+  const closing = keyboardOpen && root.classList.contains('training-keyboard')
+    && Boolean(main.querySelector('.session-toolbar')) && !input?.matches('main :is(input, textarea)');
+  root.classList.toggle('training-keyboard', closing || Boolean(field?.closest('.session-card')));
   root.style.setProperty('--nav-height', `${bottomNav.offsetHeight}px`);
   root.style.setProperty('--rest-height', `${restBar.offsetHeight}px`);
   const editingProfile = field?.form?.dataset.section === 'personal';
   // 橫向等狹矮畫面放不下倒數與輸入框時，倒數改放在頁尾。
   restBar.classList.toggle('inline-rest', editingProfile && !restBar.hidden &&
     viewport.height < field.offsetHeight + restBar.offsetHeight + bottomNav.offsetHeight + 16);
+  if (keyboardClosed) {
+    const menu = main.querySelector(FLOATING_MENUS_OPEN);
+    if (menu) placeMenu(menu);
+  }
+  if (viewportResized && keyboardOpen && input?.closest('dialog')) input.scrollIntoView({ block: 'nearest' });
   if (!field) return;
   if (editingProfile) {
     scheduleProfileFieldReveal();
@@ -367,7 +397,13 @@ for (const type of ['touchmove', 'wheel']) {
   window.addEventListener(type, () => { userScrolledWhileEditing = true; }, { capture: true, passive: true });
 }
 document.addEventListener('focusin', () => positionRestControls());
-document.addEventListener('focusout', () => requestAnimationFrame(() => positionRestControls()));
+document.addEventListener('focusout', event => {
+  if (event.target.matches('input, textarea, select')) {
+    lastEditedAt = performance.now();
+    setTimeout(positionRestControls, KEYBOARD_CLOSE_MS + 20);
+  }
+  requestAnimationFrame(() => positionRestControls());
+});
 restBar.addEventListener('pointerdown', event => {
   if (document.documentElement.classList.contains('training-keyboard')) event.preventDefault();
 });
@@ -624,7 +660,7 @@ function askTabConflict(conflicts) {
       setSaveStatus('正在保存…');
       resolve(choice);
     };
-    box.showModal();
+    showDialog(box);
   });
 }
 function ensureDraft() {
@@ -869,7 +905,7 @@ function showMeasure(id,scope,key) {
     <p class="hint">${esc(displayExerciseName(move))} · ${t(plan ? (shared ? '同一動作的所有課表卡' : '這張課表卡') : '本次訓練的這張卡')}</p>
     <h2 id="exercise-dialog-title">${t(title)}</h2><div class="unit-choices">${choices.map(([code,label]) => `<button data-action="select-measure" data-value="${code}" aria-pressed="${value === code}">${t(label)} ${value === code ? '✓' : ''}</button>`).join('')}</div>
     <p class="hint">${t(explanation)} ${t(scopeText)}</p>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 
 function setPlanWeightUnit(item,move,value,shared) {
@@ -907,6 +943,7 @@ async function selectMeasure(value) {
       <h2 id="exercise-dialog-title">${t('為什麼改成{unit}？', { unit: t(unitNames[value]) })}</h2><div class="unit-choices">
       <button type="button" data-action="open-unit-fix" data-value="${value}"><span>${t('單位標錯了')}<small>${t('數字不變，課表一起改，舊紀錄可選')}</small></span></button>
       <button type="button" data-action="measure-once" data-value="${value}"><span>${t('只有這次用{unit}', { unit: t(unitNames[value]) })}<small>${t('課表和舊紀錄不變')}</small></span></button></div>`;
+    dialog.scrollTop = 0;
     dialog.querySelector('[data-action=open-unit-fix]').focus();
     return;
   } else await applySessionEdit(switchSessionMeasure(activeSession,id,move,key,value));
@@ -936,8 +973,7 @@ function showUnitFix(move, to) {
       ${archivedUnit(state, target) ? `<p class="hint">${t('一年以前的紀錄只留每週摘要，不會更正。')}</p>` : ''}
       ${blocked ? `<p class="notice error" role="alert">${t('課表有未儲存的草稿，請先回課表儲存')}</p>` : ''}
       <div class="actions end">${cancelButton()}<button type="submit" class="primary" ${blocked ? 'disabled' : ''}>${t('更正')}</button></div></form>`;
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+  showDialog(dialog);
 }
 // 從選單打開時，先列紀錄裡還在用的單位。
 function openUnitFix(move) {
@@ -1235,8 +1271,7 @@ function showPlans() {
         <button type="button" class="quiet plan-edit" data-action="edit-plan-name" data-id="${esc(plan.id)}" aria-label="${esc(t('{name}：改名或刪除', { name: planLabel(plan) }))}">✎</button></div>`;
     }).join('')}</div>
     <button type="button" class="wide-button" data-action="new-plan">${t('＋ 複製目前課表成新的一份')}</button>`;
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+  showDialog(dialog);
 }
 function showPlanName(planId = null) {
   const plan = planId && planList(state).find(entry => entry.id === planId);
@@ -1642,7 +1677,7 @@ function showTarget(exerciseId, series) {
       <label class="field"><span>${t('次數')}</span><input name="value" type="number" inputmode="numeric" min="1" max="999" step="1" required value="${active?.value ?? ''}"></label></div>
       ${past.length ? `<ul class="target-history">${past.map(({ target, date }, index) => `<li><span>✓ ${esc(targetText(target, t))}</span><small>${esc(t('{date} 達成', { date: formatDate(date) }))}</small><button type="button" class="quiet" data-action="remove-past-target" data-index="${index}" aria-label="${esc(t('刪除目標 {target}', { target: targetText(target, t) }))}">×</button></li>`).join('')}</ul>` : ''}
       <div class="actions end">${editing ? `<button type="button" class="danger" data-action="remove-target">${t('刪除')}</button>` : ''}<button type="submit" class="primary">${t('儲存')}</button></div></form>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 async function saveTargets(change) {
   if (dialog.inert) return;
@@ -1746,7 +1781,7 @@ function showChartPoint(element) {
   }
   if (!series.volume && point.rows?.length > 1) metrics = pointRows(point);
   popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
-  popup.showModal();
+  showDialog(popup);
 }
 function renderWeek() {
   const today = localDate();
@@ -1978,7 +2013,7 @@ function showExerciseDialog(move, context) {
         ${inUse ? 'disabled aria-describedby="exercise-in-use"' : ''}>${t('刪除這個動作')}</button>
       ${inUse ? `<small id="exercise-in-use">${t('已用於課表或紀錄')}</small>` : ''}</div>`);
   }
-  dialog.showModal();
+  showDialog(dialog);
 }
 function setPlanRest(item, seconds) {
   const defaultSeconds = exercise(item.exerciseId).restSeconds;
@@ -1998,7 +2033,7 @@ function showAssistanceTarget(item) {
       ${field(item.sets.some(s => !s.warmup) ? '各正式組的實際輔助量' : '第一個正式組的實際輔助量', 'load', '', 'type="number" min="0" step="any" required')}
       ${field('器材級距', 'step', '', 'type="number" min="0" step="any"')}
       <div class="actions end">${cancelButton()}<button type="submit" class="primary">${t('套用')}</button></div></form>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 function showCardEquipment(item) {
   modalContext = { type: 'card-equipment', item };
@@ -2009,7 +2044,7 @@ function showCardEquipment(item) {
       ${field('器材級距', 'step', '', 'type="number" min="0" step="any"')}
       <p class="notice error" role="alert" data-dialog-error hidden></p>
       <div class="actions end">${cancelButton()}<button type="submit" class="primary">${t('套用')}</button></div></form>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 
 function applyDraftPrescription(card, patch) {
@@ -2043,7 +2078,7 @@ function showPlanRestDialog(item, seconds, key = 'restSeconds') {
       ${field('自訂秒數', key, seconds, secondsAttributes)}
       <div class="actions end">${cancelButton()}
         <button type="submit" class="primary">${t('套用')}</button></div></form>`;
-  dialog.showModal();
+  showDialog(dialog);
   const input = dialog.querySelector('input');
   input.addEventListener('input', () => {
     for (const preset of dialog.querySelectorAll('[data-seconds]')) preset.setAttribute('aria-pressed', String(Number(preset.dataset.seconds) === input.valueAsNumber));
@@ -2059,7 +2094,7 @@ function showPlanDrops(item) {
     <form id="plan-drops-form" class="stack">${controls || `<p>${t('尚未設定正式組數')}</p>`}
     <div class="actions end">${cancelButton()}
       ${sets.length ? `<button type="submit" class="primary">${t('套用')}</button>` : ''}</div></form>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 
 function planItem(days, day, id) {
@@ -2170,7 +2205,7 @@ function showProgressionPreferences(day, card) {
       <label class="field"><span>${t('調整方式')}</span><select name="preferredPath">${options({weight:'加重',reps:'加反覆'},card.autoProgression ?? 'weight')}</select></label>
       <div class="actions end">${cancelButton()}<button class="primary" type="submit">${t('套用')}</button></div></form>`;
   updateAutomaticControl(dialog.querySelector('form'));
-  dialog.showModal();
+  showDialog(dialog);
 }
 
 function renderPlanSuggestion(draft) {
@@ -2300,7 +2335,7 @@ function showProgressionPreview(day, id) {
   if (paths) selectProgressionPath(form, choices.some(choice => choicePath(choice) === draft.autoProgression) ? draft.autoProgression : choicePath(choices[0]));
   else if (transition) updateTransitionPreview(form, true);
   else if (choices.length) updateChoicePreview(form);
-  dialog.showModal();
+  showDialog(dialog);
 }
 
 function transitionInput(form, choice) {
@@ -2523,7 +2558,7 @@ function showSessionOptions(itemId, page = 'main') {
   }
   dialog.innerHTML = `${closeButton()}
     <p class="hint">${esc(displayExerciseName(move))} · ${t('本次訓練')}</p><h2 id="exercise-dialog-title">${t(titles[page])}</h2>${content}`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 function renderRecentSessions(move) {
   const list = recentSessions(state, move.id, activeSession);
@@ -2635,7 +2670,7 @@ function showExerciseMatches(matches, name, context) {
       <p class="notice error" role="alert" data-dialog-error hidden></p>
       <div class="actions end">${cancelButton()}
         <button type="submit" class="primary">${context.type === 'extra' ? t('加一組') : t('選擇動作')}</button></div></form>`;
-  dialog.showModal();
+  showDialog(dialog);
 }
 async function addByName(name, context) {
   const clean = name.trim(); if (!clean) return;
@@ -2788,7 +2823,7 @@ function showSessionSummary(summary) {
     ${summary.bodyweight == null ? '' : `<p>${t('體重 {value} kg',{value:summary.bodyweight})}</p>`}
     ${adjustable ? `<button type="button" class="rule-line" data-action="summary-plan">${esc(t('{count} 個動作可調整', { count: adjustable }))} ›</button>` : ''}
     <div class="actions end"><button type="button" class="primary" data-action="close-summary">${t('好')}</button></div>`;
-  if (!summaryDialog.open) summaryDialog.showModal();
+  showDialog(summaryDialog);
 }
 summaryDialog.addEventListener('cancel', event => {
   event.preventDefault();
@@ -3037,19 +3072,32 @@ document.addEventListener('pointerdown', event => {
 }, { capture: true, passive: true });
 // P310：記住「過去的訓練」上次是展開或收合。
 function historyListOpen() { try { return timerSourceStorage?.getItem('training-notebook-history-list-open') === '1'; } catch { return false; } }
-// 一次只開一張選單，並捲到整張選單都在底部列上方；動作名稱仍留在畫面內。
-function revealPlanMenu(menu) {
-  for (const other of main.querySelectorAll('.plan-menu[open]')) if (other !== menu) other.open = false;
-  const list = menu.querySelector('div');
-  const docks = [bottomNav, restBar, main.querySelector('.plan-save')].filter(dock => dock?.offsetHeight);
-  const limit = Math.min(innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
+// 選單往放得下的那一邊展開，不捲動頁面；上下都放不下時才捲到底部列上方。
+function placeMenu(menu) {
+  const list = menu.querySelector('div'), viewport = window.visualViewport;
+  menu.classList.remove('opens-up');
+  const docks = [bottomNav, restBar, main.querySelector('.plan-save')]
+    .filter(dock => dock?.offsetHeight && getComputedStyle(dock).position === 'fixed');
+  const top = (viewport?.offsetTop ?? 0) + 8;
+  const limit = Math.min(viewport ? viewport.offsetTop + viewport.height : innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
   list.style.setProperty('--menu-clearance', `${innerHeight - limit}px`);
   const hidden = list.getBoundingClientRect().bottom - limit;
-  const room = menu.getBoundingClientRect().top - 8;
-  if (hidden > 0 && room > 0) window.scrollBy(0, Math.min(hidden, room));
+  if (hidden <= 0) return;
+  const { top: start, bottom: end } = menu.getBoundingClientRect();
+  if (Math.min(start, start + limit - end) - top >= list.offsetHeight) {
+    menu.classList.add('opens-up');
+    if (end > limit) window.scrollBy(0, end - limit);
+  }
+  else if (start > top) window.scrollBy(0, Math.min(hidden, start - top));
+}
+// 一次只開一張選單；選單和鍵盤不同時佔畫面。
+function openMenu(menu) {
+  for (const other of main.querySelectorAll(FLOATING_MENUS_OPEN)) if (other !== menu) other.open = false;
+  if (document.activeElement?.matches('input, textarea')) document.activeElement.blur();
+  placeMenu(menu);
 }
 main.addEventListener('toggle', event => {
-  if (event.target.open && event.target.matches('.plan-menu')) revealPlanMenu(event.target);
+  if (event.target.matches(FLOATING_MENUS_OPEN)) openMenu(event.target);
   if (event.target.id === 'plan-overview') planOverviewOpen = event.target.open;
   if (event.target.id === 'history-list') { try { timerSourceStorage?.setItem('training-notebook-history-list-open', event.target.open ? '1' : '0'); } catch {} }
   if (tab === 'plan' && event.target.id === 'plan-export' && event.target.open) {
@@ -3090,7 +3138,7 @@ function showPlanReply() {
   for (const day of planDraft) if (replyEntries.some(entry => entry.day === day.day)) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
   modalContext = { type: 'plan-reply', draft: planDraft };
   renderPlanReply();
-  dialog.showModal();
+  showDialog(dialog);
 }
 function renderPlanReply(skipped = new Set()) {
   replyChanges = planReplyChanges(replyEntries, { days: planDraft, state, exerciseOf: draftExercise, newId: uid, defaults: progressionDraft });
@@ -3140,8 +3188,7 @@ function showPlanVersions() {
     <div class="version-row">${line({ date: active.effectiveDate, days: active.days.length, sets: formalSetCount(active.days) })}<span class="muted">${t('目前')}</span></div>
     ${versions.map(version => `<button type="button" class="version-row" data-action="show-plan-version" data-id="${esc(version.id)}">${line(version)}<span aria-hidden="true">›</span></button>`).join('')}</div>
     ${versions.length ? '' : `<p class="empty">${t('沒有以前的版本')}</p>`}`;
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+  showDialog(dialog);
 }
 function describeDifference({ action, card, cardMove, move, after, from, to }) {
   if (action === 'order') return `<em>${t('動作順序')}</em>`;
@@ -3168,7 +3215,7 @@ function showDayEditor() {
       ${added <= 7 ? `<option value="${added}">${t('新增{day}', { day: dayName(added) })}</option>` : ''}</select></label>
       <p class="hint" ${planDraft.length > 1 ? '' : 'hidden'}>${t('會取代那天目前的動作和名稱。')}</p>
       <div class="actions end"><button type="submit">${t('複製')}</button></div></form>`;
-  dialog.showModal(); dialog.scrollTop = 0;
+  showDialog(dialog);
 }
 function requireDayEditor() {
   const { type, draft, day } = modalContext;
@@ -3208,7 +3255,7 @@ function showPlanAdjust() {
       <label class="adjust-choice"><input type="radio" name="type" value="weight"><span>${t('重量乘上')}</span><input name="percent" type="number" inputmode="numeric" min="10" max="200" step="1" aria-label="${t('重量百分比')}"><span>%</span></label>
       <div id="adjust-changes" class="adjust-changes"></div>
       <div class="actions end"><button type="submit" class="primary">${t('放進課表草稿')}</button></div></form>`;
-  dialog.showModal(); dialog.scrollTop = 0;
+  showDialog(dialog);
   previewPlanAdjust(dialog.querySelector('form'));
 }
 function previewPlanAdjust(form) {
@@ -3373,7 +3420,7 @@ document.addEventListener('click', async event => {
     if (action === 'plan-unit-fix') { openUnitFix(draftMove(draftItem(id))); return; }
     if (action === 'rpe-help') {
       dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('什麼是 RPE？')}</h2>${[10,9,8,7,6].map(n => `<p class="rpe-level"><b>RPE ${n}</b> ${n === 10 ? t('已無法再做') : t('還能做 {count} 次',{count:10-n})}</p>`).join('')}<p class="hint">${t('可留白或填半分。點組號可標記或取消失敗。')}</p><p class="hint">${t('步數、秒數與距離型動作，填寫主觀吃力程度。')}</p><button class="primary" data-action="close-dialog">${t('知道了')}</button>`;
-      dialog.showModal();return;
+      showDialog(dialog);return;
     }
     if (action === 'keep-awake') {
       void keepAwake.set(!keepAwake.enabled());
@@ -3428,13 +3475,13 @@ document.addEventListener('click', async event => {
       const equipment = sessionEquipment(sessionItemExercise(id), id);
       plateDialog.querySelector('[data-zone-field]').innerHTML = equipment ? equipmentZoneField(equipment) : '';
       plateDialog.querySelector('[name=plateTarget]').value = weight?.value ?? '';
-      renderPlateResult(); plateDialog.showModal(); return;
+      renderPlateResult(); showDialog(plateDialog); return;
     }
     if (action === 'open-dumbbell') {
       const scope = button.dataset.scope;
       if (!(scope === 'plan' ? validPlan() : valid(main,invalidSessionFields))) return;
       Object.assign(dumbbellDialog.dataset,{scope, rowId:id, itemId:scope === 'plan' ? button.closest('[data-item]').dataset.item : button.closest('[data-item-id]').dataset.itemId});
-      renderDumbbellPicker(); dumbbellDialog.showModal();return;
+      renderDumbbellPicker(); showDialog(dumbbellDialog);return;
     }
     if (action === 'close-dumbbell') { dumbbellDialog.close(); return; }
     if (action === 'manual-dumbbell' || action === 'new-stock-weight') {
@@ -3524,7 +3571,7 @@ document.addEventListener('click', async event => {
         const move = item ? core.planExercise(exercise(item.exerciseId), item, state) : null;
         dialog.innerHTML = ruleEditor(progressionDraft, item, esc(displayExerciseName(move)), move, tab === 'profile', state);
         if (item) dialog.querySelector('h2').insertAdjacentHTML('afterend', ruleNotes(selectedPlanDay, item));
-        dialog.showModal();
+        showDialog(dialog);
       }
       return;
     }
@@ -3739,7 +3786,7 @@ document.addEventListener('click', async event => {
         <form id="rack-form" class="stack">${field(perSet ? '槓位（孔）' : '架位', 'rack', position, `type="number" inputmode="numeric" min="0" max="${Number.MAX_SAFE_INTEGER}" step="1"`)}
           <p class="error" data-dialog-error role="alert" hidden></p>
           <div class="actions end">${cancelButton()}<button type="submit" class="primary">${t('儲存')}</button></div></form>`;
-      dialog.showModal();
+      showDialog(dialog);
       dialog.querySelector('[name=rack]').select();
     }
     if (action === 'close-dialog' && !dialogBusy()) dialog.close();
