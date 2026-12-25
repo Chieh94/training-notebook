@@ -103,6 +103,14 @@ async function exchangeGoogle() {
     return error.messageKey || 'Google 登入沒有完成，請再試一次。';
   }
 }
+// 從首頁按的登入，回來時留在首頁；要選帳號資料時才帶到登入頁。
+const LOGIN_FROM_HOME_KEY = 'training-notebook-login-from-home';
+function rememberLoginPage(fromHome) {
+  try { if (fromHome) sessionStorage.setItem(LOGIN_FROM_HOME_KEY, '1'); else sessionStorage.removeItem(LOGIN_FROM_HOME_KEY); } catch {}
+}
+function takeLoginFromHome() {
+  try { const found = sessionStorage.getItem(LOGIN_FROM_HOME_KEY) === '1'; sessionStorage.removeItem(LOGIN_FROM_HOME_KEY); return found; } catch { return false; }
+}
 const googleExchange = googleCallback && !loginReturn?.failed ? exchangeGoogle() : null;
 window.addEventListener('pagehide', event => {
   if (googleExchange && !event.persisted) cloudApi.finishGoogleSync('interrupted');
@@ -864,7 +872,7 @@ function renderTraining() {
   return `<section class="card hero home-hero">${latest ? resumeHero(latest) : start}</section>
     ${latest ? `<details class="new-training"><summary>${t('改開新的訓練（{day}）', {day:esc(dayTitle(next, homeDay.name))})}</summary><div class="card hero">${start}</div></details>` : ''}
     <div class="home-edit"><button type="button" data-action="go-plan">✎ ${t('編輯這天課表')}</button></div>
-    ${state.sessions.length || state.archive ? '' : `<div id="home-login" class="home-edit" ${cloudApi.getSession() ? 'hidden' : ''}><button type="button" data-action="open-login">${t('以前用過？登入取回紀錄')}</button></div>`}
+    ${cloudUI.renderHomeLogin(Boolean(cloudApi.getSession()))}
     ${older.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${older.map(session =>
       `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`
@@ -3358,6 +3366,7 @@ document.addEventListener('click', async event => {
     if (button.dataset.action === 'cloud-google' && pendingInputMessage()) {
       notify('請先儲存目前的修改，再用 Google 登入。', true); return;
     }
+    if (button.dataset.action === 'cloud-google') rememberLoginPage(Boolean(button.closest('#home-login')));
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
     if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); return; }
     const action = button.dataset.action, id = button.dataset.id;
@@ -3524,7 +3533,6 @@ document.addEventListener('click', async event => {
     if (action === 'remove-dumbbell' || action === 'remove-kettlebell') button.remove();
     if (action === 'chart-point') { showChartPoint(button); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
-    if (action === 'open-login') { tab = 'profile'; settingsPage = 'cloud'; render(); }
     if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); }
     if (action === 'exercise-list' || action === 'choose-plan-exercise') {
       startExerciseList(action === 'choose-plan-exercise');
@@ -4461,6 +4469,7 @@ async function onlyOpenTab(locks = navigator.locks) {
 async function initialize() {
   let firstLogin;
   let syncResult = 'interrupted', choice = false;
+  const fromHome = googleExchange && takeLoginFromHome();
   try {
     store = await openStore();
     // 在背景的分頁也先換上最新資料；同步狀態等回到這一頁再更新。
@@ -4476,7 +4485,7 @@ async function initialize() {
     if (recovered) refreshRest();
     savedProfile = state.profile;
     if (googleExchange) {
-      tab = 'profile'; settingsPage = 'cloud';
+      if (!fromHome) { tab = 'profile'; settingsPage = 'cloud'; }
       cloudUI.setLoginState(true);
       if (!initial.sync.accountId && navigator.onLine && loginReturn?.confirmFirst()) firstLogin = progress.open('login');
       else loginReturn?.finish();
@@ -4515,7 +4524,9 @@ async function initialize() {
         }
       },
       onConflict: value => { if (starting && value) { choice = true; loginReturn?.mark('conflict'); } cloudUI.onConflict(value); },
-      onAccountSwitch: value => { if (starting && value) { choice = true; loginReturn?.mark('accountChoice'); } cloudUI.onAccountSwitch(value); },
+      onAccountSwitch: value => { if (starting && value) { choice = true; loginReturn?.mark('accountChoice'); }
+        if (fromHome && starting && value && tab === 'training' && !activeSession) { tab = 'profile'; settingsPage = 'cloud'; render(); }
+        cloudUI.onAccountSwitch(value); },
       onData: next => {
         const kept = draftsUntouched() ? currentDrafts() : null;
         resetViewAfterImport(next); backups = [];
@@ -4545,6 +4556,7 @@ async function initialize() {
       const completed = await syncController.start({ syncCloud: syncCloud && !loginReturn?.failed,
         firstLogin: syncCloud && !duplicateReturn ? firstLogin : null });
       syncResult = choice ? 'choice' : completed ? 'complete' : 'interrupted';
+      if (fromHome && syncController.getSnapshot().emptyCloud && !state.sessions.length && !state.archive) notify('登入時這個帳號的雲端沒有紀錄。如果以前用過，可能是用別的帳號登入。');
       if (googleExchange && syncResult === 'interrupted' && !duplicateReturn && !loginError) loginReturn?.mark('syncError');
     }
     catch (error) { loginReturn?.mark('syncError'); notify(error.message, true); }

@@ -5,7 +5,6 @@ export const cloudStrings = {
   '請更新 App': ['Update the app', 'アプリを更新'],
   '需重新登入': ['Sign in again', '再ログインが必要'],
   '已登出，新紀錄只存在這台。點這裡重新登入': ['Signed out. New records stay on this device only. Tap to sign in again', 'ログアウトしました。新しい記録はこの端末にのみ保存されます。タップして再ログイン'],
-  '以前用過？登入取回紀錄': ['Sign in to restore records', 'ログインして記録を復元'],
   '登入時這個帳號的雲端沒有紀錄。如果以前用過，可能是用別的帳號登入。': ['This account had no cloud records when you signed in. If you have used the app before, you may have signed in with a different account.', 'ログイン時、このアカウントのクラウドには記録がありませんでした。以前使ったことがある場合は、別のアカウントでログインしていた可能性があります。'],
   '原帳號的紀錄仍在雲端，用原帳號登入就能取回。': ['Records from the original account are still in the cloud. Sign in with that account to restore them.', '元のアカウントの記録はクラウドに残っています。元のアカウントでログインすると復元できます。'],
   '取消並登出': ['Cancel and sign out', 'キャンセルしてログアウト'],

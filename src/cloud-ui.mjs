@@ -7,9 +7,12 @@ const dateText = value => value ? new Date(value).toLocaleString(document.docume
 // 聊天與社群 App 內建的瀏覽器有自己的儲存空間，Google 也不允許在裡面登入。
 export const embeddedBrowser = userAgent => /\bLine\/|FBAN\/|FBAV\/|FB_IAB|Instagram|; wv\)/.test(userAgent);
 
+// 顏色與形狀依 Google 品牌規範，不能改。
+const googleMark = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+
 export function createCloudUI({ getController, beforeAction, onError }) {
   let snapshot = { status: '待同步', account: null, lastSyncedAt: null, busy: false, error: null };
-  let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authAction = null, formError = null;
+  let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authAction = null, formError = null, googleError = null;
   let googleNavigation = false;
   const action = (name, label, disabled = false) => `<button type="button" data-action="cloud-${name}" ${disabled ? 'disabled' : ''}>${esc(t(label))}</button>`;
   // 驗證成功後，首次同步完成前可能仍帶著上次的狀態文字；以這次錯誤與選擇判斷。
@@ -17,8 +20,17 @@ export function createCloudUI({ getController, beforeAction, onError }) {
 
   function setLoginState(pending, error = null) {
     authAction = pending ? 'google' : null;
-    formError = error;
+    formError = googleError = error;
     paint();
+  }
+
+  // 首頁的快速登入；內建瀏覽器不能用 Google 登入，上方已提示改用別的瀏覽器。
+  function homeLoginContents() {
+    return `<button type="button" class="google-button" data-action="cloud-google" ${snapshot.busy || authAction ? 'disabled' : ''}>${googleMark}<span>${t(authAction === 'google' ? '登入中…' : '用 Google 登入')}</span></button>${googleError ? `<p class="cloud-error" role="alert">${esc(t(googleError))}</p>` : ''}`;
+  }
+  function renderHomeLogin(signedIn) {
+    if (embeddedBrowser(navigator.userAgent)) return '';
+    return `<div id="home-login" ${signedIn ? 'hidden' : ''}>${homeLoginContents()}</div>`;
   }
 
   function renderConflict() {
@@ -76,7 +88,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     if (note) note.outerHTML = cloudNote();
     const headerStatus = document.querySelector('#header-cloud-status');
     const homeLogin = document.querySelector('#home-login');
-    if (homeLogin) homeLogin.hidden = Boolean(snapshot.account) || snapshot.status === '需重新登入';
+    if (homeLogin) { homeLogin.hidden = Boolean(snapshot.account); homeLogin.innerHTML = homeLoginContents(); }
     headerStatus.hidden = !snapshot.account || loginSyncPending();
     headerStatus.textContent = t(snapshot.status);
     headerStatus.classList.toggle('error', ['失敗', '需重新登入', '請更新 App'].includes(snapshot.status));
@@ -107,6 +119,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   return {
     render: () => `<section class="card" id="cloud-panel">${contents()}</section>`,
     renderConflict,
+    renderHomeLogin,
     cloudNote,
     scrollToConflict,
     setLoginState,
@@ -161,7 +174,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
       if (!['cloud-email-form', 'cloud-code-form'].includes(form.id)) return false;
       if (authAction || snapshot.busy || snapshot.account) return true;
       const values = new FormData(form);
-      authAction = form.id === 'cloud-email-form' ? 'otp' : 'login'; formError = null;
+      authAction = form.id === 'cloud-email-form' ? 'otp' : 'login'; formError = googleError = null;
       if (form.id === 'cloud-email-form') email = String(values.get('email')).trim();
       paint();
       try {

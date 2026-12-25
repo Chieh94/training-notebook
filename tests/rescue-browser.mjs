@@ -209,6 +209,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await reload('#start-form'); await waitFor(async () => /已登出，新紀錄只存在這台/.test(await alert()));
     assert.equal((await readState()).sessions.length, 2);
     assert.equal(await fits(), true);
+    assert.equal(await evaluate("document.querySelector('#home-login').hidden"), false, '被登出且有紀錄時也能從首頁登入');
     await screenshot('signed-out-alert.png');
     await click('#sync-alert'); await waitFor("document.querySelector('[data-action=cloud-google]')");
     fixture.faults.length = 0;
@@ -219,7 +220,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await waitFor("document.querySelector('#home-login:not([hidden])')");
     assert.equal(await fits(), true);
     await screenshot('home-login.png');
-    await click('[data-action=open-login]');
+    await click('[data-tab=profile]'); await click('[data-section=cloud]');
     await waitFor("document.querySelector('#cloud-email-form')");
     await evaluate("(()=>{const f=document.querySelector('#cloud-email-form');f.email.value='a@example.test';f.requestSubmit()})()");
     await waitFor("document.querySelector('#cloud-code-form')");
@@ -247,6 +248,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
       await reload('#start-form');
       assert.match(await evaluate("document.querySelector('#embedded-browser').innerText"), /Chrome 或 Safari/);
       assert.equal(await fits(), true);
+      assert.equal(await evaluate("document.querySelector('#home-login')"), null, '內建瀏覽器不顯示 Google 登入');
       await screenshot('embedded-browser.png');
     } finally { await send('Emulation.setUserAgentOverride', { userAgent: agent }); }
   }));

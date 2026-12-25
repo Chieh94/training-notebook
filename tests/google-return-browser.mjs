@@ -17,6 +17,11 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
     await click('[data-section=cloud]');
     await waitFor("document.querySelector('[data-action=cloud-google]')");
   };
+  const cloudLogout = async () => {
+    await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=cloud]')");
+    await click('[data-section=cloud]'); await waitFor(finished);
+    await click('[data-action=cloud-logout]'); await waitFor("document.querySelector('[data-action=cloud-google]')");
+  };
   const start = async () => { await cloud(); await click('[data-action=cloud-google]'); };
   const checkEarly = async () => {
     try { await waitFor(open, 5000); }
@@ -307,5 +312,56 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
       assert.equal(await evaluate("document.querySelector('#cloud-status').textContent"), '已同步');
       assert.equal(await evaluate(logs + ".some(r => 'conflict' in r.steps || 'timeout' in r.steps)"), false);
     } finally { app.release(); }
+  }));
+
+  const homeButton = "document.querySelector('#home-login:not([hidden]) [data-action=cloud-google]:not(:disabled)')";
+  const homeLogin = async () => { await waitFor(homeButton); await click('#home-login [data-action=cloud-google]'); };
+  const onHome = "Boolean(document.querySelector('#start-form') && !document.querySelector('#cloud-panel'))";
+
+  await check('P430 首頁按一下就用 Google 登入，回來留在首頁並取回紀錄，登入後按鈕消失', () => cold(async () => {
+    const before = exchanges(), app = holdAsset('/src/app.mjs');
+    try {
+      await homeLogin(); await waitFor(() => app.received); await checkEarly();
+      app.release();
+      await waitFor(onHome + " && document.querySelector('#header-cloud-status').textContent === '已同步' && !" + open);
+      assert.equal(await evaluate("document.querySelector('#home-login').hidden"), true);
+      assert.equal(await evaluate("document.querySelector('#notice').hidden"), true);
+      assert.equal(exchanges(), before + 1);
+      assert.equal(await evaluate("sessionStorage.getItem('training-notebook-login-from-home')"), null);
+    } finally { app.release(); }
+  }));
+
+  await check('P430 首頁登入沒完成時在按鈕下方說明，可再按一次', () => cold(async () => {
+    fixture.googleAccount = null;
+    try {
+      await homeLogin();
+      await waitFor(onHome + " && document.querySelector('#home-login .cloud-error')?.textContent === 'Google 登入沒有完成，請再試一次。'");
+      await screenshot('home-google-error.png');
+    } finally { fixture.googleAccount = 'a'; }
+    await homeLogin();
+    await waitFor(onHome + " && document.querySelector('#header-cloud-status').textContent === '已同步'");
+    assert.equal(await evaluate("document.querySelector('#home-login').hidden"), true);
+  }));
+
+  await check('P430 從首頁登入到空帳號會留在首頁說明可能用了別的帳號', () => cold(async () => {
+    const kept = new Map(fixture.rows); fixture.rows.clear();
+    try {
+      await homeLogin();
+      await waitFor(onHome + " && /可能是用別的帳號登入/.test(document.querySelector('#notice').textContent)");
+      assert.equal(await evaluate("document.querySelector('#notice').hidden"), false);
+    } finally { fixture.rows.clear(); for (const [key, row] of kept) fixture.rows.set(key, row); }
+  }));
+
+  await check('P430 從首頁換成另一個帳號時帶到登入頁選擇', () => cold(async () => {
+    await homeLogin();
+    await waitFor(onHome + " && document.querySelector('#header-cloud-status').textContent === '已同步' && !" + open);
+    await cloudLogout();
+    await click('[data-tab=training]');
+    fixture.googleAccount = 'b';
+    try {
+      await homeLogin();
+      await waitFor("document.querySelector('#cloud-account-choice')");
+      assert.equal(await evaluate("Boolean(document.querySelector('#cloud-panel'))"), true);
+    } finally { fixture.googleAccount = 'a'; }
   }));
 }
