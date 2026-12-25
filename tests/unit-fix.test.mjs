@@ -134,3 +134,14 @@ test('P408 一邊更正單位、另一邊同時多練一場：合併後兩邊都
     checked(correctUnits(result, target, [unitFixSessions(result, target)[0].session.id]).state);
   }
 });
+
+test('訓練日取名後（格式 28）更正單位，名稱與格式都保留', () => {
+  let { state, target } = plan('腿彎舉');
+  const days = structuredClone(currentProgram(state).days); days[0].name = '腿';
+  state = train(reviseProgram(state, days, '2026-12-02'), '2026-12-03');
+  const fixed = checked(correctUnits(state, target, state.sessions.map(session => session.id)).state);
+  assert.equal(fixed.schemaVersion, 28);
+  assert.deepEqual(currentProgram(fixed).days.map(day => day.name), ['腿', undefined, undefined]);
+  assert.equal(fixed.programs.find(program => program.id === fixed.sessions[0].programId).days[0].name, '腿');
+  assert.deepEqual(loads(fixed.sessions[0]), ['lb,40,lb,40,met', 'lb,40,lb,40,met', 'lb,40,lb,40,met']);
+});
