@@ -43,7 +43,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       const layout = await evaluate(`(() => {
         const form=document.querySelector('#start-form'), card=form.closest('.card').getBoundingClientRect();
         const items=Array.from(form.querySelectorAll('select,input[type=date],[data-action=go-plan]'), el=>el.getBoundingClientRect());
-        return {fit:document.documentElement.scrollWidth <= innerWidth && items.every(r=>r.left>=card.left && r.right<=card.right+1), top:items.map(r=>r.top+r.height/2)};
+        return {fit:scroller.scrollWidth <= innerWidth && items.every(r=>r.left>=card.left && r.right<=card.right+1), top:items.map(r=>r.top+r.height/2)};
       })()`);
       assert.ok(layout.fit, String(width));
       assert.ok(layout.top[0] !== layout.top[1], '日期在換訓練日上方');
@@ -153,7 +153,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const body = lines.map(line => sourceText(strings[line], { save: strings['儲存課表'] })).join('\n');
     assert.equal(await evaluate("document.querySelector('.guide-body')?.innerText ?? null"), lines.length ? body : null);
   }
-  const bottom = () => evaluate('new Promise(resolve => { window.scrollTo(0, document.scrollingElement.scrollHeight); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
+  const bottom = () => evaluate('new Promise(resolve => { scroller.scrollTo(0, scroller.scrollHeight); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
   async function tap(selector, pointer = 'touch') {
     const center = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)}), r = el.getBoundingClientRect();
@@ -227,7 +227,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       return { height:b.height, above:b.top-card.bottom, below:nav.getBoundingClientRect().top-b.bottom,
         inset:b.left-document.querySelector('.home-hero').getBoundingClientRect().left,
         font:css.fontSize, background:css.backgroundColor, singleLine:entry.scrollWidth===entry.clientWidth && css.whiteSpace==='nowrap',
-        reachable:[last,entry,...nav.querySelectorAll('button')].every(hit), fits:document.documentElement.scrollWidth===innerWidth };
+        reachable:[last,entry,...nav.querySelectorAll('button')].every(hit), fits:scroller.scrollWidth===innerWidth };
     })()`);
     assert.equal(geometry.height, 40);
     assert.equal(geometry.font, '16px');
@@ -265,7 +265,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         const layout = await checkEntryLayout();
         if (hasSessions) {
           const fromBottom = await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top");
-          const distance = await evaluate("new Promise(resolve=>{const y=scrollY; window.scrollBy(0,-48); requestAnimationFrame(()=>resolve(y-scrollY));})");
+          const distance = await evaluate("new Promise(resolve=>{const y=scroller.scrollTop; scroller.scrollBy(0,-48); requestAnimationFrame(()=>resolve(y-scroller.scrollTop));})");
           assert.ok(distance >= 47);
           assert.equal(await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top"), fromBottom);
           await bottom();

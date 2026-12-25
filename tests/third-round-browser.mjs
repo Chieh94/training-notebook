@@ -6,7 +6,7 @@ import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkThirdRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
   const { load, tab, idle, text, count, closed, fits, pageFits, pick, narrow } = pageHelpers({ evaluate, send, click, waitFor });
-  const show = async (selector, name) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }); window.scrollBy(0, -70)`); await screenshot(name); };
+  const show = async (selector, name) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }); scroller.scrollBy(0, -70)`); await screenshot(name); };
 
   await check('訓練中看得到目標與當天備註：做到當下打勾，摘要列出；引體向上可設目標', () => fresh(async () => {
     const state = trainedState(0, 4), pull = state.exercises.find(move => move.name === '引體向上');

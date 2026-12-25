@@ -38,7 +38,7 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     await fill('#plan-name-form [name=name]', '旅館'); await click('#plan-name-form [type=submit]');
     await waitFor("!document.querySelector('dialog[open]')"); await idle();
     await narrow(async lang => {
-      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, lang);
+      assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true, lang);
       await click('[data-action=choose-plan]'); assert.equal(await fits('dialog[open]'), true, lang);
       await click('dialog[open] [data-action=edit-plan-name][data-id=plan-2]'); assert.equal(await fits('dialog[open]'), true, lang);
       await click('dialog[open] .close');
@@ -95,7 +95,7 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     const show = async name => { await evaluate("document.querySelector('.history-chart').scrollIntoView()"); await screenshot(name); };
     await show('target.png');
     await narrow(async lang => {
-      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, lang);
+      assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true, lang);
       await click(button); assert.equal(await fits('dialog[open]'), true, lang); await click('dialog[open] .close');
     });
     // 今天做到了。

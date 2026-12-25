@@ -33,7 +33,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
     const visible = async (expected, forbidden) => {
       const text = await evaluate('document.body.innerText');
       assert.match(text, expected); assert.doesNotMatch(text, forbidden);
-      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+      assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     };
     await seed(state);
     await screenshot('v73-showcase-home.png');

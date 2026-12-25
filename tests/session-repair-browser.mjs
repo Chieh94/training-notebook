@@ -102,7 +102,7 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
         if (Math.max(...rects.map(rect => rect.top)) >= Math.min(...rects.map(rect => rect.bottom))) errors.push(unit + ' 換行');
       }
     }
-    if (document.documentElement.scrollWidth > innerWidth) errors.push('水平溢出');
+    if (scroller.scrollWidth > innerWidth) errors.push('水平溢出');
     return errors;
   })()`);
 
@@ -126,7 +126,7 @@ export async function checkSessionRepair({ check, evaluate, send, waitFor, click
       await evaluate(`(async () => {
         await document.fonts.ready;
         const card = document.querySelector('.session-card'), bar = document.querySelector('.session-toolbar');
-        window.scrollTo(0, Math.max(0, card.getBoundingClientRect().top + scrollY - bar.offsetHeight - 5));
+        scroller.scrollTo(0, Math.max(0, card.getBoundingClientRect().top + scroller.scrollTop - bar.offsetHeight - 5));
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       })()`);
       await screenshot(filename);

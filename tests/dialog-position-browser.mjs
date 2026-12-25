@@ -88,16 +88,16 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
       await evaluate(`(() => { document.querySelector('[data-tested]')?.removeAttribute('data-tested');
         const menu = [...document.querySelectorAll('.plan-menu')].at(${up ? -1 : 0}); menu.dataset.tested = '';
         const nav = document.querySelector('.bottom-nav').getBoundingClientRect().top;
-        window.scrollTo(0, ${up ? "scrollY + menu.getBoundingClientRect().bottom - nav + 20" : 0}); })()`);
-      const before = await evaluate('scrollY');
+        scroller.scrollTo(0, ${up ? "scroller.scrollTop + menu.getBoundingClientRect().bottom - nav + 20" : 0}); })()`);
+      const before = await evaluate('scroller.scrollTop');
       await click('[data-tested] summary');
       await wait(60);
       await inView('[data-tested] > div', up ? '往上' : '往下');
       assert.equal(await evaluate("document.querySelector('[data-tested]').classList.contains('opens-up')"), up);
-      assert.equal(await evaluate('scrollY'), before);
+      assert.equal(await evaluate('scroller.scrollTop'), before);
       await evaluate("document.querySelector('[data-tested]').open = false");
     }
-    await evaluate("window.scrollTo(0, 0); document.querySelector('.plan-grid input[type=number]').focus()");
+    await evaluate("scroller.scrollTo(0, 0); document.querySelector('.plan-grid input[type=number]').focus()");
     await viewport(465);
     await click('.plan-menu summary');
     await wait(60);
@@ -107,5 +107,30 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     await click('.plan-menu[open] [data-action=progression-item]');
     assert.equal((await inView('#exercise-dialog', await text('#exercise-dialog h2'))).scroll, 0);
     await click('[data-action=close-dialog]');
+  }));
+
+  // iOS 26 會讓 position: fixed 的元素跟著文件位移（WebKit 297779），電腦瀏覽器重現不了，所以守住結構。
+  await check('整份文件不捲動；導覽列、倒數、儲存列與彈窗都不用 position: fixed', () => fresh(async () => {
+    const still = async label => {
+      const page = await evaluate(`(() => { scroller.scrollTo(0, scroller.scrollHeight); window.scrollTo(0, 500);
+        const root = document.scrollingElement, nav = document.querySelector('.bottom-nav').getBoundingClientRect();
+        return { scrolls: root.scrollHeight > root.clientHeight || window.scrollY > 0, gap: innerHeight - nav.bottom,
+          fixed: [...document.querySelectorAll('.app-shell *, dialog')].filter(item => item.offsetHeight && getComputedStyle(item).position === 'fixed').map(item => item.id || item.className) }; })()`);
+      assert.deepEqual(page, { scrolls: false, gap: 0, fixed: [] }, label);
+    };
+    for (const name of ['training', 'plan', 'history', 'profile']) { await tab(name); await still(name); }
+    await tab('plan');
+    await click('.plan-menu summary');
+    await still('課表選單');
+    await click('.plan-menu[open] [data-action=progression-item]');
+    await still('課表彈窗');
+    await click('[data-action=close-dialog]');
+    await tab('training');
+    await start();
+    await evaluate(`(() => { const input = document.querySelector('.session-row input[data-actual=value]'); input.value = '5';
+      for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true })); })()`);
+    await click('[data-action=confirm-row]');
+    await waitFor("!document.querySelector('#rest-bar').hidden");
+    await still('休息倒數');
   }));
 }

@@ -63,6 +63,8 @@ export const progress = createProgress(view => {
   if (starting && view?.kind === 'login' && loginStages[view.value]) loginReturn?.mark(loginStages[view.value]);
   drawProgress(view);
 });
+// 只有這一塊會捲動，整份文件不捲。iOS 26 會讓固定在畫面上的元素跟著文件捲動跑掉（WebKit 297779）。
+const scroller = document.querySelector('#scroller');
 const dialog = document.querySelector('#exercise-dialog');
 // 先收鍵盤再開彈窗；同一個彈窗換內容時也從頂端開始看。
 function showDialog(box) {
@@ -309,11 +311,12 @@ function softKeyboardHeight() {
 function updateViewportOffsets() {
   const root = document.documentElement;
   const viewport = window.visualViewport;
-  const covered = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop) : 0;
+  const covered = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop - window.scrollY) : 0;
   // 彈窗一律留在回報的可視範圍內；置底列只在鍵盤真的開著時才往上讓。
   root.style.setProperty('--covered-bottom', `${covered}px`);
   root.style.setProperty('--viewport-bottom', `${softKeyboardHeight() ? covered : 0}px`);
   root.style.setProperty('--viewport-top', `${viewport?.offsetTop ?? 0}px`);
+  root.style.setProperty('--page-top', `${window.scrollY}px`);
 }
 const FLOATING_MENUS_OPEN = ':is(.plan-menu, .plan-tools)[open]';
 let keyboardField = null;
@@ -337,8 +340,8 @@ function scheduleProfileFieldReveal() {
     const rect = field.getBoundingClientRect();
     const above = rect.top - top, below = rect.bottom - bottom;
     // 較高的文字框已橫跨可視區時，保留瀏覽器的游標位置。
-    if (above < -1 && below < -1) window.scrollBy(0, Math.max(above, below));
-    else if (above > 1 && below > 1) window.scrollBy(0, Math.min(above, below));
+    if (above < -1 && below < -1) scroller.scrollBy(0, Math.max(above, below));
+    else if (above > 1 && below > 1) scroller.scrollBy(0, Math.min(above, below));
   });
 }
 function positionRestControls(viewportResized = false) {
@@ -352,6 +355,8 @@ function positionRestControls(viewportResized = false) {
   root.classList.toggle('soft-keyboard', keyboardOpen);
   root.style.setProperty('--keyboard-height', `${keyboardHeight}px`);
   const field = keyboardOpen && input?.matches('.session-card :is(input, textarea), #report-profile :is(input, textarea)') ? input : null;
+  // 鍵盤把整份文件往上推，收起後 iOS 不一定推回來。
+  if (!keyboardOpen && (window.scrollY || viewport?.offsetTop)) window.scrollTo(0, 0);
   const newFocus = field !== keyboardField;
   keyboardField = field;
   if (newFocus) userScrolledWhileEditing = false;
@@ -386,8 +391,8 @@ function positionRestControls(viewportResized = false) {
   const top = toolbar.getBoundingClientRect().bottom + restBar.offsetHeight + 6;
   const limit = viewport.offsetTop + viewport.height - 6;
   if (!newFocus && (rect.top < top || rect.bottom > viewport.offsetTop + previousHeight - 5)) return;
-  if (rect.top < top) window.scrollBy(0, rect.top - top);
-  else if (rect.bottom > limit) window.scrollBy(0, rect.bottom - limit);
+  if (rect.top < top) scroller.scrollBy(0, rect.top - top);
+  else if (rect.bottom > limit) scroller.scrollBy(0, rect.bottom - limit);
 }
 const dockObserver = new ResizeObserver(() => positionRestControls());
 // Safari 分頁可忽略 viewport 的縮放限制，攔截 WebKit 的雙指手勢。
@@ -1061,7 +1066,7 @@ function openSavedSession(id) {
   weightColumns.clear();
   tab = 'training';
   render();
-  window.scrollTo({ top: 0 });
+  scroller.scrollTo({ top: 0 });
 }
 function displayDumbbell(values, zone) {
   return dumbbellDisplayWeight(values.weight, zone, values.weightLb);
@@ -1307,7 +1312,7 @@ async function changePlans(change, message) {
         selectedPlanDay = core.nextDay(state);
       }
     }
-    dialog.close(); render(); window.scrollTo(0, 0); notify(message);
+    dialog.close(); render(); scroller.scrollTo(0, 0); notify(message);
   } finally { dialog.inert = false; }
 }
 function renderPlan() {
@@ -1693,8 +1698,8 @@ async function saveTargets(change) {
   dialog.inert = true;
   try {
     await persist(state, { profilePatch: { liftTargets: change(state.profile.liftTargets ?? {}, exerciseId, lines) }, expectedState: state });
-    const top = window.scrollY;
-    dialog.close(); render(); window.scrollTo(0, top);
+    const top = scroller.scrollTop;
+    dialog.close(); render(); scroller.scrollTo(0, top);
     main.querySelector(`[data-action=edit-target][data-id="${CSS.escape(exerciseId)}"][data-series="${series}"]`)?.focus({ preventScroll: true });
   } finally { dialog.inert = false; }
 }
@@ -1889,7 +1894,7 @@ function mayLeaveSettings() {
 function openAiFromHistory() {
   aiView = { date: weekDate, fromHistory: true, drafts: {} };
   tab = 'profile'; settingsPage = 'ai';
-  render(); window.scrollTo(0, 0);
+  render(); scroller.scrollTo(0, 0);
 }
 function defaultAiWeek(today) {
   const start = core.weekStart(today);
@@ -2772,7 +2777,7 @@ async function deleteActiveSession() {
     activeSession = null;
     tab = 'training';
     render();
-    window.scrollTo({ top: 0 });
+    scroller.scrollTo({ top: 0 });
     notify('已刪除這次訓練');
     offerUndo('已刪除這次訓練', async () => {
       const current = state, restored = core.restoreSession(current, session, previous);
@@ -3034,9 +3039,9 @@ function showLatest(next) {
     else if (tab === 'training') redraw = false;
   }
   if (!redraw) return;
-  const top = window.scrollY;
+  const top = scroller.scrollTop;
   render();
-  window.scrollTo({ top, behavior: 'instant' });
+  scroller.scrollTo({ top, behavior: 'instant' });
 }
 // 有任何還沒存的輸入就先不換畫面，等離開欄位、儲存或關閉視窗後再試。
 function screenReady() {
@@ -3085,7 +3090,7 @@ function placeMenu(menu) {
   const list = menu.querySelector('div'), viewport = window.visualViewport;
   menu.classList.remove('opens-up');
   const docks = [bottomNav, restBar, main.querySelector('.plan-save')]
-    .filter(dock => dock?.offsetHeight && getComputedStyle(dock).position === 'fixed');
+    .filter(dock => dock?.offsetHeight && getComputedStyle(dock).position !== 'static');
   const top = (viewport?.offsetTop ?? 0) + 8;
   const limit = Math.min(viewport ? viewport.offsetTop + viewport.height : innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
   list.style.setProperty('--menu-clearance', `${innerHeight - limit}px`);
@@ -3094,9 +3099,9 @@ function placeMenu(menu) {
   const { top: start, bottom: end } = menu.getBoundingClientRect();
   if (Math.min(start, start + limit - end) - top >= list.offsetHeight) {
     menu.classList.add('opens-up');
-    if (end > limit) window.scrollBy(0, end - limit);
+    if (end > limit) scroller.scrollBy(0, end - limit);
   }
-  else if (start > top) window.scrollBy(0, Math.min(hidden, start - top));
+  else if (start > top) scroller.scrollBy(0, Math.min(hidden, start - top));
 }
 // 一次只開一張選單；選單和鍵盤不同時佔畫面。
 function openMenu(menu) {
@@ -3242,7 +3247,7 @@ function copyDayTo(target) {
   const copy = copiedDay(source, target, uid), after = JSON.stringify(copy);
   draft[index] = copy;
   selectedPlanDay = target;
-  dialog.close(); render(); window.scrollTo(0, 0);
+  dialog.close(); render(); scroller.scrollTo(0, 0);
   offerUndo('已複製到{day}', () => {
     if (planDraft !== draft || draft[index] !== copy || JSON.stringify(copy) !== after || !replaced && draft.length !== target) return false;
     if (replaced) draft[index] = replaced; else draft.pop();
@@ -3301,7 +3306,7 @@ function restorePlanVersion() {
   planDraft = days;
   selectedPlanDay = Math.min(selectedPlanDay, planDraft.length);
   dialog.close(); closeUndo();
-  render(); window.scrollTo(0, 0);
+  render(); scroller.scrollTo(0, 0);
   notify('已放進課表草稿，按「儲存課表」後生效。');
 }
 function countReplyChanges() {
@@ -3330,7 +3335,7 @@ function applyPlanReply(form) {
   selectedPlanDay = Math.min(...chosen.map(change => change.day));
   dialog.close();
   aiView = null; settingsPage = null; exerciseList = null; tab = 'plan';
-  render(); window.scrollTo(0, 0);
+  render(); scroller.scrollTo(0, 0);
   notify('已放進課表草稿，按「儲存課表」後生效。');
 }
 
@@ -3402,7 +3407,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'personal-info') {
       settingsPage = 'personal'; aiView = { drafts: {} };
-      render(); window.scrollTo(0, 0); return;
+      render(); scroller.scrollTo(0, 0); return;
     }
     if (action === 'card-measure') {
       if (!(button.dataset.scope === 'plan' ? validPlan() : valid(main,invalidSessionFields))) return;
@@ -3458,7 +3463,7 @@ document.addEventListener('click', async event => {
       if (settingsPage === 'exercises') startExerciseList();
       if (closingLibrary) exerciseList = null;
       if (settingsPage === 'backups') await loadBackups();
-      render(); window.scrollTo(0, 0);
+      render(); scroller.scrollTo(0, 0);
       if (closingLibrary) main.querySelector('[data-section=exercises]').focus({ preventScroll: true });
       return;
     }
@@ -3536,14 +3541,14 @@ document.addEventListener('click', async event => {
     if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); }
     if (action === 'exercise-list' || action === 'choose-plan-exercise') {
       startExerciseList(action === 'choose-plan-exercise');
-      render(); window.scrollTo(0, 0);
+      render(); scroller.scrollTo(0, 0);
     }
     if (action === 'pick-exercise') addPlanItem(exercise(id));
     if (action === 'exercise-detail') {
       exerciseList.detailId = id;
       render();
       main.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
+      scroller.scrollTo(0, 0);
     }
     if (action === 'back-to-exercises') {
       const previousId = exerciseList.detailId;
@@ -3881,7 +3886,7 @@ document.addEventListener('click', async event => {
       }
       activeSession = null; tab = 'training';
       if (action === 'summary-plan') { tab = 'plan'; exerciseList = null; selectedPlanDay = day; }
-      render(); window.scrollTo({ top: 0 });
+      render(); scroller.scrollTo({ top: 0 });
     }
     if (action === 'plan-versions') { showPlanVersions(); return; }
     if (action === 'show-plan-version') { showPlanVersion(id); return; }

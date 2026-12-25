@@ -35,7 +35,7 @@ export function enablePlanDrag(main, onDrop, { listSelector = '.plan-page', item
     if (step) {
       let distance = Math.sign(step) * Math.ceil(Math.abs(step));
       if (scroller && distance > 0) distance = Math.min(distance, Math.max(0, list.getBoundingClientRect().bottom - bottom));
-      (scroller ?? window).scrollBy(0, distance);
+      (scroller ?? document.querySelector('#scroller')).scrollBy(0, distance);
       placeSlot();
     }
     frame = requestAnimationFrame(autoScroll);

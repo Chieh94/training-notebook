@@ -90,7 +90,7 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
         const rect=el=>el.getBoundingClientRect(), tabs=[...document.querySelectorAll('.day-tabs button')].map(rect);
         const [rest,side]=[...document.querySelectorAll('${card} .rest-pills button')].map(rect);
         return {tabs:tabs.map(r=>[r.y,r.width]), full:rect(document.querySelector('.day-tabs')).width-(tabs.at(-1).right-tabs[0].left),
-          topGap:side.top-rest.top, gap:side.left-rest.right, fits:document.documentElement.scrollWidth<=innerWidth};
+          topGap:side.top-rest.top, gap:side.left-rest.right, fits:scroller.scrollWidth<=innerWidth};
       })()`);
       assert.equal(geometry.tabs.length,4); assert.ok(geometry.tabs.every(([y,w])=>Math.abs(y-geometry.tabs[0][0])<1&&Math.abs(w-geometry.tabs[0][1])<1));
       assert.ok(Math.abs(geometry.full)<2); assert.ok(Math.abs(geometry.topGap)<1 && geometry.gap>=0 && geometry.gap<=6); assert.ok(geometry.fits);
@@ -118,7 +118,7 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
           const [title,detail,chevron]=[...row.children].map(el=>el.getBoundingClientRect());
           return detail.top>=title.bottom && Math.abs(title.left-detail.left)<1 && detail.right<chevron.left;
         });
-        return stacked && rows.every(row=>Math.abs(arrow(row)-arrow(rows[0]))<1) && document.documentElement.scrollWidth<=innerWidth;
+        return stacked && rows.every(row=>Math.abs(arrow(row)-arrow(rows[0]))<1) && scroller.scrollWidth<=innerWidth;
       })()`);
       assert.ok(aligned,'English settings at '+width);
     }
@@ -131,7 +131,7 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
     await waitFor("document.querySelector('#save-status').textContent === 'Saved on device'");
     assert.equal((await readState()).profile.trainingGoal,'Stronger bench');
     assert.equal(await evaluate("document.querySelector('[name=trainingGoal]').value"),'Stronger bench');
-    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+    assert.equal(await evaluate('scroller.scrollWidth<=innerWidth'),true);
     await click('#settings-back');await waitFor("document.querySelector('.settings-list')");
   }));
 

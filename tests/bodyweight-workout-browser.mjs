@@ -124,9 +124,9 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     assert.equal(latestBodyRows.length, 4);
     assert.ok(latestBodyRows.every(row => row.actual.weight === 74));
     assert.equal((await readState()).sessions[1].rows[0].actual.weight, 72.5);
-    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    assert.equal(await evaluate("scroller.scrollWidth <= innerWidth"), true);
     if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
-    await evaluate('window.scrollTo(0, 0)');
+    await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('bodyweight-auto.png');
     await fill('[data-session-field=bodyweight]', ''); await saved();
     await reference(bodyCard, 73.5, 3);
@@ -163,9 +163,9 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await reference(bodyCard, 84, 2);
     for (const width of [320, 390]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
-      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      assert.equal(await evaluate("scroller.scrollWidth <= innerWidth"), true);
     }
-    await evaluate('window.scrollTo(0, 0)');
+    await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('bodyweight-tap-edit.png');
   });
   await check('P361 體重和上次相差超過 20% 先詢問，不接受就回到修改前，接受後不再問', async () => {
@@ -227,10 +227,10 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     assert.equal(await evaluate(heading + '.dateTime'), '2026-11-24');
     for (const width of [320, 390]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
-      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      assert.equal(await evaluate("scroller.scrollWidth <= innerWidth"), true);
       assert.equal(await evaluate(`(() => { const box = ${heading}.getBoundingClientRect(), bar = document.querySelector('.session-toolbar').getBoundingClientRect(); return box.height > 0 && box.top >= bar.top && box.bottom <= bar.bottom; })()`), true);
     }
-    await evaluate('window.scrollTo(0, 0)');
+    await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('session-date.png');
     await start(await evaluate("document.querySelector('[data-action=leave-session]').click(), new Date().toLocaleDateString('sv')"));
     assert.equal(await evaluate(heading), null);

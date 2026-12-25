@@ -15,7 +15,7 @@ export function pageHelpers({ evaluate, send, click, waitFor }) {
   const width = value => send('Emulation.setDeviceMetricsOverride', { width: value, height: 844, deviceScaleFactor: 1, mobile: true });
   const language = lang => evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
   const fits = selector => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); return box.scrollWidth <= box.clientWidth; })()`);
-  const pageFits = async lang => assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, lang);
+  const pageFits = async lang => assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true, lang);
   const pick = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   // 320 寬依序看三種語言，看完恢復 390。
   const narrow = async inspect => {

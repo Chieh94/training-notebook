@@ -58,7 +58,7 @@ export async function checkProgressFlows({ check, fresh, evaluate, click, fill, 
     await send('Input.dispatchKeyEvent', { type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
     await send('Input.dispatchMouseEvent',{type:'mousePressed', x:48,y:781,button:'left',clickCount:1});
     await send('Input.dispatchMouseEvent',{type:'mouseReleased', x:48,y:781,button:'left',clickCount:1});
-    assert.ok(await evaluate(visible)); assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true);
+    assert.ok(await evaluate(visible)); assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'),true);
   };
   const loginText = '正在建立本機資料，第一次需要一點時間，請勿關閉 App。';
   const updateText = '正在更新 App，需要一點時間，完成後會自動重新開啟。';

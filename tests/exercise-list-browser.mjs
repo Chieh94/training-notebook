@@ -155,7 +155,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   await check('390×844 動作清單並列縮圖與肌群首字，詳情三格同列、圖說、備註及最近紀錄', async () => {
     await loadList(fixture);
     await fill('#exercise-search', '臥推');
-    await evaluate('window.scrollTo(0,0)');
+    await evaluate('scroller.scrollTo(0,0)');
     const readThumb = move => evaluate(`(async () => {
       const row = document.querySelector(${JSON.stringify(detailButton(move.id))});
       const thumb = row.querySelector('.exercise-thumb');
@@ -197,7 +197,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
         assert.equal(Math.round(frame.top), Math.round(frames[0].top));
         if (index) assert.ok(frames[index - 1].right <= frame.left + 1);
       });
-      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+      assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
       const note = await evaluate("document.querySelector('.exercise-detail .exercise-note')?.textContent ?? null");
       if (move.note) assert.ok(note?.includes(move.note));
       else assert.equal(note, null);
@@ -220,7 +220,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
     const count = await evaluate(`(async () => {
       const thumbs = document.querySelectorAll('${chest}[open] img.exercise-thumb');
       await Promise.all(Array.from(thumbs, img => img.decode()));
-      window.scrollTo(0, 0);
+      scroller.scrollTo(0, 0);
       return thumbs.length;
     })()`);
     assert.equal(count, 15);

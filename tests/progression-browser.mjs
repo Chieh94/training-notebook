@@ -936,7 +936,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
                 visible:link.top >= 0 && link.bottom < innerHeight && link.left >= text.right && link.right <= innerWidth &&
                   link.height >= 44 && button.scrollWidth <= button.clientWidth + 1 &&
                   document.elementFromPoint(point.x,point.y) === button,
-                noDetails:box.children.length === 2 && !box.querySelector('small'), within:document.documentElement.scrollWidth <= innerWidth
+                noDetails:box.children.length === 2 && !box.querySelector('small'), within:scroller.scrollWidth <= innerWidth
               };
             })()`);
             const [expectedTitle, expectedLink] = {

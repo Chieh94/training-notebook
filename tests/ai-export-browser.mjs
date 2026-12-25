@@ -182,30 +182,30 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       assert.equal(field.name, name);
       assert.ok(field.top >= field.offsetTop && field.bottom <= field.limit && field.uncovered, JSON.stringify(field));
     };
-    await evaluate('window.scrollTo(0, 0)');
+    await evaluate('scroller.scrollTo(0, 0)');
     await click('label[for=profile-background]');
-    assert.equal(await evaluate('scrollY'), 0, '單純點選原本可見的欄位不該捲動畫面');
+    assert.equal(await evaluate('scroller.scrollTop'), 0, '單純點選原本可見的欄位不該捲動畫面');
     const initialBottom = await evaluate('Math.floor(document.activeElement.getBoundingClientRect().bottom)');
     try {
       await resizeKeyboard(initialBottom - 60, 16);
       await assertVisible('background');
       await resizeKeyboard(initialBottom - 100, 16);
       await assertVisible('background');
-      const editingY = await evaluate('scrollY');
+      const editingY = await evaluate('scroller.scrollTop');
       await send('Input.imeSetComposition', {text:'每週四練', selectionStart:4, selectionEnd:4});
       await send('Input.insertText', {text:'每週四練'});
       await afterPaint();
       await assertVisible('background');
       assert.ok((await value('#profile-background')).includes('每週四練'));
-      assert.equal(await evaluate('scrollY'), editingY, '中文組字時保留捲動位置');
+      assert.equal(await evaluate('scroller.scrollTop'), editingY, '中文組字時保留捲動位置');
       await evaluate("document.querySelector('#profile-form [name=bodyFat]').focus({preventScroll:true})");
       await afterPaint();
       await assertVisible('bodyFat');
       assert.ok(await evaluate(`[...document.querySelectorAll('#profile-form input, #profile-form textarea, #profile-form select')]
         .every(el => parseFloat(getComputedStyle(el).fontSize) >= 16)`), '手機輸入欄位至少 16px');
-      await evaluate("window.dispatchEvent(new WheelEvent('wheel')); window.scrollTo(0, 0)");
+      await evaluate("window.dispatchEvent(new WheelEvent('wheel')); scroller.scrollTo(0, 0)");
       await resizeKeyboard(initialBottom - 120, 36);
-      assert.equal(await evaluate('scrollY'), 0, '手動捲離後，候選字列改變高度不會拉回欄位');
+      assert.equal(await evaluate('scroller.scrollTop'), 0, '手動捲離後，候選字列改變高度不會拉回欄位');
 
       await evaluate(`(async () => {
         const { createRestTimer } = await import('./src/rest.mjs');

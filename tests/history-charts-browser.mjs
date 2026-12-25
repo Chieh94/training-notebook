@@ -153,13 +153,13 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     await touch('touchStart', start); await touch('touchMove', second); await touch('touchEnd');
     const reordered = [ids[1], ids[0], ...ids.slice(2)];
     assert.deepEqual(await order(), reordered);
-    const screenY = await evaluate('window.scrollY');
+    const screenY = await evaluate('scroller.scrollTop');
     const edge = await point('.history-chart-options', .98);
     await touch('touchStart', await point(item(ids[1]) + ' summary')); await touch('touchMove', edge);
     await waitFor("document.querySelector('.history-chart-options').scrollTop > 40");
     await touch('touchCancel');
     assert.deepEqual(await order(), reordered);
-    assert.equal(await evaluate('window.scrollY'), screenY);
+    assert.equal(await evaluate('scroller.scrollTop'), screenY);
     await evaluate(`document.querySelector('${item(ids.at(-2))}').scrollIntoView({block:'center', behavior:'instant'})`);
     await touch('touchStart', await point(item(ids.at(-2)) + ' summary'));
     await touch('touchMove', await point('[data-chart-available] [data-item]')); await touch('touchEnd');

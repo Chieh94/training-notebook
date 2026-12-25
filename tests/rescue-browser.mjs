@@ -20,7 +20,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await corrupt(badRpe);
     await reload('[data-rescue=restore]');
     assert.match(await evaluate("document.querySelector('#rescue').innerText"), /3 筆訓練/);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     assert.equal(await evaluate("(()=>{const button=document.querySelector('[data-rescue=restore]');button.scrollIntoView({block:'center'});const box=button.getBoundingClientRect();return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button})()"), true, '按鈕沒有被其他提示蓋住');
     await screenshot('rescue.png');
     await captureDownload();
@@ -187,7 +187,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
   const draftKeys = () => evaluate("Object.keys(localStorage).filter(name=>name.startsWith('training-notebook-draft-v1:')).length");
 
   const alert = () => evaluate("document.querySelector('#sync-alert').hidden ? '' : document.querySelector('#sync-alert').textContent");
-  const fits = () => evaluate('document.documentElement.scrollWidth <= innerWidth');
+  const fits = () => evaluate('scroller.scrollWidth <= innerWidth');
   const authSaved = () => evaluate("Boolean(localStorage.getItem('training-notebook-auth-v1'))");
 
   await check('P391 雲端回一次 401 仍保持登入；換憑證被拒才登出，重開後持續提醒，按下可登入', () => fresh(async () => {

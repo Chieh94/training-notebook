@@ -27,7 +27,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
   const touch = (type, position) => send('Input.dispatchTouchEvent', {
     type, touchPoints: position ? [position] : [],
   });
-  const top = () => evaluate('window.scrollTo({top: 0, behavior: "instant"})');
+  const top = () => evaluate('scroller.scrollTo({top: 0, behavior: "instant"})');
 
   await check('P105 手指在表格可捲動，按把手才排序，靠近下緣自動捲動，手勢中斷保留原順序', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -46,7 +46,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
       return grip.getAttribute('aria-label') === '拖曳以調整 ' + title.textContent + ' 順序'
         && handleBounds.right <= titleBounds.left && titleBounds.right <= menuBounds.left
         && titleBounds.top < handleBounds.bottom && menuBounds.right <= innerWidth
-        && text.getClientRects().length === 1 && document.documentElement.scrollWidth <= innerWidth;
+        && text.getClientRects().length === 1 && scroller.scrollWidth <= innerWidth;
     })`), true);
     await screenshot('mobile-plan-handles.png');
     for (const [language, label] of [['en', /drag/i], ['ja', /ドラッグ/]]) {
@@ -62,20 +62,20 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     const cell = await point('.plan-item .set-editor > span');
     // 原生觸控捲動含放手後的慣性；下一個手勢要使用停穩後的把手座標。
     await evaluate(`window.tableScrollEnded = false;
-      document.addEventListener('scrollend', () => { window.tableScrollEnded = true; }, { once: true });`);
+      scroller.addEventListener('scrollend', () => { window.tableScrollEnded = true; }, { once: true });`);
     await touch('touchStart', cell);
     for (const distance of [20, 50, 80, 110]) await touch('touchMove', { x: cell.x, y: cell.y - distance });
     await touch('touchEnd');
-    await waitFor('scrollY > 30 && window.tableScrollEnded');
+    await waitFor('scroller.scrollTop > 30 && window.tableScrollEnded');
     assert.deepEqual(await order(), ids);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
     await top();
-    await waitFor('scrollY === 0');
+    await waitFor('scroller.scrollTop === 0');
 
     const first = await point(firstHandle);
     await touch('touchStart', first);
     await touch('touchMove', { x: first.x, y: 837 });
-    await waitFor("document.querySelector('.plan-item.is-dragging') && scrollY > 70");
+    await waitFor("document.querySelector('.plan-item.is-dragging') && scroller.scrollTop > 70");
     await touch('touchCancel');
     assert.deepEqual(await order(), ids);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
@@ -88,7 +88,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     await waitFor("document.querySelector('.plan-item.is-dragging') && document.querySelector('.plan-drop-slot')");
     await screenshot('mobile-plan-dragging.png');
     await touch('touchMove', { x: start.x, y: 6 });
-    await waitFor('scrollY === 0');
+    await waitFor('scroller.scrollTop === 0');
     await touch('touchEnd');
     assert.deepEqual(await order(), reordered);
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), false);
@@ -124,7 +124,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     await evaluate(`(() => {
       const bottom = document.querySelector('${thirdHandle}').getBoundingClientRect().bottom;
       const footer = (document.querySelector('.plan-save:not([hidden])') ?? document.querySelector('.bottom-nav')).getBoundingClientRect().top;
-      window.scrollBy({ top: Math.max(0, bottom + 35 - footer), behavior: 'instant' });
+      scroller.scrollBy({ top: Math.max(0, bottom + 35 - footer), behavior: 'instant' });
       return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     })()`);
     const start = await point(thirdHandle);
@@ -140,7 +140,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     // visible top edge and let the page scroll before releasing the pointer.
     const end = { x: start.x, y: 6 };
     await mouse('mouseMoved', end, true);
-    await waitFor(`scrollY === 0 && document.querySelector('.plan-drop-slot + [data-item="${ids[0]}"]')`);
+    await waitFor(`scroller.scrollTop === 0 && document.querySelector('.plan-drop-slot + [data-item="${ids[0]}"]')`);
     await mouse('mouseReleased', end, false);
     assert.deepEqual(await order(), reordered);
     const movedCard = `[data-item="${ids[2]}"]`;

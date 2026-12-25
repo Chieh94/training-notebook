@@ -10,7 +10,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await waitFor("document.querySelector('.session-toolbar')");
   };
-  const fits = () => evaluate('document.documentElement.scrollWidth <= innerWidth');
+  const fits = () => evaluate('scroller.scrollWidth <= innerWidth');
   const plan = state => state.programs.find(entry => entry.id === state.currentProgramId).days;
   const today = await page.today();
 

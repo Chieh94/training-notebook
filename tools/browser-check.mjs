@@ -270,7 +270,7 @@ try {
   };
   const assertSimplifiedPage = async () => {
     assert.doesNotMatch(await evaluate('document.body.innerText'), /訓練日[一二三四五六七]|我的練習簿|我的訓練記錄|今天，練一點更好|按下每組確認，記下這一次|我的課表|照第\s*1～N\s*天循環|一週幾練\s*N|第\s*2\s*天與第\s*4\s*天可各自修改|週一到週日，把完成的每一組整理好|訓練背景、匯出提問與本機備份|第\s*[1-7]\s*天/);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
   };
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `${origin}/` });
@@ -402,7 +402,7 @@ try {
     assert.equal(await evaluate("document.querySelector('.hero .eyebrow')"), null);
     assert.equal(await evaluate("document.querySelector('.hero h2').textContent"), '訓練一');
     await assertSimplifiedPage();
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await screenshot('mobile.png');
   });
   await onFixtureDate(() => checkBackfill({ check, evaluate, send, waitFor, click, fill, saved, readState }));
@@ -772,7 +772,7 @@ try {
     await click('[data-tab=training]');
   });
   await check('桌面畫面沒有水平溢出', async () => {
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await screenshot('desktop.png');
   });
   await check('歷史五個主項依序顯示、極值標記、點擊與鍵盤詳情、舊熱身資料保留', async () => {
@@ -907,7 +907,7 @@ try {
     await send('Emulation.setTouchEmulationEnabled', { enabled: false });
     for (const [width, height, mobile] of [[390, 844, true], [1365, 950, false]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile });
-      await evaluate('window.scrollTo(0,0)');
+      await evaluate('scroller.scrollTo(0,0)');
       await assertSimplifiedPage();
       await screenshot(mobile ? 'mobile-history-charts.png' : 'desktop-history-charts.png');
 
@@ -1339,7 +1339,7 @@ try {
     assert.equal(cloudFixture.uploads.length, count + 1);
     assert.equal(cloudFixture.uploads.at(-1).data.profile.background, '同步測試三');
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await screenshot('mobile-cloud-synced.png');
   });
   await check('P61／S3：目前頁首衝突、捲動與建議、深淺提醒色、儲存按鈕兩秒回饋', async () => {
@@ -1387,8 +1387,8 @@ try {
     // 精簡課表的四列可在一屏放完，加長這份未存草稿以實測從頁尾捲回衝突卡。
     for (let set = 0; set < 15; set++) await click('[data-action=add-set]');
     await fill('[data-plan-field=weight]', '123');
-    await evaluate("window.p61DraftInput = document.querySelector('[data-plan-field=weight]'); window.scrollTo(0, document.body.scrollHeight)");
-    assert.ok(await evaluate('window.scrollY > 100'), '由目前頁面下方觸發');
+    await evaluate("window.p61DraftInput = document.querySelector('[data-plan-field=weight]'); scroller.scrollTo(0, scroller.scrollHeight)");
+    assert.ok(await evaluate('scroller.scrollTop > 100'), '由目前頁面下方觸發');
     read.release();
     const conflictReady = () => waitFor("document.querySelector('#cloud-conflict') && !document.querySelector('[data-action=cloud-local]').disabled");
     const conflictVisible = () => waitFor("(() => { const card=document.querySelector('#cloud-conflict'); if(!card) return false; const box=card.getBoundingClientRect(); return box.top >= -1 && box.top < 80 && box.bottom < innerHeight - 60; })()");
@@ -1399,7 +1399,7 @@ try {
     assert.equal(await evaluate("window.p61DraftInput === document.querySelector('[data-plan-field=weight]') && window.p61DraftInput.value === '123'"), true, '衝突只更新卡片，不重畫課表輸入');
     const recommendations = () => evaluate("Array.from(document.querySelectorAll('#cloud-conflict .cloud-comparison > div'), side => side.querySelector('.cloud-recommendation')?.textContent || '')");
     assert.deepEqual(await recommendations(), ['建議', '']);
-    await evaluate('window.scrollTo(0, document.body.scrollHeight)');
+    await evaluate('scroller.scrollTo(0, scroller.scrollHeight)');
     await click('#sync-alert'); await conflictVisible();
     assert.equal(await evaluate("document.querySelector('[data-tab=plan]').classList.contains('active')"), true, '頁首提示留在目前頁面');
     assert.equal(await evaluate("window.p61DraftInput === document.querySelector('[data-plan-field=weight]')"), true);

@@ -94,7 +94,7 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
       for (const lang of ['en', 'ja', 'zh-Hant']) {
         await language(lang); await tab('plan'); await tab('history');
         await evaluate("document.querySelector('#review-times').open = true");
-        assert.equal(await evaluate("(() => { const table = document.querySelector('.review-card .time-table'); return table.scrollWidth <= table.parentElement.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()"), true, lang);
+        assert.equal(await evaluate("(() => { const table = document.querySelector('.review-card .time-table'); return table.scrollWidth <= table.parentElement.clientWidth && scroller.scrollWidth <= innerWidth; })()"), true, lang);
       }
     } finally { await width(390); }
   }));

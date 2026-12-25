@@ -119,7 +119,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.equal(await evaluate(`document.querySelector('${row(1)} [data-actual=rpe]').value`), '');
     assert.equal((await readState()).sessions.length, 1);
     assert.match(await evaluate("document.querySelector('#session-totals').textContent"), /完成\s*0\s*／\s*4/);
-    const fits = await evaluate("document.querySelectorAll('[data-row]')[3].getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top && document.documentElement.scrollWidth <= innerWidth");
+    const fits = await evaluate("document.querySelectorAll('[data-row]')[3].getBoundingClientRect().bottom < document.querySelector('.bottom-nav').getBoundingClientRect().top && scroller.scrollWidth <= innerWidth");
     assert.equal(fits, true);
     await screenshot('phase-three-training.png');
     await click(row(1) + ' [data-action=toggle-failed]');
@@ -353,7 +353,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= document.querySelector('.bottom-nav').getBoundingClientRect().top;
     })()`);
     assert.equal(await reachable('.settings-list .settings-group:last-child button:last-of-type'), true);
-    await evaluate("window.scrollTo({top:0, behavior:'instant'})");
+    await evaluate("scroller.scrollTo({top:0, behavior:'instant'})");
     await screenshot('mobile-v73-settings.png');
     await click('[data-section=equipment]');
     assert.equal(await evaluate("document.querySelectorAll('#plate-inventory [data-plate]').length"), 7);
@@ -439,7 +439,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     for (const [width, height, mobile] of [[320, 700, true], [390, 844, true], [1365, 950, false]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
       await send('Emulation.setTouchEmulationEnabled', { enabled: mobile });
-      await evaluate("window.scrollTo({top:0, behavior:'instant'})");
+      await evaluate("scroller.scrollTo({top:0, behavior:'instant'})");
       assert.ok(await evaluate("document.querySelector('.session-card-footer').getBoundingClientRect().top >= innerHeight"), '長卡需向下捲動');
       await evaluate("document.querySelector('.session-card-footer').scrollIntoView({block:'center', behavior:'instant'})");
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -457,10 +457,10 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
           return button.contains(document.elementFromPoint(x, y));
         };
         return {
-          scrolled: scrollY > 0 && bounds.top >= lastRow.bottom - 1,
+          scrolled: scroller.scrollTop > 0 && bounds.top >= lastRow.bottom - 1,
           aligned: Math.abs(left.left - bounds.left) <= 2 && Math.abs(bounds.right - right.right) <= 2,
           sameLine: left.right <= right.left && Math.min(left.bottom, right.bottom) > Math.max(left.top, right.top),
-          fits: bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+          fits: bounds.left >= 0 && bounds.right <= innerWidth && scroller.scrollWidth <= innerWidth,
           clickable: hit(add) && hit(plate), add: center(left), plate: center(right),
           truncated: plate.scrollWidth > plate.clientWidth && getComputedStyle(plate).textOverflow === 'ellipsis'
             && getComputedStyle(plate).whiteSpace === 'nowrap',
@@ -576,7 +576,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       assert.deepEqual(panel, {height:128, font:'48px', label:'組間休息', lowerRow:true, targets:true, fits:true});
     };
     await assertRestPanel();
-    await evaluate("window.scrollTo(0,0)");
+    await evaluate("scroller.scrollTo(0,0)");
     await focus('[data-session-field=manualDuration]');
     assert.equal(await navVisible(), true);
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom > 465'));
@@ -595,7 +595,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     })()`);
     assert.deepEqual(await geometry(), {topBar:true,inputVisible:true,input:'manualDuration',width:390,height:844},
       await evaluate(`JSON.stringify({input:document.activeElement.getBoundingClientRect(), rest:document.querySelector('#rest-bar').getBoundingClientRect(),
-        visibleTop:visualViewport.offsetTop, visibleHeight:visualViewport.height, scrollY})`));
+        visibleTop:visualViewport.offsetTop, visibleHeight:visualViewport.height, scrollY:scroller.scrollTop})`));
     const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
     const started = await deadline();
     const dock = () => evaluate(`(() => {
@@ -609,13 +609,13 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       assert.ok(Math.abs(top - anchor) <= 1 && Math.abs(gap) <= 1, `休息列位置 ${top}，原位置 ${anchor}，工具列間距 ${gap}`);
     };
     const pan = async (y, offset, height) => {
-      await evaluate(`window.scrollTo(0, ${y});
+      await evaluate(`scroller.scrollTo(0, ${y});
         Object.defineProperty(visualViewport, 'offsetTop', {configurable:true, value:${offset}});
         visualViewport.dispatchEvent(new Event('scroll'));`);
       if (height) await evaluate(`Object.defineProperty(visualViewport, 'height', {configurable:true, value:${height}});
         visualViewport.dispatchEvent(new Event('resize'));`);
       await afterPaint();
-      assert.equal(await evaluate('scrollY'), y, '手動捲離焦點後仍保留捲動位置');
+      assert.equal(await evaluate('scroller.scrollTop'), y, '手動捲離焦點後仍保留捲動位置');
       await assertDock();
     };
     await focus('[data-actual=value]');
@@ -623,17 +623,17 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Emulation.setTouchEmulationEnabled', {enabled:true});
     const finger = y => [{ x:195, y }];
     try {
-      const before = await evaluate('scrollY');
-      await evaluate("document.addEventListener('scrollend', () => { window.restSwipeFinished = true; }, {once:true})");
+      const before = await evaluate('scroller.scrollTop');
+      await evaluate("scroller.addEventListener('scrollend', () => { window.restSwipeFinished = true; }, {once:true})");
       await send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:finger(360)});
       for (const y of [335, 300, 265, 230]) await send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:finger(y)});
       await send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
-      await waitFor(`window.restSwipeFinished && scrollY > ${before + 20}`);
+      await waitFor(`window.restSwipeFinished && scroller.scrollTop > ${before + 20}`);
       await assertDock();
     } finally {
       await send('Emulation.setTouchEmulationEnabled', {enabled:false});
     }
-    const deepScroll = await evaluate('document.scrollingElement.scrollHeight - innerHeight - 110');
+    const deepScroll = await evaluate('scroller.scrollHeight - innerHeight - 110');
     await pan(deepScroll, 72, 450);
     assert.equal(await evaluate('document.activeElement.name'), 'value');
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom < visualViewport.offsetTop'));

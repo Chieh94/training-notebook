@@ -235,7 +235,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     for (const save of [false,true]) {
       await evaluate(`(async () => {
         await document.fonts.ready;
-        window.scrollTo({top:0, behavior:'instant'});
+        scroller.scrollTo({top:0, behavior:'instant'});
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       })()`);
       const from = await point(handle), to = await point(plan(3), true);

@@ -189,9 +189,9 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     assert.deepEqual(await evaluate('window.pushDeviceCalls'), { permission: 0, subscribe: 0 });
     assert.match(await evaluate("document.querySelector('#rest-push-hint').textContent"), /首次計時/);
     assert.deepEqual(await evaluate('[innerWidth, innerHeight]'), [390, 844]);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await waitFor("document.querySelector('#notice').hidden");
-    await evaluate('window.scrollTo({top:0,behavior:"instant"})');
+    await evaluate('scroller.scrollTo({top:0,behavior:"instant"})');
     await screenshot('mobile-rest-push.png');
   });
 

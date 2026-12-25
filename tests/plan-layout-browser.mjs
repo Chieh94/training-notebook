@@ -419,7 +419,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-tab=plan]');
     assert.equal(await evaluate("document.querySelector('[data-plan-field=rpe]')"), null);
     assert.doesNotMatch(await evaluate("document.querySelector('main').innerText"), /RPE/i);
-    assert.deepEqual(await evaluate('[document.documentElement.scrollWidth, innerWidth, innerHeight]'), [390, 390, 844]);
+    assert.deepEqual(await evaluate('[scroller.scrollWidth, innerWidth, innerHeight]'), [390, 390, 844]);
     await screenshot('rpe51-plan.png');
     await click('[data-action=save-plan]'); await saved();
     const after = await readState();
@@ -443,7 +443,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       assert.equal(await evaluate("document.querySelector('.plan-save').getBoundingClientRect().bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top"), true);
       await click('[data-action=skip-rest]');
     }
-    const height = await evaluate('document.documentElement.scrollHeight');
+    const height = await evaluate('scroller.scrollHeight');
     assert.ok(height <= 3337 / 2, `完整頁面高 ${height}px；v7.2 在同一份預設課表為 3337px`);
     assert.equal(await evaluate("Math.abs(document.querySelector('.plan-save').getBoundingClientRect().bottom - document.querySelector('.bottom-nav').getBoundingClientRect().top) < 2"), true);
     assert.equal(await evaluate("document.querySelector('.plan-save button').offsetWidth === document.querySelector('.plan-item').offsetWidth"), true);
@@ -451,7 +451,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await expandCards();
     for (const width of [320,390]) {
       await mobile(width);
-      assert.equal(await evaluate(`document.documentElement.scrollWidth === innerWidth &&
+      assert.equal(await evaluate(`scroller.scrollWidth === innerWidth &&
         [...document.querySelectorAll('.set-editor')].every(row => {
           const bounds = row.closest('.plan-item').getBoundingClientRect();
           const cells = [...row.children].map(cell => cell.getBoundingClientRect());
@@ -481,7 +481,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
         const label = row.querySelector(':scope > span');
         const remove = row.querySelector('[data-action=remove-set]');
         const bounds = row.getBoundingClientRect(), bar = nav.getBoundingClientRect();
-        window.scrollBy(0, bounds.top + bounds.height / 2 - (bar.top + bar.height / 2));
+        scroller.scrollBy(0, bounds.top + bounds.height / 2 - (bar.top + bar.height / 2));
         const firstLetter = document.createRange();
         firstLetter.setStart(label.firstChild, 0);
         firstLetter.setEnd(label.firstChild, 1);
@@ -500,7 +500,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await evaluate("document.querySelector('[data-plan-field=value]').focus({preventScroll:true})");
     assert.ok(await evaluate("parseFloat(getComputedStyle(document.activeElement).fontSize) >= 16"));
     await fill('[data-plan-field=value]', 13);
-    const footerTop = () => evaluate("document.querySelector('.plan-save').getBoundingClientRect().top + scrollY");
+    const footerTop = () => evaluate("document.querySelector('.plan-save').getBoundingClientRect().top + scroller.scrollTop");
     const pinned = () => evaluate("Math.abs(document.querySelector('.plan-save').getBoundingClientRect().bottom - document.querySelector('.bottom-nav').getBoundingClientRect().top) < 2");
     assert.equal(await pinned(), true);
     try {
@@ -510,11 +510,11 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       const start = await footerTop();
       for (const [offset, scroll] of [[84,180],[35,320],[0,110]]) {
         await evaluate(`Object.defineProperty(visualViewport, 'offsetTop', {configurable:true, value:${offset}});
-          window.scrollTo(0,${scroll}); visualViewport.dispatchEvent(new Event('scroll'))`);
-        assert.equal(await evaluate('scrollY'), scroll);
+          scroller.scrollTo(0,${scroll}); visualViewport.dispatchEvent(new Event('scroll'))`);
+        assert.equal(await evaluate('scroller.scrollTop'), scroll);
         assert.ok(Math.abs(await footerTop() - start) <= 1);
       }
-      await evaluate("window.scrollBy(0, document.querySelector('.plan-save').getBoundingClientRect().bottom - visualViewport.height + 15)");
+      await evaluate("scroller.scrollBy(0, document.querySelector('.plan-save').getBoundingClientRect().bottom - visualViewport.height + 15)");
       const point = await evaluate(`(() => {
         const button = document.querySelector('[data-action=save-plan]');
         const {left,top,width,height} = button.getBoundingClientRect();
@@ -604,7 +604,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       await expandCards();
       assert.equal(await evaluate("document.querySelector('.plan-grid-head').children[2].textContent"), title);
       assert.deepEqual(await evaluate("[...new Set(Array.from(document.querySelectorAll('.set-editor > span:first-child'), cell => cell.textContent.trim()))].filter(text => !/^\\d+$/.test(text))"), [], lang);
-      assert.equal(await evaluate('document.documentElement.scrollWidth'), 390);
+      assert.equal(await evaluate('scroller.scrollWidth'), 390);
       const narrow = await evaluate(`[...document.querySelectorAll('.set-editor input, .set-editor [data-action=open-dumbbell]')]
         .filter(field => !field.closest('[hidden]')).filter(field => field.offsetWidth < 40 || field.getBoundingClientRect().right > innerWidth)
         .map(field => [field.getAttribute('aria-label'), field.offsetWidth, field.getBoundingClientRect().right])`);

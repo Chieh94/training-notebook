@@ -61,13 +61,13 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
       await evaluate(`import('./src/i18n.mjs').then(m => m.setLanguage('${language}'))`);
       assert.equal(await evaluate(`document.querySelector('${rack(rowId)}').textContent`), rackText);
       assert.equal(await evaluate(`document.querySelector('${group(pullId)} .set-columns .col-weight').textContent`), header);
-      assert.equal(await evaluate('document.documentElement.scrollWidth'), 390);
+      assert.equal(await evaluate('scroller.scrollWidth'), 390);
       const overflow = await evaluate(`[...document.querySelectorAll('.set-columns > *')]
         .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.textContent, el.scrollWidth, el.clientWidth])`);
       assert.deepEqual(overflow, [], language);
     }
     if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
-    await evaluate('window.scrollTo(0, 0)');
+    await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('v74-training.png');
     await fill('#extra-form [name=exerciseName]', row.name);
     await evaluate("document.querySelector('#extra-form').requestSubmit()");

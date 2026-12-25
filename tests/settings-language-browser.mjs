@@ -29,7 +29,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
       ].map(localized));
       assert.deepEqual(await texts('.author-info dl > *'), [localized('作者'), lang === 'en' ? 'Jay Yao' : '姚捷', localized('聯絡信箱'), 'jay199094@gmail.com']);
       assert.deepEqual(await texts('.author-info dd a[href="mailto:jay199094@gmail.com"]'), ['jay199094@gmail.com']);
-      assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+      assert.ok(await evaluate('scroller.scrollWidth <= innerWidth'));
       if (lang === 'zh-Hant') await screenshot('author-info-375.png');
       await click('#settings-back');
       await waitFor("document.querySelector('.settings-list')");
@@ -100,7 +100,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
               && title.top >= Math.max(back.bottom, status.bottom) && title.left === back.left;
           })()`);
           assert.ok(alignedHeader, `設定子頁兩行頁首 / ${lang} / ${width} / ${page[0]}`);
-          assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, `${lang} / ${width} / ${page[0]}`);
+          assert.equal(await evaluate("scroller.scrollWidth <= innerWidth"), true, `${lang} / ${width} / ${page[0]}`);
           const fixedText = await evaluate(`(() => {
             const view = document.querySelector('main').cloneNode(true);
             view.querySelectorAll('textarea, [data-action=set-language] [lang]').forEach(node => node.remove());

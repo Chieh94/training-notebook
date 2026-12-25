@@ -158,7 +158,7 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       const sizes = await evaluate(`${TAP_SIZES}(['.session-card button', '.session-card input', '.session-card summary', '.session-toolbar button', '.bottom-nav button'])`);
       assert.ok(sizes.length > 50);
       assert.deepEqual(small(sizes, width === 320 ? ['use-previous', 'use-previous-all'] : []), []);
-      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+      assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     }
     await click('[data-action=leave-session]');
     await click('[data-tab=plan]');
@@ -431,7 +431,7 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     const reachable = () => evaluate(`(() => { const box = document.querySelector('${remove}')?.getBoundingClientRect();
       return Boolean(box && document.elementFromPoint(box.left + box.width / 2, box.bottom - 2)?.closest('${remove}')); })()`);
     const open = async id => {
-      await evaluate('scrollTo(0, 0)');
+      await evaluate('scroller.scrollTo(0, 0)');
       await evaluate(`document.querySelector('[data-item="${id}"] .plan-menu summary').click()`);
       await waitFor(`document.querySelector('[data-item="${id}"] .plan-menu').open && document.querySelectorAll('.plan-menu[open]').length === 1`);
       // 展開方向在開啟後的下一個畫面決定。
@@ -453,7 +453,7 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       // 橫放放不下整張選單，往下捲要能碰到最後一項。
       await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
       await open('card3');
-      await evaluate('scrollTo(0, document.documentElement.scrollHeight)');
+      await evaluate('scroller.scrollTo(0, scroller.scrollHeight)');
       await waitFor(`document.elementFromPoint(...(box => [box.left + box.width / 2, box.bottom - 2])(document.querySelector('${remove}').getBoundingClientRect()))?.closest('${remove}')`);
     } finally {
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -513,12 +513,12 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
     const bar = await evaluate("document.querySelector('#rest-bar').getBoundingClientRect().height");
     assert.ok(bar > 0 && bar <= 64, `休息條 ${bar}`);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await screenshot('phase-three-landscape.png');
     await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
     const cut = await evaluate("[...document.querySelectorAll('.session-row .col-previous button')].filter(button => button.scrollWidth > button.clientWidth + 1).map(button => button.textContent)");
     assert.deepEqual(cut, []);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await screenshot('phase-three-320.png');
   }));
 
