@@ -556,7 +556,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const afterPaint = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const keyboard = async open => {
       await evaluate(`
-      ${open ? "Object.defineProperty(visualViewport, 'height', { configurable:true, value:465 });" : "delete visualViewport.height; delete visualViewport.offsetTop;"}
+      ${open ? "Object.defineProperty(visualViewport, 'height', { configurable:true, value:465 });" : "delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;"}
       visualViewport.dispatchEvent(new Event('resize'));
       `);
       await afterPaint();
@@ -609,8 +609,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       assert.ok(Math.abs(top - anchor) <= 1 && Math.abs(gap) <= 1, `休息列位置 ${top}，原位置 ${anchor}，工具列間距 ${gap}`);
     };
     const pan = async (y, offset, height) => {
-      await evaluate(`scroller.scrollTo(0, ${y});
-        Object.defineProperty(visualViewport, 'offsetTop', {configurable:true, value:${offset}});
+      await evaluate(`window.dispatchEvent(new Event('touchmove')); scroller.scrollTo(0, ${y});
+        for (const key of ['offsetTop', 'pageTop']) Object.defineProperty(visualViewport, key, {configurable:true, value:${offset}});
         visualViewport.dispatchEvent(new Event('scroll'));`);
       if (height) await evaluate(`Object.defineProperty(visualViewport, 'height', {configurable:true, value:${height}});
         visualViewport.dispatchEvent(new Event('resize'));`);

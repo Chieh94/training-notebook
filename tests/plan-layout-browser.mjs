@@ -509,7 +509,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.plan-save')).position"), 'static');
       const start = await footerTop();
       for (const [offset, scroll] of [[84,180],[35,320],[0,110]]) {
-        await evaluate(`Object.defineProperty(visualViewport, 'offsetTop', {configurable:true, value:${offset}});
+        await evaluate(`for (const key of ['offsetTop', 'pageTop']) Object.defineProperty(visualViewport, key, {configurable:true, value:${offset}});
           scroller.scrollTo(0,${scroll}); visualViewport.dispatchEvent(new Event('scroll'))`);
         assert.equal(await evaluate('scroller.scrollTop'), scroll);
         assert.ok(Math.abs(await footerTop() - start) <= 1);
@@ -527,7 +527,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       await saved();
       assert.equal(currentProgram(await readState()).days[0].items[0].sets[0].value, 13);
     } finally {
-      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
+      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('resize'))");
     }
     assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), true, '儲存後沒有修改就收起儲存列');
     await load(fixture); await click('[data-tab=plan]');

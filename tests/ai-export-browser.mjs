@@ -168,7 +168,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     const afterPaint = () => evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
     const resizeKeyboard = async (height, offsetTop) => {
       await evaluate(`Object.defineProperties(visualViewport, {
-        height: { configurable: true, value: ${height} }, offsetTop: { configurable: true, value: ${offsetTop} }
+        height: { configurable: true, value: ${height} }, offsetTop: { configurable: true, value: ${offsetTop} }, pageTop: { configurable: true, value: ${offsetTop} }
       }); visualViewport.dispatchEvent(new Event('resize'))`);
       await afterPaint();
     };
@@ -219,7 +219,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
         return bar.height > 0 && bar.top >= visualViewport.offsetTop && bar.bottom <= visualViewport.offsetTop + visualViewport.height;
       })()`), '休息倒數列仍在可視區');
       await assertVisible('bodyFat');
-      await evaluate(`Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: 0 });
+      await evaluate(`for (const key of ['offsetTop', 'pageTop']) Object.defineProperty(visualViewport, key, { configurable: true, value: 0 });
         visualViewport.dispatchEvent(new Event('scroll'))`);
       await afterPaint();
       await assertVisible('bodyFat');
@@ -227,7 +227,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       await assertVisible('bodyFat');
       assert.ok(await evaluate("!document.querySelector('#rest-bar').hidden"), '可視區很矮時仍保留倒數');
     } finally {
-      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
+      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('resize'))");
       if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
       await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     }

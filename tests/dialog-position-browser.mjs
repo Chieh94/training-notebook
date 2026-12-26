@@ -6,8 +6,8 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
   const { tab, text } = pageHelpers({ evaluate, send, click, waitFor });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const viewport = async (height, offsetTop = 0) => {
-    await evaluate(`(() => { ${height == null ? 'delete visualViewport.height; delete visualViewport.offsetTop;'
-      : `Object.defineProperties(visualViewport, { height: { configurable: true, value: ${height} }, offsetTop: { configurable: true, value: ${offsetTop} } });`}
+    await evaluate(`(() => { ${height == null ? 'delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;'
+      : `Object.defineProperties(visualViewport, { height: { configurable: true, value: ${height} }, offsetTop: { configurable: true, value: ${offsetTop} }, pageTop: { configurable: true, value: ${offsetTop} } });`}
       for (const type of ['resize', 'scroll']) visualViewport.dispatchEvent(new Event(type)); })()`);
     await wait(60);
   };
@@ -161,6 +161,46 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     // 底部列照常一次切換。
     await open(); await tap(await point('[data-tab=history]'));
     assert.equal(await evaluate("document.querySelector('[data-tab=history]').getAttribute('aria-current')"), 'page');
+  }));
+
+  // 模擬 iPhone 的座標：鍵盤推動畫面時 scrollY 也跟著變，getBoundingClientRect 從可視範圍算起。
+  await check('組休中叫出鍵盤：iPhone 推動畫面後，倒數貼在工具列下，輸入格、彈窗與復原列都看得到', () => fresh(async () => {
+    await start();
+    await evaluate(`(() => { const input = document.querySelector('.session-row input[data-actual=value]'); input.value = '5';
+      for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true })); })()`);
+    await click('[data-action=confirm-row]');
+    await waitFor("!document.querySelector('#rest-bar').hidden");
+    await evaluate(`(() => {
+      window.nativeRect = Element.prototype.getBoundingClientRect; window.nativeScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY'); window.pan = 0;
+      Element.prototype.getBoundingClientRect = function () { const { x, y, width, height } = nativeRect.call(this); return new DOMRect(x, y - pan, width, height); };
+      Object.defineProperty(window, 'scrollY', { configurable: true, get: () => pan });
+      for (const key of ['offsetTop', 'pageTop']) Object.defineProperty(visualViewport, key, { configurable: true, get: () => pan }); })()`);
+    const push = async (pan, height = 433) => { await evaluate(`window.pan = ${pan}; Object.defineProperty(visualViewport, 'height', { configurable: true, value: ${height} });
+      for (const type of ['resize', 'scroll']) visualViewport.dispatchEvent(new Event(type));`); await wait(60); };
+    const rect = selector => evaluate(`(() => { const { top, bottom } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top, bottom }; })()`);
+    try {
+      for (const index of [1, 2]) for (const pan of [0, 145, 60]) {
+        await focusValue(index);
+        await push(pan);
+        const bar = await rect('#rest-bar'), field = await rect('.session-card input:focus'), toolbar = await rect('.session-toolbar');
+        assert.ok(Math.abs(toolbar.top) <= 1, `工具列在可視範圍頂端 ${toolbar.top}`);
+        assert.ok(Math.abs(bar.top - toolbar.bottom) <= 1, `第 ${index} 格推 ${pan}：倒數 ${bar.top}，工具列底 ${toolbar.bottom}`);
+        assert.ok(field.top >= bar.bottom && field.bottom <= 433, `第 ${index} 格推 ${pan}：輸入格 ${JSON.stringify(field)}`);
+      }
+      await push(145);
+      await evaluate("document.querySelector('#undo-bar').hidden = false");
+      const undo = await rect('#undo-bar');
+      assert.ok(undo.bottom <= 433 && undo.bottom >= 415, `復原列 ${JSON.stringify(undo)}`);
+      await evaluate("document.querySelector('#undo-bar').hidden = true");
+      await click('[data-action=session-options]');
+      await push(145);
+      const box = await rect('#exercise-dialog');
+      assert.ok(box.top >= 0 && box.bottom <= 433, `彈窗 ${JSON.stringify(box)}`);
+      await click('[data-action=close-dialog]');
+    } finally {
+      await evaluate(`Element.prototype.getBoundingClientRect = nativeRect; Object.defineProperty(window, 'scrollY', nativeScrollY);
+        for (const key of ['offsetTop', 'pageTop', 'height']) delete visualViewport[key]; visualViewport.dispatchEvent(new Event('resize'));`);
+    }
   }));
 
   // iOS 26 會讓 position: fixed 的元素跟著文件位移（WebKit 297779），電腦瀏覽器重現不了，所以守住結構。

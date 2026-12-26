@@ -308,15 +308,21 @@ function softKeyboardHeight() {
   const editing = document.activeElement?.matches('input, textarea, select') || performance.now() - lastEditedAt < KEYBOARD_CLOSE_MS;
   return height > 80 && editing ? height : 0;
 }
+// 可視範圍頂端在 getBoundingClientRect 座標裡的位置：Chrome 從版面頂端算起，iPhone 從可視範圍算起，用文件本身換算就都對。
+function visibleTop() {
+  return (window.visualViewport?.pageTop ?? 0) + document.documentElement.getBoundingClientRect().top;
+}
 function updateViewportOffsets() {
   const root = document.documentElement;
   const viewport = window.visualViewport;
-  const covered = viewport ? Math.max(0, root.clientHeight - viewport.height - viewport.offsetTop - window.scrollY) : 0;
+  // 可視範圍頂端在整份文件的位置。iPhone 的 window.scrollY 已含 offsetTop，兩者相加會重複計算。
+  const pageTop = viewport?.pageTop ?? 0;
+  const covered = viewport ? Math.max(0, root.clientHeight - viewport.height - pageTop) : 0;
   // 彈窗一律留在回報的可視範圍內；置底列只在鍵盤真的開著時才往上讓。
   root.style.setProperty('--covered-bottom', `${covered}px`);
   root.style.setProperty('--viewport-bottom', `${softKeyboardHeight() ? covered : 0}px`);
   root.style.setProperty('--viewport-top', `${viewport?.offsetTop ?? 0}px`);
-  root.style.setProperty('--page-top', `${window.scrollY}px`);
+  root.style.setProperty('--page-top', `${pageTop}px`);
 }
 const FLOATING_MENUS_OPEN = ':is(.plan-menu, .plan-tools)[open]';
 let keyboardField = null;
@@ -330,8 +336,8 @@ function scheduleProfileFieldReveal() {
     const field = keyboardField;
     if (field?.form?.dataset.section !== 'personal' || field !== document.activeElement || userScrolledWhileEditing) return;
     const viewport = window.visualViewport;
-    const top = viewport.offsetTop + 8;
-    let bottom = viewport.offsetTop + viewport.height - 8;
+    const top = visibleTop() + 8;
+    let bottom = visibleTop() + viewport.height - 8;
     for (const dock of [restBar, bottomNav]) {
       const bounds = dock.getBoundingClientRect();
       if (bounds.height && bounds.bottom > top) bottom = Math.min(bottom, bounds.top - 8);
@@ -380,17 +386,23 @@ function positionRestControls(viewportResized = false) {
     scheduleProfileFieldReveal();
     return;
   }
-  const toolbar = main.querySelector('.session-toolbar');
-  root.style.setProperty('--toolbar-height', `${toolbar.offsetHeight}px`);
+  root.style.setProperty('--toolbar-height', `${main.querySelector('.session-toolbar').offsetHeight}px`);
   // 聚焦時讓出輸入空間。鍵盤繼續升高只照顧原本可見的格子，捲走後保留閱讀位置。
   const previousHeight = lastEditingViewportHeight;
   if (userScrolledWhileEditing || (!newFocus && !viewportResized)) return;
   lastEditingViewportHeight = viewport.height;
   if (!newFocus && viewport.height >= previousHeight) return;
-  const rect = field.getBoundingClientRect();
-  const top = toolbar.getBoundingClientRect().bottom + restBar.offsetHeight + 6;
-  const limit = viewport.offsetTop + viewport.height - 6;
-  if (!newFocus && (rect.top < top || rect.bottom > viewport.offsetTop + previousHeight - 5)) return;
+  const { rect, top } = trainingFieldPlace(field);
+  if (!newFocus && (rect.top < top || rect.bottom > visibleTop() + previousHeight - 5)) return;
+  revealTrainingField(field);
+}
+function trainingFieldPlace(field) {
+  return { rect: field.getBoundingClientRect(),
+    top: main.querySelector('.session-toolbar').getBoundingClientRect().bottom + restBar.offsetHeight + 6,
+    limit: visibleTop() + window.visualViewport.height - 6 };
+}
+function revealTrainingField(field) {
+  const { rect, top, limit } = trainingFieldPlace(field);
   if (rect.top < top) scroller.scrollBy(0, rect.top - top);
   else if (rect.bottom > limit) scroller.scrollBy(0, rect.bottom - limit);
 }
@@ -404,6 +416,8 @@ window.visualViewport?.addEventListener('resize', () => positionRestControls(tru
 window.visualViewport?.addEventListener('scroll', () => {
   updateViewportOffsets();
   scheduleProfileFieldReveal();
+  // iPhone 叫出鍵盤後會再推一次畫面，正在改的那一格不能因此躲到倒數或鍵盤後面。
+  if (keyboardField?.closest('.session-card') && keyboardField === document.activeElement && !userScrolledWhileEditing) revealTrainingField(keyboardField);
 });
 // 手勢開始捲頁後，鍵盤或瀏覽器工具列再改變高度也不拉回焦點。
 for (const type of ['touchmove', 'wheel']) {
@@ -3104,8 +3118,8 @@ function placeMenu(menu) {
   menu.classList.remove('opens-up');
   const docks = [bottomNav, restBar, main.querySelector('.plan-save')]
     .filter(dock => dock?.offsetHeight && getComputedStyle(dock).position !== 'static');
-  const top = (viewport?.offsetTop ?? 0) + 8;
-  const limit = Math.min(viewport ? viewport.offsetTop + viewport.height : innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
+  const top = visibleTop() + 8;
+  const limit = Math.min(viewport ? visibleTop() + viewport.height : innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
   list.style.setProperty('--menu-clearance', `${innerHeight - limit}px`);
   const hidden = list.getBoundingClientRect().bottom - limit;
   if (hidden <= 0) return;

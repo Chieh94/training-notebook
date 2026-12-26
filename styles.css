@@ -351,20 +351,20 @@ html:lang(ja) .session-card { --set-width: clamp(40px, 6vw, 56px); }
 body:has(.plan-save:not([hidden])) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + 68px); }
 body:has(#rest-bar:not([hidden])) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 8px); }
 body:has(#rest-bar:not([hidden])):has(.plan-save:not([hidden])) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 76px); }
-.training-keyboard #undo-bar, .soft-keyboard #undo-bar { bottom: calc(var(--keyboard-height, 0px) + 8px); }
+.soft-keyboard #undo-bar, .training-keyboard #undo-bar, .training-keyboard body:has(#rest-bar) #undo-bar { bottom: calc(var(--viewport-bottom, 0px) + 8px); }
 body:has(#rest-bar:not([hidden])) .bottom-nav { bottom: var(--viewport-bottom, 0px); }
 html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) .app-page { padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 24px); }
 html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) #scroller { scroll-padding-bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 75px) + var(--rest-height, 128px) + 8px); }
 body:has(#rest-bar:not([hidden])) .session-toolbar { top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
 .training-keyboard { --training-top: calc(var(--viewport-top, 0px) + env(safe-area-inset-top, 0px)); }
-.training-keyboard #rest-bar { top: calc(var(--page-top, 0px) + var(--training-top) + var(--toolbar-height)); bottom: auto; }
+.training-keyboard #rest-bar { top: calc(var(--page-top, 0px) + env(safe-area-inset-top, 0px) + var(--toolbar-height)); bottom: auto; }
 .training-keyboard .session-toolbar { position: fixed; top: var(--training-top); inset-inline: var(--session-gutter, 28px); }
 .training-keyboard .session-card { padding-top: calc(var(--toolbar-height) + var(--rest-height) + 10px); }
 html.training-keyboard .app-page { padding-bottom: calc(var(--keyboard-height) + 24px); }
 
 /* 彈窗只佔看得到的範圍：扣掉鍵盤、iPhone 的畫面位移與瀏海，超過的內容在彈窗內捲動。 */
 dialog {
-  --dialog-top: calc(var(--page-top, 0px) + var(--viewport-top, 0px) + env(safe-area-inset-top, 0px));
+  --dialog-top: calc(var(--page-top, 0px) + env(safe-area-inset-top, 0px));
   --dialog-bottom: max(var(--covered-bottom, 0px), env(safe-area-inset-bottom, 0px));
   position: absolute; inset: var(--dialog-top) 0 var(--dialog-bottom); margin: auto;
   max-height: min(90dvh, calc(100dvh - var(--dialog-top) - var(--dialog-bottom) - 16px));
