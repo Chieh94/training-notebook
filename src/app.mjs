@@ -7,7 +7,7 @@ import { archivedUnit, correctUnits, fixableUnit, unitFixSessions } from './unit
 import { editSessionGroup, planSessionDrops, remainingDropSets, writebackDays, writebackChanges, writebackOptions } from './session-card-settings.mjs';
 import * as core from './core.mjs';
 import { localDate } from './core.mjs';
-import { clearGroup, dropsByParent, dropsOf, groupFields, groupMembership, insertBeforeGroup, isMainRow, isReplaced, isSwapped, latestDropParent, linkNext, moveGroupMember, nextRowLabel, removeGroupMember, restAfterRow, setNumber } from './training-groups.mjs';
+import { clearGroup, dropsByParent, dropsOf, effectiveRest, groupFields, groupMembership, insertBeforeGroup, isMainRow, isReplaced, isSwapped, latestDropParent, linkNext, moveGroupMember, nextRowLabel, removeGroupMember, restAfterRow, setNumber } from './training-groups.mjs';
 import { BAR_AND_ORIGIN_VERSION, KETTLEBELL_VERSION, usesKettlebell, standardEquipmentId, libraryEquipmentId, needsCardEquipment, measureLabel, newCardEquipment, unknownBarWeight, validSpecialBarWeights, weightBasisLabel } from './plan-equipment.mjs';
 import { createRestTimer, firstEffectiveConfirmation, restClock, shortcutURL } from './rest.mjs';
 import { createHomeGuide } from './home-guide.mjs';
@@ -1155,7 +1155,7 @@ function renderSession() {
     const adjustable = move.mode !== 'time' && move.weightBasis === 'added';
     const showWeight = move.mode !== 'time' && move.weightBasis !== 'bodyweight' && (!adjustable || addedWeightVisible(itemId, move, previous));
     const hasReference = move.mode !== 'time' && rows.some(core.usesBodyweightReference);
-    const measures = sessionMeasure(activeSession,itemId,move);
+    const measures = sessionMeasure(activeSession,itemId,move), rest = effectiveRest(card, move, group);
     const nativeUnit = selectableWeight(move) ? measures.weightUnit : null;
     const weightLabel = hasReference ? t('session.weight.reference') : showWeight ? weightHeading(move, nativeUnit) : '';
     const primary = rows.filter(isMainRow);
@@ -1171,8 +1171,8 @@ function renderSession() {
     return `<section class="card session-heading ${group ? groupClass(group,itemId) : ''} ${weightLabel ? 'with-weight' : 'no-weight'}" data-item-id="${esc(itemId)}" tabindex="-1">
       ${renderGroupHeading(group, itemId, false)}
       <div class="session-title"><div class="session-name-rest"><h2>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h2>
-        <span class="rest-pills">${group ? '' : `<button type="button" class="rest-setting" data-action="edit-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('休 {time}', { time: restClock(move.restSeconds) })}</button>`}
-        ${move.unilateral && (card?.sideRestSeconds ?? move.sideRestSeconds ?? 0) > 0 ? `<button type="button" class="rest-setting" data-action="edit-side-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('換邊 {time}', { time: restClock(card?.sideRestSeconds ?? move.sideRestSeconds) })}</button>` : ''}</span></div><div class="session-tools">
+        <span class="rest-pills">${rest.grouped ? '' : `<button type="button" class="rest-setting" data-action="edit-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('休 {time}', { time: restClock(rest.set) })}</button>`}
+        ${move.unilateral && rest.side > 0 ? `<button type="button" class="rest-setting" data-action="edit-side-rest" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('換邊 {time}', { time: restClock(rest.side) })}</button>` : ''}</span></div><div class="session-tools">
         ${move.trackRack && !core.supportsSetRack(move,state) ? `<button type="button" data-action="edit-rack" data-id="${esc(itemId)}" aria-haspopup="dialog">${t('架位 {value}', {value: core.rackPosition(activeSession, itemId) ?? '—'})}</button>` : ''}
         ${adjustable ? `<button type="button" data-action="toggle-weight" data-id="${esc(itemId)}" aria-expanded="${Boolean(weightLabel)}">${t('增減重量')}</button>` : ''}
         <button type="button" class="quiet options" data-action="session-options" data-id="${esc(itemId)}" aria-label="${esc(t('{move}動作選項', {move:displayExerciseName(move)}))}">⋯</button></div></div>
@@ -1434,7 +1434,7 @@ function renderPlanItem(item, index, items, group) {
   const weightUnit = needsWeight ? snapshotWeightUnit(move) : 'kg';
   const weightLabel = needsWeight ? weightHeading(move, weightUnit) : hasOldWeight ? 'kg' : '';
   const rack = core.supportsSetRack(move,state);
-  const previous = planPreviousTexts(item, move);
+  const previous = planPreviousTexts(item, move), rest = effectiveRest(item, move, group);
   const table = `<div class="plan-grid plan-grid-head"><span>${t('組')}</span><span class="plan-previous">${t('上次')}</span>${rack ? `<span>${t('槓位（孔）')}</span>` : ''}
     <span>${measureHeading(move, id, 'plan', 'walkMode', move.mode)}</span>${!rack ? `<span>${measureHeading(move,id,'plan','weightUnit',weightUnit,weightLabel)}</span>` : ''}</div>
     ${sets.map((set, i) => renderPlanSet(item, move, set, i + 1, needsWeight, weightUnit, previous.get(set.id))).join('')}`;
@@ -1446,8 +1446,8 @@ function renderPlanItem(item, index, items, group) {
       <span class="plan-drag-handle" role="img" aria-label="${esc(t('拖曳以調整 {name} 順序', { name: displayExerciseName(move) }))}">${planThumb(move)}</span>
       <div class="plan-heading-content"><div class="plan-name-line">
         <button class="plan-item-title" type="button" data-action="expand-card" data-id="${id}" aria-expanded="${expandedCards.has(item.id)}"><h3>${group ? group.prefix + ' ' : ''}${esc(displayExerciseName(move))}</h3></button>
-        <span class="rest-pills">${group ? '' : `<button type="button" class="rest-setting" data-action="plan-rest-edit" data-plan-rest aria-haspopup="dialog" aria-label="${esc(t('{name} 組間休息', {name:displayExerciseName(move)}))}">${t('休 {time}', {time:restClock(move.restSeconds)})}</button>`}
-          ${move.unilateral && item.sideRestSeconds ? `<button type="button" class="rest-setting" data-action="plan-side-edit" aria-haspopup="dialog">${t('換邊 {time}', {time:restClock(item.sideRestSeconds)})}</button>` : ''}</span></div>
+        <span class="rest-pills">${rest.grouped ? '' : `<button type="button" class="rest-setting" data-action="plan-rest-edit" data-plan-rest aria-haspopup="dialog" aria-label="${esc(t('{name} 組間休息', {name:displayExerciseName(move)}))}">${t('休 {time}', {time:restClock(rest.set)})}</button>`}
+          ${move.unilateral && rest.side ? `<button type="button" class="rest-setting" data-action="plan-side-edit" aria-haspopup="dialog">${t('換邊 {time}', {time:restClock(rest.side)})}</button>` : ''}</span></div>
         <button type="button" class="plan-card-summary" data-action="expand-card" data-id="${id}" aria-expanded="${expandedCards.has(item.id)}"><small>${planCardSummary(move,sets)}</small></button></div>
       ${renderPlanMenu(item, index, items)}</div>
     <div data-plan-suggestion>${renderPlanSuggestion(item)}</div>
@@ -2540,7 +2540,7 @@ function showSessionOptions(itemId, page = 'main') {
   const groupName = group ? t(group.name)+' '+group.letter : t('未連結');
   const formal = (card?.sets ?? []).filter(set => !set.warmup);
   const last = latestDropParent(activeSession,itemId);
-  const side = card?.sideRestSeconds ?? move.sideRestSeconds ?? 0;
+  const rest = effectiveRest(card, move, group), side = rest.side;
   const titles = {main:'進階選項',recent:'最近紀錄',swap:'這次改做',rest:'休息時間',group:'組合動作',drops:'遞減組',note:'動作備註',today:moveNoteLabel(),write:'也套用到課表'};
   const actionRow = (to,label,value,scope) => `<button class="advanced-row" data-action="advanced-page" data-page="${to}"><b>${t(label)}</b><span>${esc(value)}</span>${scope ? `<small>${t(scope)}</small>` : ''}</button>`;
   const back = `<button type="button" data-action="advanced-page" data-page="main">${t('返回')}</button>`;
@@ -2551,7 +2551,7 @@ function showSessionOptions(itemId, page = 'main') {
     const swappable = !activeSession.ended && core.swappableRows(activeSession,itemId).some(row => isMainRow(row) && !row.warmup);
     content = `<button class="advanced-row" data-action="advanced-page" data-page="recent"><b>${t('最近紀錄')}</b><span>›</span></button>
       ${swappable ? actionRow('swap','這次改做別的動作','›') : ''}
-      ${actionRow('rest','組間休息',restClock(move.restSeconds))}
+      ${!rest.grouped ? actionRow('rest','組間休息',restClock(rest.set)) : move.unilateral ? actionRow('rest','換邊休息',restClock(side)) : ''}
       ${actionRow('group','組合動作',groupName)}
       ${actionRow('drops','遞減組',last ? t('第 {number} 組可接',{number:setNumber(activeSession.rows,last)}) : t('設定'))}
       ${actionRow('today',moveNoteLabel(),activeSession.moveNotes?.[itemId] || t('新增'))}
@@ -2567,7 +2567,7 @@ function showSessionOptions(itemId, page = 'main') {
   } else if (page === 'today') {
     content = `<form id="session-today-form" class="stack"><label class="field"><span>${esc(displayExerciseName(move))}</span><textarea name="note" rows="3">${esc(activeSession.moveNotes?.[itemId] ?? '')}</textarea></label>${footer('儲存')}</form>`;
   } else if (page === 'rest' || page === 'note') {
-    const fields = page === 'note' ? field('動作備註','note',exercise(move.id).note) : restField('restSeconds','組間休息（秒）',move.restSeconds,30)+(move.unilateral ? restField('sideRestSeconds','換邊休息（秒）',side,15) : '');
+    const fields = page === 'note' ? field('動作備註','note',exercise(move.id).note) : (rest.grouped ? '' : restField('restSeconds','組間休息（秒）',rest.set,30))+(move.unilateral ? restField('sideRestSeconds','換邊休息（秒）',side,15) : '');
     content = `<p class="hint">${t(page === 'note' ? '所有課表共用這個動作的備註。' : '只影響本次訓練的這張卡。')}</p><form id="session-options-form" class="stack">${fields}${footer('套用')}</form>`;
   } else if (page === 'drops') {
     content = `<p class="hint">${t('每個主組的預排與當場追加合計最多 3 段。')}</p><h3>${t('現在接一段')}</h3>${last ? `<button data-action="append-drop" data-id="${esc(last.id)}">${t('第 {number} 組接一段遞減',{number:setNumber(activeSession.rows,last)})}</button>` : `<p class="hint">${t('請先確認主組')}</p>`}
@@ -2590,7 +2590,7 @@ function showSessionOptions(itemId, page = 'main') {
     const grouped = groupChanged && (group || activeSession.regrouped?.some(ids=>ids.includes(itemId)));
     // 只列和課表不同的項目。
     content = !restChanged && !grouped && !drops.length ? `<p>${t('和目前課表相同')}</p>${footerBack(back)}` : `<p>${esc(`${sessionDayTitle(activeSession)} · ${displayExerciseName(move)}`)}</p><form id="session-write-form">
-      ${!restChanged ? '' : check('rest','yes',t('組間休息')+' '+restClock(move.restSeconds)+(move.unilateral ? ' · '+t('換邊休息')+' '+restClock(side) : ''))}
+      ${!restChanged ? '' : check('rest','yes',[!rest.grouped && t('組間休息')+' '+restClock(rest.set), move.unilateral && t('換邊休息')+' '+restClock(side)].filter(Boolean).join(' · '))}
       ${grouped ? check('group','yes',t('組合動作')+' · '+names+(group ? ' · '+restClock(group.head.transitionSeconds)+' / '+restClock(group.head.roundRestSeconds) : ' · '+t('未連結')),Boolean(groupReason)) : ''}
       ${grouped && groupReason ? `<p class="hint">${t(groupReason)}</p>` : ''}
       ${drops.map(set=>check('drop',set.id,t('第 {number} 組',{number:formal.indexOf(set)+1})+' · '+t('接 {count} 段',{count:activeSession.dropPlan?.[set.id] ?? set.dropCount ?? 0}))).join('')}
@@ -2628,7 +2628,7 @@ async function saveSessionOptions(itemId, note, restSeconds, sideSeconds) {
   const move = sessionItemExercise(itemId);
   const noteChanged = move.note !== note, restChanged = move.restSeconds !== restSeconds;
   const card = activeSession.plannedItems.find(item => item.id === itemId);
-  const sideChanged = move.unilateral && sideSeconds !== (card?.sideRestSeconds ?? move.sideRestSeconds ?? 0);
+  const sideChanged = move.unilateral && sideSeconds !== effectiveRest(card, move).side;
   if (!noteChanged && !restChanged && !sideChanged) return;
 
   const next = noteChanged ? core.updateExercise(state,move.id,{note}) : state;
@@ -3171,26 +3171,27 @@ main.addEventListener('toggle', event => {
 
 // 貼回 AI 的課表修改：先列出每一項的前後差異，勾選後只改課表草稿，按「儲存課表」才生效。
 let replyEntries = [], replyChanges = [];
-function describeSets(card, move) {
+function describeSets(card, move, group) {
+  const rest = effectiveRest(card, move, group);
   const sets = card.sets.filter(set => !set.warmup);
   const list = values => [...new Set(values)].join('／');
   const values = list(sets.map(set => set.value ?? '—'));
   return { sets: `${t('{count} 組', { count: sets.length })} × ${values} ${t(sessionUnits[move.mode])}`,
     weight: move.mode === 'time' || move.weightBasis === 'bodyweight' ? '' : list(sets.map(set => setWeight(move, set) ?? blankWeight(move))),
-    rest: t('休 {time}', { time: restClock(card.restSeconds ?? move.restSeconds) }) };
+    rest: rest.grouped ? t('組合') : t('休 {time}', { time: restClock(rest.set) }) };
 }
 const changedKeys = (now, next) => Object.keys(now).filter(key => now[key] !== next[key]);
 function describeChange(change) {
-  const { nearest } = change;
-  return describeEdit(change) + (nearest ? `<small class="near-load">⚠ ${esc(t('配不出 {weight}，最接近 {nearest}', nearest))}</small>` : '');
+  const { nearest, restIgnored } = change;
+  return describeEdit(change) + (restIgnored ? `<small class="near-load">⚠ ${esc(t('此動作在組合內，請改組合的輪間休息'))}</small>` : '') + (nearest ? `<small class="near-load">⚠ ${esc(t('配不出 {weight}，最接近 {nearest}', nearest))}</small>` : '');
 }
-function describeEdit({ action, status, error, values, move, card, after }) {
+function describeEdit({ action, status, error, values, move, card, after, group, cardGroup }) {
   if (error) return `<span class="error">${esc(t(error, values))}</span>`;
   if (action === 'remove') return `<em class="removal">${t('移除動作')}</em>`;
-  const next = describeSets(after, move);
+  const next = describeSets(after, move, group);
   if (action === 'add') return `<em>${t('新增')} · ${esc([next.sets, next.weight, next.rest].filter(Boolean).join(' · '))}</em>`;
   if (status === 'same') return `<span class="muted">${t('和目前課表相同')}</span>`;
-  const now = describeSets(card, move);
+  const now = describeSets(card, move, cardGroup);
   return changedKeys(now, next).map(key => `<span><s>${esc(now[key])}</s> → <em>${esc(next[key])}</em></span>`).join('');
 }
 function showPlanReply() {
@@ -3233,10 +3234,10 @@ function versionSummary(id, nextId) {
   const [days, nextDays] = [id, nextId].map(key => core.clearedProgram(state.programs.find(entry => entry.id === key)).days);
   const [first, ...others] = planDifferences(days, nextDays, item => core.planExercise(exercise(item.exerciseId), item, state));
   if (!first) return '';
-  const { action, card, cardMove, move, after } = first, name = move ? displayExerciseName(move) : dayName(first.day);
+  const { action, card, cardMove, move, after, group, cardGroup } = first, name = move ? displayExerciseName(move) : dayName(first.day);
   let text = { order: t('動作順序'), add: t('新增'), remove: t('移除動作'), name: t('名稱') }[action];
   if (action === 'change') {
-    const now = describeSets(card, cardMove), next = describeSets(after, move);
+    const now = describeSets(card, cardMove, cardGroup), next = describeSets(after, move, group);
     text = changedKeys(now, next).map(key => `${now[key] || '—'} → ${next[key] || '—'}`).join(' · ') || t('其他設定');
   }
   const change = `${name} ${text}`;
@@ -3254,11 +3255,11 @@ function showPlanVersions() {
     ${versions.length ? '' : `<p class="empty">${t('沒有以前的版本')}</p>`}`;
   showDialog(dialog);
 }
-function describeDifference({ action, card, cardMove, move, after, from, to }) {
+function describeDifference({ action, card, cardMove, move, after, from, to, group, cardGroup }) {
   if (action === 'order') return `<em>${t('動作順序')}</em>`;
   if (action === 'name') return `<span><s>${esc(from || t('沒有名稱'))}</s> → <em>${esc(to || t('沒有名稱'))}</em></span>`;
-  if (action !== 'change') return describeChange({ action, card, move, after });
-  const now = describeSets(card, cardMove), next = describeSets(after, move);
+  if (action !== 'change') return describeChange({ action, card, move, after, group });
+  const now = describeSets(card, cardMove, cardGroup), next = describeSets(after, move, group);
   const lines = changedKeys(now, next).map(key => `<span><s>${esc(now[key] || '—')}</s> → <em>${esc(next[key] || '—')}</em></span>`);
   return lines.join('') || `<em>${t('其他設定')}</em>`;
 }
@@ -4093,7 +4094,7 @@ document.addEventListener('submit', async event => {
       dialog.inert = true;
       try {
         const key=modalContext.itemId, move=sessionItemExercise(key);
-        const side=activeSession.plannedItems.find(item=>item.id===key)?.sideRestSeconds ?? move.sideRestSeconds ?? 0;
+        const { side }=effectiveRest(activeSession.plannedItems.find(item=>item.id===key),move);
         await saveSessionOptions(key,values.has('note') ? String(values.get('note')).trim() : move.note,Number(values.get('restSeconds') ?? move.restSeconds),Number(values.get('sideRestSeconds') ?? side));
         dialog.close(); render();
       } finally { dialog.inert = false; }

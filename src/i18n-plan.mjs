@@ -449,6 +449,7 @@ export const planStrings = {
   '這天沒有這個動作': ['This day does not have this exercise', 'この日にこの種目はありません'],
   '這天有兩張同名的卡，請到課表頁修改': ['This day has two cards with this name. Edit it on the Plan page.', 'この日に同名のカードが 2 枚あります。メニューページで変更してください'],
   '這張卡要寫重量': ['This card needs a weight', 'このカードには重量が必要です'],
+  '此動作在組合內，請改組合的輪間休息': ['This exercise is in a group. Change the group’s round rest instead.', 'この種目は組み合わせに入っています。周回間の休憩を変更してください'],
   '這張卡不記重量': ['This card does not record weight', 'このカードは重量を記録しません'],
   '這張卡的單位是 {unit}': ['This card uses {unit}', 'このカードの単位は {unit} です'],
   '這張卡不是輔助重量': ['This card does not use assistance', 'このカードはアシスト重量ではありません'],

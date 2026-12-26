@@ -1,6 +1,6 @@
 import { plannedDrop, currentProgram } from './core.mjs';
 import { activePlanId, sessionPlans } from './plans.mjs';
-import { clearGroup, dropsOf, groupMembership, groupFields, isMainRow, linkNext, removeGroupMember, isReplaced, isSwapped, validDropCount, validSeconds } from './training-groups.mjs';
+import { clearGroup, dropsOf, effectiveRest, groupMembership, groupFields, isMainRow, linkNext, removeGroupMember, isReplaced, isSwapped, validDropCount, validSeconds } from './training-groups.mjs';
 
 const findCard = (items, id) => items.find(item => item.id === id);
 const groupIds = (items, id) => groupMembership(items).get(id)?.members.map(member => member.id) ?? [id];
@@ -79,10 +79,11 @@ export function writebackChanges(state, session, id, { card, target, sets, group
   const exercise = state.exercises.find(move => move.id === target.exerciseId);
   const items = currentProgram(state).days.find(day => day.day === session.day).items;
   const now = groupMembership(session.plannedItems).get(id), plan = groupMembership(items).get(id);
+  const rest = effectiveRest(card, card.exercise, now);
   const timing = group => group && [group.head.transitionSeconds, group.head.roundRestSeconds].join();
   return {
-    rest: card.exercise.restSeconds !== (target.restSeconds ?? exercise.restSeconds) ||
-      Boolean(card.exercise.unilateral) && (card.sideRestSeconds ?? 0) !== (target.sideRestSeconds ?? 0),
+    rest: !rest.grouped && rest.set !== (target.restSeconds ?? exercise.restSeconds) ||
+      Boolean(card.exercise.unilateral) && rest.side !== (target.sideRestSeconds ?? 0),
     group: Boolean(groupReason) || groupIds(session.plannedItems, id).join() !== groupIds(items, id).join() || timing(now) !== timing(plan),
     drops: sets.filter(set => (session.dropPlan?.[set.id] ?? set.dropCount ?? 0) !== (target.sets.find(entry => entry.id === set.id).dropCount ?? 0)),
   };
@@ -95,8 +96,9 @@ export function writebackDays(state, session, id, dirty, selected) {
   const items = days.find(day => day.day === session.day).items;
   const target = findCard(items,id);
   if (selected.rest) {
-    target.restSeconds = card.exercise.restSeconds;
-    if (card.exercise.unilateral) target.sideRestSeconds = card.sideRestSeconds ?? 0;
+    const rest = effectiveRest(card, card.exercise, groupMembership(session.plannedItems).get(id));
+    if (!rest.grouped) target.restSeconds = rest.set;
+    if (card.exercise.unilateral) target.sideRestSeconds = rest.side;
   }
   if (selected.group) {
     const reserved = new Set(items.filter(item => !ordered.includes(item.id)).map(item => item.group));

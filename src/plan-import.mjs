@@ -1,6 +1,7 @@
 import { DEFAULT_REST_SECONDS, createPlanItem, currentProgram, planExercise } from './core.mjs';
 import { matchesExerciseName, similarExercises } from './library.mjs';
 import { isWalk, physicalStock, planWeightUnit } from './card-measures.mjs';
+import { effectiveRest, groupMembership } from './training-groups.mjs';
 import { nearestLoad } from './progression.mjs';
 import { dumbbellDisplayWeight, nativeWeightFields, snapshotWeightUnit } from './plates.mjs';
 
@@ -183,12 +184,15 @@ export function planReplyChanges(entries, { days, state, exerciseOf, newId, defa
     if (load.error) return fail(load.error, load.values);
     if (entry.count && !isWalk(move.mode) && !Number.isInteger(entry.value)) return fail('組數或次數不合理');
     const after = { ...card, sets: entry.count || load.fields ? changedSets(card, entry, load.fields, newId) : card.sets };
-    if (entry.restSeconds !== undefined) {
+    // 組合內單項休息不生效，寫了也不改，只提示要改組合。
+    const group = groupMembership(day.items).get(card.id);
+    const restIgnored = entry.restSeconds !== undefined && effectiveRest(card, move, group).grouped;
+    if (entry.restSeconds !== undefined && !restIgnored) {
       if (entry.restSeconds === (exerciseOf(card.exerciseId).restSeconds ?? DEFAULT_REST_SECONDS)) delete after.restSeconds;
       else after.restSeconds = entry.restSeconds;
     }
     const view = item => JSON.stringify([item.restSeconds ?? null, item.sets.map(set => [set.value, setWeight(move, set)])]);
-    return { ...entry, status: view(after) === view(card) ? 'same' : 'ready', move, card, after, ...unavailableLoad(move, card, entry.weight, stock) };
+    return { ...entry, status: view(after) === view(card) ? 'same' : 'ready', move, card, after, group, cardGroup: group, restIgnored, ...unavailableLoad(move, card, entry.weight, stock) };
   });
 }
 

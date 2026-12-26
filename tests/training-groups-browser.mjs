@@ -260,5 +260,52 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     assert.deepEqual([stored[0].transitionSeconds, stored[0].roundRestSeconds, stored[3].group], [15,120,undefined]);
     await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
   });
+  await check('組合內不顯示單項休息：訓練中只能改換邊，匯出不列，貼回的休息只提示；移出後恢復原值', async () => {
+    const group = structuredClone([items[0],items[1],items[2]]);
+    group.forEach(item => { item.sets.length = 1; });
+    linkNext(group, 0, 90); linkNext(group, 1, 90); group[0].transitionSeconds = 15;
+    const saveState = reviseProgram(state, [{day:1, items:group}], date);
+    await load(saveState);
+    await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor(`document.querySelector('${card(0)}')`);
+    const restRow = () => evaluate("document.querySelector('[data-action=advanced-page][data-page=rest]')?.textContent ?? null");
+    await click(card(1) + ' [data-action=session-options]');
+    assert.equal(await restRow(), null);
+    await click('#exercise-dialog [data-action=close-dialog]');
+    await click(card(2) + ' [data-action=session-options]');
+    assert.equal(await restRow(), '換邊休息0:00');
+    await click('[data-action=advanced-page][data-page=rest]');
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#session-options-form input')].map(input => input.name)"), ['sideRestSeconds']);
+    await screenshot('combo-side-rest-only.png');
+    await fill('#session-options-form [name=sideRestSeconds]', 20);
+    await click('#session-options-form [type=submit]'); await saved();
+    await click(card(2) + ' [data-action=session-options]');
+    await click('[data-action=advanced-page][data-page=write]');
+    assert.equal(await label('#session-write-form .check'), '換邊休息 0:20');
+    await click('#exercise-dialog [data-action=close-dialog]');
+    const planned = (await readState()).sessions.at(-1)?.plannedItems ?? [];
+    for (const [i, item] of planned.entries()) assert.equal(item.exercise.restSeconds, group[i].restSeconds);
+
+    await load(saveState);
+    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
+    assert.doesNotMatch((await evaluate("document.querySelector('#plan-markdown').value")).split('## 課表修改的回覆格式')[0], /休息 \d/);
+    await fill('#plan-reply', `【課表修改】\n訓練一｜${names[0]}｜重量不變｜休息 120 秒\n訓練一｜${names[1]}｜2×12｜20 kg｜休息 60 秒\n【結束】`);
+    await click('[data-action=show-plan-reply]');
+    await waitFor("document.querySelector('#plan-reply-form')");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.reply-change .near-load')].map(note => note.textContent)"), Array(2).fill('⚠ 此動作在組合內，請改組合的輪間休息'));
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.reply-change input')].map(input => input.checked)"), [false,true]);
+    assert.doesNotMatch(await evaluate("document.querySelector('#plan-reply-form').textContent"), /休 \d/);
+    await screenshot('combo-reply-rest.png');
+    await click('#plan-reply-form [type=submit]');
+    await waitFor("document.querySelector('.plan-save:not([hidden])')");
+    await click('[data-action=save-plan]'); await saved();
+    const stored = currentProgram(await readState()).days[0].items;
+    assert.deepEqual(stored[1].sets.map(set => [set.value, set.weight]), [[12,20],[12,20]]);
+    assert.deepEqual(stored.map(item => [item.restSeconds, item.transitionSeconds, item.roundRestSeconds]),
+      currentProgram(saveState).days[0].items.map(item => [item.restSeconds, item.transitionSeconds, item.roundRestSeconds]));
+    assert.equal(await evaluate(`document.querySelector('${plan(1)} [data-plan-rest]')`), null);
+    await menu(1, 'unlink-card');
+    assert.equal(await label(plan(1) + ' [data-plan-rest]'), '休 2:00');
+  });
   await load(original);
 }

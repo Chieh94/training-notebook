@@ -10,7 +10,7 @@ import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, input
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { archivedRecordRows } from './archive.mjs';
 import { activePlanId, hasPlans, planIdOf, planList, planProgram, sessionPlans } from './plans.mjs';
-import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, groupFields, groupMembership, isFormalRow, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
+import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, effectiveRest, groupFields, groupMembership, isFormalRow, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
 // 所有領域函式只依參數計算；日期由畫面傳入，資料 ID 由既有內容推導。
@@ -1518,13 +1518,12 @@ export function exportPlan(state, { days = currentProgram(state).days, draft = f
       muscles.set(move.muscle, (muscles.get(move.muscle) ?? 0) + sets.length);
       const labels = [move.muscle, MODES[move.mode], exportWeightBasis(move)];
       if (move.unilateral) labels.push('單側（左右各一筆）');
-      const seconds = move.restSeconds ?? DEFAULT_REST_SECONDS;
-      const rest = clockText(seconds);
       const note = move.note?.trim();
-      const group = groups.get(item.id);
+      const group = groups.get(item.id), rest = effectiveRest(item, move, group);
       if (group && group.head.id === item.id) lines.push('', '**' + exportGroupTitle(group) + '**', '');
-      const parts = [planSetText(move, sets), '休息 ' + rest];
-      if (move.unilateral) parts.push(`左右 ${item.sideRestSeconds ?? 0} 秒`);
+      const parts = [planSetText(move, sets)];
+      if (!rest.grouped) parts.push('休息 ' + clockText(rest.set ?? DEFAULT_REST_SECONDS));
+      if (move.unilateral) parts.push(`左右 ${rest.side} 秒`);
       sets.forEach((set, i) => { if (set.dropCount) parts.push(`第 ${i + 1} 組接遞減 ${set.dropCount} 段`); });
       if (note) parts.push('備註：' + markdownText(note));
       lines.push(`${index + 1}. ${group ? group.prefix + ' ' : ''}${markdownText(move.name)}（${labels.join('・')}）：${parts.join('；')}`);

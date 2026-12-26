@@ -1,4 +1,4 @@
-import { groupMembership, isMainRow } from './training-groups.mjs';
+import { effectiveRest, groupMembership, isMainRow } from './training-groups.mjs';
 
 // 練完才一次補勾的組會只差幾秒；隔太久多半是中途離開。兩種都不算組間間隔。
 const MIN_GAP = 20, MAX_GAP = 30 * 60;
@@ -15,9 +15,13 @@ export function setTimes(session) {
   const checks = session.rows.filter(row => row.confirmed && Number.isFinite(Date.parse(row.confirmedAt)))
     .map(row => ({ row, time: Date.parse(row.confirmedAt) / 1000 })).sort((a, b) => a.time - b.time);
   const groups = groupMembership(session.plannedItems ?? []);
+  const restOf = row => {
+    const { grouped, set } = effectiveRest(session.plannedItems?.find(item => item.id === row.itemId), row.exercise, groups.get(row.itemId));
+    return { grouped, rest: set };
+  };
   const items = new Map();
   for (const [index, { row, time }] of checks.entries()) {
-    if (!items.has(row.itemId)) items.set(row.itemId, { itemId: row.itemId, exercise: row.exercise, grouped: groups.has(row.itemId), seconds: 0, gaps: [] });
+    if (!items.has(row.itemId)) items.set(row.itemId, { itemId: row.itemId, exercise: row.exercise, ...restOf(row), seconds: 0, gaps: [] });
     const item = items.get(row.itemId), before = checks[index - 1];
     if (!before) continue;
     const gap = time - before.time;
@@ -25,8 +29,7 @@ export function setTimes(session) {
     if (before.row.itemId === row.itemId && before.row.setId !== row.setId && isMainRow(row) && !row.warmup && !before.row.warmup
       && gap >= MIN_GAP && gap <= MAX_GAP) item.gaps.push(gap);
   }
-  return [...items.values()].map(({ gaps, ...item }) => ({ ...item, rest: item.grouped ? null : item.exercise.restSeconds ?? null,
-    gap: gaps.length && !item.grouped ? Math.round(median(gaps)) : null, count: gaps.length }));
+  return [...items.values()].map(({ gaps, ...item }) => ({ ...item, gap: gaps.length && !item.grouped ? Math.round(median(gaps)) : null, count: gaps.length }));
 }
 
 export const hasSetTimes = times => times.some(item => item.gap !== null);

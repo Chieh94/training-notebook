@@ -159,6 +159,14 @@ export function nextRowLabel(session, row) {
   return prefix + ' ' + set + side + (row.dropIndex ? ' ↘' + row.dropIndex : '');
 }
 
+// 有效休息只在這裡判斷。組合內只有組合的組內／輪間秒數有效，單項休息的原值留著但不採用；0 秒是有效設定，代表不休息。
+// card 是課表卡或當次的計畫卡（臨時加做沒有卡），group 是 groupMembership 的結果。
+export function effectiveRest(card, move, group) {
+  const side = card?.sideRestSeconds ?? move.sideRestSeconds ?? 0;
+  return group ? { grouped: true, set: null, side, transition: group.head.transitionSeconds, round: group.head.roundRestSeconds }
+    : { grouped: false, set: card?.restSeconds ?? move.restSeconds ?? null, side, transition: null, round: null };
+}
+
 // The confirmed row supplies the start time. Its parent supplies the position in the workout.
 export function restAfterRow(session, row) {
   const rows = session.rows;
@@ -179,13 +187,14 @@ export function restAfterRow(session, row) {
 
   const items = session.plannedItems;
   const card = items.find(item => item.id === parent.itemId);
+  const membership = groupMembership(items).get(parent.itemId);
+  const rest = effectiveRest(card, parent.exercise, membership);
   const primary = rows.filter(isFormalRow);
   const pending = candidate => !hasConfirmedResult(candidate) ? candidate : drops.get(candidate.id)?.find(other => !hasConfirmedResult(other));
   const otherSide = primary.find(other => other.itemId === parent.itemId && other.setId === parent.setId && other.side !== parent.side);
   const nextSide = otherSide && pending(otherSide);
-  if (nextSide) return decision('side', card?.sideRestSeconds ?? parent.exercise.sideRestSeconds ?? 0, nextSide);
+  if (nextSide) return decision('side', rest.side, nextSide);
 
-  const membership = groupMembership(items).get(parent.itemId);
   if (membership && !parent.warmup) {
     const round = setNumber(rows, parent);
     const rounds = [];
@@ -202,16 +211,17 @@ export function restAfterRow(session, row) {
         const next = entries.map(pending).find(Boolean);
         if (!next) continue;
         const withinRound = index + 1 <= round;
-        return decision(withinRound ? 'transition' : 'round', withinRound ? membership.head.transitionSeconds : membership.head.roundRestSeconds, next);
+        return decision(withinRound ? 'transition' : 'round', withinRound ? rest.transition : rest.round, next);
       }
     }
     const laterItems = membership.members.slice(membership.members.indexOf(card) + 1);
     const inRound = rounds[round - 1].filter(other => laterItems.some(item => item.id === other.itemId)).map(pending).find(Boolean);
-    if (inRound) return decision('transition', membership.head.transitionSeconds, inRound);
+    if (inRound) return decision('transition', rest.transition, inRound);
     const afterGroup = primary.slice(primary.findLastIndex(other => membership.members.some(item => item.id === other.itemId)) + 1);
     const next = rounds.slice(round).flat().map(pending).find(Boolean) ?? afterGroup.map(pending).find(Boolean);
-    return decision('round', membership.head.roundRestSeconds, next);
+    return decision('round', rest.round, next);
   }
   const next = primary.slice(primary.indexOf(parent) + 1).map(pending).find(Boolean);
-  return decision('set', parent.exercise.restSeconds, next);
+  // 組合內的舊熱身組不屬於任何一輪，也不採用單項休息。
+  return rest.grouped ? decision('round', rest.round, next) : decision('set', rest.set, next);
 }

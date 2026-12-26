@@ -1,6 +1,6 @@
 import { clearedProgram, createPlanItem, currentProgram, planExercise, reviseProgram } from './core.mjs';
 import { planIdOf } from './plans.mjs';
-import { clearGroup, validGroups } from './training-groups.mjs';
+import { clearGroup, groupMembership, validGroups } from './training-groups.mjs';
 
 const formalSets = day => day.items.reduce((sum, item) => sum + item.sets.filter(set => !set.warmup).length, 0);
 // 只比課表內容；升降重從哪一版起算、是否自動帶入過，不算課表改動。
@@ -61,7 +61,7 @@ export function planDifferences(before, after, moveOf) {
     const day = index + 1, from = before[index]?.items ?? [], to = after[index]?.items ?? [];
     const [oldName, newName] = [before, after].map(days => days[index]?.name ?? '');
     if (oldName !== newName && before[index] && after[index]) names.push({ day, action: 'name', from: oldName, to: newName });
-    const pairs = new Map(), used = new Set();
+    const pairs = new Map(), used = new Set(), [oldGroups, newGroups] = [from, to].map(groupMembership);
     for (const matches of [(a, b) => a.id === b.id && a.exerciseId === b.exerciseId, (a, b) => a.exerciseId === b.exerciseId]) {
       for (const item of to) {
         if (pairs.has(item)) continue;
@@ -72,9 +72,9 @@ export function planDifferences(before, after, moveOf) {
     for (const item of from) if (!used.has(item)) changes.push({ day, action: 'remove', move: moveOf(item), card: item });
     for (const item of to) {
       const card = pairs.get(item);
-      if (!card) changes.push({ day, action: 'add', move: moveOf(item), after: item });
+      if (!card) changes.push({ day, action: 'add', move: moveOf(item), after: item, group: newGroups.get(item.id) });
       else if (signature(card) !== signature(item)) {
-        changes.push({ day, action: 'change', move: moveOf(item), cardMove: moveOf(card), card, after: item });
+        changes.push({ day, action: 'change', move: moveOf(item), cardMove: moveOf(card), card, after: item, cardGroup: oldGroups.get(card.id), group: newGroups.get(item.id) });
       }
     }
     const kept = to.filter(item => pairs.has(item)).map(item => pairs.get(item));
