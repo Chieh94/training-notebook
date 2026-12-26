@@ -840,10 +840,8 @@ html.soft-keyboard body:has(:is(section, details[open])#report-profile) .app-pag
 .plan-menu summary { display: grid; place-items: center; min-width: 40px; min-height: 36px; cursor: pointer; font-weight: bold; list-style: none; }
 .plan-menu summary::-webkit-details-marker { display: none; }
 .plan-menu[open] > div { position: absolute; top: 100%; right: 0; min-width: max-content; background: var(--card); border: 1px solid var(--line); box-shadow: 0 3px 15px #19382c1c; z-index: 3; border-radius: 10px; padding: 4px; }
-/* 下方放不下時改往上展開，不必捲動頁面。 */
-:is(.plan-menu, .plan-tools).opens-up[open] > div { top: auto; bottom: 100%; }
-/* 選單下方留出底部列的高度，頁面才能把最後一項捲到底部列上方。 */
-:is(.plan-menu, .plan-tools)[open]:not(.opens-up) > div::after { content: ''; position: absolute; top: 100%; right: 0; width: 1px; height: var(--menu-clearance, 0px); pointer-events: none; }
+/* 位置與高度由 placeMenu 決定；scroll-margin 讓它讀得到瀏海高度。 */
+:is(.plan-menu, .plan-tools)[open] > div { bottom: auto; overflow: hidden auto; overscroll-behavior: contain; scroll-margin-top: env(safe-area-inset-top, 0px); }
 .plan-menu button { display: block; width: 100%; border: 0; text-align: start; white-space: nowrap; }
 .plan-grid {
   display: grid; align-items: center;
@@ -1014,7 +1012,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .drop-setting,.rpe-level { display:flex; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); }
 
 .plan-suggestion { width:100%; text-align:start; }
-.plan-tools[open] > div { bottom:100%; }
 
 .rpe-question { display:inline-flex; justify-content:center; align-items:center; border:1px solid currentColor; border-radius:50%; width:1em; height:1em; font-size:.8em; }
 

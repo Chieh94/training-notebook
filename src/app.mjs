@@ -3112,23 +3112,19 @@ document.addEventListener('pointerdown', event => {
 }, { capture: true, passive: true });
 // P310：記住「過去的訓練」上次是展開或收合。
 function historyListOpen() { try { return timerSourceStorage?.getItem('training-notebook-history-list-open') === '1'; } catch { return false; } }
-// 選單往放得下的那一邊展開，不捲動頁面；上下都放不下時才捲到底部列上方。
+// 選單整張留在看得到的範圍，不捲動也不撐長頁面：先往下、再往上，都放不下就疊在卡片上；比畫面還高時在選單內捲動。
 function placeMenu(menu) {
   const list = menu.querySelector('div'), viewport = window.visualViewport;
-  menu.classList.remove('opens-up');
   const docks = [bottomNav, restBar, main.querySelector('.plan-save')]
     .filter(dock => dock?.offsetHeight && getComputedStyle(dock).position !== 'static');
-  const top = visibleTop() + 8;
+  const top = visibleTop() + parseFloat(getComputedStyle(list).scrollMarginTop) + 8;
   const limit = Math.min(viewport ? visibleTop() + viewport.height : innerHeight, ...docks.map(dock => dock.getBoundingClientRect().top)) - 8;
-  list.style.setProperty('--menu-clearance', `${innerHeight - limit}px`);
-  const hidden = list.getBoundingClientRect().bottom - limit;
-  if (hidden <= 0) return;
+  list.style.maxHeight = `${limit - top}px`;
+  const height = list.offsetHeight;
   const { top: start, bottom: end } = menu.getBoundingClientRect();
-  if (Math.min(start, start + limit - end) - top >= list.offsetHeight) {
-    menu.classList.add('opens-up');
-    if (end > limit) scroller.scrollBy(0, end - limit);
-  }
-  else if (start > top) scroller.scrollBy(0, Math.min(hidden, start - top));
+  const above = Math.min(start, limit) - height;
+  const place = end >= top && end + height <= limit ? end : above >= top ? above : limit - height;
+  list.style.top = `${place - start}px`;
 }
 // 一次只開一張選單；選單和鍵盤不同時佔畫面。
 function openMenu(menu) {

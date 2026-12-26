@@ -93,7 +93,7 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
       await click('[data-tested] summary');
       await wait(60);
       await inView('[data-tested] > div', up ? '往上' : '往下');
-      assert.equal(await evaluate("document.querySelector('[data-tested]').classList.contains('opens-up')"), up);
+      assert.equal(await evaluate("(() => { const menu = document.querySelector('[data-tested]'); return menu.querySelector('div').getBoundingClientRect().top < menu.getBoundingClientRect().top; })()"), up);
       assert.equal(await evaluate('scroller.scrollTop'), before);
       await evaluate("document.querySelector('[data-tested]').open = false");
     }
@@ -107,6 +107,38 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     await click('.plan-menu[open] [data-action=progression-item]');
     assert.equal((await inView('#exercise-dialog', await text('#exercise-dialog h2'))).scroll, 0);
     await click('[data-action=close-dialog]');
+  }));
+
+  await check('課表有修改時開選單：儲存列不動、不蓋住選單，頁面不捲動也不變長；放不下時在選單內捲動', () => fresh(async () => {
+    try {
+      await tab('plan');
+      await click('.plan-item [data-action=expand-card]');
+      await evaluate(`(() => { const input = document.querySelector('.plan-grid [data-plan-field=value]'); input.value = '13'; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await waitFor("!document.querySelector('.plan-save').hidden");
+      await click('.plan-item [data-action=expand-card]');
+      const layout = () => evaluate(`(() => ({ scroll: scroller.scrollTop, height: scroller.scrollHeight,
+        save: Math.round(document.querySelector('.plan-save').getBoundingClientRect().top), nav: Math.round(document.querySelector('.bottom-nav').getBoundingClientRect().top) }))()`);
+      for (const [width, height] of [[393, 852], [390, 660], [320, 568], [844, 390]]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+        await wait(60);
+        const menus = await evaluate("document.querySelectorAll('.plan-menu, .plan-tools').length");
+        for (const scroll of [0, 9999]) for (let index = 0; index < menus; index += 1) {
+          await evaluate(`scroller.scrollTo(0, ${scroll})`);
+          const label = `${width}×${height} 捲到 ${scroll} 第 ${index + 1} 張`, before = await layout();
+          await evaluate(`document.querySelectorAll('.plan-menu, .plan-tools')[${index}].querySelector('summary').click()`);
+          await wait(40);
+          assert.deepEqual(await layout(), before, label);
+          const place = await evaluate(`(() => { const list = document.querySelector(':is(.plan-menu, .plan-tools)[open] > div'), { top, bottom } = list.getBoundingClientRect();
+            list.scrollTop = 9999; const last = [...list.querySelectorAll('button')].at(-1).getBoundingClientRect();
+            return { top, bottom, reach: last.bottom <= bottom && last.bottom <= ${before.save},
+              hit: list.contains(document.elementFromPoint(last.left + 9, last.top + last.height / 2)) }; })()`);
+          assert.ok(place.top >= 0 && place.bottom <= before.save && place.reach && place.hit, `${label} ${JSON.stringify(place)}`);
+          await evaluate("document.querySelector(':is(.plan-menu, .plan-tools)[open]').open = false");
+        }
+      }
+    } finally {
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    }
   }));
 
   await check('課表選單點旁邊就收起，不誤觸底下的控制項；滑動不收，選了項目也會收', () => fresh(async () => {

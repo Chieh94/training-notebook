@@ -450,10 +450,10 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       await waitFor("!document.querySelector('.plan-save').hidden");
       await open('card2');
       assert.equal(await reachable(), true, '有儲存列時也看得到移除動作');
-      // 橫放放不下整張選單，往下捲要能碰到最後一項。
+      // 橫放放不下整張選單，在選單內往下捲要能碰到最後一項。
       await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
       await open('card3');
-      await evaluate('scroller.scrollTo(0, scroller.scrollHeight)');
+      await evaluate("document.querySelector('.plan-menu[open] > div').scrollTo(0, 9999)");
       await waitFor(`document.elementFromPoint(...(box => [box.left + box.width / 2, box.bottom - 2])(document.querySelector('${remove}').getBoundingClientRect()))?.closest('${remove}')`);
     } finally {
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
