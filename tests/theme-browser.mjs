@@ -58,6 +58,14 @@ export async function checkTheme({ check, evaluate, send, waitFor, click, screen
     await colorScheme('light');
   });
 
+  const guideContrast = async label => {
+    await click('[data-action=open-home-guide]');
+    for (let card = 1; card <= 8; card++) {
+      await settled();
+      assert.deepEqual(await evaluate(lowContrastText), [], `${label} 使用導覽第 ${card} 張`);
+      await click(card < 8 ? '[data-guide=next]' : '[data-guide=close]');
+    }
+  };
   await check('黑色背景三語在 320 寬不溢出，四個頁面文字對比都達 4.5', async () => {
     await click('[data-theme-value=dark]');
     for (const language of ['zh-Hant', 'en', 'ja']) {
@@ -71,10 +79,12 @@ export async function checkTheme({ check, evaluate, send, waitFor, click, screen
         assert.ok(await evaluate(`(() => { const a = document.querySelector('.status-area').getBoundingClientRect(), b = document.querySelector('#theme-choice').getBoundingClientRect();
           return a.right <= b.left && b.right <= innerWidth && b.width >= 80; })()`), `${language} 日月按鈕不壓到狀態`);
         await screenshot(`theme-home-320-${language}.png`);
+        await guideContrast(language + ' 黑色');
       }
     }
     await evaluate("import('./src/i18n.mjs').then(m => m.setLanguage('zh-Hant'))");
     await click('[data-tab=training]'); await click('[data-theme-value=light]');
+    await guideContrast('亮色');
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   });
 }
