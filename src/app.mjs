@@ -67,10 +67,13 @@ export const progress = createProgress(view => {
 const scroller = document.querySelector('#scroller');
 const dialog = document.querySelector('#exercise-dialog');
 // 先收鍵盤再開彈窗；同一個彈窗換內容時也從頂端開始看。
+// 第一個控制項是輸入格時改把焦點放在標題，不讓瀏覽器一開彈窗就叫出鍵盤。
 function showDialog(box) {
   const field = document.activeElement;
   if (!box.open) {
     if (field?.matches('input, textarea') && !box.contains(field)) field.blur();
+    const first = box.querySelector('button, input, select, textarea, summary, a[href]'), title = box.querySelector('h2');
+    if (title && first?.matches('input, textarea')) { title.tabIndex = -1; title.autofocus = true; }
     box.showModal();
   }
   box.scrollTop = 0;
@@ -317,8 +320,10 @@ function updateViewportOffsets() {
   const root = document.documentElement;
   const viewport = window.visualViewport;
   // 可視範圍頂端在整份文件的位置。iPhone 的 window.scrollY 已含 offsetTop，兩者相加會重複計算。
-  const pageTop = viewport?.pageTop ?? 0;
-  const covered = viewport ? Math.max(0, root.clientHeight - viewport.height - pageTop) : 0;
+  // 收起鍵盤後 iPhone 可能一直回報舊數字；無論回報什麼，都留一塊看得到的高度給彈窗。
+  const room = Math.min(240, root.clientHeight * .3), lowest = root.clientHeight - room;
+  const pageTop = Math.min(viewport?.pageTop ?? 0, lowest);
+  const covered = viewport ? Math.min(lowest - pageTop, Math.max(0, root.clientHeight - viewport.height - pageTop)) : 0;
   // 彈窗一律留在回報的可視範圍內；置底列只在鍵盤真的開著時才往上讓。
   root.style.setProperty('--covered-bottom', `${covered}px`);
   root.style.setProperty('--viewport-bottom', `${softKeyboardHeight() ? covered : 0}px`);

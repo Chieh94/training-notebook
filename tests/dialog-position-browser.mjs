@@ -82,6 +82,30 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     }
   }));
 
+  await check('鍵盤開著時結束訓練：摘要不自動叫出鍵盤，iPhone 回報舊高度時仍看得到，按「好」可離開', () => fresh(async () => {
+    await start();
+    await evaluate(`(() => { const input = document.querySelector('.session-row input[data-actual=value]'); input.value = '5';
+      for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true })); })()`);
+    await click('[data-action=confirm-row]');
+    await waitFor("!document.querySelector('#rest-bar').hidden");
+    await focusValue(1);
+    await viewport(465);
+    await click('[data-action=end-session]');
+    await waitFor("document.querySelector('#session-summary').open");
+    assert.equal(await evaluate("document.activeElement.id"), 'summary-title');
+    await wait(600);
+    assert.notEqual(await box('.bottom-nav'), null, '不再當作鍵盤開著');
+    // 不論回報的高度與位移多離譜，摘要至少露出一塊可以操作的高度。
+    for (const height of [812, 465, 59, 0]) for (const offset of [0, 150, 336, 812, 2000]) {
+      await viewport(height, offset);
+      const seen = await evaluate("(() => { const { top, bottom } = document.querySelector('#session-summary').getBoundingClientRect(); return Math.min(bottom, innerHeight) - Math.max(top, 0); })()");
+      assert.ok(seen >= 180, `高 ${height}、推 ${offset}：只露出 ${seen}`);
+    }
+    await viewport(null);
+    await click('[data-action=close-summary]');
+    await waitFor("document.querySelector('#start-form')");
+  }));
+
   await check('課表選單往放得下的一邊展開，不捲動頁面；鍵盤開著時先收鍵盤', () => fresh(async () => {
     await tab('plan');
     for (const up of [false, true]) {
