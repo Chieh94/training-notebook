@@ -116,6 +116,8 @@ test('U14 關掉 App 再開接續倒數；過期、按過略過就不顯示，�
   assert.equal(again.recover(), true);
   assert.deepEqual([again.read().remaining, again.sessionId, again.nextRowId], [120, 'session', 'next']);
   now += 121_000;
+  assert.equal(open().recover(), true, 'P448 剛到時、還沒看過的會提醒一次');
+  now += 600_000;
   assert.equal(open().recover(), false, '過期不顯示');
 
   const first = open(); first.start(90, now, 'session', position);

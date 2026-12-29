@@ -4,6 +4,8 @@ import { rowStatus } from './core.mjs';
 const storageKey = 'fitness.active-rest';
 const recoverKey = 'fitness.last-rest';
 const finishedDisplayMs = 4000;
+// 離開太久才回來就不再提醒這次休息。
+const returnWindowMs = 10 * 60000;
 
 export { clockText as restClock } from './set-times.mjs';
 
@@ -39,12 +41,15 @@ export function createRestTimer({ storage, sourceStorage, recoverStorage, now = 
       if (active) recoverStorage?.setItem(recoverKey, JSON.stringify({ ...active, sourceRowId }));
     } catch { /* 關掉重開時不接續，頁面內仍可計時。 */ }
   }
-  // 關掉 App 再開：接續上次還沒到的倒數，過期就不顯示。
+  // 「休息結束」從使用者看得到畫面的那一刻起算 4 秒；離開期間到時的，回來才開始算。
+  const expired = timer => now() - timer.endsAt >= returnWindowMs ||
+    (Number.isFinite(timer.seenAt) && now() - timer.seenAt >= finishedDisplayMs);
+  // 關掉 App 再開：接續還沒到的倒數，或剛到時但還沒看過的「休息結束」。
   function recover() {
     if (active) return false;
     try {
       const saved = JSON.parse(recoverStorage?.getItem(recoverKey) ?? 'null');
-      if (!Number.isFinite(saved?.endsAt) || typeof saved.notified !== 'boolean' || saved.endsAt <= now()) return false;
+      if (!Number.isFinite(saved?.endsAt) || typeof saved.notified !== 'boolean' || expired(saved)) return false;
       ({ sourceRowId, ...active } = saved);
     } catch { return false; }
     persist();
@@ -75,10 +80,14 @@ export function createRestTimer({ storage, sourceStorage, recoverStorage, now = 
     return null;
   }
 
-  function read({ notifyElapsed = true } = {}) {
+  function read({ notifyElapsed = true, visible = true } = {}) {
     if (!active) return null;
     const difference = active.endsAt - now();
-    if (difference <= -finishedDisplayMs) return skip();
+    if (expired(active)) return skip();
+    if (difference <= 0 && visible && !Number.isFinite(active.seenAt)) {
+      active.seenAt = now();
+      persist();
+    }
     if (difference <= 0 && !active.notified) {
       active.notified = true;
       persist();

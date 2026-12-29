@@ -7,6 +7,8 @@ import { createSupabaseClient } from '../src/supabase.mjs';
 
 const home = 'https://fitness.example/app/index.html';
 const gateKey = 'https://fitness.example/app/.rest-push/current';
+// 取消後保留截止時間為 null 的紀錄，讓 Service Worker 分得出「已取消」和「還沒寫完」。
+const live = receipts => Number.isFinite(receipts.get(gateKey)?.deadline);
 function fixture(onChange) {
   const values = new Map(), receipts = new Map(), calls = [];
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
@@ -39,8 +41,10 @@ function fixture(onChange) {
     async readRestPush() { return { active: true, last_version: 0 }; },
     async setRestPushSchedule(...args) { calls.push(['schedule', ...args]); return true; },
   };
-  const makeClient = () => createRestPush({ storage, api, env, onChange, now: () => clock.ms });
-  return { client: makeClient(), makeClient, env, api, manager, storage, clock, calls, receipts, login(id) { owner = id; } };
+  const retries = [];
+  const later = (run, ms) => retries.push({ run, ms });
+  const makeClient = () => createRestPush({ storage, api, env, onChange, now: () => clock.ms, later });
+  return { retries, client: makeClient(), makeClient, env, api, manager, storage, clock, calls, receipts, login(id) { owner = id; } };
 }
 
 test('a changed receipt deadline during the foreground check shows and closes a silent notification', async () => {
@@ -161,7 +165,7 @@ test('schedule, extend, replace and skip use one device, increasing versions and
   assert.equal(client.deliveryStatus(61000), 'fallback');
   assert.deepEqual(receipts.get(gateKey), { deviceId: id, version: 1002, deadline: 41000 });
   assert.equal(await client.cancel(), true);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), false);
   assert.equal(makeClient().deliveryStatus(41000), 'fallback');
   assert.deepEqual(calls.filter(([name]) => name === 'schedule'), [31000,61000,41000,null].map((end,i) =>
     ['schedule', id, 1000 + i, end === null ? null : new Date(end).toISOString()]));
@@ -213,7 +217,7 @@ test('foreground audio preserves the acknowledged schedule and its delivery rece
   await client.cancel(3000);
   clock.ms = 3000;
   await client.foregroundSounded(3000);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), false);
 });
 
 test('refreshing an older installation rewrites its current receipt without the old mute marker', async () => {
@@ -264,7 +268,7 @@ test('system subscription key rotation even at the same endpoint invalidates the
   assert.equal(restored.status().needsRenewal, true);
   assert.equal(restored.status().enabled, false);
   assert.equal(restored.deliveryStatus(9000), 'fallback');
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(Number.isFinite(receipts.get(gateKey)?.deadline), false);
   assert.equal(await manager.getSubscription(), live);
   assert.equal(calls.at(-1)[0], 'disable');
 });
@@ -275,7 +279,7 @@ test('offline extension and cancellation replace cached delivery and reconcile o
   await client.schedule(2500);
   env.navigator.onLine = false;
   assert.equal(await client.schedule(32500), false);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(receipts.get(gateKey).deadline, 32500, '舊版推播晚到時才分得出已延長');
   assert.equal(client.deliveryStatus(32500), 'fallback');
   await client.cancel();
   assert.equal(calls.filter(([name]) => name === 'schedule').length, 1);
@@ -292,13 +296,13 @@ test('server errors keep fallback audio and suppress delayed pushes after the fo
   const send = api.setRestPushSchedule;
   api.setRestPushSchedule = async () => { throw new Error('offline'); };
   assert.equal(await client.schedule(2500), false);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), true, '雲端可能已收下，紀錄要留著');
   clock.ms = 2500;
   await client.foregroundSounded(2500);
   api.setRestPushSchedule = send;
   await client.refresh();
   assert.equal(calls.at(-1).at(-1), null);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), false);
 });
 
 test('a slow service-worker cache does not delay the schedule RPC; ready requires both receipts', async t => {
@@ -327,6 +331,7 @@ test('a slow service-worker cache does not delay the schedule RPC; ready require
 test('a replaced deadline sends immediately while the old gate is blocked, and only the replacement survives', async () => {
   const { client, env, calls, receipts } = fixture();
   await client.enable();
+  await new Promise(resolve => setImmediate(resolve));
   const cache = await env.caches.open(), put = cache.put;
   const writing = Promise.withResolvers(), release = Promise.withResolvers();
   const writes = [];
@@ -374,6 +379,7 @@ test('a persistent gate failure or rejected RPC keeps fallback until a retry pub
     const changes = [];
     const { client, env, api, receipts } = fixture(() => changes.push(client.deliveryStatus(4000)));
     await client.enable();
+    await new Promise(resolve => setImmediate(resolve));
     const cache = await env.caches.open(), put = cache.put;
     let writes = 0;
     cache.put = async (...args) => {
@@ -391,7 +397,7 @@ test('a persistent gate failure or rejected RPC keeps fallback until a retry pub
     assert.ok(writes <= 2);
     assert.equal(changes.at(-1), 'fallback');
     assert.equal(client.deliveryStatus(4000), 'fallback');
-    assert.equal(receipts.has(gateKey), false);
+    assert.equal(live(receipts), failure !== 'cache');
     cache.put = put;
     api.setRestPushSchedule = async (...args) => { sent.push(args); return true; };
     await client.refresh();
@@ -443,7 +449,7 @@ test('out-of-order acknowledgements cannot restore a skipped, replaced or disabl
     ack.resolve(true);
     assert.equal(await first, false);
     assert.equal(client.deliveryStatus(32000), next === 'disable' ? 'off' : 'fallback');
-    assert.equal(receipts.get(gateKey)?.deadline, next === 'replace' ? 56000 : undefined);
+    assert.equal(receipts.get(gateKey)?.deadline, next === 'replace' ? 56000 : null);
   }
 });
 
@@ -461,7 +467,7 @@ test('a missed acknowledgement at the foreground deadline invalidates the pendin
   ack.resolve(true);
   assert.equal(await request, false);
   await client.refresh();
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), false);
 });
 
 test('extending or skipping a replaced timer in another window leaves the latest device deadline intact', async () => {
@@ -492,7 +498,7 @@ test('expired server subscriptions turn the switch off, prompt renewal after rel
   assert.equal(restored.status().needsRenewal, false);
   const endpoints = calls.filter(([name]) => name === 'register').map(call => call[3]);
   assert.equal(new Set(endpoints).size, 2);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), false);
 });
 
 test('sign-out or another login cannot inherit the device preference, late acknowledgement or endpoint', async () => {
@@ -505,7 +511,7 @@ test('sign-out or another login cannot inherit the device preference, late ackno
   login('two');
   await client.refresh();
   assert.equal(client.status().enabled, false);
-  assert.equal(receipts.has(gateKey), false);
+  assert.equal(live(receipts), false);
   assert.equal(await client.schedule(5000), false);
   await client.enable();
   ack.resolve(true);
@@ -550,4 +556,98 @@ test('rest push RPCs use the existing authenticated Supabase client and explicit
   ]);
   assert.deepEqual(JSON.parse(calls[1].opts.body), { p_device_id: 'D', p_version: 10, p_deadline: null });
   assert.equal(calls[2].url.searchParams.get('user_id'), 'eq.A');
+});
+
+async function deliverPush({ receipt, deviceId = 'device-1', version = 7 }) {
+  const source = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+  const shown = [];
+  let listener, done;
+  const self = {
+    addEventListener(type, run) { if (type === 'push') listener = run; },
+    clients: { matchAll: async () => [] },
+    registration: {
+      scope: home,
+      async showNotification(title, { tag, silent }) { shown.push({ title, tag, silent, closed: false, close() { this.closed = true; } }); },
+      getNotifications: async ({ tag }) => shown.filter(notice => notice.tag === tag),
+    },
+  };
+  const cache = { match: async () => receipt && Response.json(receipt) };
+  runInNewContext(source, { self, caches: { open: async () => cache }, URL, setTimeout, clearTimeout });
+  listener({ data: { json: () => ({ type: 'rest-ended', deviceId, version }) }, waitUntil(promise) { done = promise; } });
+  await done;
+  return shown.map(({ title, silent, closed }) => [title, silent, closed]);
+}
+
+test('P449 切走時紀錄還沒寫完（缺少或較舊）仍通知；已取消、已換新或別的登記才當過期', async () => {
+  const valid = [['休息結束', false, false]], stale = [['休息提醒已更新', true, true]];
+  const base = { deviceId: 'device-1', version: 7, deadline: 4000 };
+  assert.deepEqual(await deliverPush({ receipt: base }), valid);
+  assert.deepEqual(await deliverPush({ receipt: undefined }), valid);
+  assert.deepEqual(await deliverPush({ receipt: { ...base, version: 6 } }), valid);
+  assert.deepEqual(await deliverPush({ receipt: { ...base, version: 6, deadline: null } }), valid);
+  assert.deepEqual(await deliverPush({ receipt: { ...base, version: 8 } }), stale);
+  assert.deepEqual(await deliverPush({ receipt: { ...base, version: 8, deadline: null } }), stale);
+  assert.deepEqual(await deliverPush({ receipt: { ...base, deadline: null } }), stale);
+  assert.deepEqual(await deliverPush({ receipt: { ...base, deviceId: 'device-2' } }), stale);
+});
+
+test('P449 雲端已收下但回應遺失時仍通知；之後略過或關閉推播，遲到的通知不顯示', async () => {
+  for (const next of ['none', 'cancel', 'disable']) {
+    const { client, api, receipts } = fixture();
+    await client.enable();
+    let accepted;
+    api.setRestPushSchedule = async (deviceId, version) => { accepted ??= { deviceId, version }; throw Error('reply lost'); };
+    assert.equal(await client.schedule(91000), false);
+    if (next !== 'none') await client[next]();
+    const [[title]] = await deliverPush({ receipt: receipts.get(gateKey), ...accepted });
+    assert.equal(title, next === 'none' ? '休息結束' : '休息提醒已更新', next);
+  }
+});
+
+test('P449 第一次啟用後，紀錄還沒寫完也不會被舊登記的紀錄擋掉', async () => {
+  const { client, env, calls, receipts } = fixture();
+  receipts.set(gateKey, { deviceId: 'old-device', version: 99, deadline: null });
+  await client.enable();
+  const cache = await env.caches.open();
+  cache.put = () => new Promise(() => {});
+  void client.schedule(91000);
+  const [, deviceId, version] = calls.at(-1);
+  assert.deepEqual(await deliverPush({ receipt: receipts.get(gateKey), deviceId, version }), [['休息結束', false, false]]);
+});
+
+test('P449 排程沒送到時在倒數期間自動重送，成功、略過或到時就停', async () => {
+  const setup = async () => {
+    const parts = fixture();
+    await parts.client.enable();
+    const sent = [];
+    parts.api.setRestPushSchedule = async (...args) => { sent.push(args); if (parts.down) throw Error('weak signal'); return true; };
+    parts.down = true;
+    await parts.client.schedule(91000);
+    assert.equal(parts.retries.length, 1);
+    const run = async () => { parts.retries.at(-1).run(); await new Promise(resolve => setImmediate(resolve)); };
+    return { parts, sent, run };
+  };
+  const ok = await setup();
+  await ok.run();
+  assert.equal(ok.parts.retries.length, 2);
+  ok.parts.down = false;
+  await ok.run();
+  assert.equal(ok.parts.client.deliveryStatus(91000), 'ready');
+  assert.equal(new Set(ok.sent.map(args => args[1])).size, 1);
+  assert.equal(ok.parts.retries.length, 2);
+
+  const skipped = await setup();
+  await skipped.parts.client.cancel();
+  const count = skipped.sent.length;
+  await skipped.run();
+  assert.equal(skipped.sent.length, count);
+
+  const late = await setup();
+  late.parts.clock.ms = 91000;
+  await late.run();
+  assert.equal(late.sent.length, 1);
+
+  const limit = await setup();
+  for (let i = 0; i < 10; i++) await limit.run();
+  assert.equal(limit.parts.retries.length, 5);
 });

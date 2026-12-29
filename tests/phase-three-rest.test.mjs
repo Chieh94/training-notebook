@@ -139,11 +139,18 @@ test('倒數到 0 進入完成顏色狀態、觸發一次提示音，數秒後�
   assert.equal(fixture.alerts(), 1);
 });
 
-test('切回較晚時跳過已過期的提示；下一組用該動作的休息秒數另起倒數', () => {
+test('P448 切回較晚時從看得到畫面起顯示 4 秒；下一組用該動作的休息秒數另起倒數', () => {
   const fixture = timerFixture();
   const timer = fixture.open();
   timer.start(90);
   fixture.advance(150000);
+  assert.equal(timer.read({ notifyElapsed: false, visible: false }).finished, true);
+  fixture.advance(60000);
+  assert.equal(timer.read({ notifyElapsed: false }).finished, true);
+  fixture.advance(3999);
+  assert.equal(timer.read().finished, true);
+  fixture.advance(1);
+  assert.equal(timer.read(), null);
   assert.equal(fixture.open().read(), null);
   assert.equal(fixture.alerts(), 0);
   timer.start(45);
@@ -201,4 +208,38 @@ test('捷徑保留中文、空白與特殊字元，指定 input=text 與秒數',
   assert.equal(url.protocol, 'shortcuts:');
   assert.equal(url.host, 'run-shortcut');
   assert.deepEqual(Object.fromEntries(url.searchParams), { name, input: 'text', text: '125' });
+});
+
+test('P448 App 被系統關掉後重開也顯示一次；看過、略過或超過 10 分鐘就不顯示', () => {
+  const storageOf = entries => ({
+    getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, String(value)),
+    removeItem: key => entries.delete(key), key: index => [...entries.keys()][index], get length() { return entries.size; },
+  });
+  const setup = () => {
+    let now = startTime;
+    const shared = storageOf(new Map());
+    const open = () => createRestTimer({ storage: storageOf(new Map()), sourceStorage: shared, recoverStorage: shared, now: () => now });
+    const timer = open();
+    timer.start(90, startTime, 'session-1');
+    return { open, timer, advance: ms => { now += ms; } };
+  };
+  const killed = setup();
+  killed.advance(150000);
+  const reopened = killed.open();
+  assert.equal(reopened.recover(), true);
+  assert.equal(reopened.sessionId, 'session-1');
+  assert.equal(reopened.read().finished, true);
+  killed.advance(4000);
+  assert.equal(killed.open().recover(), false);
+  assert.equal(reopened.read(), null);
+
+  const skipped = setup();
+  skipped.timer.skip();
+  skipped.advance(150000);
+  assert.equal(skipped.open().recover(), false);
+
+  const old = setup();
+  old.advance(90000 + 600000);
+  assert.equal(old.open().recover(), false);
+  assert.equal(old.timer.read(), null);
 });

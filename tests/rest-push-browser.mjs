@@ -429,6 +429,34 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
       await click('[data-action=skip-rest]');
       await waitFor(() => schedules().at(-1).body.p_deadline === null);
     });
+    await check('休息在背景到時，很久才切回來仍從切回那刻起顯示「休息結束」約 4 秒', async () => {
+      await click('[data-action=edit-rest]');
+      await fill('#session-options-form [name=restSeconds]', 2);
+      await click('#session-options-form [type=submit]');
+      await waitFor("!document.querySelector('#exercise-dialog').open");
+      const id = await addRestRow();
+      const background = hidden => evaluate(`(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: ${hidden} });
+        document.dispatchEvent(new Event('visibilitychange'));
+      })()`);
+      const finished = () => evaluate("!document.querySelector('#rest-bar').hidden && document.querySelector('#rest-label').textContent === '休息結束'");
+      const before = schedules().length;
+      await tapConfirm(id);
+      await waitFor(() => schedules().length > before);
+      await background(true);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 8000));
+        await background(false);
+        const back = Date.now();
+        assert.equal(await finished(), true);
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        assert.equal(await finished(), true);
+        await waitFor("document.querySelector('#rest-bar').hidden");
+        assert.ok(Date.now() - back >= 3500, '至少顯示約 4 秒');
+      } finally {
+        await evaluate('delete document.hidden; document.dispatchEvent(new Event("visibilitychange"))');
+      }
+    });
     await evaluate('(' + monitorRestOutput.toString() + ')()');
     await check('三秒到期前保持安靜，前景無須再點擊便輸出所選雙音鈴，同版推播不重播', async () => {
       await send('Page.bringToFront');
@@ -623,6 +651,28 @@ export async function checkRestPush({ check, fresh, evaluate, waitFor, send, cli
     assert.equal(await evaluate("document.querySelector('#shortcut-settings').open"), true, '推播沒開時展開 iPhone 捷徑');
     assert.equal(rpc('register_rest_push').length, registered);
   });
+
+  await check('休息期間 App 被系統關掉，到時後重開顯示一次「休息結束」，再開就不顯示', () => fresh(async () => {
+    await click('[data-tab=training]'); await waitFor("document.querySelector('#start-form')");
+    await fill('#start-form [name=day]', 1); await evaluate("document.querySelector('#start-form').requestSubmit()");
+    await waitFor("document.querySelector('[data-action=confirm-row]')");
+    await click('[data-action=confirm-row]'); await saved();
+    await waitFor("!document.querySelector('#rest-bar').hidden");
+    const reopen = async () => {
+      await evaluate('sessionStorage.clear(); window.beforeRestReload = true');
+      await send('Page.reload');
+      await waitFor("!window.beforeRestReload && document.querySelector('#rest-bar') && document.querySelector('main')?.textContent && document.readyState === 'complete'");
+    };
+    await evaluate(`(() => { const rest = JSON.parse(localStorage.getItem('fitness.last-rest'));
+      rest.endsAt = Date.now() - 60000; localStorage.setItem('fitness.last-rest', JSON.stringify(rest)); })()`);
+    await reopen();
+    await waitFor("document.querySelector('#rest-bar.finished:not([hidden]) #rest-label')?.textContent === '休息結束'");
+    await waitFor("document.querySelector('#rest-bar').hidden");
+    assert.equal(await evaluate("localStorage.getItem('fitness.last-rest')"), null);
+    await reopen();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.equal(await evaluate("document.querySelector('#rest-bar').hidden"), true);
+  }));
 
   for (const answer of ['denied', 'granted']) {
     const skip = answer === 'granted';

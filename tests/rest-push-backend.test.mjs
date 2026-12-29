@@ -92,7 +92,7 @@ test('404/410 只停用回報失效的那份訂閱，其餘裝置及暫時錯誤
   const expired = [];
   const jobs = [404, 410, 429, 201].map(status => ({ ...due, version: status }));
   const result = await dispatchDue(jobs, {
-    now: () => now,
+    now: () => now, wait: async () => {},
     claim: async job => ({ subscription, registration_id: `registration-${job.version}` }),
     send: async (_, payload) => payload.version,
     expire: async (job, registration) => { expired.push([job.version, registration]); },
@@ -165,4 +165,22 @@ test('P298B SQL：每人最多 10 台推播裝置，以觸發器在新增時檢�
   assert.match(pushSql, /where user_id = new\.user_id\n\s+and device_id <> new\.device_id and active\) >= 10 then/);
   assert.match(pushSql, /revoke all on function public\.limit_rest_push_devices\(\) from public, anon, authenticated/);
   assert.ok(pushSql.indexOf('rest_push_device_limit') < pushSql.lastIndexOf('commit;'));
+});
+
+test('P449 Apple 暫時忙線或斷線時再送一次；明確拒收不重送，通知保留 60 秒', async () => {
+  const run = async answers => {
+    const sent = [];
+    const result = await dispatchDue([due], {
+      now: () => now, wait: async () => {}, expire: async () => {},
+      claim: async () => ({ subscription, registration_id: 'current' }),
+      send: async () => { const answer = answers[sent.push(1) - 1]; if (answer instanceof Error) throw answer; return answer; },
+    });
+    return [sent.length, result.sent, result.failed];
+  };
+  assert.deepEqual(await run([503, 201]), [2, 1, 0]);
+  assert.deepEqual(await run([Error('timeout'), 201]), [2, 1, 0]);
+  assert.deepEqual(await run([429, 503, 201]), [2, 0, 1]);
+  assert.deepEqual(await run([Error('a'), Error('b'), 201]), [2, 0, 1]);
+  assert.deepEqual(await run([403, 201]), [1, 0, 1]);
+  assert.match(edge, /TTL: 60,/);
 });

@@ -1,5 +1,6 @@
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxLateMs = 60_000;
+const retryDelayMs = 1000;
 
 // 此功能僅服務 iPhone 主畫面 App。不要讓訂閱欄位成為任意 HTTP 目的地。
 export function isApplePushEndpoint(value) {
@@ -10,8 +11,18 @@ export function isApplePushEndpoint(value) {
   } catch { return false; }
 }
 
-export async function dispatchDue(jobs, { claim, expire, send, now = Date.now }) {
+export async function dispatchDue(jobs, { claim, expire, send, now = Date.now,
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   const counts = { sent: 0, expired: 0, skipped: 0, failed: 0 };
+  // 排程領取後就刪除，Apple 忙線或連線中斷時要在這裡再送一次；同一則通知的標籤相同，不會疊成兩則。
+  async function deliver(subscription, payload) {
+    try {
+      const status = await send(subscription, payload);
+      if (status !== 429 && status < 500) return status;
+    } catch { /* 逾時或斷線，再送一次。 */ }
+    await wait(retryDelayMs);
+    return send(subscription, payload);
+  }
   async function dispatch(job) {
     const deadline = Date.parse(job?.deadline);
     const lateMs = now() - deadline;
@@ -21,7 +32,7 @@ export async function dispatchDue(jobs, { claim, expire, send, now = Date.now })
     const target = await claim(job);
     if (!target || now() - deadline > maxLateMs) return 'skipped';
     if (!isApplePushEndpoint(target.subscription?.endpoint)) return 'failed';
-    const status = await send(target.subscription, {
+    const status = await deliver(target.subscription, {
       type: 'rest-ended', deviceId: job.device_id, version: job.version,
     });
     if (status === 404 || status === 410) {
@@ -42,7 +53,7 @@ export async function dispatchDue(jobs, { claim, expire, send, now = Date.now })
   return counts;
 }
 
-export function createRestPushHandler({ secret, claim, expire, send, now }) {
+export function createRestPushHandler({ secret, claim, expire, send, now, wait }) {
   return async request => {
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     if (!secret || secret.length < 32 || request.headers.get('X-Rest-Cron-Secret') !== secret)
@@ -50,7 +61,7 @@ export function createRestPushHandler({ secret, claim, expire, send, now }) {
     let batch;
     try { batch = await request.json(); } catch { return new Response(null, { status: 400 }); }
     if (!Array.isArray(batch?.jobs)) return new Response(null, { status: 400 });
-    const result = await dispatchDue(batch.jobs, { claim, expire, send, now });
+    const result = await dispatchDue(batch.jobs, { claim, expire, send, now, wait });
     return Response.json(result, { status: result.failed ? 502 : 200 });
   };
 }

@@ -8,6 +8,8 @@ const unsupported = '此裝置無法使用螢幕鎖定推播。';
 const denied = '請在系統設定允許通知。';
 const offline = '目前離線，休息結束時使用 App 內短音。';
 const expired = '下次計時會重新連接通知。';
+// 訊號不穩時排程可能沒送到；倒數期間隔一段時間再送。
+const RETRY_WAITS = [2000, 4000, 8000, 15000, 30000];
 const failed = '無法啟用螢幕鎖定推播，請稍後再試。';
 
 function browserStorage() { try { return globalThis.localStorage; } catch { return null; } }
@@ -29,7 +31,8 @@ async function fingerprint(subscription) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function createRestPush({ api, onChange = () => {}, storage = browserStorage(), env = globalThis, now = Date.now } = {}) {
+export function createRestPush({ api, onChange = () => {}, storage = browserStorage(), env = globalThis, now = Date.now,
+  later = (run, ms) => setTimeout(run, ms) } = {}) {
   const account = () => api.getSession()?.user.id;
   const online = () => env.navigator?.onLine !== false;
   const registration = () => env.navigator?.serviceWorker?.getRegistration();
@@ -52,15 +55,17 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
   }
   function isCurrent(device) { return Boolean(device && ownDevice()?.id === device.id); }
 
-  // Service workers cannot read localStorage. Publish only the current delivery
-  // identity, including when cancelling offline.
+  // Service workers cannot read localStorage. Publish the latest version, with a null
+  // deadline once it is cancelled. The worker drops only pushes this receipt supersedes,
+  // so a receipt that iOS never finished writing cannot hide a valid reminder.
   function publishDelivery() {
     const write = async () => {
       const key = new URL('./.rest-push/current', env.document.baseURI).href;
       const cache = await env.caches.open('fitness-rest-push-delivery-v1');
-      const device = ownDevice();
-      if (!device?.enabled || !device.delivery || !device.deadline) return cache.delete(key);
-      const receipt = { deviceId: device.id, version: device.version, deadline: device.deadline };
+      const device = load();
+      if (!device) return cache.delete(key);
+      const live = device.enabled && device.owner === account();
+      const receipt = { deviceId: device.id, version: device.version, deadline: live ? device.deadline : null };
       return cache.put(key, new Response(JSON.stringify(receipt)));
     };
     deliveryWrite = deliveryWrite.catch(() => {}).then(write);
@@ -147,6 +152,7 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
       if (await api.registerRestPush(device.id, created.toJSON()) !== true) throw new Error(failed);
       guard();
       save(device);
+      void publishDelivery().catch(() => {});
     } catch {
       const unsubscribeCreated = async () => {
         if (!created) return;
@@ -198,7 +204,17 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
     onChange();
   }
 
-  async function send(device) {
+  function retryLater(device, retry) {
+    const waiting = () => {
+      const current = ownDevice();
+      return current?.enabled && current.id === device.id && current.version === device.version &&
+        current.dirty && current.deadline > now();
+    };
+    if (retry >= RETRY_WAITS.length || !waiting()) return;
+    later(() => { if (waiting()) void send(ownDevice(), retry + 1); }, RETRY_WAITS[retry]);
+  }
+
+  async function send(device, retry = 0) {
     function currentVersion() {
       const current = ownDevice();
       return current?.enabled && current.owner === device.owner && current.id === device.id && current.version === device.version ? current : null;
@@ -245,9 +261,11 @@ export function createRestPush({ api, onChange = () => {}, storage = browserStor
     } catch {
       const current = currentVersion();
       if (attempt === sendAttempt && current?.dirty) {
+        // The server may have accepted it even though the reply was lost. Keep the receipt.
         save({ ...current, delivery: false });
         onChange();
-        await publishDelivery().catch(() => {});
+        retryLater(device, retry);
+        await deliveryWrite.catch(() => {});
       }
       return false;
     }

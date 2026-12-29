@@ -227,7 +227,8 @@ function upcomingRow(session) {
 function refreshRest(options) {
   clearTimeout(restRefresh);
   recordRestSound();
-  const timer = restTimer.read(options);
+  // 看不到畫面或資料還沒讀好時，不開始計算「休息結束」的顯示時間。
+  const timer = restTimer.read({ ...options, visible: !document.hidden && Boolean(state) });
   restBar.hidden = !timer;
   if (!timer) { restAlarm.cancel(); delete restBar.dataset.endsAt; return; }
   if (!timer.finished) armUpcomingRest();

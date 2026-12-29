@@ -34,7 +34,7 @@ Deno.serve(createRestPushHandler({
   }),
   async send(subscription: Subscription, payload: object) {
     const request = webpush.generateRequestDetails(subscription, JSON.stringify(payload), {
-      TTL: 10, urgency: 'high', contentEncoding: 'aes128gcm',
+      TTL: 60, urgency: 'high', contentEncoding: 'aes128gcm',
     });
     const response = await fetch(request.endpoint, {
       method: request.method, headers: request.headers, body: request.body,
