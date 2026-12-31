@@ -18,6 +18,11 @@ for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, fig
 for (const [key, [zh, en, ja]] of Object.entries({
   'history.done': ['完成', 'Done', '完了'],
   'session.weight.bodyweight': ['徒手', 'BW', '自重'],
+  'growth.push': ['推', '1', '押'],
+  'growth.pull': ['拉', '2', '引'],
+  'growth.squat': ['蹲', '3', '脚'],
+  'growth.deadlift': ['硬舉', 'Deadlift', 'デッドリフト'],
+  'growth.sessions': ['次', 'total', '回'],
   'session.weight.reference': ['體重 kg', 'BW kg', '体重 kg'],
 })) {
   dictionaries['zh-Hant'][key] = zh;

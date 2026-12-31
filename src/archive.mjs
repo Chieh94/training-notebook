@@ -7,6 +7,7 @@
 //   points: [每週一點],             // { l, date, value, highest?, volume?, reps?, sets?, isPR, row: 封存組 }
 //   records: [封存組],              // 各比較口徑的歷來最佳（原始組）
 //   bodyweights: [{ date, value }], // 每週最後一次訓練時的體重
+//   count?: 場數,                   // 已封存幾場（格式 29 起）
 // }
 // 封存組 = { x, side, actual }
 
@@ -42,10 +43,13 @@ export function expandArchive(archive) {
   return result;
 }
 
+// 格式 29 之前封存的資料沒有場數，用摘要裡留下的日期數。
+export const archivedCount = archive => archive ? archive.count ?? new Set(archive.points.map(point => point.date)).size : 0;
+
 export const archivedRecordRows = state => expandArchive(state?.archive).records;
 
 // 把展開後的內容存回精簡格式；動作快照與折線資訊各只存一份。
-export function packArchive(before, { points, records, bodyweights }) {
+export function packArchive(before, { points, records, bodyweights, count }) {
   const exercises = [], exerciseIndex = new Map();
   const lines = [], lineIndex = new Map();
   const ref = move => {
@@ -63,5 +67,5 @@ export function packArchive(before, { points, records, bodyweights }) {
     entry.row = slim(point.row);
     return entry;
   });
-  return { before, exercises, lines, points: packedPoints, records: records.map(slim), bodyweights: bodyweights.map(({ date, value }) => ({ date, value })) };
+  return { before, exercises, lines, points: packedPoints, records: records.map(slim), bodyweights: bodyweights.map(({ date, value }) => ({ date, value })), count };
 }

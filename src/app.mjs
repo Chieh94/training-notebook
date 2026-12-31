@@ -25,6 +25,8 @@ import { activePlanId, hasPlans, planList, planName, planProgram, sessionPlans }
 import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needsPlanChoice, startWithTemplate, templateDayCount, templateSetCount } from './plan-templates.mjs';
 import { PLAN_NAME_LENGTH, copyPlan, planAfterRemoval, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
 import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
+import { strengthModel } from './strength.mjs';
+import { bodyDialog, createGrowthMoments, growthCards, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { sameData } from './merge.mjs';
@@ -88,6 +90,7 @@ const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const restBar = document.querySelector('#rest-bar');
 const bottomNav = document.querySelector('.bottom-nav');
 const homeGuide = createHomeGuide(document.querySelector('#home-guide'));
+const growthMoments = createGrowthMoments(document.querySelector('#rank-up'));
 const keepAwake = createKeepAwake({ wakeLock: navigator.wakeLock, storage: (() => { try { return window.localStorage; } catch { return null; } })(),
   visible: () => !document.hidden, wanted: () => Boolean(activeSession && !activeSession.ended && tab === 'training') });
 document.addEventListener('visibilitychange', () => void keepAwake.sync());
@@ -576,7 +579,7 @@ function validPlan() {
   return true;
 }
 const syncSaved = () => syncController?.saved().catch(error => notify(error.message, true));
-function persist(next, { profilePatch, expectedState } = {}) {
+function persist(next, { profilePatch, bodyweights, expectedState } = {}) {
   const editVersion = ++localEditVersion, generation = viewGeneration;
   const nextState = { ...next, meta: { ...next.meta, updatedAt: new Date().toISOString() } };
   if (!profilePatch && !expectedState) state = nextState;
@@ -590,7 +593,7 @@ function persist(next, { profilePatch, expectedState } = {}) {
     if (Object.hasOwn(snapshot.profile, 'specialBarWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, BAR_AND_ORIGIN_VERSION);
     if (Object.hasOwn(snapshot.profile, 'kettlebellWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, KETTLEBELL_VERSION);
     if (Object.hasOwn(snapshot.profile, 'liftTargets')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, targetsVersion(snapshot.profile.liftTargets));
-    snapshot.bodyweights = state.bodyweights;
+    snapshot.bodyweights = bodyweights ?? state.bodyweights;
     const saved = await saveOverBase(snapshot, expectedState);
     base = saved; saveFailed = false;
     requestPersistence();
@@ -776,6 +779,33 @@ function render() {
   void keepAwake.sync();
   showLatestPoints();
   returnFocus(focused);
+  showGrowthMoment();
+}
+// 剛升級或三關剛過時，回到首頁才提示；已開著其他彈窗就等下次。
+function showGrowthMoment() {
+  if (!state || tab !== 'training' || activeSession || starting || document.querySelector('dialog[open]')) return;
+  if (growthMoments(strengthModel(state), store.accountOf(base), () => main.querySelector('.home-growth')) === 'unlock') showGrowthDialog('growth-unlock', unlockDialog());
+}
+function showGrowthDialog(type, content) {
+  modalContext = { type };
+  dialog.innerHTML = closeButton() + content;
+  showDialog(dialog);
+}
+async function saveGrowth(options) {
+  if (dialog.inert) return false;
+  dialog.inert = true;
+  try {
+    await persist(state, { ...options, expectedState: state });
+    dialog.close(); render();
+    return true;
+  } finally { dialog.inert = false; }
+}
+function saveGrowthBody(form) {
+  const sex = form.elements.sex.value, value = Number(form.elements.weight.value), date = localDate();
+  // 體重沒改就不多記一筆；同一天再改時取代當天那筆。
+  const bodyweights = strengthModel(state).bodyweight === value ? state.bodyweights
+    : [...state.bodyweights.filter(entry => entry.date !== date), { id: uid('bodyweight'), date, value, createdAt: new Date().toISOString() }];
+  return saveGrowth({ profilePatch: { sex }, bodyweights });
 }
 function actualText(row) {
   // 上次明細會在成績後另標失敗；成績本身只列重量、主要值與 RPE。
@@ -864,6 +894,7 @@ function renderTraining() {
       `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`
     ).join('')}</section>` : ''}
+    ${growthCards(strengthModel(state), today)}
     ${homeGuide.entry()}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
@@ -3555,6 +3586,13 @@ document.addEventListener('click', async event => {
     }
     if (action === 'set-theme') { setDark(button.dataset.themeValue === 'dark'); return; }
     if (action === 'toggle-theme') { setDark(!isDark()); return; }
+    if (action === 'growth-history') { tab = 'history'; render(); scroller.scrollTo(0, 0); return; }
+    if (action === 'growth-mode') { showGrowthDialog(action, modeDialog()); return; }
+    if (action === 'growth-body') { showGrowthDialog(action, bodyDialog(state.profile.sex, strengthModel(state).bodyweight)); return; }
+    if (action === 'growth-ranks') { showGrowthDialog(action, ranksDialog(strengthModel(state))); return; }
+    if (action === 'growth-machine') { await saveGrowth({ profilePatch: { growthMode: 'machine' } }); return; }
+    // 課表由使用者自己選，不自動換掉現在這一份。
+    if (action === 'growth-barbell') { if (await saveGrowth({ profilePatch: { growthMode: 'barbell' } })) showPlans(); return; }
     if (action === 'open-home-guide') { homeGuide.open(); return; }
     if (action === 'set-language') { setLanguage(button.dataset.lang); return; }
     if (action === 'preview-rest-sound') {
@@ -4068,6 +4106,7 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id.startsWith('cloud-')) { await cloudUI.handleSubmit(form); return; }
     const values = new FormData(form);
+    if (form.id === 'growth-body-form') { await saveGrowthBody(form); return; }
     if (form.id === 'plan-reply-input') { showPlanReply(); return; }
     if (form.id === 'plan-reply-form') { applyPlanReply(form); return; }
     if (form.id === 'progression-form') {
@@ -4668,6 +4707,7 @@ async function initialize() {
       void googleExchange.then(() => cloudApi.finishGoogleSync(syncResult));
     }
     starting = false;
+    showGrowthMoment();
     if (readSharedData) scheduleResume(false, true);
   }
 }

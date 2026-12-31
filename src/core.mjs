@@ -41,7 +41,9 @@ export const SWAP_VERSION = 25;
 export const MOVE_NOTES_VERSION = 27;
 // 格式 28：訓練日可以另外取名（days[].name）。
 export const DAY_NAMES_VERSION = 28;
-export const SCHEMA_VERSION = DAY_NAMES_VERSION;
+// 格式 29（P486）：封存時另記已封存幾場（archive.count），首頁的累積次數才不會變少。
+export const ARCHIVE_COUNT_VERSION = 29;
+export const SCHEMA_VERSION = ARCHIVE_COUNT_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;

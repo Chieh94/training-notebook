@@ -1,0 +1,155 @@
+// 首頁力量成長（討論紀錄_263，P484–P490）：曲線、三關、三大項段位與升級時機。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { addDays, createState } from '../src/core.mjs';
+import { exportJSON, parseBackup } from '../src/storage.mjs';
+import { archiveOldSessions } from '../src/retention.mjs';
+import { QUESTS, TOP_RANK, rankOf, strengthModel, weightHistory } from '../src/strength.mjs';
+import { rankThresholds } from '../src/strength-standards.mjs';
+import { createGrowthMoments, growthCards } from '../src/home-growth.mjs';
+import { liftState } from './strength-fixtures.mjs';
+
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.05, `${actual} ≠ ${expected}`);
+const today = '2026-12-31';
+
+test('練滿兩次才顯示；成長是各動作和自己第一次比的平均，退步時不往下掉', () => {
+  assert.equal(strengthModel(createState('2026-11-01')).visible, false);
+  assert.equal(growthCards({ visible: false }, today), '');
+  assert.equal(strengthModel(liftState([['2026-11-02', { 腿推: [100, 10] }]])).visible, false);
+  const model = strengthModel(liftState([
+    ['2026-11-02', { 腿推: [100, 10], 滑輪下拉: [30, 10] }],
+    ['2026-11-09', { 腿推: [120, 10], 滑輪下拉: [30, 10] }],
+    ['2026-11-16', { 腿推: [80, 10], 滑輪下拉: [33, 10] }],
+  ]));
+  assert.equal(model.view, 'quests');
+  assert.deepEqual(model.curve.map(point => Math.round(point.value)), [0, 10, 15]);
+  assert.equal(model.count, 3);
+});
+
+test('換成新動作後成長繼續累加；紀錄頁自選動作時只算選的', () => {
+  const weeks = [['2026-01-05', { 腿推: [100, 10] }], ['2026-01-12', { 腿推: [120, 10] }],
+    ['2026-06-01', { 機械肩推: [20, 10] }], ['2026-06-08', { 機械肩推: [22, 10] }]];
+  const state = liftState(weeks);
+  near(strengthModel(state).value, 30);
+  const press = state.exercises.find(move => move.name === '機械肩推').id;
+  near(strengthModel({ ...state, profile: { ...state.profile, historyChartIds: [press] } }).value, 10);
+  near(strengthModel({ ...state, profile: { ...state.profile, historyChartIds: ['none'] } }).value, 30);
+});
+
+test('三關：同一次用過關重量做滿 3 組、每組至少 8 下才過；磅用磅的標準', () => {
+  const quests = days => strengthModel(liftState([['2026-11-01', { 腿推: [50, 10] }], ...days])).quests;
+  const [push, pull, squat] = quests([
+    ['2026-11-02', { 機械坐姿推胸: [40, 8], 滑輪下拉: [[40, 8], [40, 8], [40, 7]], 高腳杯深蹲: [[65, 8, 'lb'], [45, 8, 'lb'], [45, 8, 'lb']] }],
+    ['2026-11-04', { 滑輪下拉: [[35, 8], [35, 9], [40, 8]] }],
+  ]);
+  assert.deepEqual([push.passed, push.best, push.goal, push.unit], [true, 40, 40, 'kg']);
+  assert.deepEqual([pull.passed, pull.best, pull.sets], [false, 35, 2]);
+  assert.deepEqual([squat.passed, squat.best, squat.goal, squat.sets], [false, 45, 65, 1]);
+  const [pounds] = quests([['2026-11-02', { 機械坐姿推胸: [90, 8, 'lb'] }]]);
+  assert.deepEqual([pounds.passed, pounds.goal, pounds.unit], [true, 90, 'lb']);
+  assert.ok(quests([['2026-11-02', { 腿推: [50, 10] }]]).every(quest => !quest.passed && quest.best === 0));
+  assert.deepEqual(QUESTS.map(quest => quest.name), ['機械坐姿推胸', '滑輪下拉', '高腳杯深蹲']);
+});
+
+const lifts = (squat, bench, deadlift) => ({ 低背槓深蹲: [squat, 1], 槓鈴臥推: [bench, 1], 硬舉: [deadlift, 1] });
+const lifter = (days, profile = {}, weight = 75) => {
+  const state = liftState(days);
+  return { ...state, profile: { ...state.profile, ...profile }, bodyweights: weight ? [{ id: 'w', date: days[0][0], value: weight, createdAt: `${days[0][0]}T08:00:00.000Z` }] : [] };
+};
+
+test('練到三大項其中幾項時列出還差哪些；三項都有才顯示總和，先做的不會讓曲線突然跳高', () => {
+  const partial = strengthModel(liftState([['2026-11-02', { 低背槓深蹲: [100, 1] }], ['2026-11-09', { 槓鈴臥推: [60, 1] }]]));
+  assert.deepEqual([partial.view, partial.lifts.done, partial.lifts.missing], ['partial', ['squat', 'bench'], ['deadlift']]);
+  const total = strengthModel(liftState([['2026-11-02', { 高背槓深蹲: [100, 1] }], ['2026-11-09', { 槓鈴臥推: [60, 1] }], ['2026-11-16', { 相撲硬舉: [140, 1] }], ['2026-11-23', { 槓鈴臥推: [50, 1] }]]));
+  assert.equal(total.view, 'total');
+  assert.deepEqual(total.curve.map(point => Math.round(point.value)), [300, 300, 300, 300]);
+  assert.equal(total.rank, undefined, '沒填性別與體重時只有曲線');
+});
+
+test('訓練方式：選維持器械訓練一律看自己的級數，按過晉級就等三大項', () => {
+  const days = [['2026-11-02', { 腿推: [100, 10] }], ['2026-11-09', { 腿推: [112, 10] }]];
+  const own = strengthModel(lifter(days, { growthMode: 'machine' }));
+  assert.deepEqual([own.view, own.level], ['own', 3]);
+  near(own.levelPart, 0.4);
+  assert.equal(strengthModel(lifter([days[0], ['2026-11-09', lifts(100, 60, 140)]], { growthMode: 'machine' })).view, 'own');
+  const promoted = strengthModel(lifter(days, { growthMode: 'barbell' }));
+  assert.deepEqual([promoted.view, promoted.lifts.missing.length], ['partial', 3]);
+});
+
+test('段位門檻隨體重增加不變低，六段由低到高；男 75 kg 與使用者看過的表一致', () => {
+  assert.deepEqual(rankThresholds('male', 75), [345, 430, 500, 570, 642, 705]);
+  assert.deepEqual(rankThresholds('male', 30), rankThresholds('male', 50));
+  assert.deepEqual(rankThresholds('female', 200), rankThresholds('female', 110));
+  for (const sex of ['male', 'female']) for (let weight = 40; weight <= 150; weight += 0.5) {
+    const now = rankThresholds(sex, weight), next = rankThresholds(sex, weight + 0.5);
+    assert.ok(now.every((value, index) => value <= next[index] && (!index || value > now[index - 1])), `${sex} ${weight}`);
+  }
+});
+
+test('段位每段三顆星，剛進段位一顆；還沒到初學是起步，頂尖滿星後不再往上', () => {
+  const edges = rankThresholds('male', 75), place = total => { const { rank, star } = rankOf(total, edges); return [rank, star]; };
+  assert.deepEqual([place(0), place(344), place(345), place(429), place(430), place(705), place(9999)],
+    [[0, 1], [0, 3], [1, 1], [1, 3], [2, 1], [TOP_RANK, 1], [TOP_RANK, 3]]);
+  const model = strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(145, 100, 195)]], { sex: 'male' }));
+  assert.deepEqual([model.rank.rank, model.rank.star, Math.round(model.value)], [2, 1, 440]);
+  assert.equal(model.rank.left, 14);
+  const top = strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(400, 300, 400)]], { sex: 'male' }));
+  assert.deepEqual([top.rank.rank, top.rank.star, top.rank.left, top.rank.parts], [TOP_RANK, 3, null, [1, 1, 1]]);
+});
+
+test('段位只升不降：變重後仍保留當時的段位；同一天手動改的體重優先於訓練時填的', () => {
+  const state = lifter([['2026-11-02', lifts(140, 90, 200)], ['2026-11-09', lifts(140, 90, 200)]], { sex: 'male' }, 60);
+  const before = strengthModel(state).rank;
+  const heavier = { ...state, bodyweights: [...state.bodyweights, { id: 'x', date: '2026-12-01', value: 100, createdAt: '2026-12-01T08:00:00.000Z' }] };
+  const after = strengthModel(heavier).rank;
+  assert.deepEqual([after.rank, after.star, after.bodyweight], [before.rank, before.star, 100]);
+  assert.ok(after.left > before.left);
+  const session = { ...heavier.sessions[1], date: '2026-12-01', bodyweight: 90 };
+  assert.equal(weightHistory({ ...heavier, sessions: [heavier.sessions[0], session] }).at(-1).value, 100);
+});
+
+test('封存一年前的訓練後累積次數不變，再封存一次繼續累加；舊格式的摘要用留下的日期數', () => {
+  const days = Array.from({ length: 60 }, (_, index) => [addDays('2025-10-06', index * 7), { 腿推: [100 + index, 5] }]);
+  const state = liftState(days);
+  const first = archiveOldSessions(state, '2026-11-20'), second = archiveOldSessions(first, today);
+  assert.ok(second.sessions.length < first.sessions.length && first.sessions.length < 60);
+  for (const next of [first, second]) {
+    assert.equal(strengthModel(next).count, 60);
+    assert.equal(parseBackup(exportJSON(next)).archive.count, next.archive.count);
+    near(strengthModel(next).value, strengthModel(state).value);
+  }
+  const { count, ...old } = second.archive;
+  assert.equal(strengthModel({ ...second, sessions: [...second.sessions], archive: old }).count, 60);
+  const bad = value => ({ ...second, archive: { ...second.archive, count: value } });
+  for (const value of [-1, 1.5, '3', null]) assert.throws(() => parseBackup(JSON.stringify(bad(value))));
+  assert.throws(() => parseBackup(JSON.stringify({ ...second, schemaVersion: 28 })), /訓練摘要/);
+});
+
+test('訓練方式只收兩種值，沒選過時不寫入也不升格式', () => {
+  const state = createState('2026-11-01');
+  assert.equal(Object.hasOwn(state.profile, 'growthMode'), false);
+  const save = growthMode => parseBackup(JSON.stringify({ ...state, profile: { ...state.profile, growthMode } }));
+  assert.equal(save('machine').profile.growthMode, 'machine');
+  assert.equal(save('barbell').schemaVersion, state.schemaVersion);
+  assert.throws(() => save('other'));
+});
+
+test('升級動畫：第一次只記住不播，總和變高升段才播；改體重、換帳號或三關只提示一次', () => {
+  const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  const box = { shown: 0, addEventListener() {}, showModal() { this.shown++; } };
+  const check = createGrowthMoments(box, storage);
+  const stars = { classList: { added: 0, add() { this.added++; } } }, card = () => ({ querySelector: () => stars });
+  const model = (rank, star, value, sex = 'male') => ({ visible: true, view: 'total', value, rank: { rank, star, sex } });
+  assert.equal(check(model(2, 3, 495), 'a', card), null);
+  assert.equal(box.shown, 0, '第一次');
+  check(model(3, 1, 495), 'a', card); assert.equal(box.shown, 0, '只有體重變');
+  check(model(2, 2, 460), 'a', card);
+  check(model(2, 3, 480), 'a', card); assert.deepEqual([box.shown, stars.classList.added], [0, 1], '只多一顆星');
+  assert.equal(check(model(3, 1, 505), 'a', card), 'rank'); assert.equal(box.shown, 1);
+  assert.match(box.innerHTML, /中級/); assert.match(box.innerHTML, /plate-3 added-left/);
+  check(model(3, 1, 505), 'a', card); assert.equal(box.shown, 1, '不重播');
+  check(model(4, 1, 600), 'b', card); assert.equal(box.shown, 1, '換帳號');
+  const quests = { visible: true, view: 'quests', quests: [{ passed: true }] };
+  assert.equal(check(quests, 'b', card), 'unlock');
+  assert.equal(check(quests, 'b', card), null);
+});

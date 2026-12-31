@@ -16,7 +16,7 @@ function pointRange(points) {
   return { min, max };
 }
 
-function chartGroup(row) {
+export function chartGroup(row) {
   const { exercise } = row;
   const volume = isVolume(exercise);
   const group = performanceGroup(exercise, volume ? null : row.side);

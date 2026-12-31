@@ -6,7 +6,7 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKett
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ARCHIVE_COUNT_VERSION, ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
@@ -114,7 +114,8 @@ const LINE_KEYS = ['exerciseId', 'name', 'key', 'mode', 'weightBasis', 'side', '
 function validateArchive(archive, exerciseIds, version) {
   if (version < ARCHIVE_VERSION) fail('不支援的資料格式版本');
   object(archive, '訓練摘要');
-  if (Object.keys(archive).some(key => !ARCHIVE_KEYS.includes(key)) || ARCHIVE_KEYS.some(key => !Object.hasOwn(archive, key))) fail('訓練摘要');
+  if (Object.keys(archive).some(key => key !== 'count' && !ARCHIVE_KEYS.includes(key)) || ARCHIVE_KEYS.some(key => !Object.hasOwn(archive, key))) fail('訓練摘要');
+  if (Object.hasOwn(archive, 'count') && (version < ARCHIVE_COUNT_VERSION || !Number.isSafeInteger(archive.count) || archive.count < 0)) fail('訓練摘要');
   date(archive.before, '訓練摘要');
   for (const key of ARCHIVE_KEYS.slice(1)) array(archive[key], '訓練摘要');
   for (const move of archive.exercises) {
@@ -271,6 +272,7 @@ function validateDocument(state, version) {
     object(state.profile.skippedSuggestions, '個人資料');
     for (const key of Object.values(state.profile.skippedSuggestions)) string(key, '個人資料');
   }
+  if (Object.hasOwn(state.profile, 'growthMode') && !['machine', 'barbell'].includes(state.profile.growthMode)) fail('個人資料');
   if (Object.hasOwn(state.profile, 'liftTargets')) {
     if (!validTargets(state.profile.liftTargets)) fail('目標重量');
     if (version < targetsVersion(state.profile.liftTargets)) fail('不支援的資料格式版本');

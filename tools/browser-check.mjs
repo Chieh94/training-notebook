@@ -10,6 +10,7 @@ import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkBeginnerCards } from '../tests/beginner-controls-browser.mjs';
 import { checkTheme } from '../tests/theme-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
+import { checkHomeGrowth } from '../tests/home-growth-browser.mjs';
 import { checkTrainingGroups } from '../tests/training-groups-browser.mjs';
 import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
 import { checkTrainingTable } from '../tests/phase-three-browser.mjs';
@@ -330,9 +331,9 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
-  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、templates、units、cards、login、main 十一部分互不相依，可同時各跑一份。
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、growth、templates、units、cards、login、main 十二部分互不相依，可同時各跑一份。
   const part = process.env.BROWSER_CHECK_PART;
-  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'templates', 'units', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'growth', 'templates', 'units', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
   const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
   if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
@@ -353,6 +354,7 @@ try {
     await checkDayNames({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkUsageFixes({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   }
+  if (runs('growth')) await checkHomeGrowth({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   if (runs('templates')) {
     blankStart = false;
     try { await checkPlanTemplates({ check, fresh, evaluate, send, click, waitFor, readState, screenshot, fixture: cloudFixture }); } finally { blankStart = true; }
