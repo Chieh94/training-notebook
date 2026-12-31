@@ -44,10 +44,10 @@ export async function checkPlanTemplates({ check, fresh, evaluate, send, click, 
     await load(trainedState(0, 3));
     const before = await readState();
     await tab('plan'); assert.equal(await count('dialog[open]'), 0);
-    await click('[data-action=choose-plan]'); await screenshot('plan-choice-list.png');
-    await click('[data-action=plan-templates]'); await asked();
-    assert.equal(await count('dialog [data-action=cloud-google]'), 0);
-    await screenshot('plan-choice-add.png');
+    assert.match(await text('.plan-choice'), /自訂/);
+    await click('[data-action=choose-plan]'); await asked();
+    assert.deepEqual((await options()).slice(1), ['新手（器械為主） 4 天 · 61 組', '標準（自由重量） 4 天 · 57 組', '進階 4 天 · 82 組 · 重量自填']);
+    await screenshot('plan-choice-list.png');
     await pick('advanced');
     assert.match(await text('.plan-choice'), /進階/);
     await screenshot('plan-advanced.png');
@@ -56,7 +56,7 @@ export async function checkPlanTemplates({ check, fresh, evaluate, send, click, 
     assert.deepEqual(state.programs.slice(0, before.programs.length), before.programs);
     assert.equal(state.programs.length, before.programs.length + 1);
     await click('[data-action=choose-plan]'); await click('[data-action=switch-plan][data-id=plan-1]'); await closed(); await idle();
-    assert.match(await text('.plan-choice'), /標準/);
+    assert.match(await text('.plan-choice'), /自訂/);
     state = await readState();
     assert.deepEqual(state.programs.at(-1).days.map(day => day.items.map(item => item.exerciseId)), before.programs.at(-1).days.map(day => day.items.map(item => item.exerciseId)));
   }));

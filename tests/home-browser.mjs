@@ -394,7 +394,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const pages = [
       ['training', ['.home-hero', '.home-edit']],
       ['plan', ['.plan-page', '.plan-item']],
-      ['history', ['.week-card', '.history-charts', '#history-list']],
+      ['history', ['.history-chart-tools', '.history-charts', '#history-list']],
       ['profile', ['.settings-list', '.settings-group']],
     ];
     for (const [width, height] of [[1920, 960], [1365, 960], [1024, 960], [864, 960], [750, 844], [681, 844], [390, 844], [320, 568]]) {

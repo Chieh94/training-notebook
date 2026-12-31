@@ -21,9 +21,9 @@ import { activeProgressionProgram, effectiveProgression } from './progression.mj
 import { exerciseFigure } from './exercise-figures.mjs';
 import { chartSince, featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
 import { archivedRecordRows } from './archive.mjs';
-import { activePlanId, hasPlans, planList, planProgram, sessionPlans } from './plans.mjs';
-import { TEMPLATES, addTemplatePlan, createStartState, needsPlanChoice, startWithTemplate, templateDayCount, templateSetCount } from './plan-templates.mjs';
-import { PLAN_NAME_LENGTH, copyPlan, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
+import { activePlanId, hasPlans, planList, planName, planProgram, sessionPlans } from './plans.mjs';
+import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needsPlanChoice, startWithTemplate, templateDayCount, templateSetCount } from './plan-templates.mjs';
+import { PLAN_NAME_LENGTH, copyPlan, planAfterRemoval, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
 import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
@@ -421,7 +421,7 @@ window.addEventListener('pagehide', pauseRestAudio);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
 let savedProfile, settingsPage = null;
-let tab = 'training', exerciseList = null, noticeTimer, backups = [], damagedCopy = null, weekDate = localDate();
+let tab = 'training', exerciseList = null, noticeTimer, backups = [], damagedCopy = null;
 let saveQueue = Promise.resolve();
 // base 是這一頁所依據、最後一次和資料庫一致的資料；behind 表示其他分頁有更新但畫面還有未存輸入。
 let base, behind = false, saveFailed = false, viewGeneration = 0, draftOutdated = false;
@@ -1256,7 +1256,7 @@ function renderPlanOverview() {
     ${durations.some(minutes => minutes != null) ? `<tr class="durations"><th scope="row">${t('上次時長（分）')}</th>${cells(durations)}<td></td></tr>` : ''}</tfoot></table></details>`;
 }
 // 備用課表：同時只用一份，各自記住練到第幾天。
-const planLabel = (plan = planList(state).find(entry => entry.id === activePlanId(state))) => plan?.name || t('標準');
+const planLabel = (plan = planList(state).find(entry => entry.id === activePlanId(state)) ?? { id: activePlanId(state) }) => t(planName(state, plan));
 const planNameOf = planId => planLabel(state.plans?.find(plan => plan.id === planId));
 const sessionPlanName = session => planNameOf(sessionPlans(state)(session));
 const sessionPlanLabel = session => hasPlans(state) ? `${sessionPlanName(session)} · ` : '';
@@ -1267,17 +1267,18 @@ function planLine(program, extra) {
   return [dayCount(program.days.length), t('{count} 組', { count: formalSetCount(program.days) }), extra].filter(Boolean).join(' · ');
 }
 function showPlans() {
-  const active = activePlanId(state), plans = planList(state);
+  const active = activePlanId(state), plans = planList(state), templates = availableTemplates(state);
   modalContext = { type: 'plans' };
   dialog.innerHTML = `${closeButton()}
     <h2 id="exercise-dialog-title">${t('選擇課表')}</h2><div class="version-list">${plans.map(plan => {
       const text = `<b>${esc(planLabel(plan))}</b><small>${esc(planLine(planProgram(state, plan.id), t('下次{day}', { day: dayTitle(core.nextDay(state, plan.id), dayNameIn(planProgram(state, plan.id), core.nextDay(state, plan.id))) })))}</small>`;
       const current = plan.id === active;
       return `<div class="version-row plan-option"><button type="button" class="plan-pick" ${current ? 'aria-current="true" data-action="close-dialog"' : `data-action="switch-plan" data-id="${esc(plan.id)}"`}><span>${text}</span>${current ? `<span class="plan-check" aria-label="${t('目前')}">✓</span>` : ''}</button>
-        <button type="button" class="quiet plan-edit" data-action="edit-plan-name" data-id="${esc(plan.id)}" aria-label="${esc(t('{name}：改名或刪除', { name: planLabel(plan) }))}">✎</button></div>`;
+        <button type="button" class="quiet plan-edit" data-action="edit-plan-name" data-id="${esc(plan.id)}" aria-label="${esc(t('{name}：改名', { name: planLabel(plan) }))}">✎</button>${plans.length > 1 ? `
+        <button type="button" class="quiet plan-edit plan-remove" data-action="remove-plan" data-id="${esc(plan.id)}" aria-label="${esc(t('{name}：刪除', { name: planLabel(plan) }))}"><svg aria-hidden="true"><use href="#icon-trash"/></svg></button>` : ''}</div>`;
     }).join('')}</div>
-    <button type="button" class="wide-button" data-action="new-plan">${t('＋ 複製目前課表成新的一份')}</button>
-    <button type="button" class="wide-button" data-action="plan-templates">${t('＋ 加入內建課表')}</button>`;
+    ${templates.length ? `<h3 class="plan-list-heading">${t('內建課表')}</h3><div class="version-list">${templates.map(templateOption).join('')}</div>` : ''}
+    <button type="button" class="wide-button" data-action="new-plan">${t('＋ 建立新課表')}</button>`;
   showDialog(dialog);
 }
 const PLAN_CHOICE_KEY = 'training-notebook-plan-choice';
@@ -1292,29 +1293,28 @@ function askPlanChoice() {
   try { asked ||= localStorage.getItem(PLAN_CHOICE_KEY) === '1'; } catch { /* 同上 */ }
   const reading = cloudApi.getSession() ? starting || !syncController?.getSnapshot().lastSyncedAt : starting && googleExchange;
   if (asked || reading || dialog.open || !needsPlanChoice(state)) return false;
-  showPlanTemplates(true);
+  showPlanTemplates();
   return true;
 }
-function showPlanTemplates(first = false) {
-  modalContext = { type: 'plan-templates', first };
+function templateOption(key) {
+  const { name, hint } = TEMPLATES[key], title = hint ? t('{name}（{hint}）', { name: t(name), hint: t(hint) }) : t(name);
+  const line = [dayCount(templateDayCount(key)), t('{count} 組', { count: templateSetCount(key) }), key === 'advanced' && t('重量自填')].filter(Boolean).join(' · ');
+  return `<div class="version-row plan-option"><button type="button" class="plan-pick" data-action="pick-template" data-id="${key}"><span><b>${esc(title)}</b><small>${esc(line)}</small></span></button></div>`;
+}
+function showPlanTemplates() {
+  modalContext = { type: 'plan-templates' };
   dialog.innerHTML = `${closeButton()}
-    <h2 id="exercise-dialog-title">${t(first ? '先選一份課表' : '內建課表')}</h2><div class="version-list">${Object.entries(TEMPLATES).map(([key, { name, hint }]) => {
-      const title = hint ? t('{name}（{hint}）', { name: t(name), hint: t(hint) }) : t(name);
-      const line = [dayCount(templateDayCount(key)), t('{count} 組', { count: templateSetCount(key) }), key === 'advanced' && t('重量自填')].filter(Boolean).join(' · ');
-      return `<div class="version-row plan-option"><button type="button" class="plan-pick" data-action="pick-template" data-id="${key}"><span><b>${esc(title)}</b><small>${esc(line)}</small></span></button></div>`;
-    }).join('')}</div>
-    ${first ? cloudApi.getSession() ? '' : `<button type="button" class="wide-button" data-action="cloud-google">${t('用 Google 登入')}</button>`
-      : `<div class="actions end"><button type="button" data-action="choose-plan">${t('返回')}</button></div>`}`;
+    <h2 id="exercise-dialog-title">${t('先選一份課表')}</h2><div class="version-list">${Object.keys(TEMPLATES).map(templateOption).join('')}</div>
+    ${cloudApi.getSession() ? '' : `<button type="button" class="wide-button" data-action="cloud-google">${t('用 Google 登入')}</button>`}`;
   showDialog(dialog);
 }
 function showPlanName(planId = null) {
   const plan = planId && planList(state).find(entry => entry.id === planId);
   modalContext = { type: 'plan-name', planId };
   dialog.innerHTML = `${closeButton()}
-    <h2 id="exercise-dialog-title">${t(plan ? '課表名稱' : '新的一份課表')}</h2><form id="plan-name-form"><label class="field"><span>${t('名稱')}</span>
+    <h2 id="exercise-dialog-title">${t(plan ? '課表名稱' : '新課表')}</h2><form id="plan-name-form"><label class="field"><span>${t('名稱')}</span>
       <input name="name" maxlength="${PLAN_NAME_LENGTH}" required autocomplete="off" value="${esc(plan ? planLabel(plan) : '')}"></label>
-      <div class="actions end">${plan && planId !== activePlanId(state) ? `<button type="button" class="danger" data-action="remove-plan" data-id="${esc(planId)}">${t('刪除')}</button>` : ''}
-      <button type="button" data-action="choose-plan">${t('返回')}</button><button type="submit" class="primary">${t(plan ? '儲存' : '建立')}</button></div></form>`;
+      <div class="actions end"><button type="button" data-action="choose-plan">${t('返回')}</button><button type="submit" class="primary">${t(plan ? '儲存' : '建立')}</button></div></form>`;
   if (!plan) dialog.querySelector('input').focus();
 }
 const rolesPatch = (previous, next) => !previous.profile.progressionRolesInitialized && next.profile.progressionRolesInitialized ? { progressionRolesInitialized: true } : undefined;
@@ -1374,7 +1374,7 @@ function renderPlan() {
     <div class="plan-day-row">
     <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div></div>
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
-      <details class="plan-tools"><summary>⋯ ${t('課表工具')}</summary><div><button type="button" data-action="edit-day" aria-haspopup="dialog">${t('{day}：改名或複製', { day: dayName(day.day) })}</button>
+      <details class="plan-tools"><summary><span><svg aria-hidden="true"><use href="#icon-wrench"/></svg>${t('課表工具')}</span></summary><div><button type="button" data-action="edit-day" aria-haspopup="dialog">${t('{day}：改名或複製', { day: dayName(day.day) })}</button>
       ${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('以前的版本')}</button>` : ''}
       <button type="button" data-action="adjust-plan" aria-haspopup="dialog">${t('整份調整')}</button>
       <button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
@@ -1631,9 +1631,9 @@ function renderHistoryRow(session) {
 function renderHistory() {
   const sessions = historyOrder();
   chartCandidates = historyChartCandidates(state, displayExerciseName);
-  return renderWeek() + `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
+  return `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
     ${state.sessions.some(session => session.counted) ? `<div class="unit-choices review-weeks" role="group" aria-label="${t('圖表期間')}">${REVIEW_WEEKS.map(weeks => `<button type="button" data-action="review-weeks" data-weeks="${weeks}" aria-pressed="${weeks === reviewWeeks}">${weeks ? t('{count} 週', { count: weeks }) : t('全部')}</button>`).join('')}</div>
-    <button type="button" class="copy-review" data-action="copy-review">${t('複製訓練回顧資訊')}</button>` : ''}
+    <button type="button" class="copy-review" data-action="copy-review">${t('匯出長期訓練紀錄')}</button>` : ''}
     <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"${historyListOpen() ? ' open' : ''}><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.length ? renderHistoryFilter(sessions) : ''}<div id="history-results">${renderHistoryResults(sessions)}</div></div></details>`;
 }
 
@@ -1785,8 +1785,9 @@ function renderHistoryChart(chart, chartIndex) {
     const hasRpe = entries.some(({ series }) => series.points.some(pointRpe)), laneHeight = hasRpe ? 208 : 190, height = entries.length * laneHeight + 30;
     const lines = targetable(sample) ? entries.map(({ index }) => fullLine(chart, chart.series[index])) : null;
     const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines), target = metric === 'highest' && !repsOnly(sample) ? goal?.active : null;
-    const min = Math.min(...entries.map(({ series }) => series.min), ...(target ? [target.weight] : []));
-    const max = Math.max(...entries.map(({ series }) => series.max), ...(target ? [target.weight] : []));
+    const targetValue = target && (target.weightBasis === 'assisted' ? -target.weight : target.weight);
+    const min = Math.min(...entries.map(({ series }) => series.min), ...(target ? [targetValue] : []));
+    const max = Math.max(...entries.map(({ series }) => series.max), ...(target ? [targetValue] : []));
     const x = id => dates.length === 1 ? width / 2 : 40 + dates.findIndex(([key]) => key === id) / (dates.length - 1) * (width - 80);
     const drawn = entries.map(({ series, index }, lane) => {
       const top = lane * laneHeight;
@@ -1802,7 +1803,7 @@ function renderHistoryChart(chart, chartIndex) {
       return `<g class="chart-series ${series.side === 'right' ? 'chart-right' : ''}" data-unit="${esc(t(series.unit))}">
         ${series.volume && metric === 'volume' ? '' : `<text class="chart-unit" x="10" y="${top + 17}">${esc(label)}</text>`}
         <line class="chart-axis" x1="25" x2="${width - 25}" y1="${top + 160}" y2="${top + 160}" />
-        ${target ? targetLine(goal, y(target.weight), width, plotted.map(point => [x(point.sessionId), y(point.value)]),
+        ${target ? targetLine(goal, y(targetValue), width, plotted.map(point => [x(point.sessionId), y(point.value)]),
           [x(series.points.find(point => point.value === series.max).sessionId), y(series.max) - 17]) : ''}
         ${segments.filter(points => points.length).map(points => `<polyline class="chart-line" points="${points.join(' ')}" />`).join('')}
         ${extrema.map(value => {
@@ -1899,19 +1900,6 @@ async function deletePoint() {
       refresh();
     }, { date: shortDate(date), name });
   } finally { popup.inert = false; }
-}
-function renderWeek() {
-  const today = localDate();
-  const summary = core.weeklySummary(state, weekDate, today);
-  const rows = summary.stats.muscles.map(item =>
-    `<tr><td>${esc(t(item.muscle))}</td><td>${item.planned}</td><td>${item.sets}</td></tr>`).join('');
-  const plans = summary.otherPlans.length ? [t('{plan} {actual}／{expected} 次', { plan: planNameOf(summary.planId), actual: summary.actualCount, expected: summary.expectedCount }),
-    ...summary.otherPlans.map(({ planId, count }) => t('{plan} {count} 次', { plan: planNameOf(planId), count }))] : [];
-  return `<section class="card week-card">
-    <div class="row between"><h2 class="no-margin">${t('本週 {actual}／{expected} 次',{actual:summary.actualCount,expected:summary.expectedCount})}</h2>${datePill(t('選擇週內任一天'), `${shortDate(summary.start)}–${shortDate(summary.end)}`, weekDate, 'id="week-date"')}</div>
-    ${plans.length ? `<p class="muted week-plans">${esc(plans.join(' · '))}</p>` : ''}
-    <details id="week-muscles"><summary>${t('各肌群組數')}</summary>${rows ? `<table class="data-table"><thead><tr><th>${t('肌群')}</th><th>${t('計畫')}</th><th>${t('實際')}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted">${t('還沒有記錄')}</p>`}</details>
-  </section>`;
 }
 let reviewWeeks = 8;
 function currentReview() {
@@ -3476,9 +3464,8 @@ document.addEventListener('click', async event => {
     }
     if (action === 'choose-plan') { showPlans(); return; }
     if (action === 'new-plan') { showPlanName(); return; }
-    if (action === 'plan-templates') { showPlanTemplates(); return; }
     if (action === 'pick-template') {
-      if (modalContext.first) await changePlans(source => startWithTemplate(source, id, localDate()), '已選好課表');
+      if (modalContext.type === 'plan-templates') await changePlans(source => startWithTemplate(source, id, localDate()), '已選好課表');
       else if (planEditsDropped()) await changePlans(source => addTemplatePlan(source, id, localDate()), '已加入，正在使用這一份。');
       return;
     }
@@ -3488,8 +3475,11 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'remove-plan') {
-      if (confirm(t('要刪除「{name}」這份課表嗎？過去的訓練紀錄會保留。', { name: planLabel(planList(state).find(plan => plan.id === id)) }))) {
-        await changePlans(source => removePlan(source, id), '已刪除這份課表');
+      const next = planAfterRemoval(state, id), inUse = id === activePlanId(state);
+      if (inUse && !planEditsDropped()) return;
+      const question = t('要刪除「{name}」這份課表嗎？過去的訓練紀錄會保留。', { name: planNameOf(id) });
+      if (confirm(inUse ? question + '\n' + t('刪除後改用「{name}」。', { name: planLabel(next) }) : question)) {
+        await changePlans(source => removePlan(source, id, localDate()), '已刪除這份課表');
       }
       return;
     }
@@ -4001,7 +3991,7 @@ document.addEventListener('click', async event => {
       main.querySelector('.history-charts').innerHTML = historyChartCards(); showLatestPoints();
       return;
     }
-    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '訓練回顧資訊已複製。'); return; }
+    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期訓練紀錄已複製。'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
     if (action === 'export-json') download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
@@ -4018,7 +4008,7 @@ function dialogBusy() {
 }
 dialog.addEventListener('cancel', event => { if (dialogBusy()) event.preventDefault(); });
 dialog.addEventListener('close', () => {
-  if (modalContext?.type === 'plan-templates' && modalContext.first) rememberPlanChoice();
+  if (modalContext?.type === 'plan-templates') rememberPlanChoice();
   const opener = document.activeElement;
   if (tab === 'profile' && opener?.matches('[data-action="progression-defaults"]') && !document.documentElement.classList.contains('keyboard-focus')) {
     opener.blur();
@@ -4257,7 +4247,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'plan-name-form') {
       const { planId } = modalContext, name = form.elements.name.value;
       if (planId) await changePlans(source => renamePlan(source, planId, name), '已儲存');
-      else if (planEditsDropped()) await changePlans(source => copyPlan(source, name, localDate()), '已複製成新的一份，正在使用這一份。');
+      else if (planEditsDropped()) await changePlans(source => copyPlan(source, name, localDate()), '已建立新課表，正在使用這一份。');
     }
     if (form.id === 'day-name-form') applyDayName(form.elements.name.value);
     if (form.id === 'day-copy-form') copyDayTo(Number(form.elements.day.value));
@@ -4510,10 +4500,6 @@ document.addEventListener('change', async event => {
         const newTraining = input.closest('.new-training');
         if (newTraining) newTraining.querySelector('summary').textContent = t('改開新的訓練（{day}）',{day:dayTitle(day, data.name)});
       }
-    }
-    if (input.id === 'week-date' && input.reportValidity()) {
-      weekDate = input.value;
-      render();
     }
     if (input.id === 'report-date' && input.reportValidity()) {
       reportDate = input.value;

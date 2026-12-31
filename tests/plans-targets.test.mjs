@@ -52,20 +52,24 @@ test('備用課表：以前的版本、週報與課表匯出都只看同一份�
   state = train(state, '2026-11-06', 1, 'c');
   assert.match(core.exportPlan(state), /目前課表「出差」/);
   const week = core.exportWeekly(state, '2026-11-06', '2026-11-06');
-  assert.match(week, /2026-11-02 「標準」/);
+  assert.match(week, /2026-11-02 「自訂」/);
   assert.match(week, /2026-11-06 「出差」/);
   assert.deepEqual(core.weeklySummary(state, '2026-11-06', '2026-11-06').missingDays, [2, 3, 4], '另一份的訓練日不算這一份練過');
-  assert.doesNotMatch(core.exportWeekly(twoPlans(), '2026-11-04', '2026-11-04'), /「標準」/);
+  assert.doesNotMatch(core.exportWeekly(twoPlans(), '2026-11-04', '2026-11-04'), /「自訂」/);
 });
 
 test('備用課表：改名、刪除、同名與正在使用的限制；刪除後紀錄仍認得名稱', () => {
   let state = train(copyPlan(twoPlans(), '出差', '2026-11-05'), '2026-11-06', 1, 'c');
   assert.throws(() => copyPlan(state, '出差', '2026-11-06'));
-  assert.throws(() => copyPlan(state, '標準', '2026-11-06'));
+  assert.throws(() => copyPlan(state, '自訂', '2026-11-06'));
   assert.throws(() => copyPlan(state, '  ', '2026-11-06'));
-  assert.throws(() => removePlan(state, 'plan-2'));
+  // 刪正在用的那一份就換到另一份；只剩一份時不能刪。
+  const back = roundTrip(removePlan(state, 'plan-2', '2026-11-07'));
+  assert.deepEqual([activePlanId(back), planList(back).map(plan => plan.id), core.nextDay(back)], ['plan-1', ['plan-1'], 3]);
+  assert.deepEqual([days(back), back.sessions], [days(twoPlans()), state.sessions]);
+  assert.throws(() => removePlan(back, 'plan-1', '2026-11-07'));
   state = renamePlan(state, 'plan-2', '旅館');
-  state = roundTrip(removePlan(switchPlan(state, 'plan-1', '2026-11-07'), 'plan-2'));
+  state = roundTrip(removePlan(switchPlan(state, 'plan-1', '2026-11-07'), 'plan-2', '2026-11-07'));
   assert.deepEqual(planList(state).map(plan => plan.id), ['plan-1']);
   assert.match(core.exportWeekly(state, '2026-11-06', '2026-11-08'), /2026-11-06 「旅館」/);
   assert.equal(activePlanId(roundTrip(copyPlan(state, '旅館', '2026-11-09'))), 'plan-3');

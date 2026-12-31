@@ -148,7 +148,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     assert.deepEqual(next.at(-1).sets.map(set => [set.value, set.weight]), [[10, 20], [10, 20], [10, 20]]);
   }));
 
-  await check('圖表期間切換週數、複製訓練回顧資訊；三語與 320 寬不溢出', () => fresh(async () => {
+  await check('圖表期間切換週數、匯出長期訓練紀錄；三語與 320 寬不溢出', () => fresh(async () => {
     await tab('history');
     assert.equal(await evaluate("document.querySelector('.review-weeks')"), null);
     const state = trainedState(0, 1), source = state.sessions[0];
@@ -170,6 +170,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     assert.equal(await drawn(), 2);
     await click('[data-action=review-weeks][data-weeks="12"]');
     await evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedReview = value; } } })");
+    assert.equal(await text('[data-action=copy-review]'), '匯出長期訓練紀錄');
     await click('[data-action=copy-review]');
     await waitFor('window.copiedReview');
     const copied = await evaluate('window.copiedReview');

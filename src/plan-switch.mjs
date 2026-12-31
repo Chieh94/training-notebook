@@ -1,13 +1,13 @@
 import { currentProgram, initializeActivePlan, nextProgramId } from './core.mjs';
 import { t } from './i18n.mjs';
-import { FIRST_PLAN, PLANS_VERSION, activePlanId, planList, planProgram } from './plans.mjs';
+import { FIRST_PLAN, PLANS_VERSION, activePlanId, planList, planName, planProgram } from './plans.mjs';
 
 export const PLAN_NAME_LENGTH = 30;
 
 function cleanName(state, name, own) {
   const text = String(name ?? '').trim().slice(0, PLAN_NAME_LENGTH);
   if (!text) throw new Error(t('請填課表名稱'));
-  if (planList(state).some(plan => plan.id !== own && (plan.name || t('標準')) === text)) throw new Error(t('已經有這個名稱的課表'));
+  if (planList(state).some(plan => plan.id !== own && t(planName(state, plan)) === text)) throw new Error(t('已經有這個名稱的課表'));
   return text;
 }
 const withPlans = (state, plans) => ({ ...state, schemaVersion: Math.max(state.schemaVersion, PLANS_VERSION), plans });
@@ -52,9 +52,16 @@ export function renamePlan(state, planId, name) {
   return withPlans(state, stored(state).map(plan => plan.id === planId ? { ...plan, name: label } : plan));
 }
 
+// 刪除後要用哪一份：刪的是備用的就不變，刪正在用的就換到清單上另一份；只剩一份時沒有。
+export function planAfterRemoval(state, planId) {
+  const active = activePlanId(state);
+  return planList(state).find(plan => planId === active ? plan.id !== planId : plan.id === active) ?? null;
+}
 // 只從清單拿掉；過去的訓練和當時的課表都還在。
-export function removePlan(state, planId) {
-  if (planId === activePlanId(state)) throw new Error(t('正在使用的課表不能刪除，請先切換到另一份。'));
-  return withPlans(state, stored(state).map(({ programId, ...plan }) => plan.id === planId ? { ...plan, deleted: true }
+export function removePlan(state, planId, date) {
+  const next = planAfterRemoval(state, planId);
+  if (!next) throw new Error(t('至少要留一份課表'));
+  const switched = switchPlan(state, next.id, date);
+  return withPlans(switched, stored(switched).map(({ programId, ...plan }) => plan.id === planId ? { ...plan, deleted: true }
     : programId ? { ...plan, programId } : plan));
 }

@@ -13,8 +13,9 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     const state = trainedState(0, 1), original = structuredClone(plan(state).days);
     await load(state);
     await tab('plan');
-    assert.match(await text('.plan-choice'), /標準/);
+    assert.match(await text('.plan-choice'), /自訂/);
     await click('[data-action=choose-plan]'); await click('[data-action=new-plan]');
+    assert.equal(await text('dialog[open] h2'), '新課表');
     await fill('#plan-name-form [name=name]', '出差（只有啞鈴）');
     await click('#plan-name-form [type=submit]');
     await waitFor("document.querySelector('.plan-choice')?.innerText.includes('出差')"); await idle();
@@ -28,10 +29,10 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     await tab('training');
     assert.match(await text('.plan-name'), /出差/);
     await tab('plan'); await click('[data-action=choose-plan]');
-    assert.equal(await count('.plan-option'), 2);
+    assert.equal(await count('dialog[open] .plan-remove'), 2);
     await screenshot('plan-list.png');
     await click('[data-action=switch-plan][data-id=plan-1]');
-    await waitFor("document.querySelector('.plan-choice')?.innerText.includes('標準')"); await idle();
+    await waitFor("document.querySelector('.plan-choice')?.innerText.includes('自訂')"); await idle();
     saved = await readState();
     assert.deepEqual(plan(saved).days, original);
     await tab('plan'); await click('[data-action=choose-plan]'); await click('[data-action=edit-plan-name][data-id=plan-2]');
@@ -43,11 +44,20 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
       await click('dialog[open] [data-action=edit-plan-name][data-id=plan-2]'); assert.equal(await fits('dialog[open]'), true, lang);
       await click('dialog[open] .close');
     });
-    await click('[data-action=choose-plan]'); await click('[data-action=edit-plan-name][data-id=plan-2]'); await click('[data-action=remove-plan]');
+    await click('[data-action=choose-plan]'); await evaluate("window.confirm = text => { window.asked = text; return true; }");
+    await click('[data-action=remove-plan][data-id=plan-2]');
     await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    assert.doesNotMatch(await evaluate('window.asked'), /改用/);
     saved = await readState();
     assert.deepEqual(saved.plans.filter(entry => !entry.deleted).map(entry => entry.id), ['plan-1']);
     assert.deepEqual(saved.sessions, state.sessions);
+    // 只剩一份時沒有刪除鈕；刪正在用的會換到另一份。
+    await click('[data-action=choose-plan]'); assert.equal(await count('.plan-remove'), 0);
+    await click('[data-action=pick-template][data-id=beginner]'); await waitFor("document.querySelector('.plan-choice')?.innerText.includes('新手')"); await idle();
+    await click('[data-action=choose-plan]'); await click('[data-action=remove-plan][data-id=plan-3]');
+    await waitFor("document.querySelector('.plan-choice')?.innerText.includes('自訂')"); await idle();
+    assert.match(await evaluate('window.asked'), /刪除「新手」[^]*刪除後改用「自訂」/);
+    assert.deepEqual(plan(await readState()).days, original);
   }));
 
   await check('備用課表：有未儲存的修改時先問，取消就留在原本那份', () => fresh(async () => {

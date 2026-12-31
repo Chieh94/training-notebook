@@ -1,7 +1,7 @@
 // 規格總表 v5 §12 v1.1：H01–H07 對應七列歷史圖表樣例。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featuredHistoryCharts, historyChartCandidates, historyCharts } from '../src/history.mjs';
+import { featuredHistoryCharts, historyChartCandidates, historyCharts, metricSeries } from '../src/history.mjs';
 import { addExercise, deleteExercise, historyChartIds, saveSession, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { fixtureState, makeRow, rowSession } from './fixtures.mjs';
@@ -148,10 +148,13 @@ test('v6 懸吊兩場備份匯入後保留原值與兩組，最佳與折線使�
   assert.deepEqual(chartSeries(sessions).map(values), [[40],[25]]);
 });
 
-test('P73 引體向上三次 −20×8、−10×8、留白×6：最佳徒手，輔助以正值畫圖，徒手另按次數', () => {
+test('P73 引體向上三次 −20×8、−10×8、留白×6：最佳徒手，輔助存正值、畫成負值，徒手另按次數', () => {
   const sessions = sequence([[-20, 8], [-10, 8], [null, 6]], pullUp);
   const lines = chartSeries(sessions);
   assert.deepEqual(lines.map(line => [line.weightBasis,line.unit,values(line)]), [['assisted','kg',[20,10]],['bodyweight','下',[6]]]);
+  const drawn = metricSeries(lines[0], 'highest');
+  assert.deepEqual([values(drawn), drawn.min, drawn.max], [[-20,-10], -20, -10]);
+  assert.equal(metricSeries(lines[1], 'highest'), lines[1]);
   assert.deepEqual(statistics(sessions).best.map(best => best.row.actual), [{ weight: null, value: 6, rpe: null }]);
 });
 

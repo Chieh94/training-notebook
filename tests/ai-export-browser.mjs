@@ -91,7 +91,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('#settings-back');
     await click('[data-tab=history]');
     assert.equal(await evaluate("document.querySelector('[data-action=open-history-ai], [data-action=copy-week], #weekly-markdown')"), null);
-    assert.ok(await evaluate("document.querySelector('.week-card') && document.querySelector('#week-muscles')"), '本週次數與各肌群組數仍在紀錄頁');
+    assert.equal(await evaluate("document.querySelector('.week-card, #week-muscles, #week-date')"), null, '紀錄頁不再有本週次數與各肌群組數');
     await clipboard();
     await click('[data-tab=plan]');
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-report-actions button')].map(button => button.textContent)"), ['匯出訓練報告', '匯入課表修改']);

@@ -101,6 +101,11 @@ export function historyCharts(sessions, archive = null, weights = null) {
 }
 
 export function metricSeries(line, metric) {
+  // 輔助重量越少越強：畫成負值，進步時線往上走。存的資料與封存摘要仍是正數。
+  if (line.weightBasis === 'assisted' && line.loadKind === 'weighted') {
+    const points = line.points.map(point => ({ ...point, value: point.value == null ? null : -point.value || 0 }));
+    return { ...line, points, ...pointRange(points.filter(point => point.value != null)) };
+  }
   if (!line.volume) return line;
   const points = line.points.map(point => ({ ...point, value: point[metric] }));
   return { ...line, unit: metric === 'volume' ? line.unit + '·次' : line.unit, points, ...pointRange(points.filter(point => point.value != null)) };

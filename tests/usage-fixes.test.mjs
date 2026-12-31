@@ -93,10 +93,10 @@ test('N3：同一週用了兩份課表，次數分開算，週報標明每場是
   const now = core.weeklySummary(state, '2026-12-14', '2026-12-18');
   assert.deepEqual([now.actualCount, now.expectedCount, now.missingDays, now.otherPlans], [1, 2, [2], [{ planId: 'plan-1', count: 2 }]]);
   const text = core.exportWeekly(state, '2026-12-14', '2026-12-18');
-  assert.match(text, /「出差」預計 2 次；實際 1／2 次。另外用其他課表練了：「標準」2 次。/);
-  assert.match(text, /依序訓練：2026-12-14 「標準」訓練一、2026-12-15 「標準」訓練二、2026-12-17 「出差」訓練一。/);
+  assert.match(text, /「出差」預計 2 次；實際 1／2 次。另外用其他課表練了：「自訂」2 次。/);
+  assert.match(text, /依序訓練：2026-12-14 「自訂」訓練一、2026-12-15 「自訂」訓練二、2026-12-17 「出差」訓練一。/);
   assert.match(text, /「出差」本週尚未做：訓練二。/);
-  assert.match(text, /### 2026-12-15 「標準」訓練二\n/);
+  assert.match(text, /### 2026-12-15 「自訂」訓練二\n/);
   assert.match(text, /### 「出差」訓練二：本週尚未做/);
   assert.match(text, /目前課表「出差」自 2026-12-16 起/);
   assert.doesNotMatch(text, /已從/, '別份課表的動作不算移除');

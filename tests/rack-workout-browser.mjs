@@ -80,7 +80,6 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     assert.deepEqual(latest.rackPositions, { [extra]: 7 });
     await setRack(rowId, 8); await saved();
     await click('[data-action=leave-session]'); await click('[data-tab=history]');
-    await fill('#week-date', '2026-11-23');
     const markdown = await exportReport('2026-11-23');
     await click('[data-tab=history]');
     assert.match(markdown, /輔助 10 kg × 6 下/);

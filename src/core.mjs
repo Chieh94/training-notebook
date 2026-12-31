@@ -9,7 +9,7 @@ import { progressionDefaults, activeProgressionProgram, validateProgressionDefau
 import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { archivedRecordRows } from './archive.mjs';
-import { activePlanId, hasPlans, planIdOf, planList, planProgram, sessionPlans } from './plans.mjs';
+import { activePlanId, hasPlans, planIdOf, planList, planName, planProgram, sessionPlans } from './plans.mjs';
 import { TRAINING_GROUP_VERSION, setNumber, dropsByParent, dropsOf, effectiveRest, groupFields, groupMembership, isFormalRow, isMainRow, isPlannedRow, isReplaced, isSwapped, validDropCount, validGroups, validSeconds } from './training-groups.mjs';
 import { dumbbellDisplayWeight, matchesDumbbellKg, needsExactPlanPounds, equipmentZone, snapshotDumbbellZone, supportsMachineUnit } from './plates.mjs';
 
@@ -1667,7 +1667,7 @@ export function weeklyBodyweights(state, start, end, asOf) {
 // 有備用課表時，匯出要寫明是哪一份。
 function planTitle(state, planId) {
   const plan = state.plans?.find(entry => entry.id === planId);
-  return plan ? `「${markdownText(plan.name || '標準')}」` : '';
+  return plan ? `「${markdownText(planName(state, plan))}」` : '';
 }
 function reportSessionLabel(state, session, sessions) {
   const sameDay = sessions.filter(other => other.date === session.date);

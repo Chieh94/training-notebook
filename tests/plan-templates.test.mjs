@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, addExercise, createState, currentProgram, currentProgression, exportPlan, saveProgramDraft, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
-import { TEMPLATES, addTemplatePlan, createStartState, needsPlanChoice, startWithTemplate, templateSetCount } from '../src/plan-templates.mjs';
-import { activePlanId, planList } from '../src/plans.mjs';
-import { switchPlan } from '../src/plan-switch.mjs';
+import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needsPlanChoice, startWithTemplate, templateSetCount } from '../src/plan-templates.mjs';
+import { activePlanId, planList, planName } from '../src/plans.mjs';
+import { copyPlan, removePlan, renamePlan, switchPlan } from '../src/plan-switch.mjs';
 
 const date = '2026-12-31';
 const lines = state => exportPlan(state).split('\n').filter(line => /^\d+\. /.test(line));
@@ -60,6 +60,24 @@ test('加入內建課表成另外一份，原本的課表與紀錄不變，同�
   const back = switchPlan(state, 'plan-1', date);
   assert.deepEqual(currentProgram(back).days, original);
   roundTrip(back);
+});
+
+test('沒改名的課表：內建標準叫標準，使用者自己的叫自訂；內建清單只列還沒加入的', () => {
+  const labels = state => planList(state).map(plan => planName(state, plan));
+  const fresh = createStartState(date);
+  assert.deepEqual([labels(fresh), availableTemplates(fresh)], [['標準'], ['beginner', 'advanced']]);
+  let own = createState(date);
+  assert.deepEqual([labels(own), availableTemplates(own)], [['自訂'], ['beginner', 'standard', 'advanced']]);
+  own = addTemplatePlan(own, 'standard', date);
+  assert.deepEqual([labels(own), availableTemplates(own)], [['自訂', '標準'], ['beginner', 'advanced']]);
+  // 改過名就是使用者自己的，內建那份再列出來；刪掉也一樣。
+  assert.deepEqual(labels(renamePlan(own, 'plan-1', '我的')), ['我的', '標準']);
+  assert.deepEqual(availableTemplates(renamePlan(own, 'plan-2', '減脂期')), ['beginner', 'standard', 'advanced']);
+  const removed = removePlan(own, 'plan-2', date);
+  assert.deepEqual([labels(removed), activePlanId(removed), availableTemplates(removed).length], [['自訂'], 'plan-1', 3]);
+  // 自己取名叫「進階」的課表不會擋掉內建進階。
+  assert.ok(availableTemplates(copyPlan(own, '進階', date)).includes('advanced'));
+  roundTrip(removed);
 });
 
 test('器材改成另一種單位時換算成配得出來的重量', () => {

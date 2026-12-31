@@ -53,7 +53,6 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await writeState(evaluate, legacy);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
-    await fill('#week-date', WEEK);
     const oldReport = await exportReport(WEEK);
     await click('[data-tab=history]');
     assert.ok(oldReport.includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));

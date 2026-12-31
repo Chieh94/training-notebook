@@ -101,8 +101,6 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     assert.deepEqual(remaining.progress, baseline.progress);
     await screenshot('mobile-deleted-home.png');
     await click('[data-tab=history]');
-    await fill('#week-date', date);
-    assert.equal(await evaluate("document.querySelector('.week-card h2').textContent"), '本週 1／4 次');
     assert.equal(await evaluate("document.querySelector('#history-list summary').textContent"), '過去的訓練 · 1 次');
     assert.equal(await evaluate(`document.querySelector('#history-list ${resume}')`), null);
   });

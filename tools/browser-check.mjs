@@ -818,10 +818,7 @@ try {
     })()`);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="history"]');
-    await fill('#week-date', '2026-11-25');
-    assert.equal(await evaluate("document.querySelectorAll('#week-muscles th').length"), 3);
     assert.equal(await evaluate("document.querySelector('#week-export')"), null);
-    assert.equal(await evaluate("document.querySelector('#week-muscles').open"), false);
     await click('[data-action=review-weeks][data-weeks="0"]');
     const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-metric=highest]'), button => [button.dataset.id, button.ariaPressed])");
     assert.ok(weightedCharts.length);

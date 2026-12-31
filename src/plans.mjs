@@ -17,6 +17,28 @@ export function planProgram(state, planId) {
   return state.programs.find(program => program.id === id);
 }
 
+// 內建課表的卡片編號帶著種類（standard-1-1、plan-2-beginner-1-1）；使用者自己的課表與複製出來的沒有。
+const TEMPLATE_CARD = /^(?:plan-\d+-)?(beginner|standard|advanced)-\d+-\d+$/;
+const templates = new WeakMap(); // 紀錄頁每場訓練都會問一次，同一份資料只查一遍。
+export function planTemplate(state, planId) {
+  if (!templates.has(state.programs)) templates.set(state.programs, new Map());
+  const known = templates.get(state.programs);
+  if (!known.has(planId)) known.set(planId, findTemplate(state, planId));
+  return known.get(planId);
+}
+function findTemplate(state, planId) {
+  for (const program of state.programs) {
+    if (planIdOf(program) !== planId) continue;
+    for (const day of program.days) for (const item of day.items) {
+      const key = TEMPLATE_CARD.exec(item.id)?.[1];
+      if (key) return key;
+    }
+  }
+  return null;
+}
+// 沒改過名的課表：內建標準叫「標準」，其他是使用者自己的，叫「自訂」。
+export const planName = (state, plan) => plan.name || (planTemplate(state, plan.id) === 'standard' ? '標準' : '自訂');
+
 // 每一份目前那一版的編號：正在用的與備用的。
 export const livePrograms = state => new Set([state.currentProgramId, ...planList(state).filter(plan => plan.programId).map(plan => plan.programId)]);
 

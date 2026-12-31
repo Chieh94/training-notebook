@@ -136,7 +136,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await waitFor("!document.querySelector('#exercise-dialog').open");
     assert.equal((await readState()).exercises.find(move => move.name === '上斜啞鈴臥推').equipmentZone, 'kg');
     const report = await exportReport(date);
-    await click('[data-tab=history]'); await fill('#week-date', date);
+    await click('[data-tab=history]');
     assert.match(report, /胸靠划船[^\n]*25 lb/);
     assert.match(report, /胸靠划船[^\n]*12 kg/);
     assert.match(report, /上斜啞鈴臥推[^\n]*20 lb/);

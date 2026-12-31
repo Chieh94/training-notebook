@@ -40,7 +40,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
     await click('[data-tab=plan]'); await screenshot('v73-showcase-plan.png');
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
     await screenshot('v73-showcase-settings.png');
-    await click('[data-tab=history]'); await fill('#week-date','2026-11-30');
+    await click('[data-tab=history]');
     await screenshot('v73-showcase-history.png');
     const chinese = await weekly(); assert.match(chinese, /## 身體資料/);
     for (const language of ['en','ja']) {

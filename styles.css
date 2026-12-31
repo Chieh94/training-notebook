@@ -639,8 +639,6 @@ body:has(#rest-bar:not([hidden])) .home-guide-entry {
   #home-guide[open] { animation: guide-open .15s ease-out; }
   @keyframes guide-open { from { transform: translateY(12px); } }
 }
-.week-card > details { border-top: 1px solid var(--line); }
-.week-card > details > summary { padding: 12px 0; cursor: pointer; }
 /* Scale the original two-line fields, including their padding and border. */
 #weekly-markdown { min-height: calc(7lh + 77px); }
 .plan-page > details > summary, .plan-report > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
@@ -1175,6 +1173,11 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .plan-pick { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; min-height: 64px; padding: 10px 0; border: 0; border-radius: 0; background: none; text-align: start; overflow-wrap: anywhere; }
 .plan-check { color: var(--green); font-size: 1.1rem; }
 .plan-edit { min-width: 44px; padding: 0; }
+.plan-option .plan-edit + .plan-edit { margin-left: -8px; }
+.plan-remove { display: grid; place-items: center; }
+.plan-list-heading { margin: 20px 0 0; font-size: .95rem; color: var(--muted); }
+.plan-tools summary > span { display: inline-flex; align-items: center; gap: 6px; }
+:is(.plan-remove, .plan-tools summary) svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .wide-button { width: 100%; margin-top: 16px; }
 
 .chart-target line { stroke: #c98a2b; stroke-width: 2; stroke-dasharray: 6 5; }
@@ -1194,7 +1197,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .target-history span { color: #3d7a4e; font-weight: 650; }
 .target-history small { margin-left: auto; color: var(--muted); }
 .target-history button { min-width: 44px; padding: 0; }
-.week-plans { margin: 6px 0 12px; overflow-wrap: anywhere; }
 
 .chart-rpe { fill: var(--muted); font-size: 11px; }
 .point-rows { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }

@@ -1,11 +1,11 @@
-// 內建的三種課表。標準是新安裝的預設；第一次使用時三選一，之後可從「選擇課表」加入。
+// 內建的三種課表。標準是新安裝的預設；第一次使用時三選一，之後在「選擇課表」直接選。
 import { createPlanItem, createState, currentProgram, planExercise, saveProgramDraft } from './core.mjs';
 import { t } from './i18n.mjs';
 import { libraryEquipmentId } from './plan-equipment.mjs';
 import { convertedStep } from './card-measures.mjs';
 import { nativeWeightFields, snapshotWeightUnit, supportsMachineUnit } from './plates.mjs';
 import { nearestLoad } from './progression.mjs';
-import { activePlanId, hasPlans, planList } from './plans.mjs';
+import { activePlanId, hasPlans, planList, planName, planTemplate } from './plans.mjs';
 import { copyPlan, renamePlan } from './plan-switch.mjs';
 
 // [動作, 組數, 次數（可逐組）, 休息秒數（組合內為 null）, { kg | lb 起始重量, side 換邊秒數, group 組合, range 次數區間 }]
@@ -117,10 +117,18 @@ export function startWithTemplate(state, key, date) {
 }
 
 function freeName(state, base) {
-  const used = new Set(planList(state).map(plan => plan.name || t('標準')));
+  const used = new Set(planList(state).map(plan => t(planName(state, plan))));
   let name = base;
   for (let number = 2; used.has(name); number++) name = `${base} ${number}`;
   return name;
+}
+
+// 還沒在清單上的內建課表。改過名的算使用者自己的，內建那份照樣列出。
+export function availableTemplates(state) {
+  return Object.keys(TEMPLATES).filter(key => {
+    const base = t(TEMPLATES[key].name);
+    return !planList(state).some(plan => planTemplate(state, plan.id) === key && t(planName(state, plan)).replace(/ \d+$/, '') === base);
+  });
 }
 
 // 加成另外一份並改用它；原本的課表留著。

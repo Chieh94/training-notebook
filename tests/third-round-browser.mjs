@@ -1,12 +1,35 @@
 // 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、整份調整、過去的訓練篩選。
 import assert from 'node:assert/strict';
-import { localDate, reviseProgram } from '../src/core.mjs';
+import { addDays, localDate, reviseProgram } from '../src/core.mjs';
 import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkThirdRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
   const { load, tab, idle, text, count, closed, fits, pageFits, pick, narrow } = pageHelpers({ evaluate, send, click, waitFor });
   const show = async (selector, name) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }); scroller.scrollBy(0, -70)`); await screenshot(name); };
+
+  await check('輔助重量越少，圖形越高：以負值標示，目標線也在同一刻度', () => fresh(async () => {
+    const state = trainedState(0, 4), pull = state.exercises.find(move => move.name === '引體向上');
+    const source = state.sessions.find(session => session.rows.some(row => row.exercise.id === pull.id));
+    state.sessions = [40, 30, 20].map((weight, index) => {
+      const session = { ...structuredClone(source), id: `assist-${index}`, date: addDays(localDate(), index * 7 - 21), ended: true };
+      for (const row of session.rows) if (row.exercise.id === pull.id) { row.actual.weight = weight; row.weightInterpretation = { loadKind: 'weighted', effectiveWeight: weight }; }
+      return session;
+    });
+    state.progress = { lastDay: source.day, lastSessionId: 'assist-2' };
+    for (const program of state.programs) program.effectiveDate = state.sessions[0].date;
+    state.profile.historyChartIds = [pull.id];
+    state.profile.liftTargets = { [pull.id]: [{ weightBasis: 'assisted', unit: 'kg', weight: 10, value: 8, setAt: localDate() }] };
+    state.schemaVersion = 27;
+    await load(state);
+    await tab('history');
+    const heights = await evaluate("[...document.querySelectorAll('.history-chart .chart-line')][0].getAttribute('points').split(' ').map(point => Number(point.split(',')[1]))");
+    assert.ok(heights.length === 3 && heights[0] > heights[1] && heights[1] > heights[2], heights.join());
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.chart-extreme')].map(label => label.textContent).sort()"), ['-20', '-40']);
+    const goal = await evaluate("Number(document.querySelector('.chart-target line').getAttribute('y1'))");
+    assert.ok(goal < heights[2], '目標輔助更少，線在最高點上方');
+    await screenshot('chart-assisted.png');
+  }));
 
   await check('訓練中看得到目標與當天備註：做到當下打勾，摘要列出；引體向上可設目標', () => fresh(async () => {
     const state = trainedState(0, 4), pull = state.exercises.find(move => move.name === '引體向上');
