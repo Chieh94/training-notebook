@@ -182,7 +182,6 @@ test('週報只新增一段身體資料，依合併的每日點取平均，保�
   assert.ok(start > report.indexOf('重量單位：kg'));
   assert.equal(report.slice(start, report.indexOf('## 本週')), [
     '## 身體資料', '',
-    '身高 175 cm；性別 男；年齡約 36（出生年 1990）。',
     '本週體重：81 kg（12/1，最近一筆）；本週共 2 筆，平均 80.85 kg。',
     '- 2026-11-30 訓練一：體重 80.7 kg',
     '- 2026-12-01 訓練二：體重 81 kg',
@@ -191,6 +190,7 @@ test('週報只新增一段身體資料，依合併的每日點取平均，保�
   assert.doesNotMatch(report.slice(report.indexOf('## 本週')), /體重 81 kg/);
   assert.match(report, /## 訓練備註\n\n- 2026-12-01 訓練二：握距縮短。\n\n## 統計/);
   assert.equal(report.match(/## 身體資料/g).length, 1);
+  assert.doesNotMatch(report, /身高|性別|出生年|體脂/);
 });
 
 test('回顧舊週或週中匯出，身體資料僅使用週末和截至日較早者以前的體重', () => {

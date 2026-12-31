@@ -39,6 +39,7 @@ import { checkUsageFixes } from '../tests/usage-fixes-browser.mjs';
 import { checkUnitFix } from '../tests/unit-fix-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
+import { reportHelpers } from '../tests/browser-helpers.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
 import { checkBackfill } from '../tests/progression-backfill-browser.mjs';
@@ -249,20 +250,13 @@ try {
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
   const openSetting = async section => {
-    if (section === 'ai') {
-      // P309：本週訓練報告只從紀錄頁進入。
-      await click('[data-tab=history]');
-      await waitFor("document.querySelector('[data-action=open-history-ai]')");
-      await click('[data-action=open-history-ai]');
-      await waitFor("document.querySelector('#settings-back').hidden === false");
-      return;
-    }
     await click('[data-tab=profile]');
     const row = `[data-action=open-setting][data-section="${section}"]`;
     await waitFor(`document.querySelector(${JSON.stringify(row)})`);
     await click(row);
     await waitFor("document.querySelector('#settings-back').hidden === false");
   };
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const finishCountedSession = async () => {
     await click('[data-action=end-session]'); await saved();
     await waitFor("document.querySelector('#session-summary')?.open");
@@ -568,8 +562,7 @@ try {
   await check('週報完整且複製失敗時選取純文字', async () => {
     await click('[data-tab="history"]');
     await assertSimplifiedPage();
-    await click('[data-action=open-history-ai]');
-    const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
+    const markdown = await exportReport();
     assert.match(markdown, /低背槓深蹲/); assert.match(markdown, /尚未設定組數/);
     assert.match(markdown, /訓練一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async()=>{throw new Error('acceptance denied')}}})");
@@ -615,7 +608,7 @@ try {
   };
   await check('Service Worker 安裝後斷網，重新開啟可讀取縮圖與三格動作圖', async () => {
     await withOfflineFigures(async () => {
-      await click('[data-tab=plan]'); await click('[data-action=exercise-list]');
+      await openSetting('exercises');
       await fill('#exercise-search', '安德森前蹲');
       const entry = '[data-action=exercise-detail][data-id=exercise-10]';
       const decodedFiles = selector => evaluate(`(async () => Promise.all(Array.from(document.querySelectorAll(${JSON.stringify(selector)}), async img => {
@@ -695,7 +688,7 @@ try {
   });
   await send('Emulation.setDeviceMetricsOverride', { width: 1365, height: 950, deviceScaleFactor: 1, mobile: false });
   await check('桌面動作清單、新名建動作、重複項目、逐組新增、記錄與歷史快照', async () => {
-    await click('[data-tab="plan"]'); await click('[data-action="exercise-list"]');
+    await openSetting('exercises');
     await openDetails('.exercise-group[data-muscle="股四頭"]');
     await click('[data-action="exercise-detail"][data-id="exercise-1"]');
     await click('[data-action="edit-exercise"][data-id="exercise-1"]');
@@ -924,10 +917,7 @@ try {
     }
     const stored = await readState();
     assert.equal(stored.sessions.flatMap(session => session.rows).filter(row => row.warmup).length, 1, '舊熱身資料仍保存');
-    await click('[data-tab="history"]');
-    await fill('#week-date', '2026-11-23');
-    await click('[data-action=open-history-ai]');
-    const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
+    const markdown = await exportReport('2026-11-23');
     assert.doesNotMatch(markdown, /熱身|999\s*kg/, '使用者裁定：Markdown 不顯示舊熱身組');
     assert.match(markdown, /訓練一/);
     await click('[data-tab="history"]');
@@ -1049,10 +1039,10 @@ try {
     await beginGoogle(account);
     await cloudIdle();
   };
-  const saveBackground = async (text, returnToCloud = true) => {
-    await openSetting('ai');
-    await openDetails('#report-profile');
-    await fill('[name=background]', text);
+  // 用捷徑名稱當作「改了一項設定」的內容。
+  const saveNote = async (text, returnToCloud = true) => {
+    await openSetting('shortcut');
+    await fill('[name=shortcutName]', text);
     await click('#profile-form [type=submit]'); await saved();
     if (returnToCloud) await cloudProfile();
   };
@@ -1255,7 +1245,7 @@ try {
     await waitFor("document.querySelector('[data-action=cloud-google]')");
     const priorAccount = (await readBundle()).sync.accountId;
     const remote = structuredClone(cloudFixture.rows.get(priorAccount).data);
-    remote.profile.background = '原 Email 帳號的另一台裝置';
+    remote.profile.shortcutName = '原 Email 帳號的另一台裝置';
     const remoteRow = cloudFixture.seed('a', remote);
     const uploads = cloudFixture.uploads.length;
     const exchange = holdNextCloudRequest('/auth/v1/token');
@@ -1288,7 +1278,7 @@ try {
     const restored = await readBundle();
     assert.equal(restored.sync.accountId, priorAccount);
     assert.equal(restored.sync.baseRevision, remoteRow.revision);
-    assert.equal(restored.state.profile.background, remote.profile.background);
+    assert.equal(restored.state.profile.shortcutName, remote.profile.shortcutName);
     assert.deepEqual(restored.state.sessions, parseBackup(JSON.stringify(remote)).sessions);
     assert.equal(cloudFixture.uploads.length, uploads, '接回原帳號時不能覆寫雲端');
     await click('[data-action=cloud-history]');
@@ -1317,9 +1307,8 @@ try {
   });
   await check('設定保存失敗後丟棄草稿，可直接同步已存資料並匯入備份', async () => {
     const original = await readState();
-    await openSetting('ai');
-    await openDetails('#report-profile');
-    await fill('[name=background]', '不應存入的設定');
+    await openSetting('shortcut');
+    await fill('[name=shortcutName]', '不應存入的設定');
     await abortNextDocumentWrite(evaluate);
     await click('#profile-form [type=submit]');
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
@@ -1343,11 +1332,11 @@ try {
   });
   await check('階段二假 API：三秒內連續存檔只上傳最後內容，狀態不打斷設定輸入', async () => {
     const count = cloudFixture.uploads.length;
-    for (const text of ['同步測試一', '同步測試二', '同步測試三']) await saveBackground(text);
+    for (const text of ['同步測試一', '同步測試二', '同步測試三']) await saveNote(text);
     await waitFor("document.querySelector('#cloud-status').textContent === '待同步'");
     await synced();
     assert.equal(cloudFixture.uploads.length, count + 1);
-    assert.equal(cloudFixture.uploads.at(-1).data.profile.background, '同步測試三');
+    assert.equal(cloudFixture.uploads.at(-1).data.profile.shortcutName, '同步測試三');
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true);
     await screenshot('mobile-cloud-synced.png');
@@ -1374,8 +1363,8 @@ try {
     assert.equal(await evaluate("document.querySelector('.unsaved-note').innerText"), '有未儲存的修改');
     await fill('[data-plan-field=weight]', originalWeight);
     await cloudProfile();
-    await saveBackground('S3 儲存回饋', false);
-    await savedFeedback('#profile-form button[type=submit]', '儲存個人資料');
+    await saveNote('S3 儲存回饋', false);
+    await savedFeedback('#profile-form button[type=submit]', '儲存');
     await cloudProfile();
     await synced();
 
@@ -1387,7 +1376,7 @@ try {
     const last = fewer.sessions.at(-1);
     fewer.progress = { ...fewer.progress, lastSessionId: last?.id ?? null, lastDay: last?.day ?? null };
     cloudFixture.seed('a', fewer);
-    await saveBackground('P61 保留這台修改');
+    await saveNote('P61 保留這台修改');
     const unchanged = await readBundle();
     const uploadsBefore = cloudFixture.uploads.length;
     const read = holdNextCloudRequest('/rest/v1/training_documents', 'GET');
@@ -1451,46 +1440,46 @@ try {
     assert.equal(await evaluate("document.querySelector('#cloud-conflict')"), null);
   });
   await check('階段二假 API：衝突修訂變更不取代、選雲端保留兩種副本、歷史還原成新修訂', async () => {
-    const remote = await readState(); remote.profile.background = '另一台 r3';
+    const remote = await readState(); remote.profile.shortcutName = '另一台 r3';
     cloudFixture.seed('a', remote);
-    await saveBackground('這台未同步的修改');
+    await saveNote('這台未同步的修改');
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-conflict') !== null"); await cloudIdle();
     assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), false);
     await evaluate("document.querySelector('#cloud-conflict').scrollIntoView({block:'center'})");
     await screenshot('mobile-cloud-conflict.png');
-    remote.profile.background = '另一台 r4'; cloudFixture.seed('a', remote);
+    remote.profile.shortcutName = '另一台 r4'; cloudFixture.seed('a', remote);
     await click('[data-action=cloud-remote]'); await cloudIdle();
-    assert.equal((await readState()).profile.background, '這台未同步的修改');
+    assert.equal((await readState()).profile.shortcutName, '這台未同步的修改');
     assert.equal(await evaluate("document.querySelector('#cloud-conflict') !== null"), true);
     await click('[data-action=cloud-remote]'); await synced();
-    assert.equal((await readState()).profile.background, '另一台 r4');
+    assert.equal((await readState()).profile.shortcutName, '另一台 r4');
     const copy = cloudFixture.history.find(row => row.kind === 'conflict');
-    assert.equal(copy.data.profile.background, '這台未同步的修改');
+    assert.equal(copy.data.profile.shortcutName, '這台未同步的修改');
     const recovery = await evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const b=await s.listBackups();s.close();return b;})()");
-    assert.ok(recovery.some(row => row.state.profile.background === copy.data.profile.background));
+    assert.ok(recovery.some(row => row.state.profile.shortcutName === copy.data.profile.shortcutName));
     await click('[data-action=cloud-history]');
     await waitFor("document.querySelector('#cloud-history') !== null");
     assert.doesNotMatch(await evaluate("document.querySelector('#cloud-history').textContent"), /Invalid Date/);
     await screenshot('mobile-cloud-history.png');
     const revision = cloudFixture.rows.get(cloudFixture.accounts.a.id).revision;
     await click(`[data-action=cloud-restore][data-id="${copy.id}"]`); await synced();
-    assert.equal((await readState()).profile.background, copy.data.profile.background);
+    assert.equal((await readState()).profile.shortcutName, copy.data.profile.shortcutName);
     assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).revision, revision + 1);
   });
   await check('階段二假 API：失敗仍存本機、下次立即同步成功', async () => {
     cloudFixture.failNext('/rest/v1/rpc/upload_training', 503);
-    await saveBackground('失敗時也保留');
+    await saveNote('失敗時也保留');
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-status').textContent === '失敗'"); await cloudIdle();
-    assert.equal((await readState()).profile.background, '失敗時也保留');
+    assert.equal((await readState()).profile.shortcutName, '失敗時也保留');
     assert.equal(await evaluate("document.querySelector('#sync-alert').hidden"), false);
-    await saveBackground('失敗之後仍可繼續修改');
+    await saveNote('失敗之後仍可繼續修改');
     await click('[data-action=cloud-sync]'); await synced();
-    assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).data.profile.background, '失敗之後仍可繼續修改');
+    assert.equal(cloudFixture.rows.get(cloudFixture.accounts.a.id).data.profile.shortcutName, '失敗之後仍可繼續修改');
   });
   await check('階段二假 API：待同步不能改帳號、取消保留甲資料、回甲同步後乙從空白開始', async () => {
-    await saveBackground('甲還沒有上傳');
+    await saveNote('甲還沒有上傳');
     await click('[data-action=cloud-logout]');
     await waitFor("document.querySelector('[data-action=cloud-google]')");
     await login('b');
@@ -1506,7 +1495,7 @@ try {
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-account-accept]') !== null"), false);
     assert.equal(cloudFixture.rows.has(cloudFixture.accounts.b.id), false);
     assert.equal(cloudFixture.history.some(row => row.user_id === cloudFixture.accounts.b.id), false);
-    assert.equal((await readState()).profile.background, '甲還沒有上傳');
+    assert.equal((await readState()).profile.shortcutName, '甲還沒有上傳');
     await click('[data-action=cloud-account-cancel]');
     await waitFor("document.querySelector('[data-action=cloud-google]')");
     await login('a'); await synced();
@@ -1532,8 +1521,8 @@ try {
     await click('[data-action=cloud-sync]');
     await waitFor("document.querySelector('#cloud-status').textContent === '需重新登入'");
     assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]') !== null"), true);
-    await saveBackground('登入過期仍可存');
-    assert.equal((await readState()).profile.background, '登入過期仍可存');
+    await saveNote('登入過期仍可存');
+    assert.equal((await readState()).profile.shortcutName, '登入過期仍可存');
     assert.equal(await evaluate("(async()=>{for(const name of await caches.keys()){const c=await caches.open(name);if((await c.keys()).some(r=>new URL(r.url).origin !== location.origin))return false;}return true;})()"), true);
     await screenshot('mobile-cloud-expired.png');
   });

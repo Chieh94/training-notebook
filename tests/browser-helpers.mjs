@@ -29,3 +29,22 @@ export function pageHelpers({ evaluate, send, click, waitFor }) {
   const moved = async days => evaluate(`import('./src/core.mjs').then(core => core.addDays('${await today()}', ${days}))`);
   return { reload, load, tab, idle, text, count, closed, width, language, fits, pageFits, pick, narrow, today, moved };
 }
+
+// 訓練報告在課表頁：選週、匯出，以及把 AI 回覆貼回來。
+export function reportHelpers({ evaluate, click, fill, waitFor }) {
+  const exportReport = async date => {
+    await click('[data-tab=plan]');
+    await waitFor("document.querySelector('.plan-report')");
+    if (date) await fill('#report-date', date);
+    await click('[data-action=copy-week]');
+    await waitFor("document.querySelector('#weekly-markdown').value");
+    return evaluate("document.querySelector('#weekly-markdown').value");
+  };
+  const pasteReply = async reply => {
+    if (!await evaluate("document.querySelector('#exercise-dialog').open")) await click('[data-action=import-plan-reply]');
+    await waitFor("document.querySelector('#exercise-dialog').open && document.querySelector('#plan-reply')");
+    await fill('#plan-reply', reply);
+    await click('#plan-reply-input [type=submit]');
+  };
+  return { exportReport, pasteReply };
+}

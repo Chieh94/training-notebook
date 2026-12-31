@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { addDays, createPlanItem, createState, currentProgram, exportWeekly, localDate, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { copyPlan } from '../src/plan-switch.mjs';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, reportHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkUsageFixes({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+  const { pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const page = pageHelpers({ evaluate, send, click, waitFor });
   const { load, tab, idle, text, count, closed, pick, fits, pageFits } = page;
   const show = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center' })`);
@@ -90,9 +91,8 @@ export async function checkUsageFixes({ check, fresh, evaluate, send, click, fil
 
   await check('AI 回覆：找不到的動作可挑相近的，配不出的重量有提醒，其他勾選不變', () => fresh(async () => {
     await load(createState(localDate()));
-    await tab('history'); await click('[data-action=open-history-ai]');
-    await fill('#plan-reply', '【課表修改】\n訓練二｜新增｜側平舉｜3×15｜33 lb\n訓練二｜槓鈴臥推｜4×4｜81.3 kg\n訓練一｜低背槓深蹲｜3×5｜100 kg\n【結束】');
-    await click('[data-action=show-plan-reply]');
+    await tab('plan');
+    await pasteReply('【課表修改】\n訓練二｜新增｜側平舉｜3×15｜33 lb\n訓練二｜槓鈴臥推｜4×4｜81.3 kg\n訓練一｜低背槓深蹲｜3×5｜100 kg\n【結束】');
     assert.match(await text('#plan-reply-form'), /配不出 81.3 kg，最接近/);
     assert.equal(await count('[name=change]:checked'), 2);
     await click('[name=change][value="2"]');

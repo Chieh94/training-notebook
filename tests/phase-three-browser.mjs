@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 
 import { fixtureState, WEEK } from './fixtures.mjs';
 import { addExtraRows, currentProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
@@ -11,6 +12,7 @@ async function writeState(evaluate, state) {
 }
 
 export async function checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   await check('器械腿推 100 kg × 10 有重量欄、無槓片，確認後達標並寫入週報', async () => {
     const state = fixtureState();
     Object.assign(state.exercises[0], { name: '腿推', weightBasis: 'machine', restSeconds: 0 });
@@ -33,9 +35,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-action=confirm-row]'); await saved();
     assert.deepEqual(await evaluate("['.confirm', '.row-status', '.set-marks'].map(part => document.querySelector('[data-row] ' + part).textContent.trim())"), ['✓', '', ''], '達標只顯示 ✓');
     await click('[data-action=leave-session]');
-    await click('[data-tab=history]'); await fill('#week-date', WEEK);
-    await click('[data-action=open-history-ai]');
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /器械 100 kg × 10/);
+    assert.match(await exportReport(WEEK), /器械 100 kg × 10/);
     await click('[data-tab=training]');
   });
 
@@ -54,13 +54,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
     await fill('#week-date', WEEK);
-    const report = async () => {
-      await click('[data-action=open-history-ai]');
-      const text = await evaluate("document.querySelector('#weekly-markdown').value");
-      await click('#settings-back');
-      return text;
-    };
-    const oldReport = await report();
+    const oldReport = await exportReport(WEEK);
+    await click('[data-tab=history]');
     assert.ok(oldReport.includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
     await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
     await click(`#history-list [data-action=open-session][data-id="${old.id}"]`);
@@ -77,14 +72,11 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       await click(selector + ' [data-action=confirm-row]'); await saved();
     }
     await click('[data-action=leave-session]');
-    await click('[data-tab=history]');
-    await fill('#week-date', '2026-11-30');
-    const newReport = await report();
+    const newReport = await exportReport('2026-11-30');
     assert.ok(newReport.includes('| 100 kg × 5 下 | 100 kg × 5 下＠7 |'));
     assert.ok(newReport.includes('| 100 kg × 5 下 | 100 kg × 5 下＠8 |'));
     assert.ok(newReport.includes('正式組平均 RPE：7.5（2 筆）'));
-    await fill('#week-date', WEEK);
-    assert.ok((await report()).includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
+    assert.ok((await exportReport(WEEK)).includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
     assert.deepEqual((await readState()).sessions[0], legacy.sessions[0]);
   });
 
@@ -226,10 +218,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       await waitFor("document.querySelector('#session-summary')?.open");
       assert.equal(await evaluate("document.querySelectorAll('#session-summary li').length"), expected);
       await click('[data-action=close-summary]');
-      await click('[data-tab=history]'); await fill('#week-date', WEEK);
-      await click('[data-action=open-history-ai]');
-      const report = await evaluate("document.querySelector('#weekly-markdown').value");
-      await click('#settings-back');
+      const report = await exportReport(WEEK);
       const pr = report.slice(report.indexOf('本週 PR')).split(/\n(?=#)/)[0];
       assert.match(pr, expected ? /105 kg/ : /無/);
     };
@@ -305,13 +294,11 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await waitFor("document.querySelector('#start-form')");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
     assert.equal((await readState()).sessions.length, 3);
-    await click('[data-tab=history]'); await fill('#week-date', WEEK);
-    await click('[data-action=open-history-ai]');
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /時長\s*100\s*分/);
+    assert.match(await exportReport(WEEK), /時長\s*100\s*分/);
     await click('[data-tab=training]');
   });
 
-  await check('設定的個人資料僅編輯固定欄位，週報仍讀取舊有體重', async () => {
+  await check('訓練報告仍讀取舊有體重，設定與報告都沒有個人資料', async () => {
     let state = fixtureState();
     for (const [date, weight] of [[WEEK,78],['2026-11-24',null],['2026-11-25',77.5]]) {
       const session = startSession(state, 1, date);
@@ -324,25 +311,8 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
     assert.equal(await evaluate("document.querySelector('#bodyweight-records')"), null);
-    await click('[data-action=open-history-ai]');
-    await fill('#week-date', WEEK);
-    await click('#report-profile > summary');
-    assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
-    await fill('[name=height]', 300);
-    assert.equal(await evaluate("document.querySelector('[name=height]').validity.rangeOverflow"), true);
-    await click('#profile-form [type=submit]');
-    assert.equal((await readState()).profile.height, null);
-    await fill('[name=height]', 175);
-    await fill('[name=sex]', 'male');
-    await fill('[name=birthYear]', 1990);
-    await evaluate("window.nativeConfirm = window.confirm; window.confirm = message => { window.leavePrompt = message; return false; }");
-    await click('#settings-back');
-    await click('[data-tab=history]');
-    assert.match(await evaluate('window.leavePrompt'), /請先儲存這一頁/);
-    assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
-    await evaluate("window.confirm = window.nativeConfirm");
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /平均 78\.67 kg/);
-    await click('#profile-form [type=submit]'); await saved();
+    assert.match(await exportReport(WEEK), /平均 78\.67 kg/);
+    assert.equal(await evaluate("document.querySelector('[name=height], [name=trainingGoal]')"), null);
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
@@ -358,13 +328,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await click('[data-section=equipment]');
     assert.equal(await evaluate("document.querySelectorAll('#plate-inventory [data-plate]').length"), 7);
     assert.equal(await reachable('#plate-inventory [data-plate]:last-child'), true);
-    await click('[data-tab=history]');
-    await click('[data-action=open-history-ai]');
-    await click('#report-profile > summary');
-    assert.equal(await evaluate("document.querySelector('[name=height]').value"), '175');
-    assert.equal(await evaluate("document.querySelector('#bodyweight-records, [data-action=add-bodyweight]')"), null);
     assert.deepEqual((await readState()).bodyweights, state.bodyweights);
-    await screenshot('mobile-v73-body.png');
     await click('[data-tab=training]');
   });
 

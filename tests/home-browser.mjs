@@ -149,7 +149,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     ['有沒有變強，看線就知道', '每個動作都有自己的圖表，星星就是破紀錄的那天。'],
     ['動作忘了，有圖可以看', '內建 160 多個動作，照部位分好，也可以自己新增。'],
     ['超級組、三連組也能排', '點動作右上角「⋯」，選「與下一張連成一組」。'],
-    ['想問 AI，整週一鍵複製', '貼給你平常用的 AI 一起討論，它建議的課表修改也能貼回來。'],
+    ['想問 AI，整週一鍵匯出', '在課表頁匯出訓練報告，貼給你平常用的 AI，再把它回覆的課表修改匯入。'],
   ];
   // 每張都要文字正確、不超出左右、示範畫面不能操作，捲到底看得到最後一塊。
   async function expectGuidePage(number, language = 'zh-Hant') {
@@ -424,7 +424,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await reload(original);
   });
 
-  await check('組休中開歷史週報、設定器材與動作詳情，桌面卡片、儲存列和浮窗仍對齊', async () => {
+  await check('組休中開歷史與課表、設定器材與動作詳情，桌面卡片、儲存列和浮窗仍對齊', async () => {
     const original = await readState();
     await viewport(1365, 960);
     await reload(createState('2026-12-01'));
@@ -439,9 +439,9 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     };
     await click('[data-tab=history]');
     await checkPage('歷史', ['#history-list']);
-    await click('[data-action=open-history-ai]');
-    await waitFor("document.querySelector('#report-profile')");
-    await checkPage('週報', ['.week-card', '#report-profile', '.ai-exports']);
+    await click('[data-tab=plan]');
+    await waitFor("document.querySelector('.plan-report')");
+    await checkPage('課表', ['.plan-top', '.plan-report', '.plan-edit-actions', '#plan-overview']);
     await click('[data-tab=profile]');
     await waitFor("document.querySelector('.settings-list')");
     await click('[data-action=open-setting][data-section=equipment]');

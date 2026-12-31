@@ -1,7 +1,7 @@
 import { MUSCLES, planExercise, sessionDuration } from './core.mjs';
 import { activePlanId, sessionPlans } from './plans.mjs';
 
-// 課表總覽：主要肌群 × 訓練日的正式組數。單側動作左右算一組，和課表匯出相同。
+// 各部位週訓練量總覽：主要肌群 × 訓練日的正式組數。單側動作左右算一組，和課表匯出相同。
 export function planOverview(days, state) {
   const exercises = new Map(state.exercises.map(move => [move.id, move]));
   const muscles = new Map(), totals = days.map(() => 0);

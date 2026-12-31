@@ -8,7 +8,7 @@ test('已存課表按訓練日與動作順序列出，總組數與純計畫週�
   Object.assign(state.profile, { trainingGoal: '提升臥推', background: '每週可練三天', question: '下次何時加重？' });
   const markdown = exportPlan(state);
   assert.ok(markdown.startsWith(`# 目前課表（自 ${WEEK} 起）`));
-  assert.ok(markdown.includes('## 訓練背景\n\n訓練目標：提升臥推\n每週可練三天'));
+  assert.doesNotMatch(markdown, /訓練背景|提升臥推|每週可練三天/);
   assert.match(markdown, /一週 4 練，依序循環，不綁星期。重量依器材以 kg 或 lb 表示。課表不設定目標 RPE，RPE 於訓練當次記錄。/);
   assert.deepEqual(markdown.match(/^\d+\. 槓鈴臥推.*$/gm), [
     '1. 槓鈴臥推（胸・重量×次數・槓鈴總重）：4 組 × 4 下 @ 未設定；休息 3:00',

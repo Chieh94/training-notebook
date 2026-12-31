@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import { initializeActivePlan, createState, currentProgram, currentProgression, exportWeekly, reviseProgram, saveSession, sessionSummary, startSession, updateRow } from '../src/core.mjs';
 import { bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
 
 export async function checkProgression({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const original = await readState();
   const load = async state => {
     await evaluate(`(async () => {const s=await (await import('./src/storage.mjs')).openStore();
@@ -520,9 +522,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(await fieldValue(), '');
       assert.equal(await evaluate(`document.querySelector('${increment}').placeholder`), '2.5');
       await saveRule();
-      await click('[data-tab=history]');
-      await click(trigger('open-history-ai'));
-      assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /加重幅度 2\.5 kg/);
+      assert.match(await exportReport(), /加重幅度 2\.5 kg/);
       await click('[data-tab=plan]');
       await openRule(press.id);
       await fill(increment, 3);
@@ -1042,9 +1042,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.doesNotMatch(await evaluate("document.querySelector('#exercise-dialog').innerText"), /連續|[%％]|總量/);
       assert.ok(await evaluate("!!document.querySelector('select[name=progressionChoice]') && !document.querySelector('[data-progression-path]')"));
       await evaluate("document.querySelector('#exercise-dialog').close()");
-      await click('[data-tab=history]'); await fill('#week-date', sessions[0].date);
-      await click(trigger('open-history-ai'));
-      const report = await evaluate("document.querySelector('#weekly-markdown').value");
+      const report = await exportReport(sessions[0].date);
       for (const [index, session] of sessions.entries()) {
         const heading = `### ${session.date} 訓練一・當時規則`;
         assert.ok(report.includes(heading));

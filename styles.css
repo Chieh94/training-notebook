@@ -639,25 +639,11 @@ body:has(#rest-bar:not([hidden])) .home-guide-entry {
   #home-guide[open] { animation: guide-open .15s ease-out; }
   @keyframes guide-open { from { transform: translateY(12px); } }
 }
-.week-card > .primary { width: 100%; margin: 8px 0; }
 .week-card > details { border-top: 1px solid var(--line); }
 .week-card > details > summary { padding: 12px 0; cursor: pointer; }
-#report-profile > summary { font-size: var(--card-title-size); }
-#report-profile #profile-form { display: grid; gap: 14px; padding-block: 8px 16px; }
-#report-profile :is(input, textarea, select) { font-size: max(16px, 1em); }
 /* Scale the original two-line fields, including their padding and border. */
 #weekly-markdown { min-height: calc(7lh + 77px); }
-#report-profile #profile-form textarea { min-height: calc(3lh + 33px); }
-html.soft-keyboard body:has(:is(section, details[open])#report-profile) .app-page {
-  padding-bottom: calc(var(--keyboard-height) + var(--nav-height) + var(--rest-height) + 16px);
-}
-#rest-bar.inline-rest { bottom: 0; }
-#report-profile .field label { font-weight: 650; }
-#report-profile .body-fields { border-top: 1px solid var(--line); padding-top: 12px; }
-#report-profile .body-fields h2 { margin: 0; }
-.ai-exports > button { width: 100%; }
-.ai-exports details { margin-top: 8px; border-top: 1px solid var(--line); }
-.ai-exports details > summary, .plan-page > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
+.plan-page > details > summary, .plan-report > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
 .plan-page > details { margin-top: 8px; }
 .progression-fields { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
 .progression-fields legend { padding: 0 5px; font-weight: 650; }
@@ -1068,7 +1054,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 #progression-apply-form { gap: 9px; }
 #progression-apply-form .data-table :is(td,th) { padding-block: 4px; }
 #progression-apply-form .actions { margin-top: 5px; }
-.settings-list [data-action=personal-info] > [aria-hidden] { grid-column: 3; }
 @media (max-width: 540px) {
   html:lang(en) .settings-list .setting-row:is([data-section=equipment],[data-section=shortcut]) {
     grid-template-columns: minmax(0,1fr) 14px; grid-template-areas: "title arrow" "detail arrow"; gap: 2px 10px;
@@ -1110,14 +1095,14 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   .session-row .col-previous, .session-row .col-previous button { font-size: .72rem; letter-spacing: -.02em; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
-  #rest-bar:not(.inline-rest) { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 0; padding: 4px 10px; }
-  #rest-bar:not(.inline-rest) .rest-summary { grid-column: auto; }
-  #rest-bar:not(.inline-rest) #rest-time { font-size: 1.6rem; }
-  #rest-bar:not(.inline-rest) button { min-height: 38px; }
-  #rest-bar:not(.inline-rest) #rest-push-state { display: none; }
+  #rest-bar { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 0; padding: 4px 10px; }
+  #rest-bar .rest-summary { grid-column: auto; }
+  #rest-bar #rest-time { font-size: 1.6rem; }
+  #rest-bar button { min-height: 38px; }
+  #rest-bar #rest-push-state { display: none; }
 }
 
-/* 課表總覽、圖表期間、改做、貼回課表修改 */
+/* 各部位週訓練量總覽、圖表期間、改做、貼回課表修改 */
 #main #plan-overview { margin: 0; padding: 0 12px; border-radius: 10px; }
 #plan-overview > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #plan-overview > summary::after { content: '⌄'; color: var(--muted); }
@@ -1160,8 +1145,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 #swap-choices .exercise-button { justify-content: flex-start; margin: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
 #swap-choices .exercise-button > span:last-child { margin-inline-start: auto; }
 #swap-choices .swap-thumb { display: grid; place-items: center; flex: none; width: 44px; height: 52px; overflow: hidden; color: var(--muted); font-size: .76rem; }
-.plan-reply-card textarea { width: 100%; min-height: 118px; margin: 10px 0; padding: 10px 11px; border: 1px solid #bfcabd; border-radius: 9px; background: white; color: var(--ink); line-height: 1.5; resize: vertical; }
-.plan-reply-card > .primary { width: 100%; }
+#plan-reply { width: 100%; min-height: 118px; margin: 10px 0; padding: 10px 11px; border: 1px solid #bfcabd; border-radius: 9px; background: white; color: var(--ink); line-height: 1.5; resize: vertical; }
+#plan-reply-input > .primary { width: 100%; }
 .reply-change { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .reply-change input { width: 21px; height: 21px; margin: 2px 0 0; accent-color: var(--green); }
 .reply-change > span { display: grid; gap: 2px; overflow-wrap: anywhere; }
@@ -1257,7 +1242,7 @@ html[data-theme=dark] { color-scheme: dark; --ink: #eef2ee; --muted: #a3ada6; --
 :where(html[data-theme=dark]) .hero .muted, :where(html[data-theme=dark]) .hero .eyebrow {color:#b4c8ba}
 :where(html[data-theme=dark]) .home-hero .pill-face {background:#ffffff1a;color:#f1f6f1}
 :where(html[data-theme=dark]) .new-training>summary {border-color:#3b473f}
-:where(html[data-theme=dark]) .session-toolbar, :where(html[data-theme=dark]) .home-guide-entry button, :where(html[data-theme=dark]) .history-button, :where(html[data-theme=dark]) .exercise-button, :where(html[data-theme=dark]) .field input, :where(html[data-theme=dark]) .field select, :where(html[data-theme=dark]) .field textarea, :where(html[data-theme=dark]) textarea.export, :where(html[data-theme=dark]) .setting-field input, :where(html[data-theme=dark]) .setting-field select, :where(html[data-theme=dark]) .plate-line input, :where(html[data-theme=dark]) .plan-reply-card textarea, :where(html[data-theme=dark]) .skip-link {background:#141715;border-color:var(--line);color:var(--ink)}
+:where(html[data-theme=dark]) .session-toolbar, :where(html[data-theme=dark]) .home-guide-entry button, :where(html[data-theme=dark]) .history-button, :where(html[data-theme=dark]) .exercise-button, :where(html[data-theme=dark]) .field input, :where(html[data-theme=dark]) .field select, :where(html[data-theme=dark]) .field textarea, :where(html[data-theme=dark]) textarea.export, :where(html[data-theme=dark]) .setting-field input, :where(html[data-theme=dark]) .setting-field select, :where(html[data-theme=dark]) .plate-line input, :where(html[data-theme=dark]) #plan-reply, :where(html[data-theme=dark]) .skip-link {background:#141715;border-color:var(--line);color:var(--ink)}
 :where(html[data-theme=dark]) .home-guide-entry button {color:var(--green);border-color:#3b473f;box-shadow:none}
 :where(html[data-theme=dark]) .bottom-nav {background:#0b0d0cf5;box-shadow:none}
 :where(html[data-theme=dark]) .app-shell:has(.plan-page) .bottom-nav {background-color:#0b0d0c}
@@ -1300,3 +1285,21 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 :where(html[data-theme=dark]) .chart-target.reached text {fill:#9fd6aa}
 :where(html[data-theme=dark]) .chart-right .chart-point:hover .chart-dot, :where(html[data-theme=dark]) .chart-right .chart-point:focus-visible .chart-dot {fill:#e0a876}
 :where(html[data-theme=dark]) .google-button, :where(html[data-theme=dark]) .google-button:hover {background:#131314;border-color:#8e918f;color:#e3e3e3}
+
+/* 課表頁上方：訓練報告、訓練日與兩顆常用按鈕。 */
+#main .plan-top > * { min-height: 40px; height: 40px; padding-block: 0; }
+#main .plan-top select { min-height: 36px; padding-block: 0; }
+#main .plan-report { margin: 0 0 5px; padding: 6px 12px 10px; border-radius: 10px; }
+.plan-report h2 { font-size: 1rem; }
+.plan-report > details { margin-top: 8px; }
+.plan-report-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+.plan-report-actions button { min-width: 0; min-height: 40px; padding: 4px; line-height: 1.25; font-size: .95rem; font-weight: 650; color: var(--green); }
+.plan-page .plan-edit-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0 0 var(--card-gap); align-items: stretch; }
+.plan-page :is(.plan-edit-actions > button, .plan-tools > summary) { display: grid; place-items: center; width: 100%; height: 38px; min-height: 38px; padding: 0 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: center; }
+.plan-choice, .week-days-control, .plan-report-actions button, .plan-edit-actions > button, .plan-tools > summary { position: relative; }
+:is(.plan-choice, .week-days-control, .plan-report-actions button)::before { content: ""; position: absolute; inset: -2px 0; }
+:is(.plan-edit-actions > button, .plan-tools > summary)::before { content: ""; position: absolute; inset: -3px 0; }
+.week-days-control::before { pointer-events: none; }
+#flash { position: fixed; inset: 0; z-index: 30; width: max-content; max-width: calc(100% - 48px); height: max-content; margin: auto; padding: 16px 22px; border-radius: 14px; background: var(--ink); color: var(--card); font-weight: 650; text-align: center; box-shadow: 0 8px 30px #0003; pointer-events: none; }
+#flash[hidden] { display: none; }
+.guide-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

@@ -41,12 +41,12 @@ import { planDifferences, planVersions, restoredDays } from './plan-versions.mjs
 import { archiveBefore } from './retention.mjs';
 import { recentSessions } from './recent-sessions.mjs';
 import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
-import { LOAD_KEYS, parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from './plan-import.mjs';
+import { LOAD_KEYS, parsePlanReply, planReplyChanges, saysNoChanges, setWeight, withReplyFormat } from './plan-import.mjs';
 import { ESTIMATE_MAX_REPS } from './estimate.mjs';
 import { REVIEW_WEEKS, longReview, reviewMarkdown, reviewStart } from './review.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
-import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, personalSettings, renderAiSettings, exportPreview } from './settings.mjs';
+import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, exportPreview } from './settings.mjs';
 
 const MUSCLES = core.MUSCLES;
 const MODES = core.MODES;
@@ -336,28 +336,6 @@ const FLOATING_MENUS_OPEN = ':is(.plan-menu, .plan-tools)[open]';
 let keyboardField = null;
 let lastEditingViewportHeight = 0;
 let userScrolledWhileEditing = false;
-let profileRevealFrame = 0;
-function scheduleProfileFieldReveal() {
-  if (profileRevealFrame || keyboardField?.form?.dataset.section !== 'personal') return;
-  profileRevealFrame = requestAnimationFrame(() => {
-    profileRevealFrame = 0;
-    const field = keyboardField;
-    if (field?.form?.dataset.section !== 'personal' || field !== document.activeElement || userScrolledWhileEditing) return;
-    const viewport = window.visualViewport;
-    const top = visibleTop() + 8;
-    let bottom = visibleTop() + viewport.height - 8;
-    for (const dock of [restBar, bottomNav]) {
-      const bounds = dock.getBoundingClientRect();
-      if (bounds.height && bounds.bottom > top) bottom = Math.min(bottom, bounds.top - 8);
-    }
-    if (bottom <= top) return;
-    const rect = field.getBoundingClientRect();
-    const above = rect.top - top, below = rect.bottom - bottom;
-    // 較高的文字框已橫跨可視區時，保留瀏覽器的游標位置。
-    if (above < -1 && below < -1) scroller.scrollBy(0, Math.max(above, below));
-    else if (above > 1 && below > 1) scroller.scrollBy(0, Math.min(above, below));
-  });
-}
 function positionRestControls(viewportResized = false) {
   updateViewportOffsets();
   const root = document.documentElement;
@@ -368,7 +346,7 @@ function positionRestControls(viewportResized = false) {
   const keyboardClosed = !keyboardOpen && root.classList.contains('soft-keyboard');
   root.classList.toggle('soft-keyboard', keyboardOpen);
   root.style.setProperty('--keyboard-height', `${keyboardHeight}px`);
-  const field = keyboardOpen && input?.matches('.session-card :is(input, textarea), #report-profile :is(input, textarea)') ? input : null;
+  const field = keyboardOpen && input?.matches('.session-card :is(input, textarea)') ? input : null;
   // 鍵盤把整份文件往上推，收起後 iOS 不一定推回來。
   if (!keyboardOpen && (window.scrollY || viewport?.offsetTop)) window.scrollTo(0, 0);
   const newFocus = field !== keyboardField;
@@ -377,23 +355,15 @@ function positionRestControls(viewportResized = false) {
   // 離開輸入格到鍵盤收完之間維持原位，倒數和導覽列不會先跳到畫面中間。
   const closing = keyboardOpen && root.classList.contains('training-keyboard')
     && Boolean(main.querySelector('.session-toolbar')) && !input?.matches('main :is(input, textarea)');
-  root.classList.toggle('training-keyboard', closing || Boolean(field?.closest('.session-card')));
+  root.classList.toggle('training-keyboard', closing || Boolean(field));
   root.style.setProperty('--nav-height', `${bottomNav.offsetHeight}px`);
   root.style.setProperty('--rest-height', `${restBar.offsetHeight}px`);
-  const editingProfile = field?.form?.dataset.section === 'personal';
-  // 橫向等狹矮畫面放不下倒數與輸入框時，倒數改放在頁尾。
-  restBar.classList.toggle('inline-rest', editingProfile && !restBar.hidden &&
-    viewport.height < field.offsetHeight + restBar.offsetHeight + bottomNav.offsetHeight + 16);
   if (keyboardClosed) {
     const menu = main.querySelector(FLOATING_MENUS_OPEN);
     if (menu) placeMenu(menu);
   }
   if (viewportResized && keyboardOpen && input?.closest('dialog')) input.scrollIntoView({ block: 'nearest' });
   if (!field) return;
-  if (editingProfile) {
-    scheduleProfileFieldReveal();
-    return;
-  }
   root.style.setProperty('--toolbar-height', `${main.querySelector('.session-toolbar').offsetHeight}px`);
   // 聚焦時讓出輸入空間。鍵盤繼續升高只照顧原本可見的格子，捲走後保留閱讀位置。
   const previousHeight = lastEditingViewportHeight;
@@ -423,7 +393,6 @@ dockObserver.observe(bottomNav); dockObserver.observe(restBar);
 window.visualViewport?.addEventListener('resize', () => positionRestControls(true));
 window.visualViewport?.addEventListener('scroll', () => {
   updateViewportOffsets();
-  scheduleProfileFieldReveal();
   // iPhone 叫出鍵盤後會再推一次畫面，正在改的那一格不能因此躲到倒數或鍵盤後面。
   if (keyboardField?.closest('.session-card') && keyboardField === document.activeElement && !userScrolledWhileEditing) revealTrainingField(keyboardField);
 });
@@ -451,7 +420,7 @@ function pauseRestAudio() {
 window.addEventListener('pagehide', pauseRestAudio);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
-let savedProfile, settingsPage = null, aiView = null;
+let savedProfile, settingsPage = null;
 let tab = 'training', exerciseList = null, noticeTimer, backups = [], damagedCopy = null, weekDate = localDate();
 let saveQueue = Promise.resolve();
 // base 是這一頁所依據、最後一次和資料庫一致的資料；behind 表示其他分頁有更新但畫面還有未存輸入。
@@ -502,9 +471,6 @@ function numeric(label, name, value, options = '') { return field(label, name, v
 const countStep = (mode, value) => mode === 'reps' && (value == null || Number.isInteger(value)) ? 'step="1"' : 'step="any"';
 const closeButton = () => `<button type="button" class="quiet close" data-action="close-dialog" aria-label="${t('關閉')}">×</button>`;
 const cancelButton = () => `<button type="button" data-action="close-dialog">${t('取消')}</button>`;
-function reopenDetails(ids) {
-  for (const id of ids) { const details = document.getElementById(id); if (details) details.open = true; }
-}
 function weightField(label, value, move, attributes) {
   return field(label, 'weight', value, `type="number" ${move.weightBasis === 'added' && move.mode !== 'time' ? 'inputmode="text"' : 'inputmode="decimal" min="0"'} step="any" ${attributes}`);
 }
@@ -570,8 +536,7 @@ function planHasEdits() {
 function planFingerprint(days, defaults) {
   return JSON.stringify([days, defaults ?? null]);
 }
-const weeklyMarkdown = () => withReplyFormat(core.exportWeekly(state, aiView.date, localDate()));
-const savedPlanMarkdown = () => withReplyFormat(core.exportPlan(state));
+const weeklyMarkdown = () => withReplyFormat(core.exportWeekly(state, currentReportDate(), localDate()));
 const draftConflict = () => new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
 function requireCurrentDraft() { if (draftOutdated) throw draftConflict(); }
 function dropPlanDraft() { planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); }
@@ -739,25 +704,23 @@ function renderPageHeader(detail) {
   header.hidden = tab === 'training' && Boolean(activeSession);
   const inList = tab === 'plan' && exerciseList;
   const pageNames = { training: t('訓練'), plan: t('課表'), history: t('紀錄'), profile: t('設定') };
-  const listTitle = exerciseList?.selecting ? t('選擇動作') : t('動作清單');
-  document.querySelector('#page-title').textContent = detail ? displayExerciseName(detail) : (inList ? listTitle : pageNames[tab]);
+  document.querySelector('#page-title').textContent = detail ? displayExerciseName(detail) : (inList ? t('選擇動作') : pageNames[tab]);
   header.classList.toggle('exercise-detail-header', Boolean(detail));
   const inSettings = tab === 'profile' && Boolean(settingsPage) && !detail;
   header.classList.toggle('settings-header', inSettings);
   header.classList.toggle('compact-page-heading', !detail && !inList && !inSettings && tab !== 'profile');
-  const backLabel = settingsPage === 'ai' && aiView.fromHistory ? '‹ 紀錄' : '‹ 設定';
-  document.querySelector('#settings-back').textContent = t(backLabel);
+  document.querySelector('#settings-back').textContent = t('‹ 設定');
   document.querySelector('#settings-back').hidden = !inSettings;
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
   document.querySelector('#theme-choice').hidden = tab !== 'training';
   const action = document.querySelector('#page-action');
-  action.hidden = tab !== 'plan' && !detail;
+  action.hidden = !detail && !inList;
   if (detail) {
     action.dataset.action = 'back-to-exercises';
     action.textContent = t('回動作清單');
-  } else if (tab === 'plan') {
-    action.dataset.action = inList ? 'close-exercises' : 'exercise-list';
-    action.textContent = inList ? (exerciseList.selecting ? t('取消') : t('回課表')) : t('動作清單');
+  } else if (inList) {
+    action.dataset.action = 'close-exercises';
+    action.textContent = t('取消');
   } else {
     delete action.dataset.action;
   }
@@ -805,11 +768,8 @@ function render() {
     button.classList.toggle('active', selected); button.setAttribute('aria-current', selected ? 'page' : 'false');
   });
   const views = { training: renderTraining, plan: renderPlan, history: renderHistory, profile: renderProfile };
-  const reportOpen = settingsPage === 'ai' && main.querySelector('#report-profile')
-    ? [...main.querySelectorAll('details[open][id]')].map(element => element.id) : [];
   main.innerHTML = cloudUI.renderConflict() + (detail ? renderExerciseDetail(detail) : views[tab]());
   if (tab === 'plan') fitPlanSuggestionTitles(main);
-  reopenDetails(reportOpen);
   if (settingsPage === 'shortcut') refreshPushSettings();
   updatePlanSaveNote();
   scheduleDrafts();
@@ -1289,7 +1249,7 @@ function renderPlanOverview() {
   const { rows, totals, total, durations } = planOverview(planDraft, state);
   const heads = planDraft.map(({ day, name }) => `<th scope="col" aria-label="${esc(dayTitle(day, name))}">${getLanguage() === 'zh-Hant' ? '一二三四五六七'[day - 1] : day}</th>`).join('');
   const cells = sets => sets.map(count => count ? `<td>${count}</td>` : '<td class="none">–</td>').join('');
-  return `<details id="plan-overview" class="card disclosure"${planOverviewOpen ? ' open' : ''}><summary><span>${t('課表總覽')}</span><small>${esc(t('每週 {count} 組', { count: total }))}</small></summary>
+  return `<details id="plan-overview" class="card disclosure"${planOverviewOpen ? ' open' : ''}><summary><span>${t('各部位週訓練量總覽')}</span><small>${esc(t('每週 {count} 組', { count: total }))}</small></summary>
     <table class="count-table"><thead><tr><th scope="col">${t('肌群')}</th>${heads}<th scope="col">${t('每週')}</th></tr></thead>
     <tbody>${rows.map(row => `<tr><th scope="row">${esc(t(row.muscle))}</th>${cells(row.sets)}<td>${row.total}</td></tr>`).join('')}</tbody>
     <tfoot><tr><th scope="row">${t('合計')}</th>${cells(totals)}<td>${total}</td></tr>
@@ -1376,6 +1336,25 @@ async function changePlans(change, message) {
     dialog.close(); render(); scroller.scrollTo(0, 0); notify(message);
   } finally { dialog.inert = false; }
 }
+// 沒選過週期時自動帶：這週練過就用這週，還沒練就用上週。
+let reportDate = null, replyText = '';
+const currentReportDate = () => reportDate ?? defaultReportDate(localDate());
+function defaultReportDate(today) {
+  const start = core.weekStart(today);
+  return state.sessions.some(session => session.counted && session.date >= start && session.date <= today)
+    ? today : core.addDays(today, -7);
+}
+function reportWeekRange(date) {
+  const start = core.weekStart(date);
+  return `${shortDate(start)}–${shortDate(core.addDays(start, 6))}`;
+}
+function renderPlanReport() {
+  const date = currentReportDate();
+  return `<section class="card plan-report"><div class="row between"><h2 class="no-margin">${t('訓練報告')}</h2>${datePill(t('選擇週內任一天'), reportWeekRange(date), date, 'id="report-date"')}</div>
+    <div class="plan-report-actions"><button type="button" data-action="copy-week">${t('匯出訓練報告')}</button>
+      <button type="button" data-action="import-plan-reply" aria-haspopup="dialog">${t('匯入課表修改')}</button></div>
+    ${exportPreview('week', '')}</section>`;
+}
 function renderPlan() {
   if (exerciseList) return renderExercises();
   ensureDraft();
@@ -1391,10 +1370,9 @@ function renderPlan() {
     `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${dayCount(n)}</option>`).join('');
   return `<div class="plan-page"><div class="plan-top"><button type="button" class="card plan-choice" data-action="choose-plan" aria-haspopup="dialog"><strong>${t('課表')}</strong><span><span class="plan-choice-name">${esc(planLabel())}</span> ⌄</span></button>
     <label class="week-days-control"><strong>${t('每週')}</strong><select id="day-count" aria-label="${t('每週訓練天數')}">${counts}</select></label></div>
+    ${renderPlanReport()}
     <div class="plan-day-row">
-    ${renderPlanOverview()}
     <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div></div>
-    ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
       <details class="plan-tools"><summary>⋯ ${t('課表工具')}</summary><div><button type="button" data-action="edit-day" aria-haspopup="dialog">${t('{day}：改名或複製', { day: dayName(day.day) })}</button>
       ${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('以前的版本')}</button>` : ''}
@@ -1402,7 +1380,9 @@ function renderPlan() {
       <button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
       <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button>
       <button type="button" data-action="discard-plan">${t('放棄未儲存的修改')}</button></div></details></div>
-    ${exportPreview('plan', '', true)}
+    ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
+    ${renderPlanOverview()}
+    ${exportPreview('plan', '')}
     <div class="plan-save" hidden><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
       <button type="button" class="primary" data-action="save-plan"><span aria-hidden="true">✓ </span>${t('儲存課表')}</button></div></div>`;
 }
@@ -1930,7 +1910,6 @@ function renderWeek() {
   return `<section class="card week-card">
     <div class="row between"><h2 class="no-margin">${t('本週 {actual}／{expected} 次',{actual:summary.actualCount,expected:summary.expectedCount})}</h2>${datePill(t('選擇週內任一天'), `${shortDate(summary.start)}–${shortDate(summary.end)}`, weekDate, 'id="week-date"')}</div>
     ${plans.length ? `<p class="muted week-plans">${esc(plans.join(' · '))}</p>` : ''}
-    <button type="button" class="primary" data-action="open-history-ai">${t(settingTitles.ai)} <span aria-hidden="true">›</span></button>
     <details id="week-muscles"><summary>${t('各肌群組數')}</summary>${rows ? `<table class="data-table"><thead><tr><th>${t('肌群')}</th><th>${t('計畫')}</th><th>${t('實際')}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted">${t('還沒有記錄')}</p>`}</details>
   </section>`;
 }
@@ -1982,30 +1961,15 @@ async function refreshRestPush() {
   await restPush.refresh();
   if (restTimer.endsAt > Date.now()) await prepareRestPush(restTimer.pushOwner);
 }
-function profileHasEdits(planOnly = false) {
+function profileHasEdits() {
   const form = main.querySelector('#profile-form');
   if (!form) return false;
   const saved = { restSound: DEFAULT_REST_SOUND, ...savedProfile };
-  return (!planOnly && Boolean(form.querySelector(':invalid'))) || Object.entries(readProfilePatch(form, saved))
-    .filter(([key]) => !planOnly || key === 'trainingGoal' || key === 'background')
+  return Boolean(form.querySelector(':invalid')) || Object.entries(readProfilePatch(form, saved))
     .some(([key, value]) => JSON.stringify(value) !== JSON.stringify(key === 'equipmentZones' ? profileZones(savedProfile) : saved[key]));
 }
 function mayLeaveSettings() {
   return !profileHasEdits() || confirm(t('請先儲存這一頁。要放棄修改並離開嗎？'));
-}
-function openAiFromHistory() {
-  aiView = { date: weekDate, fromHistory: true, drafts: {} };
-  tab = 'profile'; settingsPage = 'ai';
-  render(); scroller.scrollTo(0, 0);
-}
-function defaultAiWeek(today) {
-  const start = core.weekStart(today);
-  return state.sessions.some(session => session.counted && session.date >= start && session.date <= today)
-    ? today : core.addDays(today, -7);
-}
-function reportWeekRange(date) {
-  const start = core.weekStart(date);
-  return `${shortDate(start)}–${shortDate(core.addDays(start, 6))}`;
 }
 let updateChecking = false;
 export function setUpdateChecking(value) {
@@ -2023,15 +1987,6 @@ function renderProfile() {
   if (settingsPage === 'backups') return renderBackupPage();
   if (settingsPage === 'author') return authorInfo();
   if (settingsPage === 'exercises') return renderExercises();
-  if (settingsPage === 'personal') return personalSettings({ ...savedProfile, ...aiView.drafts });
-  if (settingsPage === 'ai') {
-    return renderAiSettings({
-      weekPicker: datePill(t('選擇週內任一天'), reportWeekRange(aiView.date), aiView.date, 'id="week-date"'),
-      profile: { ...savedProfile, ...aiView.drafts }, hasPlanEdits: planHasEdits(),
-      weeklyMarkdown: weeklyMarkdown(), planMarkdown: savedPlanMarkdown(),
-      planReply: aiView.reply ?? '',
-    });
-  }
   const extra = settingsPage === 'shortcut' ? renderShortcutActions(savedProfile) : '';
   return renderSettingForm(settingsPage, savedProfile, extra);
 }
@@ -3109,11 +3064,6 @@ function download(text, filename, type) {
 }
 function resetViewAfterImport(next) {
   closeUndo();
-  for (const [field, text] of Object.entries(aiView?.drafts ?? {})) {
-    if ([savedProfile, next.profile].some(profile => text === String(profile[field] ?? '').replace(/\r\n?/g, '\n'))) {
-      delete aiView.drafts[field];
-    }
-  }
   state = next; stopRestIfSessionRemoved(); savedProfile = next.profile; base = next; behind = saveFailed = false;
   machineDraft.clear(); expandedCards.clear(); chartMetrics.clear();
   activeSession = null; planDraft = null; progressionDraft = undefined; savedPlan = null; selectedPlanDay = 1;
@@ -3269,9 +3219,22 @@ function describeEdit({ action, status, error, values, move, card, after, group,
   const now = describeSets(card, move, cardGroup);
   return changedKeys(now, next).map(key => `<span><s>${esc(now[key])}</s> → <em>${esc(next[key])}</em></span>`).join('');
 }
+function showReplyInput() {
+  modalContext = { type: 'plan-reply-input' };
+  dialog.innerHTML = `${closeButton()}
+    <h2 id="exercise-dialog-title">${t('匯入課表修改')}</h2><form id="plan-reply-input">
+    <textarea id="plan-reply" rows="6" aria-labelledby="exercise-dialog-title" placeholder="${t('貼上 AI 回覆的課表修改')}" spellcheck="false">
+${esc(replyText)}</textarea>
+    <p class="error" role="alert" data-dialog-error hidden></p>
+    <button type="submit" class="primary">${t('查看修改')}</button></form>`;
+  showDialog(dialog);
+}
 function showPlanReply() {
-  replyEntries = parsePlanReply(main.querySelector('#plan-reply').value);
-  if (!replyEntries.length) { notify('找不到課表修改。請貼上 AI 回覆裡「【課表修改】」那一段。', true); return; }
+  replyEntries = parsePlanReply(replyText);
+  if (!replyEntries.length) {
+    if (!saysNoChanges(replyText)) throw new Error(t('找不到課表修改。請貼上 AI 回覆裡「【課表修改】」那一段。'));
+    replyText = ''; dialog.close(); notify('AI 認為這次不用修改課表。'); return;
+  }
   ensureDraft();
   requireCurrentDraft();
   // 自動帶入的升降重先放進草稿，前後差異才和課表頁看到的一致。
@@ -3461,7 +3424,7 @@ function applyPlanReply(form) {
   replyEntries = []; replyChanges = [];
   selectedPlanDay = Math.min(...chosen.map(change => change.day));
   dialog.close();
-  aiView = null; settingsPage = null; exerciseList = null; tab = 'plan';
+  replyText = '';
   render(); scroller.scrollTo(0, 0);
   notify('已放進課表草稿，按「儲存課表」後生效。');
 }
@@ -3470,17 +3433,20 @@ async function copyText(text, message) {
   try { await navigator.clipboard.writeText(text); notify(message); }
   catch { notify('無法自動複製，請再按一次。', true); }
 }
+const FLASH_MS = 2000;
+let flashTimer;
+function flash(message) {
+  const box = document.querySelector('#flash');
+  clearTimeout(flashTimer);
+  box.textContent = t(message); box.hidden = false;
+  flashTimer = setTimeout(() => { box.hidden = true; }, FLASH_MS);
+}
 async function copyExport(plan) {
-  if (settingsPage === 'ai' && profileHasEdits(plan)) {
-    notify('請先儲存這一頁');
-    document.querySelector('#notice').scrollIntoView({ block: 'nearest' });
-    return;
-  }
   const output = main.querySelector(plan ? '#plan-markdown' : '#weekly-markdown');
-  if (plan && tab === 'plan') output.value = visiblePlanMarkdown();
+  output.value = plan ? visiblePlanMarkdown() : weeklyMarkdown();
   try {
     await navigator.clipboard.writeText(output.value);
-    notify(plan ? '課表已複製。' : '本週 Markdown 已複製。');
+    if (plan) notify('課表已複製。'); else flash('已複製目前完成的訓練資料');
   } catch {
     const preview = output.closest('details');
     preview.hidden = false; preview.open = true;
@@ -3502,7 +3468,7 @@ document.addEventListener('click', async event => {
     }
     if (button.dataset.action === 'cloud-google') rememberLoginPage(Boolean(button.closest('#home-login')));
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); if (tab === 'plan') askPlanChoice(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; reportDate = null; replyText = ''; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); if (tab === 'plan') askPlanChoice(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (button.dataset.progressionPath) {
       if (button.getAttribute('aria-pressed') !== 'true') selectProgressionPath(button.form, button.dataset.progressionPath);
@@ -3539,10 +3505,6 @@ document.addEventListener('click', async event => {
     if (action === 'chart-metric') {
       chartMetrics.set(id,button.dataset.metric);main.querySelector('.history-charts').innerHTML=historyChartCards();showLatestPoints();
       main.querySelector(`[data-action=chart-metric][data-id="${CSS.escape(id)}"][aria-pressed=true]`)?.focus({preventScroll:true});return;
-    }
-    if (action === 'personal-info') {
-      settingsPage = 'personal'; aiView = { drafts: {} };
-      render(); scroller.scrollTo(0, 0); return;
     }
     if (action === 'card-measure') {
       if (!(button.dataset.scope === 'plan' ? validPlan() : valid(main,invalidSessionFields))) return;
@@ -3592,9 +3554,7 @@ document.addEventListener('click', async event => {
     if (action === 'open-setting' || action === 'close-setting') {
       if (!mayLeaveSettings()) return;
       const closingLibrary = action === 'close-setting' && settingsPage === 'exercises';
-      if (action === 'close-setting' && settingsPage === 'ai' && aiView.fromHistory) tab = 'history';
       settingsPage = action === 'close-setting' ? null : button.dataset.section;
-      aiView = settingsPage === 'ai' ? { date: defaultAiWeek(localDate()), fromHistory: false, drafts: {} } : null;
       if (settingsPage === 'exercises') startExerciseList();
       if (closingLibrary) exerciseList = null;
       if (settingsPage === 'backups') await loadBackups();
@@ -3676,8 +3636,8 @@ document.addEventListener('click', async event => {
     if (action === 'delete-point') { await deletePoint(); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
     if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); askPlanChoice(); }
-    if (action === 'exercise-list' || action === 'choose-plan-exercise') {
-      startExerciseList(action === 'choose-plan-exercise');
+    if (action === 'choose-plan-exercise') {
+      startExerciseList(true);
       render(); scroller.scrollTo(0, 0);
     }
     if (action === 'pick-exercise') addPlanItem(exercise(id));
@@ -4034,7 +3994,7 @@ document.addEventListener('click', async event => {
     if (action === 'edit-day') { showDayEditor(); return; }
     if (action === 'adjust-plan') { showPlanAdjust(); return; }
     if (action === 'restore-plan-version') { restorePlanVersion(); return; }
-    if (action === 'show-plan-reply') { if (mayLeaveSettings()) showPlanReply(); return; }
+    if (action === 'import-plan-reply') { if (validPlan()) showReplyInput(); return; }
     if (action === 'review-weeks') {
       reviewWeeks = Number(button.dataset.weeks);
       for (const choice of main.querySelectorAll('[data-action=review-weeks]')) choice.setAttribute('aria-pressed', String(choice === button));
@@ -4043,7 +4003,6 @@ document.addEventListener('click', async event => {
     }
     if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '訓練回顧資訊已複製。'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
-    if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
     if (action === 'export-json') download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
     if (action === 'export-damaged') download(damagedFile(damagedCopy), 'training-notebook-original.json', 'application/json');
@@ -4094,6 +4053,7 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id.startsWith('cloud-')) { await cloudUI.handleSubmit(form); return; }
     const values = new FormData(form);
+    if (form.id === 'plan-reply-input') { showPlanReply(); return; }
     if (form.id === 'plan-reply-form') { applyPlanReply(form); return; }
     if (form.id === 'progression-form') {
       const config = readRuleEditor(form, progressionDraft, planDraft);
@@ -4316,18 +4276,6 @@ document.addEventListener('submit', async event => {
       if (patch.plates?.some(plate => !(plate.weight > 0) || !Number.isSafeInteger(plate.pairs))) throw new Error(t('槓片重量須大於零，庫存對數須為非負整數。'));
       if (patch.plates && new Set(patch.plates.map(plate => plate.weight)).size !== patch.plates.length) throw new Error(t('同重量的槓片請合併填寫庫存對數。'));
       await persist(state, { profilePatch: patch });
-      if (form.dataset.section === 'personal' && aiView) {
-        const fields = main.querySelector('#profile-form').elements;
-        for (const field of Object.keys(patch)) {
-          const value = String(savedProfile[field] ?? '').replace(/\r\n?/g, '\n');
-          if (aiView.drafts[field] === value) delete aiView.drafts[field];
-          if (!(field in aiView.drafts) && fields[field].value !== value) fields[field].value = value;
-        }
-        if (settingsPage === 'ai') {
-          main.querySelector('#weekly-markdown').value = weeklyMarkdown();
-          main.querySelector('#plan-markdown').value = savedPlanMarkdown();
-        }
-      }
       showSaved(form.querySelector('[type="submit"]')); notify('已儲存');
     }
     if (form.id === 'import-form') { const file = values.get('backup'); await saveQueue; const next = await store.importJSON(await file.text()); resetViewAfterImport(next); syncSaved(); await loadBackups(); notify('匯入完成；原本的資料可在自動備份中找回。'); render(); }
@@ -4359,16 +4307,12 @@ document.addEventListener('focusin', event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
-  if (input.id === 'plan-reply') { aiView.reply = input.value; return; }
+  if (input.id === 'plan-reply') { replyText = input.value; return; }
   if (input.form?.id === 'plan-adjust-form') {
     if (input.name === 'percent') input.form.elements.type.value = 'weight';
     previewPlanAdjust(input.form); return;
   }
   if (input.id === 'swap-search') { dialog.querySelector('#swap-choices').innerHTML = swapChoices(modalContext.itemId, input.value); return; }
-  if (input.form?.dataset.section === 'personal' && input.name) {
-    aiView.drafts[input.name] = input.value;
-    return;
-  }
   if (input.id === 'exercise-search') {
     exerciseSearch = input.value;
     document.querySelector('#exercise-groups').innerHTML = exerciseGroups();
@@ -4568,14 +4512,13 @@ document.addEventListener('change', async event => {
       }
     }
     if (input.id === 'week-date' && input.reportValidity()) {
-      if (settingsPage === 'ai') {
-        aiView.date = input.value;
-        input.closest('label').querySelector('.pill-caption').textContent = reportWeekRange(input.value);
-        main.querySelector('#weekly-markdown').value = weeklyMarkdown();
-      } else {
-        weekDate = input.value;
-        render();
-      }
+      weekDate = input.value;
+      render();
+    }
+    if (input.id === 'report-date' && input.reportValidity()) {
+      reportDate = input.value;
+      input.closest('label').querySelector('.pill-caption').textContent = reportWeekRange(input.value);
+      main.querySelector('#week-export').hidden = true;
     }
     if (input.dataset.actual && !input.validity.valid) input.reportValidity();
   } catch (error) { notify(error.message, true); }

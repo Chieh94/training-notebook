@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import { createPlanItem, createState, currentProgram, reviseProgram } from '../src/core.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 import { linkNext } from '../src/training-groups.mjs';
 import { cardControls } from './beginner-controls-browser.mjs';
 
 export async function checkTrainingGroups({ check, evaluate, send, click, fill, waitFor, saved, readState, screenshot }) {
+  const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const original = await readState();
   const load = async data => {
     await evaluate(`(async () => {
@@ -287,10 +289,8 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     for (const [i, item] of planned.entries()) assert.equal(item.exercise.restSeconds, group[i].restSeconds);
 
     await load(saveState);
-    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
-    assert.doesNotMatch((await evaluate("document.querySelector('#plan-markdown').value")).split('## 課表修改的回覆格式')[0], /休息 \d/);
-    await fill('#plan-reply', `【課表修改】\n訓練一｜${names[0]}｜重量不變｜休息 120 秒\n訓練一｜${names[1]}｜2×12｜20 kg｜休息 60 秒\n【結束】`);
-    await click('[data-action=show-plan-reply]');
+    assert.doesNotMatch((await exportReport()).split('## 回覆方式')[0], /休息 \d/);
+    await pasteReply(`【課表修改】\n訓練一｜${names[0]}｜重量不變｜休息 120 秒\n訓練一｜${names[1]}｜2×12｜20 kg｜休息 60 秒\n【結束】`);
     await waitFor("document.querySelector('#plan-reply-form')");
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.reply-change .near-load')].map(note => note.textContent)"), Array(2).fill('⚠ 此動作在組合內，請改組合的輪間休息'));
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.reply-change input')].map(input => input.checked)"), [false,true]);

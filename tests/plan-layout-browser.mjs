@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { addExercise, createPlanItem, createState, currentProgram, reviseProgram, rowStatus, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
@@ -7,6 +8,7 @@ import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const controls=cardControls({click,fill,waitFor,evaluate});
   const stored = await readState();
   const fixture = legacyState('2026-11-23');
@@ -738,9 +740,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(session.rows[0].target.weightLb, 16.35);
     assert.equal(session.rows[0].actual.weightLb, 12.25);
     assert.equal(session.rows[0].actual.weight, 5.56);
-    await openSetting('ai');
-    await fill('#week-date', session.date);
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /16\.35 lb[^\n]+12\.25 lb/);
+    assert.match(await exportReport(session.date), /16\.35 lb[^\n]+12\.25 lb/);
     await openSetting('backups');
     await evaluate(`(async () => {
       const storage = await import('./src/storage.mjs');
@@ -796,10 +796,9 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-dumbbell-zone=lb] [data-weight="27.01"]');
     await click('#profile-form [type=submit]'); await saved();
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
-    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
-    const report = await evaluate("document.querySelector('#weekly-markdown').value");
+    const report = await exportReport();
     assert.match(report, /27\.01 lb/); assert.match(report, /27\.005 lb/);
-    await click('#settings-back'); await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))"); await click('#history-list [data-action=open-session]');
+    await click('[data-tab=history]'); await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))"); await click('#history-list [data-action=open-session]');
     await controls.manual(second,27.014); await saved();
     await click('[data-action=leave-session]'); await start();
     const [, next] = await rows();

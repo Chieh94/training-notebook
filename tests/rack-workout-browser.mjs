@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import { createState, currentProgram, saveSession, setRackPosition, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const stored = await readState();
   const load = async data => {
     await evaluate(`(async () => {
@@ -79,9 +81,8 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     await setRack(rowId, 8); await saved();
     await click('[data-action=leave-session]'); await click('[data-tab=history]');
     await fill('#week-date', '2026-11-23');
-    await click('[data-action=open-history-ai]');
-    const markdown = await evaluate("document.querySelector('#weekly-markdown').value");
-    await click('#settings-back');
+    const markdown = await exportReport('2026-11-23');
+    await click('[data-tab=history]');
     assert.match(markdown, /輔助 10 kg × 6 下/);
     assert.equal(markdown.match(/架位 8/g)?.length, 1);
     assert.equal(markdown.match(/架位 7/g)?.length, 1);

@@ -629,7 +629,8 @@ test('P151 與 3724dc2 雙向讀寫格式 5、6、7，保留舊計畫、歷史�
       assert.deepEqual(state, { ...legacy, profile: { ...legacy.profile, trainingGoal: '' } });
       const report = exportWeekly(state, oldDate, oldDate);
       for (const section of [/^## 本週 \d[\s\S]*?(?=^## 體重與備註|^## 統計)/m, /^## 統計[\s\S]*?(?=^## 結尾提問|^## 希望得到的回饋)/m]) {
-        assert.equal(report.match(section)[0].trimEnd(), oldReport.match(section)[0].trimEnd());
+        // 舊版週報結尾另有提問，新版沒有，統計取到最後。
+        assert.equal(report.match(section)?.[0].trimEnd() ?? report.slice(report.search(/^## 統計/m)).trimEnd(), oldReport.match(section)[0].trimEnd());
       }
       state.profile.trainingGoal = '提升臥推重量';
       for (const invalid of [false, 'false']) {

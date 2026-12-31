@@ -123,16 +123,7 @@ export async function checkBeginnerCards({check,fresh,evaluate,send,click,fill,w
       assert.ok(aligned,'English settings at '+width);
     }
     await screenshot('194-settings-en.png');
-    await click('[data-action=personal-info]');
-    assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"),null);
-    assert.equal(await evaluate("document.querySelector('#page-title').textContent"),'Personal details');
-    assert.equal(await evaluate("document.querySelector('#week-export, #plan-export, #weekly-markdown, [data-action=copy-week], [data-action=copy-plan]')"),null,'個人資料頁不混入週報');
-    await fill('[name=trainingGoal]','Stronger bench');await click('#profile-form [type=submit]');
-    await waitFor("document.querySelector('#save-status').textContent === 'Saved on device'");
-    assert.equal((await readState()).profile.trainingGoal,'Stronger bench');
-    assert.equal(await evaluate("document.querySelector('[name=trainingGoal]').value"),'Stronger bench');
-    assert.equal(await evaluate('scroller.scrollWidth<=innerWidth'),true);
-    await click('#settings-back');await waitFor("document.querySelector('.settings-list')");
+    assert.equal(await evaluate("document.querySelector('[data-action=personal-info], [data-action=add-bodyweight]')"),null);
   }));
 
 }

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import { createState, saveSession, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkLanguages({check, evaluate, send, waitFor, click, fill, readState, screenshot}) {
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   await check('英日首頁、訓練確認和摘要、課表及週報可操作，重新整理保留語言與中文匯出', async () => {
     const original = await readState();
     let state = createState('2026-11-02');
@@ -25,10 +27,8 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
       assert.equal(await evaluate('document.documentElement.lang'), language);
     };
     const weekly = async () => {
-      await click('[data-tab=history]'); await fill('#week-date','2026-11-30');
-      await click('[data-action=open-history-ai]');
       await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedWeekly=value}}})");
-      await click('[data-action=copy-week]'); return evaluate('window.copiedWeekly');
+      await exportReport('2026-11-30'); await waitFor('window.copiedWeekly'); return evaluate('window.copiedWeekly');
     };
     const visible = async (expected, forbidden) => {
       const text = await evaluate('document.body.innerText');
@@ -40,10 +40,6 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
     await click('[data-tab=plan]'); await screenshot('v73-showcase-plan.png');
     await click('[data-tab=profile]'); await waitFor("document.querySelector('.settings-list')");
     await screenshot('v73-showcase-settings.png');
-    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
-    await click('#report-profile > summary');
-    assert.equal(await evaluate("document.querySelector('#bodyweight-records')"), null);
-    await screenshot('v73-showcase-body.png');
     await click('[data-tab=history]'); await fill('#week-date','2026-11-30');
     await screenshot('v73-showcase-history.png');
     const chinese = await weekly(); assert.match(chinese, /## 身體資料/);
@@ -64,7 +60,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
         assert.equal(await evaluate("Array.from(document.querySelectorAll('.home-choices > *'),el=>el.getBoundingClientRect()).every(r=>r.left>=0&&r.right<=innerWidth)"), true);
       }
       await screenshot('v73-home-'+language+'.png');
-      await click('[data-tab=plan]'); await click('[data-action=exercise-list]');
+      await click('[data-tab=profile]'); await waitFor("document.querySelector('[data-section=exercises]')"); await click('[data-section=exercises]');
       const squat = language === 'en' ? 'Low-bar squat' : 'ローバースクワット';
       await fill('#exercise-search', squat);
       assert.equal(await evaluate("document.querySelector('[data-action=exercise-detail][data-id=exercise-1] strong').textContent"), squat);
@@ -84,7 +80,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
       assert.equal((await readState()).exercises.find(move => move.id === 'exercise-1').name, '低背槓深蹲');
       await click('[data-action=back-to-exercises]');
       assert.equal(await weekly(),chinese);
-      await visible(language === 'en' ? /Copy/i : /コピー/, /複製本週匯出|過去的訓練/);
+      await visible(language === 'en' ? /Export report/i : /書き出す/, /匯出訓練報告|匯入課表修改|訓練量總覽/);
       await click('[data-tab=training]');
       await evaluate("document.querySelector('#start-form').requestSubmit()");
       await visible(language === 'en' ? /Finish/i : /終了/, /上次|臨時加做|本次備註/);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { currentProgram } from '../src/core.mjs';
 import { legacyState } from './fixtures.mjs';
@@ -22,6 +23,7 @@ async function importFile(evaluate, waitFor, openSetting, backup) {
 }
 
 export async function checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting}) {
+  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const controls=cardControls({click,fill,waitFor,evaluate});
   const initial = await readState();
   const legacy = legacyState(date);
@@ -133,10 +135,8 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     await click('#exercise-form [type=submit]');
     await waitFor("!document.querySelector('#exercise-dialog').open");
     assert.equal((await readState()).exercises.find(move => move.name === '上斜啞鈴臥推').equipmentZone, 'kg');
+    const report = await exportReport(date);
     await click('[data-tab=history]'); await fill('#week-date', date);
-    await click('[data-action=open-history-ai]');
-    const report = await evaluate("document.querySelector('#weekly-markdown').value");
-    await click('#settings-back');
     assert.match(report, /胸靠划船[^\n]*25 lb/);
     assert.match(report, /胸靠划船[^\n]*12 kg/);
     assert.match(report, /上斜啞鈴臥推[^\n]*20 lb/);
@@ -152,8 +152,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     assert.deepEqual(await inclineKg(), [9.07, 11.34]);
     await controls.manual(inclineRows[1],27); await saved();
     assert.deepEqual(await inclineKg(), [9.07, 12.25]);
-    await click('[data-tab=history]'); await click('[data-action=open-history-ai]');
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /上斜啞鈴臥推[^\n]*27 lb/);
+    assert.match(await exportReport(date), /上斜啞鈴臥推[^\n]*27 lb/);
     await openSetting('backups');
     // 讀取正式匯出按鈕建立的 Blob，保留測試在隔離的瀏覽器內。
     exported = await evaluate(`(async () => {

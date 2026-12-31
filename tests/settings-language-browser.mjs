@@ -38,7 +38,6 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
 
   const pages = [
     ['cloud', 'Sign-in and cloud sync', 'ログインとクラウド同期'],
-    ['ai', 'Weekly training report', '週間トレーニングレポート'],
     ['equipment', 'Equipment and weights', '器具と重量'],
     ['shortcut', 'Rest timer and reminders', '休憩タイマーと通知'],
     ['backups', 'Backup and restore', 'バックアップと復元'],
@@ -79,13 +78,6 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
         for (const page of pages) {
           await openSetting(page[0]);
           assert.equal(await evaluate("document.querySelector('#page-title').textContent"), page[index]);
-          if (page[0] === 'ai') {
-            assert.equal(await evaluate("document.querySelector('#report-profile > summary').textContent.trim()"),
-              lang === 'en' ? 'Personal details' : '個人情報');
-            assert.equal(await evaluate("document.querySelector('#week-export > summary').textContent.trim()"),
-              lang === 'en' ? 'Preview weekly report' : '週報をプレビュー');
-            await click('#report-profile > summary');
-          }
           if (page[0] === 'cloud') {
             assert.equal(await evaluate("document.querySelector('[data-action=cloud-google]').textContent"),
               lang === 'en' ? 'Sign in with Google' : 'Google でログイン');
@@ -107,26 +99,7 @@ export async function checkSettingsLanguages({ check, evaluate, waitFor, click, 
             return view.textContent + Array.from(view.querySelectorAll('[aria-label]'), node => node.getAttribute('aria-label')).join(' ');
           })()`);
           if (lang === 'en') assert.doesNotMatch(fixedText, /\p{Script=Han}/u, page[0]);
-          else assert.doesNotMatch(fixedText, /匯出|檢查更新|捷徑名稱|對數|槓片|刪除這筆|儲存|訓練背景/, page[0]);
-          if (page[0] === 'ai') {
-            const fields = [
-              ['trainingGoal', 'Training goal', 'トレーニング目標'],
-              ['background', 'Training habits', 'トレーニング習慣'],
-              ['question', 'Feedback requested', '希望するフィードバック'],
-            ];
-            for (const [field, en, ja] of fields) {
-              const input = `textarea[name="${field}"]`;
-              const { label, value } = await evaluate(`(() => {
-                const el = document.querySelector('${input}');
-                const label = el.labels[0].cloneNode(true);
-                label.querySelector('textarea')?.remove();
-                return {label: label.textContent.trim(), value: el.value};
-              })()`);
-              assert.equal(label, lang === 'en' ? en : ja);
-              assert.equal(value, profile[field] ?? '');
-            }
-            assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
-          }
+          else assert.doesNotMatch(fixedText, /匯出|檢查更新|捷徑名稱|對數|槓片|刪除這筆|儲存/, page[0]);
           if (page[0] === 'shortcut') {
             assert.equal(await evaluate("document.querySelector('[name=shortcutName]').value"), profile.shortcutName);
             assert.equal(await evaluate("document.querySelector('[name=shortcutName]').labels[0].querySelector('span').textContent"), lang === 'en' ? 'Shortcut name' : 'ショートカット名');

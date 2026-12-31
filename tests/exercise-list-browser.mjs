@@ -30,8 +30,9 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   const back = '[data-action=back-to-exercises]';
   const edit = '[data-action=edit-exercise]';
   const openList = async () => {
-    await click('[data-tab=plan]');
-    await click('[data-action=exercise-list]');
+    await click('[data-tab=profile]');
+    await waitFor("document.querySelector('[data-section=exercises]')");
+    await click('[data-section=exercises]');
     await waitFor("document.querySelector('#exercise-search')");
   };
   const groups = "Array.from(document.querySelectorAll('details.exercise-group')).filter(el => el.checkVisibility())";
@@ -338,7 +339,7 @@ export async function checkExerciseList({ check, evaluate, send, waitFor, click,
   });
 
   await check('課表打字建議包含預建動作，儲存課表沿用原 id', async () => {
-    await click('[data-action=close-exercises]');
+    await click('[data-tab=plan]');
     const move = byName('地板臥推');
     const before = await readState();
     await click('[data-action=choose-plan-exercise]');

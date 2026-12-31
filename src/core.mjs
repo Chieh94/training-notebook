@@ -1516,13 +1516,6 @@ function planSetText(move, sets) {
   return groups.map(({ start, end, text }) => `第 ${start === end ? start : `${start}–${end}`} 組 ${text}`).join('；');
 }
 
-function trainingBackground(profile, historical = false) {
-  const lines = [];
-  if (profile.trainingGoal?.trim()) lines.push(`訓練目標：${profile.trainingGoal}`);
-  if (profile.background.trim()) lines.push(profile.background);
-  return lines.length ? [historical ? '## 訓練背景（目前個人資料）' : '## 訓練背景', '', ...lines, ''] : [];
-}
-
 function exportGroupTitle({ name, letter, head, members }) {
   const trap = members.length === 3 && head.transitionSeconds === 0 ? 'trap set，' : '';
   return `${name} ${letter}（${trap}組內 ${head.transitionSeconds} 秒、輪間 ${head.roundRestSeconds} 秒）`;
@@ -1531,7 +1524,7 @@ function exportGroupTitle({ name, letter, head, members }) {
 export function exportPlan(state, { days = currentProgram(state).days, draft = false } = {}) {
   const name = planTitle(state, activePlanId(state));
   const title = draft ? `課表草稿${name}（尚未儲存）` : `目前課表${name}（自 ${currentProgram(state).effectiveDate} 起）`;
-  const lines = [`# ${title}`, '', ...trainingBackground(state.profile),
+  const lines = [`# ${title}`, '',
     `一週 ${days.length} 練，依序循環，不綁星期。重量依器材以 kg 或 lb 表示。課表不設定目標 RPE，RPE 於訓練當次記錄。`];
   const muscles = new Map();
   const exercises = new Map(state.exercises.map(move => [move.id, move]));
@@ -1683,14 +1676,7 @@ function reportSessionLabel(state, session, sessions) {
 }
 
 function weeklyBodyData(state, summary) {
-  const { height, sex, birthYear, bodyFat } = state.profile;
-  const sexes = { male: '男', female: '女', other: '其他' };
-  const measurements = [];
-  if (height != null) measurements.push(`身高 ${height} cm`);
-  if (sex) measurements.push(`性別 ${sexes[sex]}`);
-  if (birthYear != null) measurements.push(`年齡約 ${Number(summary.asOf.slice(0, 4)) - birthYear}（出生年 ${birthYear}）`);
-  if (bodyFat != null) measurements.push(`體脂 ${bodyFat}%`);
-  const lines = measurements.length ? [measurements.join('；') + '。'] : [];
+  const lines = [];
   const { latest, count, average } = weeklyBodyweights(state, summary.start, summary.end, summary.asOf);
   if (latest) {
     const [, month, day] = latest.date.split('-');
@@ -1863,7 +1849,7 @@ export function exportWeekly(state, date, asOf) {
     reportSessions.some(session => session.rows.some(row => !row.warmup && (row.target.weightUnit === 'lb' || row.actual.weightUnit === 'lb')));
   const hasLb = reportMoves.some(move => snapshotDumbbellZone(move) === 'lb');
   const lines = [
-    '# 每週訓練記錄', '', ...trainingBackground(state.profile, summary.end < asOf),
+    '# 每週訓練記錄', '',
     hasMachineLb ? '重量單位：依各項器材標示 kg 或 lb' : hasLb ? '重量單位：磅啞鈴用 lb，其餘重量用 kg' : '重量單位：kg', '',
     ...(!hasRules ? [summary.sessions.length ? '升降重：目前未啟用。本週場次當時未記錄規則。' : '升降重：目前未啟用。', ''] : []),
     ...weeklyBodyData(state, summary),
@@ -1929,7 +1915,6 @@ export function exportWeekly(state, date, asOf) {
   }
   if (weeklyPRs.length) lines.push('', '### 本週 PR', '', ...weeklyPRs);
   else lines.push('', '本週 PR：無');
-  if (state.profile.question.trim()) lines.push('', '## 希望得到的回饋', '', state.profile.question);
   lines.push('');
   return lines.join('\n');
 }

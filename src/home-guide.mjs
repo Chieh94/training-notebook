@@ -78,10 +78,9 @@ function groupScene() {
 
 function weekScene() {
   const shortDate = date => formatDate(date, { short: true, year: false });
-  return scene(phone(`<h3>${t('本週訓練報告')}</h3>
-    <div class="guide-panel"><div class="guide-row"><strong>${t('週報')}</strong><span class="guide-pill">${shortDate('2026-12-21')}–${shortDate('2026-12-27')}</span></div>
-      ${button(t('複製週報'), true)}<p class="guide-more">▸ ${t('預覽週報')}</p></div>
-    <div class="guide-panel"><strong>${t('貼回課表修改')}</strong><div class="guide-paste">${t('貼上 AI 回覆的「【課表修改】」那一段')}</div>${button(t('查看修改'), true)}</div>`));
+  return scene(phone(`<div class="guide-panel"><div class="guide-row"><strong>${t('訓練報告')}</strong><span class="guide-pill">${shortDate('2026-12-21')}–${shortDate('2026-12-27')}</span></div>
+      <div class="guide-pair">${button(t('匯出訓練報告'), true)}${button(t('匯入課表修改'))}</div></div>
+    <div class="guide-panel"><strong>${t('匯入課表修改')}</strong><div class="guide-paste">${t('貼上 AI 回覆的課表修改')}</div>${button(t('查看修改'), true)}</div>`));
 }
 
 const share = '<svg class="guide-share" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9H5v12h14V9h-3M12 15V3M8 7l4-4 4 4"/></svg>';
@@ -119,7 +118,7 @@ const cards = [
   { id: 'charts', title: '有沒有變強，看線就知道', body: '每個動作都有自己的圖表，星星就是破紀錄的那天。', content: chartScene },
   { id: 'figures', tone: 'lime', title: '動作忘了，有圖可以看', body: '內建 160 多個動作，照部位分好，也可以自己新增。', content: figureScene },
   { id: 'groups', title: '超級組、三連組也能排', body: '點動作右上角「⋯」，選「與下一張連成一組」。', content: groupScene },
-  { id: 'ai', tone: 'dark', title: '想問 AI，整週一鍵複製', body: '貼給你平常用的 AI 一起討論，它建議的課表修改也能貼回來。', content: weekScene },
+  { id: 'ai', tone: 'dark', title: '想問 AI，整週一鍵匯出', body: '在課表頁匯出訓練報告，貼給你平常用的 AI，再把它回覆的課表修改匯入。', content: weekScene },
 ];
 
 // 從桌面圖示打開的人已經放好了，那裡也沒有網址列可以照著做。

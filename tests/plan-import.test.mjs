@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as core from '../src/core.mjs';
-import { REPLY_FORMAT, parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from '../src/plan-import.mjs';
+import { REPLY_FORMAT, parsePlanReply, planReplyChanges, saysNoChanges, setWeight, withReplyFormat } from '../src/plan-import.mjs';
 import { planOverview } from '../src/plan-overview.mjs';
 import { parseBackup } from '../src/storage.mjs';
 
@@ -83,13 +83,22 @@ test('新增與修改後的課表能儲存並通過格式檢查，磅制重量�
 });
 
 test('附上的格式範例本身讀得懂', () => {
-  assert.ok(withReplyFormat('# 週報\n\n').startsWith('# 週報\n\n## 課表修改的回覆格式'));
+  assert.ok(withReplyFormat('# 週報\n\n').startsWith('# 週報\n\n## 回覆方式'));
   const entries = parsePlanReply(REPLY_FORMAT);
   assert.equal(entries.length, 2);
   assert.ok(entries.every(entry => !entry.error));
 });
 
-test('課表總覽與課表匯出的每週組數一致，並列各天上次時長', () => {
+test('回覆方式要求只給課表修改；程式碼區塊與前後說明不影響讀取，都不用改時認得出來', () => {
+  assert.match(REPLY_FORMAT, /漸進超負荷/);
+  assert.match(REPLY_FORMAT, /前後不要加說明、分析或其他建議。我另外提問時，才在這一段之後回答。/);
+  const entries = parsePlanReply('建議如下：\n```\n【課表修改】\n訓練一｜深蹲｜3×5｜102.5 kg\n【結束】\n```\n深蹲已達標。');
+  assert.deepEqual(entries.map(({ day, name, count, value, error }) => [day, name, count, value, error]), [[1, '深蹲', 3, 5, undefined]]);
+  for (const text of ['這週不用修改', '「這週不用修改」。', '```\n這週不用修改\n```', '不需要修改。']) assert.equal(saysNoChanges(text), true, text);
+  for (const text of ['', '臥推不用修改，深蹲加重', '沒有要改的內容']) assert.equal(saysNoChanges(text), false, text);
+});
+
+test('各部位週訓練量總覽與課表匯出的每週組數一致，並列各天上次時長', () => {
   const overview = planOverview(days, state);
   const report = core.exportPlan(state, { days });
   for (const row of overview.rows) assert.ok(report.includes(`| ${row.muscle} | ${row.total} |`), row.muscle);

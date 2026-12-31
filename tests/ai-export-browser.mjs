@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import { addDays, createState, currentProgram, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
 
 export async function checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
+  const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const original = await readState();
   const today = await evaluate("new Date().toLocaleDateString('sv-SE')");
   const thisWeek = weekStart(today), lastWeek = addDays(thisWeek, -7), older = addDays(lastWeek, -7);
   const fixture = createState(older);
   const firstSet = currentProgram(fixture).days[0].items[0].sets[0];
   Object.assign(firstSet, { value: 5, weight: 85, rpe: 9 });
-  Object.assign(fixture.profile, { height:175, background:'\n舊背景原文', question:'舊提問原文' });
+  Object.assign(fixture.profile, { height:175, background:'舊背景原文', question:'舊提問原文' });
   fixture.bodyweights = [80.5, 80.7].map((value, i) => ({
     id: 'weight-' + i, date: addDays(lastWeek, i), createdAt: lastWeek + 'T12:00:00Z', value,
   }));
@@ -23,10 +25,6 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
   const copyWeek = '[data-action=copy-week]', copyPlan = '[data-action=copy-plan]';
   const weekOutput = '#weekly-markdown', planOutput = '#plan-markdown';
-  const saveProfile = async () => {
-    await click('#profile-form [type=submit]');
-    await saved();
-  };
   const clipboard = async (denied = false) => evaluate(`Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: {writeText: async text => {
       if (${denied}) throw new Error('Clipboard permission denied');
@@ -46,7 +44,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       return [output.readOnly, output.closest('details').open, output.selectionStart, output.selectionEnd, output.value];
     })()`), [true, true, 0, expected.length, expected]);
   };
-  await check('設定首頁可直接開啟動作清單，詳情返回搜尋結果，兩個清單入口各自返回原頁', async () => {
+  await check('設定首頁沒有個人資料，動作清單只從設定進入，詳情返回搜尋結果', async () => {
     await load(fixture);
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
     await click('[data-tab=profile]');
@@ -56,7 +54,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.settings-group')].map(group =>
       [...group.querySelectorAll('button')].map(row => row.dataset.action === 'open-setting' ? row.dataset.section : row.dataset.action))`), [
       ['cloud', 'check-update', 'language', 'toggle-theme', 'backups', 'author'],
-      ['personal-info', 'exercises', 'progression-defaults', 'equipment', 'shortcut', 'keep-awake'],
+      ['exercises', 'progression-defaults', 'equipment', 'shortcut', 'keep-awake'],
     ]);
     assert.doesNotMatch(await text('.settings-list'), /小額贊助/);
     assert.equal(await text('[data-section=equipment] > span'), '器材與重量');
@@ -80,217 +78,112 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.equal(await text('#page-title'), '設定');
     assert.ok(await evaluate("document.querySelector('.settings-list')"));
     await click('[data-tab=plan]');
-    await click('[data-action=exercise-list]');
-    await click('#page-action');
     assert.equal(await text('#page-title'), '課表');
+    assert.equal(await evaluate("document.querySelector('#page-action').hidden && !document.querySelector('[data-action=exercise-list]')"), true, '課表頁右上角沒有動作清單');
     assert.deepEqual((await readState()).programs, fixture.programs);
     await click('[data-tab=profile]');
   });
-  await check('器材設定、本週訓練報告只從紀錄頁進入、週報內容與空週返回', async () => {
+  await check('訓練報告在課表頁：可選週，匯出後提示兩秒消失、不展開文字；紀錄頁不再有報告入口', async () => {
     await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
       ['空槓', '槓片', '特殊槓空槓重', '啞鈴（單顆）', '壺鈴庫存（單顆）']);
     await click('#settings-back');
-    assert.equal(await evaluate("document.querySelector('[data-section=ai]')"), null);
     await click('[data-tab=history]');
-    await fill('#week-date', lastWeek);
-    await click('[data-action=open-history-ai]');
-    assert.equal(await text('#page-title'), '本週訓練報告');
-    assert.equal(weekStart(await value('#week-date')), lastWeek);
-    assert.equal(await text('#week-export > summary'), '預覽週報');
-    assert.equal(await text('#report-profile > summary'), '個人資料');
-    assert.equal(await evaluate("document.querySelector('#report-profile').open"), false);
-    assert.equal(await evaluate("Boolean(document.querySelector('#week-export').compareDocumentPosition(document.querySelector('#report-profile')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true);
-    assert.equal(await evaluate("document.querySelector('[data-action=open-ai-body]')"), null);
-    assert.match(await value(weekOutput), /本週共 2 筆，平均 80\.6 kg/);
-    assert.equal(await evaluate("document.querySelector('#week-export').open || document.querySelector('#plan-export').open"), false);
-    await screenshot('ai-export-discussion.png');
-    await fill('#week-date', older);
-    assert.equal(weekStart(await value('#week-date')), older);
-    assert.match(await value(weekOutput), /## 身體資料（目前資料）/);
-    await click('[data-tab=history]');
-    assert.equal(await evaluate("document.querySelector('#weekly-markdown, [data-action=copy-week]')"), null);
-    assert.ok(await evaluate("document.querySelector('#week-muscles')"));
-    await fill('#week-date', today);
-    assert.match(await text('[data-action=open-history-ai]'), /本週訓練報告/);
-    await click('[data-action=open-history-ai]');
-    assert.equal(await text('#page-title'), '本週訓練報告');
-    assert.equal(await text('#settings-back'), '‹ 紀錄');
-    assert.equal(weekStart(await value('#week-date')), thisWeek, '歷史頁傳入空的本週');
-    assert.match(await value(weekOutput), /## 身體資料\n/);
-    await click('#settings-back');
-    assert.ok(await evaluate("document.querySelector('#history-list')"));
-    assert.equal(weekStart(await value('#week-date')), thisWeek);
-    await openSetting('ai');
-    await click('#report-profile > summary');
-    assert.equal(await evaluate("document.querySelector('[data-action=add-bodyweight], #bodyweight-records')"), null);
+    assert.equal(await evaluate("document.querySelector('[data-action=open-history-ai], [data-action=copy-week], #weekly-markdown')"), null);
+    assert.ok(await evaluate("document.querySelector('.week-card') && document.querySelector('#week-muscles')"), '本週次數與各肌群組數仍在紀錄頁');
+    await clipboard();
+    await click('[data-tab=plan]');
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-report-actions button')].map(button => button.textContent)"), ['匯出訓練報告', '匯入課表修改']);
+    await fill('#report-date', lastWeek);
+    const started = Date.now();
+    const report = await copy(copyWeek);
+    assert.match(report, /## 身體資料（目前資料）[^]*本週共 2 筆，平均 80\.6 kg/);
+    assert.match(report, /## 回覆方式[^]*只回覆「【課表修改】」到「【結束】」這一段[^]*這週不用修改[^]*【結束】\n$/);
+    assert.doesNotMatch(report, /舊背景原文|舊提問原文|175|訓練背景|希望得到的回饋/, '個人資料不再匯出');
+    assert.equal(await text('#flash'), '已複製目前完成的訓練資料');
+    assert.equal(await evaluate("document.querySelector('#flash').hidden"), false);
+    assert.equal(await evaluate("document.querySelector('#week-export').hidden"), true, '複製成功不必展開文字');
+    await screenshot('report-flash.png');
+    await waitFor("document.querySelector('#flash').hidden");
+    const shown = Date.now() - started;
+    assert.ok(shown >= 1700 && shown < 4000, `提示約兩秒後消失：${shown}`);
+    await fill('#report-date', older);
+    assert.equal(weekStart(await value('#report-date')), older);
+    assert.doesNotMatch(await copy(copyWeek), /## 身體資料/, '那週沒有體重就不列');
+    assert.deepEqual((await readState()).profile, fixture.profile, '舊的個人資料仍保留在資料裡');
+    await clipboard(true); await fill('#report-date', lastWeek); await click(copyWeek);
+    await selected(weekOutput, report);
     const counted = startSession(fixture, 1, today);
     counted.rows[0] = updateRow(counted.rows[0], { value: 5 }, true);
     await load(saveSession(fixture, counted));
-    await openSetting('ai');
-    assert.equal(weekStart(await value('#week-date')), thisWeek, '本週已計次時預設本週');
+    await click('[data-tab=plan]');
+    assert.equal(weekStart(await value('#report-date')), thisWeek, '本週已計次時預設本週');
   });
-  await check('展開週報的可見高度是原來 3.5 倍，三個個人欄位是 1.5 倍，課表匯出仍維持兩行', async () => {
-    await click('#week-export > summary');
-    await click('#report-profile > summary');
-    await click('#plan-export > summary');
-    for (const width of [320, 390, 1024]) {
-      await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:width < 600 });
-      const sizes = await evaluate(`[...document.querySelectorAll('#weekly-markdown, #plan-markdown, #report-profile textarea')].map(el => {
-        const s = getComputedStyle(el);
-        const twoLines = 2 * parseFloat(s.lineHeight) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom)
-          + parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
-        return { id:el.id, ratio:el.getBoundingClientRect().height / twoLines };
-      })`);
-      assert.equal(sizes.length, 5);
-      for (const { id, ratio } of sizes) {
-        const expected = id === 'weekly-markdown' ? 3.5 : id === 'plan-markdown' ? 1 : 1.5;
-        assert.ok(Math.abs(ratio - expected) < 0.03, `${width} px ${id}: ${ratio}`);
-      }
-      assert.ok(await evaluate(`(() => {
-        const box = document.querySelector('#weekly-markdown');
-        box.scrollTop = box.scrollHeight;
-        return box.scrollTop > 0 && Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) <= 1;
-      })()`));
-    }
-    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
-  });
-  await check('週報個人資料在手機鍵盤升起、切換欄位與中文輸入時可見，手動捲動後保留位置', async () => {
-    const openProfile = async () => {
-      await load(fixture);
-      await openSetting('ai');
-      await click('#report-profile > summary');
-    };
-    // 貼回課表修改的卡片排在個人資料之前，畫面加高讓欄位一開始就看得到。
-    await send('Emulation.setDeviceMetricsOverride', { width:390, height:1100, deviceScaleFactor:1, mobile:true });
-    await openProfile();
-    const afterPaint = () => evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
-    const resizeKeyboard = async (height, offsetTop) => {
-      await evaluate(`Object.defineProperties(visualViewport, {
-        height: { configurable: true, value: ${height} }, offsetTop: { configurable: true, value: ${offsetTop} }, pageTop: { configurable: true, value: ${offsetTop} }
-      }); visualViewport.dispatchEvent(new Event('resize'))`);
-      await afterPaint();
-    };
-    const assertVisible = async name => {
-      const field = await evaluate(`(() => {
-        const el = document.activeElement, rect = el.getBoundingClientRect();
-        const {offsetTop, height} = visualViewport, x = rect.left + rect.width / 2;
-        return {name: el.name, top: rect.top, bottom: rect.bottom, offsetTop, limit: offsetTop + height,
-          uncovered: [rect.top + 2, rect.bottom - 2].every(y => document.elementFromPoint(x, y) === el)};
-      })()`);
-      assert.equal(field.name, name);
-      assert.ok(field.top >= field.offsetTop && field.bottom <= field.limit && field.uncovered, JSON.stringify(field));
-    };
-    await evaluate('scroller.scrollTo(0, 0)');
-    await click('label[for=profile-background]');
-    assert.equal(await evaluate('scroller.scrollTop'), 0, '單純點選原本可見的欄位不該捲動畫面');
-    const initialBottom = await evaluate('Math.floor(document.activeElement.getBoundingClientRect().bottom)');
-    try {
-      await resizeKeyboard(initialBottom - 60, 16);
-      await assertVisible('background');
-      await resizeKeyboard(initialBottom - 100, 16);
-      await assertVisible('background');
-      const editingY = await evaluate('scroller.scrollTop');
-      await send('Input.imeSetComposition', {text:'每週四練', selectionStart:4, selectionEnd:4});
-      await send('Input.insertText', {text:'每週四練'});
-      await afterPaint();
-      await assertVisible('background');
-      assert.ok((await value('#profile-background')).includes('每週四練'));
-      assert.equal(await evaluate('scroller.scrollTop'), editingY, '中文組字時保留捲動位置');
-      await evaluate("document.querySelector('#profile-form [name=bodyFat]').focus({preventScroll:true})");
-      await afterPaint();
-      await assertVisible('bodyFat');
-      assert.ok(await evaluate(`[...document.querySelectorAll('#profile-form input, #profile-form textarea, #profile-form select')]
-        .every(el => parseFloat(getComputedStyle(el).fontSize) >= 16)`), '手機輸入欄位至少 16px');
-      await evaluate("window.dispatchEvent(new WheelEvent('wheel')); scroller.scrollTo(0, 0)");
-      await resizeKeyboard(initialBottom - 120, 36);
-      assert.equal(await evaluate('scroller.scrollTop'), 0, '手動捲離後，候選字列改變高度不會拉回欄位');
-
-      await evaluate(`(async () => {
-        const { createRestTimer } = await import('./src/rest.mjs');
-        createRestTimer({storage: sessionStorage}).start(120);
-      })()`);
-      await openProfile();
-      await evaluate("document.querySelector('#profile-form [name=bodyFat]').focus({preventScroll:true})");
-      await resizeKeyboard(430, 96);
-      assert.ok(await evaluate(`(() => {
-        const bar = document.querySelector('#rest-bar').getBoundingClientRect();
-        return bar.height > 0 && bar.top >= visualViewport.offsetTop && bar.bottom <= visualViewport.offsetTop + visualViewport.height;
-      })()`), '休息倒數列仍在可視區');
-      await assertVisible('bodyFat');
-      await evaluate(`for (const key of ['offsetTop', 'pageTop']) Object.defineProperty(visualViewport, key, { configurable: true, value: 0 });
-        visualViewport.dispatchEvent(new Event('scroll'))`);
-      await afterPaint();
-      await assertVisible('bodyFat');
-      await resizeKeyboard(180, 0);
-      await assertVisible('bodyFat');
-      assert.ok(await evaluate("!document.querySelector('#rest-bar').hidden"), '可視區很矮時仍保留倒數');
-    } finally {
-      await evaluate("delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('resize'))");
-      if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
-      await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
-    }
-  });
-  await check('週報整合個人資料，跨週保留草稿，儲存後週報與課表均採用相同背景', async () => {
+  await check('課表頁順序：課表／每週、訓練報告、訓練日、新增與工具在卡片上方，總覽在最下面；三語 320 寬不溢出', async () => {
     await load(fixture);
-    await openSetting('ai');
-    await click('#report-profile > summary');
-    for (const [field, label] of Object.entries({ trainingGoal:'訓練目標', background:'訓練習慣', question:'希望得到的回饋' })) {
-      const actual = await evaluate(`(() => {
-        const label = document.querySelector('[name=${field}]').labels[0].cloneNode(true);
-        label.querySelector('textarea')?.remove();
-        return label.textContent.trim();
-      })()`);
-      assert.equal(actual, label);
+    await click('[data-tab=plan]');
+    const layout = () => evaluate(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const order = ['.plan-top', '.plan-report', '.day-tabs', '.plan-edit-actions', '.plan-item', '#plan-overview'].map(box);
+      const items = [...document.querySelectorAll('.plan-item')];
+      return {
+        ordered: order.slice(1).every((rect, i) => rect.top >= order[i].bottom - 1),
+        last: items.every(item => item.getBoundingClientRect().bottom <= box('#plan-overview').top),
+        heights: ['.plan-choice', '.week-days-control', '.new-plan-item', '.plan-tools > summary'].map(selector => Math.round(box(selector).height)),
+        toolsBottom: Math.round(box('.plan-edit-actions').bottom),
+        rows: ['.plan-top', '.plan-report-actions', '.plan-edit-actions'].every(selector => new Set([...document.querySelector(selector).children].map(child => Math.round(child.getBoundingClientRect().top))).size === 1),
+        fits: scroller.scrollWidth <= innerWidth && [...document.querySelectorAll('.plan-top *, .plan-report *, .plan-edit-actions > *')].filter(el => el.offsetWidth).every(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }),
+        clipped: [...document.querySelectorAll('.plan-report-actions button, .plan-edit-actions > button, .plan-tools > summary')].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
+      };
+    })()`);
+    for (const width of [390, 320]) for (const lang of ['zh-Hant', 'en', 'ja']) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height:844, deviceScaleFactor:1, mobile:true });
+      await evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
+      await evaluate('scroller.scrollTo(0, 0)');
+      const now = await layout(), label = `${width} ${lang} ${JSON.stringify(now)}`;
+      assert.ok(now.ordered && now.last && now.rows && now.fits, label);
+      assert.deepEqual(now.clipped, [], label);
+      if (lang === 'zh-Hant') assert.ok(now.heights.every(height => height <= 44) && now.toolsBottom < 420, label);
+      await screenshot(`plan-top-${width}-${lang}.png`);
     }
-    assert.equal(await value('[name=background]'), fixture.profile.background);
-    assert.equal(await value('[name=question]'), fixture.profile.question);
-    const goal = '優先提升臥推重量。', background = '力量為主，每週訓練四次。', question = '下週臥推要如何調整？';
-    await fill('[name=trainingGoal]', goal);
-    await fill('[name=background]', background);
-    await fill('[name=question]', question);
-    await fill('[name=height]', 178.5);
-    await fill('#week-date', older);
-    assert.equal(await evaluate("document.querySelector('#report-profile').open"), true);
-    assert.equal(await value('[name=height]'), '178.5');
-    assert.equal(await value('[name=trainingGoal]'), goal);
-    assert.equal(await value('[name=background]'), background);
-    assert.equal(await value('[name=question]'), question);
-    assert.ok((await value(weekOutput)).includes(fixture.profile.background));
-    assert.ok(!(await value(weekOutput)).includes(goal));
-    await clipboard();
-    await evaluate('window.confirmCalls = 0; window.confirm = () => { window.confirmCalls++; return false; }');
-    await click(copyWeek); await click(copyPlan);
-    assert.equal(await evaluate('window.lastCopy'), null);
-    assert.match(await text('#notice'), /請先儲存/);
-    await saveProfile();
-    const profile = (await readState()).profile;
-    assert.equal(profile.trainingGoal, goal);
-    assert.equal(profile.background, background);
-    assert.equal(profile.question, question);
-    assert.equal(profile.height, 178.5);
-    const preview = await value(weekOutput);
-    assert.match(preview, /## 訓練背景（目前個人資料）/);
-    for (const entered of [goal, background, question, '178.5 cm']) assert.ok(preview.includes(entered), entered);
-    assert.equal(await copy(copyWeek), preview);
-    assert.equal(await copy(copyPlan), await value(planOutput));
-    await fill('[name=question]', question + '請列出原因。');
-    assert.equal(await value('[name=question]'), question + '請列出原因。');
-    const plan = await copy(copyPlan);
-    assert.ok(plan.includes(goal) && plan.includes(background));
-    assert.ok(!plan.includes(question));
-    await evaluate('window.lastCopy = null'); await click(copyWeek);
-    assert.equal(await evaluate('window.lastCopy'), null);
-    assert.equal(await evaluate('window.confirmCalls'), 0);
-    await saveProfile();
-    const weekly = await copy(copyWeek);
-    assert.equal(weekly, await value(weekOutput));
-    assert.match(weekly, /## 希望得到的回饋/);
-    assert.ok(weekly.includes(question + '請列出原因。'));
-    assert.deepEqual((await readState()).profile.setPresets, fixture.profile.setPresets);
-    await clipboard(true); await click(copyWeek);
-    await selected(weekOutput, weekly);
+    await evaluate("import('./src/i18n.mjs').then(i18n => i18n.setLanguage('zh-Hant'))");
+    await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+    assert.match(await evaluate("document.querySelector('#plan-overview > summary').textContent"), /^各部位週訓練量總覽每週 \d+ 組$/);
+    // 高度變矮，但按鈕上下多 2 px 仍點得到。
+    assert.equal(await evaluate(`(() => { const r = document.querySelector('.new-plan-item').getBoundingClientRect();
+      return [r.top - 2, r.bottom + 1].every(y => document.elementFromPoint(r.left + r.width / 2, y)?.closest('.new-plan-item')); })()`), true);
+    await click('[data-action=choose-plan-exercise]');
+    await fill('#exercise-search', '繩索下壓');
+    await click('[data-action=pick-exercise]');
+    await waitFor(`(() => { const card = [...document.querySelectorAll('.plan-item')].at(-1), r = card.getBoundingClientRect();
+      return card.textContent.includes('繩索下壓') && r.top >= 0 && r.top < innerHeight; })()`);
+  });
+  await check('匯入課表修改：方塊有灰字提示，貼錯在彈窗內說明，不用修改時直接收起，套用後要按儲存課表', async () => {
+    await load(fixture);
+    await click('[data-tab=plan]');
+    await click('[data-action=import-plan-reply]');
+    await waitFor("document.querySelector('#exercise-dialog').open");
+    assert.equal(await evaluate("document.querySelector('#plan-reply').placeholder"), '貼上 AI 回覆的課表修改');
+    assert.equal(await value('#plan-reply'), '');
+    await screenshot('import-reply-dialog.png');
+    await pasteReply('今天天氣很好');
+    assert.match(await text('#plan-reply-input [data-dialog-error]'), /找不到課表修改/);
+    assert.equal(await value('#plan-reply'), '今天天氣很好', '貼錯時內容還在');
+    await pasteReply('這週不用修改');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.equal(await text('#notice'), 'AI 認為這次不用修改課表。');
+    await pasteReply('```\n【課表修改】\n訓練一｜低背槓深蹲｜3×6｜90 kg\n【結束】\n```');
+    await waitFor("document.querySelector('#plan-reply-form')");
+    await click('#plan-reply-form [type=submit]');
+    await waitFor("document.querySelector('.plan-save:not([hidden])')");
+    assert.deepEqual((await readState()).programs, fixture.programs, '儲存前不改課表');
+    await click('[data-action=save-plan]'); await saved();
+    await waitFor("document.querySelector('.plan-save').hidden");
+    assert.deepEqual(currentProgram(await readState()).days[0].items[0].sets.map(set => [set.value, set.weight]), Array(3).fill([6, 90]));
+    await click('[data-action=import-plan-reply]');
+    assert.equal(await value('#plan-reply'), '', '套用後方塊清空');
+    await click('#exercise-dialog [data-action=close-dialog]');
   });
   await check('課表草稿與已存版本完整匯出，各自計算肌群組數並在複製失敗時全選課表', async () => {
     await load(fixture);
@@ -320,13 +213,6 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await clipboard(true); await click(copyPlan);
     await selected(planOutput, draft);
     assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), false, '複製失敗時顯示文字，可以手動複製');
-    await openSetting('ai');
-    assert.match(await evaluate("document.querySelector('main').textContent"), /課表頁有未儲存的修改，這裡複製已儲存版本/);
-    await clipboard();
-    assert.equal(await copy(copyPlan), stored);
-    await clipboard(true); await click(copyPlan);
-    await selected(planOutput, stored);
-    assert.equal(await evaluate("document.querySelector('#week-export').open"), false);
     assert.deepEqual((await readState()).programs, fixture.programs);
     await load(original);
   });

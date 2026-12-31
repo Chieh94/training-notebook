@@ -1,9 +1,10 @@
-// 五項新功能驗收：訓練中螢幕不關、課表總覽、這次改做別的動作、貼回課表修改、長期回顧。
+// 五項新功能驗收：訓練中螢幕不關、各部位週訓練量總覽、這次改做別的動作、貼回課表修改、長期回顧。
 import assert from 'node:assert/strict';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, reportHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+  const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const page = pageHelpers({ evaluate, send, click, waitFor });
   const { reload, load, tab, idle, text, width, moved } = page;
   const start = async () => {
@@ -46,7 +47,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: unsupported.identifier });
   }));
 
-  await check('課表總覽依未存草稿即時更新，展開狀態保留；7 天與 320 寬不溢出', () => fresh(async () => {
+  await check('各部位週訓練量總覽依未存草稿即時更新，展開狀態保留；7 天與 320 寬不溢出', () => fresh(async () => {
     await load(trainedState(0, 1));
     await tab('plan');
     const total = () => evaluate("Number(document.querySelector('#plan-overview tfoot tr td:last-child').textContent)");
@@ -115,21 +116,23 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     const state = trainedState(0, 1);
     await load(state);
     const [card, removed] = plan(state)[0].items, name = item => state.exercises.find(move => move.id === item.exerciseId).name;
-    await tab('history'); await click('[data-action=open-history-ai]');
-    assert.match(await evaluate("document.querySelector('#weekly-markdown').value"), /## 課表修改的回覆格式[^]*【課表修改】[^]*【結束】\n$/);
-    assert.match(await evaluate("document.querySelector('#plan-markdown').value"), /【結束】\n$/);
-    await fill('#plan-reply', '沒有要改的內容');
-    await click('[data-action=show-plan-reply]');
-    assert.equal(await evaluate("document.querySelector('#exercise-dialog').open"), false);
-    await fill('#plan-reply', `好的。\n【課表修改】\n訓練一｜${name(card)}｜2×6｜重量不變\n訓練一｜刪除｜${name(removed)}\n訓練一｜新增｜繩索下壓｜3×10｜20 kg\n訓練一｜不存在的動作｜3×8\n【結束】`);
-    await click('[data-action=show-plan-reply]');
+    assert.match(await exportReport(), /## 回覆方式[^]*【課表修改】[^]*【結束】\n$/);
+    await click('[data-action=copy-plan]');
+    await waitFor("/【結束】\\n$/.test(document.querySelector('#plan-markdown').value)");
+    await pasteReply('沒有要改的內容');
+    assert.match(await text('#plan-reply-input [data-dialog-error]'), /找不到課表修改/, '錯誤寫在彈窗裡');
+    await pasteReply('這週不用修改。');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.equal(await text('#notice'), 'AI 認為這次不用修改課表。');
+    await pasteReply(`好的。\n【課表修改】\n訓練一｜${name(card)}｜2×6｜重量不變\n訓練一｜刪除｜${name(removed)}\n訓練一｜新增｜繩索下壓｜3×10｜20 kg\n訓練一｜不存在的動作｜3×8\n【結束】`);
     await waitFor("document.querySelector('#plan-reply-form')");
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.reply-change input')].map(input => [input.checked, input.disabled])"), [[true, false], [true, false], [true, false], [false, true]]);
     assert.match(await text('.reply-change.failed'), /這天沒有這個動作/);
     await screenshot('plan-reply.png');
     await click('#plan-reply-form [data-action=close-dialog]');
-    assert.equal(await evaluate("document.querySelector('#plan-reply').value.includes('繩索下壓')"), true);
-    await click('[data-action=show-plan-reply]');
+    await click('[data-action=import-plan-reply]');
+    assert.equal(await evaluate("document.querySelector('#plan-reply').value.includes('繩索下壓')"), true, '取消後貼過的內容還在');
+    await click('#plan-reply-input [type=submit]');
     await evaluate("document.querySelectorAll('.reply-change input')[1].click()");
     assert.equal(await text('#plan-reply-form [type=submit]'), '套用 2 項');
     await click('#plan-reply-form [type=submit]');
