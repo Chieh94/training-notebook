@@ -32,6 +32,7 @@ import { checkUsability } from '../tests/usability-browser.mjs';
 import { checkFiveFeatures } from '../tests/five-features-browser.mjs';
 import { checkSecondRound } from '../tests/second-round-browser.mjs';
 import { checkPlansAndTargets } from '../tests/plans-targets-browser.mjs';
+import { checkPlanTemplates } from '../tests/plan-templates-browser.mjs';
 import { checkDayNames } from '../tests/day-names-browser.mjs';
 import { checkThirdRound } from '../tests/third-round-browser.mjs';
 import { checkUsageFixes } from '../tests/usage-fixes-browser.mjs';
@@ -56,6 +57,8 @@ if (!executable) throw new Error('請設定 BROWSER_PATH 指向已安裝的 Chro
 let updateVersion = false;
 let shortcutShareFixture = null;
 let blockFigureRequests = false;
+// 既有檢查以重量留白的舊預設課表編寫；檢查內建課表時才改用正式的起始資料。
+let blankStart = true;
 const progressWorker = createUpdateFixture();
 const updateRequests = [];
 const server = createServer({ transform(name, data) {
@@ -63,6 +66,8 @@ const server = createServer({ transform(name, data) {
   const testVersion = progressWorker.transform(name, data);
   if (testVersion) return testVersion;
   if (blockFigureRequests && name.startsWith('figures/')) throw new Error('動作圖離線驗收已斷開圖檔來源');
+  if (name === 'src/app.mjs' && blankStart) data = Buffer.from(data.toString()
+    .replaceAll('createStartState(localDate())', 'core.createState(localDate())').replace('let planChoiceDone = false;', 'let planChoiceDone = true;').replace('rememberPlanChoice(false); return', 'return'));
   if (name === 'src/app.mjs' && shortcutShareFixture !== null) {
     return data.toString().replace(/^const SHORTCUT_SHARE_URL = .*;$/m, `const SHORTCUT_SHARE_URL = ${JSON.stringify(shortcutShareFixture)};`);
   }
@@ -331,9 +336,9 @@ try {
       await send('Target.closeTarget', { targetId }, null);
     }
   }
-  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、units、cards、login、main 十部分互不相依，可同時各跑一份。
+  // 不設 BROWSER_CHECK_PART 時全部依序執行；archive、tabs、rescue、speed、usability、features、templates、units、cards、login、main 十一部分互不相依，可同時各跑一份。
   const part = process.env.BROWSER_CHECK_PART;
-  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'units', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
+  if (part && !['archive', 'tabs', 'rescue', 'speed', 'usability', 'features', 'templates', 'units', 'cards', 'login', 'main'].includes(part)) throw new Error(`沒有這個檢查部分：${part}`);
   const runs = name => !part || part === name;
   cloudFixture = createCloudFixture(origin + '/');
   if (runs('archive')) await checkArchiveSafety({ check, fresh, evaluate, send, click, fill, waitFor, saved, readState, screenshot });
@@ -353,6 +358,10 @@ try {
     await checkThirdRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkDayNames({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkUsageFixes({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+  }
+  if (runs('templates')) {
+    blankStart = false;
+    try { await checkPlanTemplates({ check, fresh, evaluate, send, click, waitFor, readState, screenshot, fixture: cloudFixture }); } finally { blankStart = true; }
   }
   if (runs('units')) await checkUnitFix({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   if (runs('cards')) {

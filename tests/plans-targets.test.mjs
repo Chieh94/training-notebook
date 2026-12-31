@@ -52,16 +52,16 @@ test('備用課表：以前的版本、週報與課表匯出都只看同一份�
   state = train(state, '2026-11-06', 1, 'c');
   assert.match(core.exportPlan(state), /目前課表「出差」/);
   const week = core.exportWeekly(state, '2026-11-06', '2026-11-06');
-  assert.match(week, /2026-11-02 「平常」/);
+  assert.match(week, /2026-11-02 「標準」/);
   assert.match(week, /2026-11-06 「出差」/);
   assert.deepEqual(core.weeklySummary(state, '2026-11-06', '2026-11-06').missingDays, [2, 3, 4], '另一份的訓練日不算這一份練過');
-  assert.doesNotMatch(core.exportWeekly(twoPlans(), '2026-11-04', '2026-11-04'), /「平常」/);
+  assert.doesNotMatch(core.exportWeekly(twoPlans(), '2026-11-04', '2026-11-04'), /「標準」/);
 });
 
 test('備用課表：改名、刪除、同名與正在使用的限制；刪除後紀錄仍認得名稱', () => {
   let state = train(copyPlan(twoPlans(), '出差', '2026-11-05'), '2026-11-06', 1, 'c');
   assert.throws(() => copyPlan(state, '出差', '2026-11-06'));
-  assert.throws(() => copyPlan(state, '平常', '2026-11-06'));
+  assert.throws(() => copyPlan(state, '標準', '2026-11-06'));
   assert.throws(() => copyPlan(state, '  ', '2026-11-06'));
   assert.throws(() => removePlan(state, 'plan-2'));
   state = renamePlan(state, 'plan-2', '旅館');

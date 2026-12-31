@@ -7,7 +7,7 @@ export const PLAN_NAME_LENGTH = 30;
 function cleanName(state, name, own) {
   const text = String(name ?? '').trim().slice(0, PLAN_NAME_LENGTH);
   if (!text) throw new Error(t('請填課表名稱'));
-  if (planList(state).some(plan => plan.id !== own && (plan.name || t('平常')) === text)) throw new Error(t('已經有這個名稱的課表'));
+  if (planList(state).some(plan => plan.id !== own && (plan.name || t('標準')) === text)) throw new Error(t('已經有這個名稱的課表'));
   return text;
 }
 const withPlans = (state, plans) => ({ ...state, schemaVersion: Math.max(state.schemaVersion, PLANS_VERSION), plans });

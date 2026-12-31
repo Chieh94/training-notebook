@@ -22,6 +22,7 @@ import { exerciseFigure } from './exercise-figures.mjs';
 import { chartSince, featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
 import { archivedRecordRows } from './archive.mjs';
 import { activePlanId, hasPlans, planList, planProgram, sessionPlans } from './plans.mjs';
+import { TEMPLATES, addTemplatePlan, createStartState, needsPlanChoice, startWithTemplate, templateDayCount, templateSetCount } from './plan-templates.mjs';
 import { PLAN_NAME_LENGTH, copyPlan, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
 import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
@@ -1295,7 +1296,7 @@ function renderPlanOverview() {
     ${durations.some(minutes => minutes != null) ? `<tr class="durations"><th scope="row">${t('上次時長（分）')}</th>${cells(durations)}<td></td></tr>` : ''}</tfoot></table></details>`;
 }
 // 備用課表：同時只用一份，各自記住練到第幾天。
-const planLabel = (plan = planList(state).find(entry => entry.id === activePlanId(state))) => plan?.name || t('平常');
+const planLabel = (plan = planList(state).find(entry => entry.id === activePlanId(state))) => plan?.name || t('標準');
 const planNameOf = planId => planLabel(state.plans?.find(plan => plan.id === planId));
 const sessionPlanName = session => planNameOf(sessionPlans(state)(session));
 const sessionPlanLabel = session => hasPlans(state) ? `${sessionPlanName(session)} · ` : '';
@@ -1315,7 +1316,35 @@ function showPlans() {
       return `<div class="version-row plan-option"><button type="button" class="plan-pick" ${current ? 'aria-current="true" data-action="close-dialog"' : `data-action="switch-plan" data-id="${esc(plan.id)}"`}><span>${text}</span>${current ? `<span class="plan-check" aria-label="${t('目前')}">✓</span>` : ''}</button>
         <button type="button" class="quiet plan-edit" data-action="edit-plan-name" data-id="${esc(plan.id)}" aria-label="${esc(t('{name}：改名或刪除', { name: planLabel(plan) }))}">✎</button></div>`;
     }).join('')}</div>
-    <button type="button" class="wide-button" data-action="new-plan">${t('＋ 複製目前課表成新的一份')}</button>`;
+    <button type="button" class="wide-button" data-action="new-plan">${t('＋ 複製目前課表成新的一份')}</button>
+    <button type="button" class="wide-button" data-action="plan-templates">${t('＋ 加入內建課表')}</button>`;
+  showDialog(dialog);
+}
+const PLAN_CHOICE_KEY = 'training-notebook-plan-choice';
+let planChoiceDone = false;
+function rememberPlanChoice(done = true) {
+  planChoiceDone = done;
+  try { done ? localStorage.setItem(PLAN_CHOICE_KEY, '1') : localStorage.removeItem(PLAN_CHOICE_KEY); } catch { /* 私密模式只記到關閉頁面。 */ }
+}
+// 全新資料第一次要看課表或開始訓練時先選一份；登入還在讀雲端時不問，免得蓋過帳號裡的課表。
+function askPlanChoice() {
+  let asked = planChoiceDone;
+  try { asked ||= localStorage.getItem(PLAN_CHOICE_KEY) === '1'; } catch { /* 同上 */ }
+  const reading = cloudApi.getSession() ? starting || !syncController?.getSnapshot().lastSyncedAt : starting && googleExchange;
+  if (asked || reading || dialog.open || !needsPlanChoice(state)) return false;
+  showPlanTemplates(true);
+  return true;
+}
+function showPlanTemplates(first = false) {
+  modalContext = { type: 'plan-templates', first };
+  dialog.innerHTML = `${closeButton()}
+    <h2 id="exercise-dialog-title">${t(first ? '先選一份課表' : '內建課表')}</h2><div class="version-list">${Object.entries(TEMPLATES).map(([key, { name, hint }]) => {
+      const title = hint ? t('{name}（{hint}）', { name: t(name), hint: t(hint) }) : t(name);
+      const line = [dayCount(templateDayCount(key)), t('{count} 組', { count: templateSetCount(key) }), key === 'advanced' && t('重量自填')].filter(Boolean).join(' · ');
+      return `<div class="version-row plan-option"><button type="button" class="plan-pick" data-action="pick-template" data-id="${key}"><span><b>${esc(title)}</b><small>${esc(line)}</small></span></button></div>`;
+    }).join('')}</div>
+    ${first ? cloudApi.getSession() ? '' : `<button type="button" class="wide-button" data-action="cloud-google">${t('用 Google 登入')}</button>`
+      : `<div class="actions end"><button type="button" data-action="choose-plan">${t('返回')}</button></div>`}`;
   showDialog(dialog);
 }
 function showPlanName(planId = null) {
@@ -3466,12 +3495,14 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('button, [data-action="chart-point"]'); if (!button || !state) return;
   try {
     if (button.dataset.action === 'cloud-sync' && profileHasEdits()) { notify('請先儲存這一頁'); return; }
+    // 從三選一登入時先收起彈窗，不算已選過；帳號裡沒有課表的人回來仍會再問。
+    if (button.dataset.action === 'cloud-google' && dialog.contains(button)) { modalContext = null; dialog.close(); }
     if (button.dataset.action === 'cloud-google' && pendingInputMessage()) {
       notify('請先儲存目前的修改，再用 Google 登入。', true); return;
     }
     if (button.dataset.action === 'cloud-google') rememberLoginPage(Boolean(button.closest('#home-login')));
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; aiView = null; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); if (tab === 'plan') askPlanChoice(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (button.dataset.progressionPath) {
       if (button.getAttribute('aria-pressed') !== 'true') selectProgressionPath(button.form, button.dataset.progressionPath);
@@ -3479,6 +3510,12 @@ document.addEventListener('click', async event => {
     }
     if (action === 'choose-plan') { showPlans(); return; }
     if (action === 'new-plan') { showPlanName(); return; }
+    if (action === 'plan-templates') { showPlanTemplates(); return; }
+    if (action === 'pick-template') {
+      if (modalContext.first) await changePlans(source => startWithTemplate(source, id, localDate()), '已選好課表');
+      else if (planEditsDropped()) await changePlans(source => addTemplatePlan(source, id, localDate()), '已加入，正在使用這一份。');
+      return;
+    }
     if (action === 'edit-plan-name') { showPlanName(id); return; }
     if (action === 'switch-plan') {
       if (planEditsDropped()) await changePlans(source => switchPlan(source, id, localDate()), '已切換課表');
@@ -3638,7 +3675,7 @@ document.addEventListener('click', async event => {
     if (action === 'ask-delete-point') { askDeletePoint(); return; }
     if (action === 'delete-point') { await deletePoint(); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
-    if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); }
+    if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); askPlanChoice(); }
     if (action === 'exercise-list' || action === 'choose-plan-exercise') {
       startExerciseList(action === 'choose-plan-exercise');
       render(); scroller.scrollTo(0, 0);
@@ -4022,6 +4059,7 @@ function dialogBusy() {
 }
 dialog.addEventListener('cancel', event => { if (dialogBusy()) event.preventDefault(); });
 dialog.addEventListener('close', () => {
+  if (modalContext?.type === 'plan-templates' && modalContext.first) rememberPlanChoice();
   const opener = document.activeElement;
   if (tab === 'profile' && opener?.matches('[data-action="progression-defaults"]') && !document.documentElement.classList.contains('keyboard-focus')) {
     opener.blur();
@@ -4109,6 +4147,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'start-form') {
       // P318：訓練日期最晚是實際今天，直接塞值也擋下。
       if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
+      if (askPlanChoice()) return;
       weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); activeSession.rows = fillDropsFromPrevious(activeSession); startedAs = JSON.stringify(activeSession); render(); }
     if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
     if (form.id === 'exercise-match-form') {
@@ -4580,7 +4619,7 @@ async function initialize() {
     // 在背景的分頁也先換上最新資料；同步狀態等回到這一頁再更新。
     store.subscribe(() => { if (!starting) void readOtherTabs(); scheduleResume(false, true); });
     storagePersistence().then(updatePersistence);
-    const initial = await store.initialize(core.createState(localDate()));
+    const initial = await store.initialize(createStartState(localDate()));
     startup?.mark('database');
     state = base = initial.state;
     // 還有其他分頁開著時，倒數由那一頁負責，不重複接續。
@@ -4608,7 +4647,7 @@ async function initialize() {
     }
     let lastPushAccount;
     syncController = createSyncController({
-      store, api: cloudApi, createDefaultState: () => core.createState(localDate()),
+      store, api: cloudApi, createDefaultState: () => { rememberPlanChoice(false); return createStartState(localDate()); },
       onFirstLogin: () => progress.open('login'),
       beforeLogout: () => restPush.disable(),
       beforeReplace: async () => {
