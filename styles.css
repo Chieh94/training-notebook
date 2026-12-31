@@ -1117,13 +1117,13 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   #rest-bar:not(.inline-rest) #rest-push-state { display: none; }
 }
 
-/* 課表總覽、長期回顧、改做、貼回課表修改 */
+/* 課表總覽、圖表期間、改做、貼回課表修改 */
 #main #plan-overview { margin: 0; padding: 0 12px; border-radius: 10px; }
 #plan-overview > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #plan-overview > summary::after { content: '⌄'; color: var(--muted); }
 #plan-overview[open] > summary::after { content: '⌃'; }
 #plan-overview > summary small { margin-inline-start: auto; color: var(--muted); font-weight: 450; }
-.count-table, .review-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.count-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .count-table { margin-bottom: 10px; font-size: .88rem; }
 .count-table :is(th, td) { padding: 7px 1px; text-align: center; border-top: 1px solid var(--line); font-weight: 450; }
 .count-table thead th { border-top: 0; color: var(--muted); font-size: .76rem; }
@@ -1147,16 +1147,13 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .version-row b, .version-row small { display: block; }
 .version-row small { color: var(--muted); font-weight: 450; }
 .reply-change.plain { grid-template-columns: minmax(0, 1fr); }
-.review-weeks { grid-template-columns: repeat(3, 1fr); margin: 12px 0 8px; }
-.review-table { table-layout: fixed; font-size: .84rem; }
-.review-table :is(th, td) { padding: 9px 4px 9px 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); font-weight: 450; overflow-wrap: anywhere; }
-.review-table thead th { color: var(--muted); font-size: .76rem; }
-.review-table tbody th { font-weight: 650; }
-.review-table :is(th, td):first-child { width: 28%; }
-.review-table :is(th, td):last-child { width: 9%; padding-inline-end: 0; text-align: end; }
-.review-table small { display: block; color: var(--muted); font-size: .74rem; font-weight: 450; }
-.review-card details > summary { padding: 12px 0; cursor: pointer; }
-.review-card > .primary { width: 100%; margin-top: 8px; }
+.review-weeks { grid-template-columns: repeat(4, 1fr); margin: 0 0 8px; }
+.review-weeks button { padding-inline: 4px; }
+.copy-review { width: 100%; margin-bottom: 14px; }
+.chart-metric { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.chart-metric button { padding-inline: 4px; font-size: .9rem; }
+.chart-scroll.fitted svg { display: block; width: 100%; height: auto; }
+#chart-point-dialog .actions { justify-content: space-between; }
 .swap-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin: 6px 0; padding: 0 4px 0 12px; border-radius: 10px; background: var(--pale); font-size: .9rem; }
 .swap-note button { border: 0; background: none; color: var(--green); }
 #swap-choices { margin: 10px 0; }
@@ -1206,9 +1203,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .target-row div > .muted { font-weight: 450; }
 .target-row small { margin-inline-start: 6px; color: var(--muted); font-weight: 450; }
 .target-row button { flex: none; }
-.target-reached, .review-table .review-target { color: #3d7a4e; }
-.review-table .review-target { font-weight: 650; }
-.review-target span { display: inline-block; white-space: nowrap; }
+.target-reached { color: #3d7a4e; }
 .target-history { margin: 14px 0 0; padding: 0; list-style: none; }
 .target-history li { display: flex; align-items: center; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .target-history span { color: #3d7a4e; font-weight: 650; }
@@ -1274,7 +1269,7 @@ html[data-theme=dark] { color-scheme: dark; --ink: #eef2ee; --muted: #a3ada6; --
 :where(html[data-theme=dark]) .session-row button.confirm {background:transparent;border-color:#6c786f;color:transparent}
 :where(html[data-theme=dark]) .session-row.done button.confirm {color:#0c2015}
 :where(html[data-theme=dark]) .set-number .pr-badge, :where(html[data-theme=dark]) .session-target, :where(html[data-theme=dark]) .reply-change .near-load {color:#e8bd6a}
-:where(html[data-theme=dark]) .session-target.target-reached, :where(html[data-theme=dark]) .target-reached, :where(html[data-theme=dark]) .review-table .review-target, :where(html[data-theme=dark]) .target-history span, :where(html[data-theme=dark]) .summary-targets {color:#9fd6aa}
+:where(html[data-theme=dark]) .session-target.target-reached, :where(html[data-theme=dark]) .target-reached, :where(html[data-theme=dark]) .target-history span, :where(html[data-theme=dark]) .summary-targets {color:#9fd6aa}
 :where(html[data-theme=dark]) .set-editor, :where(html[data-theme=dark]) .progression-switch, :where(html[data-theme=dark]) .badge.subtle {background:#1c211e;border-color:var(--line)}
 :where(html[data-theme=dark]) .plan-grid .field input, :where(html[data-theme=dark]) .set-rack-field input {background:#232926}
 :where(html[data-theme=dark]) .badge.complete {background:#1f3a28;color:#b9e3c1}

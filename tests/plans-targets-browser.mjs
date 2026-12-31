@@ -107,7 +107,6 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     assert.equal(await count('.chart-target.reached'), 1);
     assert.match(await evaluate("document.querySelector('.chart-target text').textContent"), /✓ 目標 85 kg × 3/);
     assert.match(await text(button), /填下一個目標/);
-    assert.match(await text('.review-target'), /✓ 目標 85 kg × 3/);
     await show('target-reached.png');
     await set(90, 3);
     assert.equal(await count('.chart-target:not(.reached)'), 1);

@@ -53,7 +53,7 @@ function chartScene() {
   const dates = ['2026-12-01', '2026-12-05', '2026-12-10', '2026-12-15', '2026-12-20'].map((date, index) =>
     `<text class="chart-date" x="${points[index][0]}" y="176" text-anchor="middle">${formatDate(date, { short: true, year: false })}</text>`).join('');
   return scene(phone(`<div class="guide-panel"><h3>${t('低背槓深蹲')}</h3>
-    <div class="guide-segments"><span class="guide-primary">${t('訓練使用重量')}</span><span>${t('總訓練量')}</span></div>
+    <div class="guide-segments"><span class="guide-primary">${t('訓練重量')}</span><span>${t('推估 PR')}</span><span>${t('總訓練量')}</span></div>
     <svg viewBox="0 0 320 188"><line class="chart-axis" x1="14" x2="306" y1="156" y2="156"/>
       <polyline class="chart-line" points="${points.map(([x, y]) => `${x},${y}`).join(' ')}"/>${marks}
       <text class="chart-extreme" x="28" y="146" text-anchor="middle">65</text><text class="chart-extreme" x="292" y="24" text-anchor="middle">80</text>${dates}</svg>

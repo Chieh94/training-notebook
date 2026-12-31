@@ -85,7 +85,8 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - `src/progression.mjs`、`src/progression-ui.mjs`：升降重計算與畫面。
 - `src/sync.mjs`、`src/supabase.mjs`、`src/merge.mjs`：雲端同步、登入與 API、兩分頁合併。
 - `src/retention.mjs`、`src/archive.mjs`：一年前訓練的每週摘要與舊課表版本清理。
-- `src/plan-import.mjs`、`src/plan-overview.mjs`、`src/review.mjs`：貼回 AI 的課表修改、課表總覽、長期回顧。
+- `src/plan-import.mjs`、`src/plan-overview.mjs`、`src/review.mjs`：貼回 AI 的課表修改、課表總覽、訓練回顧的複製內容。
+- `src/estimate.mjs`：推估 PR（單次最大重量）。
 - `src/wake-lock.mjs`：訓練中螢幕不關；預設關閉，只存在這台裝置。
 - `src/drafts.mjs`、`src/rescue.mjs`：未存草稿與資料讀不出來時的救援畫面。
 - `src/library.mjs`、`src/exercise-figures.mjs`：動作庫與動作圖。

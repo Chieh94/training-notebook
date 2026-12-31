@@ -1,9 +1,10 @@
-import { bestResults, countedByDate, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
+import { bestResults, bodyweightPoints, countedByDate, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
 
 import { inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { expandArchive } from './archive.mjs';
+import { bestEstimate, bodyweightLookup } from './estimate.mjs';
 
 function pointRange(points) {
   if (!points.length) return { min: 0, max: 0 };
@@ -74,20 +75,24 @@ export function sessionChartPoints(sessions, records = personalRecords(sessions)
   return entries;
 }
 
-export function historyCharts(sessions, archive = null) {
+export function historyCharts(sessions, archive = null, weights = null) {
   const charts = new Map();
   const archived = expandArchive(archive);
   const bodyweights = archived.bodyweights.filter(entry => entry.value > 0).map(entry => ({ sessionId: `archive-${entry.date}`, date: entry.date, value: entry.value, archived: true }));
   for (const session of countedByDate(sessions)) {
     if (session.bodyweight > 0) bodyweights.push({ sessionId: session.id, date: session.date, value: session.bodyweight });
   }
+  const bodyweightAt = bodyweightLookup(weights ?? bodyweights);
   const records = personalRecords(sessions, archived.records);
   for (const { exerciseId, name, line: meta, point } of [...archived.points, ...sessionChartPoints(sessions, records)]) {
     let chart = charts.get(exerciseId);
     if (!chart) { chart = { exerciseId, name, series: new Map() }; charts.set(exerciseId,chart); }
     let line = chart.series.get(meta.key);
     if (!line) { line = { ...structuredClone(meta), points: [] }; chart.series.set(meta.key,line); }
-    line.points.push(point);
+    if (!meta.volume) { line.points.push(point); continue; }
+    // 封存的摘要只留一組，用那一組推估。
+    const best = bestEstimate(point.rows.length ? point.rows : [point.row], bodyweightAt(point.date));
+    line.points.push({ ...point, estimate: best?.value ?? null, estimateRow: best?.row ?? null });
   }
   const result = [...charts.values()].map(chart => ({ ...chart, series: [...chart.series.values()].map(line =>
     ({ ...line, ...pointRange(line.points.filter(point => point.value != null)) })) }));
@@ -101,8 +106,16 @@ export function metricSeries(line, metric) {
   return { ...line, unit: metric === 'volume' ? line.unit + '·次' : line.unit, points, ...pointRange(points.filter(point => point.value != null)) };
 }
 
+// 只留期間內的點；full 保留整條線，供目標與「比上次」使用。
+export function chartSince(chart, start) {
+  return { ...chart, full: chart, series: chart.series.map(line => {
+    const points = line.points.filter(point => point.date >= start);
+    return { ...line, points, ...pointRange(points.filter(point => point.value != null)) };
+  }).filter(line => line.points.length) };
+}
+
 export function historyChartCandidates(state, nameOf = move => move.name) {
-  const byId = new Map(historyCharts(state.sessions, state.archive).map(chart => [chart.exerciseId, chart]));
+  const byId = new Map(historyCharts(state.sessions, state.archive, bodyweightPoints(state)).map(chart => [chart.exerciseId, chart]));
   const candidates = [];
   for (const move of state.exercises) {
     const chart = byId.get(move.id);

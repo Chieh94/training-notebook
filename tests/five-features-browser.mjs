@@ -145,9 +145,9 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     assert.deepEqual(next.at(-1).sets.map(set => [set.value, set.weight]), [[10, 20], [10, 20], [10, 20]]);
   }));
 
-  await check('長期回顧切換週數、保留展開、複製給 AI；三語與 320 寬不溢出', () => fresh(async () => {
+  await check('圖表期間切換週數、複製訓練回顧資訊；三語與 320 寬不溢出', () => fresh(async () => {
     await tab('history');
-    assert.equal(await evaluate("document.querySelector('.review-card')"), null);
+    assert.equal(await evaluate("document.querySelector('.review-weeks')"), null);
     const state = trainedState(0, 1), source = state.sessions[0];
     const dates = [await moved(-70), await moved(-20), await moved(-1)];
     state.sessions = dates.map((date, index) => ({ ...structuredClone(source), id: `review-${index}`, date, ended: true }));
@@ -157,16 +157,22 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await tab('history');
     const pressed = () => evaluate("document.querySelector('.review-weeks [aria-pressed=true]').dataset.weeks");
     assert.equal(await pressed(), '8');
-    await click('#review-muscles summary');
     await click('[data-action=review-weeks][data-weeks="12"]');
     assert.equal(await pressed(), '12');
-    assert.equal(await evaluate("document.querySelector('#review-muscles').open"), true);
+    // 選的週數整段塞進畫面，只畫範圍內的點；「全部」才左右滑。
+    assert.equal(await evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth <= box.clientWidth)"), true);
+    const drawn = () => evaluate("document.querySelector('.history-chart').querySelectorAll('.chart-point').length");
+    assert.equal(await drawn(), 3);
+    await click('[data-action=review-weeks][data-weeks="8"]');
+    assert.equal(await drawn(), 2);
+    await click('[data-action=review-weeks][data-weeks="12"]');
     await evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedReview = value; } } })");
     await click('[data-action=copy-review]');
     await waitFor('window.copiedReview');
     const copied = await evaluate('window.copiedReview');
-    assert.match(copied, /^# 長期回顧：最近 12 週[^]*共 3 次訓練/);
-    assert.doesNotMatch(copied, /1RM/);
+    assert.match(copied, /^# 訓練回顧：最近 12 週[^]*共 3 次訓練/);
+    assert.match(copied, /\| 推估 PR 期初 \| 推估 PR 期末 \|/);
+    assert.match(copied, /## 各肌群平均每週組數/);
     try {
       await width(320);
       for (const lang of ['en', 'ja', 'zh-Hant']) {

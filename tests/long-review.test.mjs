@@ -27,9 +27,12 @@ test('期初與期末取期間內第一次與最後一次的最佳組，PR 沿�
     ['2026-11-02', 100, '2026-12-22', 105, 2, 3, true]);
   assert.equal(longReview(state, { weeks: 4, today: '2026-12-24' }).moves[0].last, null);
   const text = reviewMarkdown(review);
-  assert.match(text, /最近 8 週/);
-  assert.match(text, /100 kg × 5[^|]*（2026-11-02） \|[^|]*105 kg × 5[^|]*（2026-12-22） \| 3 \| 2 \|/);
-  assert.doesNotMatch(text, /1RM|建議/);
+  assert.match(text, /^# 訓練回顧：最近 8 週/);
+  const all = longReview(state, { weeks: 0, today: '2026-12-24' });
+  assert.deepEqual([all.start, all.count, all.moves[0].first.date, all.archived], ['2026-10-05', 4, '2026-10-05', false]);
+  assert.match(reviewMarkdown(all), /^# 訓練回顧：全部紀錄\n\n2026-10-05～2026-12-24，共 4 次訓練/);
+  assert.match(text, /100 kg × 5[^|]*（2026-11-02） \|[^|]*105 kg × 5[^|]*（2026-12-22） \| 120 kg（2026-11-02） \| 123.9 kg（2026-12-22） \| 3 \| 2 \|/);
+  assert.doesNotMatch(text, /建議/);
 });
 
 test('肌群平均只算完整的週，本週與開始記錄前的週不算', () => {

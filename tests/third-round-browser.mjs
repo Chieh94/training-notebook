@@ -59,6 +59,7 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     state.profile.historyChartIds = [bench.id, pull.id];
     await load(state);
     await tab('history');
+    await click('[data-action=review-weeks][data-weeks="0"]');
     const latest = () => evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth > box.clientWidth && box.scrollLeft + box.clientWidth >= box.scrollWidth - 1)");
     assert.equal(await latest(), true);
     await click('[data-action=chart-metric][data-metric=volume]');
@@ -78,6 +79,54 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
       await click('[data-action=close-chart]');
     }
     await narrow(async lang => { await pageFits(lang); assert.equal(await latest(), true, lang); });
+  }));
+
+  await check('點資料點刪除：只刪那個動作並重算，10 秒內可復原；只剩這個動作時整場刪除；推估 PR 圖', () => fresh(async () => {
+    const state = trainedState(0, 6), bench = state.exercises.find(move => move.name === '槓鈴臥推');
+    state.profile.historyChartIds = [bench.id];
+    const own = state.sessions.filter(session => session.rows.some(row => row.exercise.id === bench.id)), wrong = own[0], alone = own.at(-1);
+    for (const row of wrong.rows) if (row.exercise.id === bench.id) { row.actual.weight = 750; row.weightInterpretation.effectiveWeight = 750; }
+    for (const row of alone.rows) if (row.exercise.id !== bench.id) { row.confirmed = false; row.confirmedAt = null; row.actual.value = null; }
+    await load(state);
+    await tab('history');
+    const points = () => count('.history-chart .chart-point'), before = await points();
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.chart-metric button')].map(button => button.innerText)"), ['訓練重量', '推估 PR', '總訓練量']);
+    await click('[data-metric=estimate]');
+    assert.equal(await points(), before);
+    assert.equal(await count('.history-chart .pr-star'), 0, '推估圖不標實際 PR');
+    await click('[data-metric=highest]');
+    const open = async last => {
+      await evaluate(`[...document.querySelectorAll('.chart-point')].at(${last ? -1 : 0}).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+      await waitFor("document.querySelector('#chart-point-dialog').open");
+    };
+    await narrow(async lang => {
+      await open(false); assert.equal(await fits('#chart-point-dialog'), true, lang);
+      await click('[data-action=ask-delete-point]'); assert.equal(await fits('#chart-point-dialog'), true, lang);
+      await click('[data-action=close-chart]'); await pageFits(lang);
+    });
+    assert.equal(await count('#chart-point-dialog input'), 0, '不提供修改');
+    const original = await readState();
+    await open(false);
+    assert.match(await text('#chart-point-dialog'), /750 kg[^]*推估 PR/);
+    await click('[data-action=ask-delete-point]');
+    assert.match(await text('#chart-point-dialog'), /槓鈴臥推，共 \d 組[^]*同一天的其他紀錄會保留/);
+    assert.deepEqual((await readState()).sessions, original.sessions, '確認前不動資料');
+    await click('[data-action=delete-point]'); await closed(); await idle();
+    assert.equal(await points(), before - 1);
+    let saved = await readState();
+    assert.equal(saved.sessions.length, 6);
+    assert.ok(saved.sessions.find(session => session.id === wrong.id).rows.every(row => row.confirmed === (row.exercise.id !== bench.id)));
+    await screenshot('point-deleted.png');
+    await click('[data-action=undo-removal]'); await idle();
+    assert.equal(await points(), before);
+    assert.deepEqual((await readState()).sessions, original.sessions);
+    await open(true); await click('[data-action=ask-delete-point]');
+    assert.match(await text('#chart-point-dialog'), /會整場刪除/);
+    await click('[data-action=delete-point]'); await closed(); await idle();
+    saved = await readState();
+    assert.equal(saved.sessions.some(session => session.id === alone.id), false);
+    await click('[data-action=undo-removal]'); await idle();
+    assert.deepEqual((await readState()).sessions, original.sessions);
   }));
 
   await check('整份調整：先看前後差異，放進草稿後按儲存才生效', () => fresh(async () => {

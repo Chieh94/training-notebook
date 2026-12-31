@@ -19,11 +19,11 @@ import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, suggestionK
 import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
-import { featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
+import { chartSince, featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
 import { archivedRecordRows } from './archive.mjs';
 import { activePlanId, hasPlans, planList, planProgram, sessionPlans } from './plans.mjs';
 import { PLAN_NAME_LENGTH, copyPlan, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
-import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetSummary, targetsVersion, targetText } from './lift-targets.mjs';
+import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { sameData } from './merge.mjs';
@@ -41,7 +41,8 @@ import { archiveBefore } from './retention.mjs';
 import { recentSessions } from './recent-sessions.mjs';
 import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
 import { LOAD_KEYS, parsePlanReply, planReplyChanges, setWeight, withReplyFormat } from './plan-import.mjs';
-import { REVIEW_WEEKS, longReview, reviewMarkdown } from './review.mjs';
+import { ESTIMATE_MAX_REPS } from './estimate.mjs';
+import { REVIEW_WEEKS, longReview, reviewMarkdown, reviewStart } from './review.mjs';
 import { createProgress, loginDiagnostics, progressDialog } from './progress.mjs';
 
 import { settingTitles, settingsList, languageSettings, authorInfo, plateFields, profileZones, addStockInput, renderSettingForm, readProfilePatch, personalSettings, renderAiSettings, exportPreview } from './settings.mjs';
@@ -1553,7 +1554,8 @@ function renderExerciseDetail(move) {
     <button type="button" data-action="edit-exercise" data-id="${esc(move.id)}">${t('編輯動作')}</button></article>`;
 }
 function historyChartCards() {
-  displayedCharts = featuredHistoryCharts(state, chartCandidates);
+  const start = reviewStart(reviewWeeks, localDate());
+  displayedCharts = featuredHistoryCharts(state, chartCandidates).map(chart => chartSince(chart, start));
   return displayedCharts.map(renderHistoryChart).join('') || `<p class="card empty">${t(chartCandidates.size ? '按「編輯圖表」選擇要看的動作。' : '記下第一組後，這裡就有動作紀錄。')}</p>`;
 }
 // 圖表比畫面寬時，從最近一次看起。
@@ -1620,7 +1622,9 @@ function renderHistoryRow(session) {
 function renderHistory() {
   const sessions = historyOrder();
   chartCandidates = historyChartCandidates(state, displayExerciseName);
-  return renderWeek() + renderReview() + `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
+  return renderWeek() + `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
+    ${state.sessions.some(session => session.counted) ? `<div class="unit-choices review-weeks" role="group" aria-label="${t('圖表期間')}">${REVIEW_WEEKS.map(weeks => `<button type="button" data-action="review-weeks" data-weeks="${weeks}" aria-pressed="${weeks === reviewWeeks}">${weeks ? t('{count} 週', { count: weeks }) : t('全部')}</button>`).join('')}</div>
+    <button type="button" class="copy-review" data-action="copy-review">${t('複製訓練回顧資訊')}</button>` : ''}
     <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"${historyListOpen() ? ' open' : ''}><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.length ? renderHistoryFilter(sessions) : ''}<div id="history-results">${renderHistoryResults(sessions)}</div></div></details>`;
 }
 
@@ -1707,9 +1711,11 @@ function targetRow(exerciseId, series, { active, reached, best }) {
   return `<div class="target-row"><div>${status}${best ? `<span class="muted">${esc(t('目前最佳 {record}', { record: bestText(best, t) }))}</span>` : ''}</div>
     <button type="button" class="small${reached ? ' primary' : ''}" data-action="edit-target" data-id="${esc(exerciseId)}" data-series="${series}" aria-haspopup="dialog">${t(reached ? '填下一個目標' : active ? '修改目標' : '設定目標')}</button></div>`;
 }
+// 目標與「比上次」看整條線，不受選的週數影響。
+const fullLine = (chart, line) => chart.full.series.find(entry => entry.key === line?.key);
 function targetContext(exerciseId, series) {
   const chart = displayedCharts.find(entry => entry.exerciseId === exerciseId);
-  const lines = chart && targetLines(chart).find(group => group.includes(chart.series[series]));
+  const lines = chart && targetLines(chart.full).find(group => group.includes(fullLine(chart, chart.series[series])));
   if (!lines) throw new Error(t('資料已變更，請重新核對。'));
   return { chart, lines };
 }
@@ -1738,6 +1744,16 @@ async function saveTargets(change) {
 }
 // 當天最重那組的 RPE；徒手是次數最多的那組。體重圖沒有組。
 const pointRpe = point => point.row?.actual.rpe;
+const fittedChartWidth = () => matchMedia('(max-width: 680px)').matches ? Math.max(240, innerWidth - 64) : 360;
+// 第一次與最後一次的數字也標出來；和最高、最低同值或靠太近就不重複標。
+function edgeLabels(points, extrema, x) {
+  const marked = extrema.map(value => points.find(point => point.value === value));
+  const labels = [];
+  for (const point of new Set([points[0], points.at(-1)])) {
+    if (point && !extrema.includes(point.value) && [...marked, ...labels].every(other => Math.abs(x(other) - x(point)) >= 40)) labels.push(point);
+  }
+  return labels;
+}
 function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
   const metric = chartMetrics.get(chart.exerciseId) ?? 'highest';
@@ -1753,8 +1769,12 @@ function renderHistoryChart(chart, chartIndex) {
     const sessions = new Map();
     for (const { series } of entries) for (const point of series.points) sessions.set(point.sessionId, point.date);
     const dates = [...sessions].sort((a, b) => a[1].localeCompare(b[1]) || state.sessions.findIndex(session => session.id === a[0]) - state.sessions.findIndex(session => session.id === b[0]));
-    const width = Math.max(300, dates.length * 72), hasRpe = entries.some(({ series }) => series.points.some(pointRpe)), laneHeight = hasRpe ? 208 : 190, height = entries.length * laneHeight + 30;
-    const lines = targetable(sample) ? entries.map(({ index }) => chart.series[index]) : null;
+    // 選了週數就整段塞進畫面，日期與 RPE 隔幾個才標；「全部」維持固定間距，可以左右滑。
+    const fit = reviewWeeks > 0, width = fit ? fittedChartWidth() : Math.max(300, dates.length * 72);
+    const step = (width - 80) / Math.max(1, dates.length - 1), every = fit ? Math.max(1, Math.ceil(50 / step)) : 1;
+    const labelled = new Set(dates.filter((_, i) => (dates.length - 1 - i) % every === 0).map(([id]) => id));
+    const hasRpe = entries.some(({ series }) => series.points.some(pointRpe)), laneHeight = hasRpe ? 208 : 190, height = entries.length * laneHeight + 30;
+    const lines = targetable(sample) ? entries.map(({ index }) => fullLine(chart, chart.series[index])) : null;
     const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines), target = metric === 'highest' && !repsOnly(sample) ? goal?.active : null;
     const min = Math.min(...entries.map(({ series }) => series.min), ...(target ? [target.weight] : []));
     const max = Math.max(...entries.map(({ series }) => series.max), ...(target ? [target.weight] : []));
@@ -1765,7 +1785,7 @@ function renderHistoryChart(chart, chartIndex) {
       const plotted = series.points.filter(point => point.value != null);
       const segments = [[]];
       for (const point of series.points) {
-        if (point.value == null) { segments.push([]); continue; }
+        if (point.value == null) { if (metric !== 'estimate') segments.push([]); continue; }
         segments.at(-1).push(x(point.sessionId) + ',' + y(point.value));
       }
       const extrema = plotted.length ? [...new Set([series.max, series.min])] : [];
@@ -1780,23 +1800,28 @@ function renderHistoryChart(chart, chartIndex) {
           const point = series.points.find(point => point.value === value);
           return `<text class="chart-extreme" data-value="${value}" x="${x(point.sessionId)}" y="${y(value) + (value === series.max ? -17 : 24)}" text-anchor="middle">${value}</text>`;
         }).join('')}
+        ${fit ? edgeLabels(plotted, extrema, point => x(point.sessionId)).map(point => `<text class="chart-extreme" data-value="${point.value}" x="${x(point.sessionId)}" y="${y(point.value) - 17}" text-anchor="middle">${point.value}</text>`).join('') : ''}
         ${series.points.map((point, pointIndex) => {
+          if (point.value == null && metric === 'estimate') return '';
           const cx = x(point.sessionId), cy = point.value == null ? top+125 : y(point.value);
-          const marker = point.isPR
+          const marker = point.isPR && metric !== 'estimate'
             ? `<path class="pr-star" transform="translate(${cx} ${cy})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
             : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="5"/>`;
-          const detail = `${formatDate(point.date)} ${chart.name} ${label} ${core.formatRow(point.row, false, t)}${point.isPR ? ' PR' : ''}`;
-          return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(detail)}"><circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>${point.value == null ? `<text x="${cx}" y="${cy}" text-anchor="middle">${t('資料不完整')}</text>` : marker}</g>`;
+          const detail = `${formatDate(point.date)} ${chart.name} ${label} ${metric === 'estimate' ? `${t('推估 PR')} ${point.value} ${t(series.unit)}` : core.formatRow(point.row, false, t)}${point.isPR ? ' PR' : ''}`;
+          return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(detail)}">${step < 36 ? `<rect class="chart-hit" x="${cx - step / 2}" y="${top + 22}" width="${step}" height="138"/>` : `<circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>`}${point.value == null ? `<text x="${cx}" y="${cy}" text-anchor="middle">${step < 80 ? '–' : t('資料不完整')}</text>` : marker}</g>`;
         }).join('')}
-        ${series.points.filter(pointRpe).map(point => `<text class="chart-rpe" x="${x(point.sessionId)}" y="${top + 197}" text-anchor="middle">RPE ${pointRpe(point)}</text>`).join('')}
-        ${dates.map(([id, date]) => `<text class="chart-date" x="${x(id)}" y="${top + 180}" text-anchor="middle">${esc(getLanguage() === 'zh-Hant' ? date.slice(5) : formatDate(date, {short:true}))}</text>`).join('')}
+        ${series.points.filter(point => pointRpe(point) && labelled.has(point.sessionId)).map(point => `<text class="chart-rpe" x="${x(point.sessionId)}" y="${top + 197}" text-anchor="middle">RPE ${pointRpe(point)}</text>`).join('')}
+        ${dates.filter(([id]) => labelled.has(id)).map(([id, date]) => `<text class="chart-date" x="${x(id)}" y="${top + 180}" text-anchor="middle">${esc(getLanguage() === 'zh-Hant' ? date.slice(5) : formatDate(date, {short:true}))}</text>`).join('')}
       </g>`;
     }).join('');
     const caption = sample.volume ? (panels.size > 1 ? `<p class="hint">${esc(t(weightBasisLabel(sample.points[0].row.exercise)))} · ${esc(t(chart.series[entries[0].index].unit))}</p>` : '') : `<p class="hint">${esc(t(MODES[sample.mode]))} · ${esc(t(weightBasisLabel(sample.points[0].row.exercise)))}${sample.weightBasis === 'dumbbell' ? ' · '+t('單顆口徑') : sample.weightBasis === 'weighted' ? ' · '+t('只計外加重量') : ''}</p>`;
-    return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 ${target ? -18 : 0} ${width} ${height + (target ? 18 : 0)}" width="${width}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${lines ? targetRow(chart.exerciseId, index, goal) : ''}</section>`;
+    if (metric === 'estimate' && entries.every(({ series }) => series.points.every(point => point.value == null))) {
+      return `<section class="chart-panel">${caption}<p class="muted">${esc(t('超過 {count} 下的組不推估', { count: ESTIMATE_MAX_REPS }))}</p></section>`;
+    }
+    return `<section class="chart-panel">${caption}<div class="chart-scroll${fit ? ' fitted' : ''}" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 ${target ? -18 : 0} ${width} ${height + (target ? 18 : 0)}" width="${width}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${lines ? targetRow(chart.exerciseId, index, goal) : ''}</section>`;
   }).join('');
-  const toggle = chart.series.some(line=>line.volume) ? `<div class="unit-choices chart-metric">${[['highest','訓練使用重量'],['volume','總訓練量']].map(([key,label])=>`<button data-action="chart-metric" data-id="${esc(chart.exerciseId)}" data-metric="${key}" aria-pressed="${key===metric}">${t(label)}</button>`).join('')}</div>` : '';
-  return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${toggle}${content}</article>`;
+  const toggle = chart.series.some(line=>line.volume) ? `<div class="unit-choices chart-metric">${[['highest','訓練重量'],['estimate','推估 PR'],['volume','總訓練量']].map(([key,label])=>`<button data-action="chart-metric" data-id="${esc(chart.exerciseId)}" data-metric="${key}" aria-pressed="${key===metric}">${t(label)}</button>`).join('')}</div>` : '';
+  return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${chart.series.length ? toggle + content : `<p class="muted">${t('這段期間沒有訓練')}</p>`}</article>`;
 }
 
 function pointRows(point) {
@@ -1812,7 +1837,7 @@ function showChartPoint(element) {
   const detail = kinds.size > 1 ? `<p>${esc(t(MODES[series.mode]))} · ${esc(t(weightBasisLabel(point.row.exercise)))}</p>` : '';
   let metrics = '';
   if (series.volume) {
-    const last = series.points[Number(element.dataset.point)-1];
+    const points = fullLine(chart, series).points, last = points[points.findIndex(entry => entry.sessionId === point.sessionId) - 1];
     const change = (key,unit) => {
       const value = point[key], before = last?.[key];
       const delta = value != null && before != null ? Number((value-before).toFixed(2)) : null;
@@ -1821,13 +1846,50 @@ function showChartPoint(element) {
     };
     const volumeUnit = series.unit+'·'+t('次'), heavier = change('highest',series.unit), more = change('volume',volumeUnit);
     // 重量已在上方大字，只補和上次的差別。
-    metrics = (point.highest == null ? `<p><b>${t('訓練使用重量')}</b> ${t('資料不完整')}</p>` : heavier ? `<p>${esc(t('重量比上次 {change}',{change:heavier}))}</p>` : '')
+    metrics = (point.highest == null ? `<p><b>${t('訓練重量')}</b> ${t('資料不完整')}</p>` : heavier ? `<p>${esc(t('重量比上次 {change}',{change:heavier}))}</p>` : '')
+      +(point.estimate == null ? '' : `<p><b>${t('推估 PR')}</b> ${point.estimate} ${series.unit} <small class="muted">${esc(t('依 {record}', { record: core.formatRow(point.estimateRow, false, t) }))}${point.estimateRow.actual.rpe == null ? ` · ${t('沒填 RPE，當作做到力竭')}` : ''}</small></p>`)
       +`<p><b>${t('總訓練量')}</b> ${point.volume == null ? t('資料不完整') : point.volume+' '+volumeUnit}${more ? ' · '+more : ''}</p>`
       +`<p>${t('{count} 組',{count:point.sets ?? point.rows.length})} · ${point.reps} ${t('次')}</p>${point.archived ? `<p class="muted">${t('一年前的紀錄只保留每週摘要')}</p>` : ''}${pointRows(point)}`;
   }
   if (!series.volume && point.rows?.length > 1) metrics = pointRows(point);
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions end"><button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions between">${point.archived ? '<span></span>' : `<button type="button" class="danger" data-action="ask-delete-point">${t('刪除這筆紀錄')}</button>`}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
+  chartPoint = point.archived ? null : { sessionId: point.sessionId, rowIds: (point.rows?.length ? point.rows : [point.row]).map(row => row.id), date: point.date, name: displayExerciseName(point.row.exercise) };
   showDialog(popup);
+}
+let chartPoint = null;
+function askDeletePoint() {
+  const { sessionId, rowIds, date, name } = chartPoint, popup = document.querySelector('#chart-point-dialog');
+  const whole = !core.deleteRecordedRows(state, sessionId, rowIds).sessions.some(session => session.id === sessionId);
+  popup.innerHTML = `<h2 id="chart-point-title">${t('刪除這筆紀錄？')}</h2><p>${esc(t('{date} · {name}，共 {count} 組', { date: formatDate(date), name, count: rowIds.length }))}</p>
+    <p>${t(whole ? '這次訓練沒有其他完成的組，會整場刪除。' : '同一天的其他紀錄會保留。')}</p>
+    <div class="actions between"><button type="button" class="danger" data-action="delete-point">${t('刪除')}</button><button type="button" data-action="close-chart">${t('取消')}</button></div>`;
+  popup.querySelector('[data-action=close-chart]').focus();
+}
+async function deletePoint() {
+  const popup = document.querySelector('#chart-point-dialog');
+  if (!chartPoint || popup.inert) return;
+  const { sessionId, rowIds, date, name } = chartPoint;
+  popup.inert = true;
+  try {
+    await saveQueue.catch(() => {});
+    const previous = state, next = core.deleteRecordedRows(previous, sessionId, rowIds);
+    if (next === previous) throw new Error(t('資料已變更，請重新核對。'));
+    const refresh = () => {
+      if (activeSession || tab !== 'history') return;
+      const top = scroller.scrollTop, left = [...main.querySelectorAll('.chart-scroll')].map(box => box.scrollLeft);
+      render(); scroller.scrollTo(0, top);
+      main.querySelectorAll('.chart-scroll').forEach((box, i) => { if (left[i] != null) box.scrollLeft = left[i]; });
+    };
+    await savedOrReverted(persist(next), previous);
+    stopRestIfSessionRemoved();
+    popup.close(); chartPoint = null; refresh();
+    offerUndo('已刪除 {date} 的{name}', async () => {
+      const current = state, restored = core.restoreRecordedRows(current, sessionId, previous, next);
+      if (restored === current) return false;
+      await savedOrReverted(persist(restored), current);
+      refresh();
+    }, { date: shortDate(date), name });
+  } finally { popup.inert = false; }
 }
 function renderWeek() {
   const today = localDate();
@@ -1846,28 +1908,6 @@ function renderWeek() {
 let reviewWeeks = 8;
 function currentReview() {
   return longReview(state, { weeks: reviewWeeks, today: localDate(), featured: featuredHistoryCharts(state, chartCandidates).map(chart => chart.exerciseId) });
-}
-function renderReview() {
-  if (!state.sessions.some(session => session.counted)) return '';
-  const review = currentReview();
-  const names = new Map();
-  for (const line of review.moves) names.set(line.exercise.id, (names.get(line.exercise.id) ?? 0) + 1);
-  const goals = targetSummary(state).filter(entry => entry.active);
-  const goalOf = line => goals.filter(goal => goal.exerciseId === line.exercise.id && goal.active.weightBasis === line.exercise.weightBasis
-    && (goal.active.equipmentId ?? null) === (line.exercise.loadEquipment?.id ?? null))
-    .map(goal => `<small class="review-target">${goal.reached ? '✓ ' : ''}${esc(t('目標'))} <span>${esc(targetText(goal.active, t))}</span></small>`).join('');
-  const best = entry => entry ? `${esc(core.formatRow(entry.row, false, t, false))}${entry.row.actual.rpe == null ? '' : `<small>RPE ${entry.row.actual.rpe}</small>`}<small>${esc(shortDate(entry.date))}</small>` : '—';
-  const table = moves => `<table class="review-table"><thead><tr><th scope="col">${t('動作')}</th><th scope="col">${t('期初')}</th><th scope="col">${t('期末')}</th><th scope="col">PR</th></tr></thead><tbody>${moves.map(line =>
-    `<tr><th scope="row">${esc(displayExerciseName(line.exercise))}${names.get(line.exercise.id) > 1 ? `<small>${esc(t(weightBasisLabel(line.exercise)))}</small>` : ''}${goalOf(line)}</th><td>${best(line.first)}</td><td>${best(line.last)}</td><td>${line.prs || '–'}</td></tr>`).join('')}</tbody></table>`;
-  const times = review.times.some(line => line.featured) ? review.times.filter(line => line.featured) : review.times.slice(0, 5);
-  const featured = review.moves.filter(line => line.featured), others = review.moves.filter(line => !line.featured);
-  return `<section class="card review-card"><div class="row between"><h2 class="no-margin">${t('長期回顧')}</h2><span class="muted">${esc(shortDate(review.start))}–${esc(shortDate(review.end))}</span></div>
-    <div class="unit-choices review-weeks">${REVIEW_WEEKS.map(weeks => `<button type="button" data-action="review-weeks" data-weeks="${weeks}" aria-pressed="${weeks === reviewWeeks}">${t('{count} 週', { count: weeks })}</button>`).join('')}</div>
-    ${review.moves.length ? `${featured.length ? table(featured) : ''}${others.length ? `<details id="review-others"><summary>${t(featured.length ? '其他 {count} 個動作' : '{count} 個動作', { count: others.length })}</summary>${table(others)}</details>` : ''}
-    ${review.muscles.length ? `<details id="review-muscles"><summary>${t('各肌群平均每週組數')}</summary><table class="data-table"><tbody>${review.muscles.map(entry => `<tr><td>${esc(t(entry.muscle))}</td><td>${entry.average}</td></tr>`).join('')}</tbody></table></details>` : ''}
-    ${times.length ? `<details id="review-times"><summary>${t('組間時間')}</summary><table class="time-table"><thead><tr><th scope="col">${t('動作')}</th><th scope="col">${t('設定')}</th><th scope="col">${t('期初')}</th><th scope="col">${t('期末')}</th></tr></thead><tbody>${times.map(line =>
-      `<tr><th scope="row">${esc(displayExerciseName(line.exercise))}</th><td>${line.rest === null ? '–' : clockText(line.rest)}</td><td>${clockText(line.first)}</td><td>${line.last === null ? '–' : clockText(line.last)}</td></tr>`).join('')}</tbody></table></details>` : ''}
-    <button type="button" class="primary" data-action="copy-review">${t('複製給 AI')}</button>` : `<p class="muted">${t('這段期間沒有訓練')}</p>`}</section>`;
 }
 function renderShortcutActions(profile) {
   if (restPush.status().enabled) profile = { ...profile, shortcutEnabled: false };
@@ -3595,6 +3635,8 @@ document.addEventListener('click', async event => {
     if (action === 'add-dumbbell' || action === 'add-kettlebell') addStockInput(button.closest('[data-stock-kind]'));
     if (action === 'remove-dumbbell' || action === 'remove-kettlebell') button.remove();
     if (action === 'chart-point') { showChartPoint(button); return; }
+    if (action === 'ask-delete-point') { askDeletePoint(); return; }
+    if (action === 'delete-point') { await deletePoint(); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
     if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); }
     if (action === 'exercise-list' || action === 'choose-plan-exercise') {
@@ -3957,12 +3999,12 @@ document.addEventListener('click', async event => {
     if (action === 'restore-plan-version') { restorePlanVersion(); return; }
     if (action === 'show-plan-reply') { if (mayLeaveSettings()) showPlanReply(); return; }
     if (action === 'review-weeks') {
-      const open = [...main.querySelectorAll('.review-card details[open]')].map(element => element.id);
-      reviewWeeks = Number(button.dataset.weeks); render();
-      reopenDetails(open);
+      reviewWeeks = Number(button.dataset.weeks);
+      for (const choice of main.querySelectorAll('[data-action=review-weeks]')) choice.setAttribute('aria-pressed', String(choice === button));
+      main.querySelector('.history-charts').innerHTML = historyChartCards(); showLatestPoints();
       return;
     }
-    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期回顧已複製。'); return; }
+    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '訓練回顧資訊已複製。'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'open-history-ai') openAiFromHistory();
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');

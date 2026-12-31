@@ -1,11 +1,14 @@
-import { addDays, allRecords, bestResults, countedByDate, formatRow, statistics, weekStart } from './core.mjs';
+import { addDays, allRecords, bestResults, bodyweightPoints, countedByDate, formatRow, statistics, weekStart } from './core.mjs';
 import { inputWeightUnit, interpretedRow, rowMode } from './card-measures.mjs';
+import { ESTIMATE_MAX_REPS, bestEstimate, bodyweightLookup } from './estimate.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { clockText, setTimes } from './set-times.mjs';
 import { targetSummary, targetText } from './lift-targets.mjs';
 import { weightBasisLabel } from './plan-equipment.mjs';
 
-export const REVIEW_WEEKS = [4, 8, 12];
+// 0 是全部紀錄。
+export const REVIEW_WEEKS = [4, 8, 12, 0];
+export const reviewStart = (weeks, today) => weeks ? addDays(weekStart(today), -7 * (weeks - 1)) : '';
 
 // 同一動作換了記錄方式、器材或單位就分開列；左右側合併，取較好的一側。
 function lineKey(row) {
@@ -15,19 +18,26 @@ function lineKey(row) {
 
 // 只列實際數字：期間內第一次與最後一次的最佳組、PR 組數、各肌群平均每週組數。
 export function longReview(state, { weeks, today, featured = [] }) {
-  const thisWeek = weekStart(today), start = addDays(thisWeek, -7 * (weeks - 1));
-  const sessions = countedByDate(state.sessions.filter(session => session.date >= start && session.date <= today));
+  const thisWeek = weekStart(today), lower = reviewStart(weeks, today);
+  const sessions = countedByDate(state.sessions.filter(session => session.date >= lower && session.date <= today));
+  const start = lower || sessions[0]?.date || today, bodyweightAt = bodyweightLookup(bodyweightPoints(state));
   const records = allRecords(state);
   const lines = new Map(), rests = new Map();
   for (const session of sessions) {
     const rows = session.rows.map(interpretedRow);
     for (const { row } of bestResults(rows, row => [lineKey(row)])) {
       const key = lineKey(row);
-      if (!lines.has(key)) lines.set(key, { exercise: row.exercise, first: null, last: null, sessions: 0, prs: 0 });
+      if (!lines.has(key)) lines.set(key, { exercise: row.exercise, first: null, last: null, sessions: 0, prs: 0, estimates: [] });
       const line = lines.get(key), entry = { date: session.date, row };
       if (line.first) line.last = entry; else line.first = entry;
       line.exercise = row.exercise;
       line.sessions++;
+    }
+    const byLine = new Map();
+    for (const row of rows) byLine.set(lineKey(row), [...(byLine.get(lineKey(row)) ?? []), row]);
+    for (const [key, own] of byLine) {
+      const best = bestEstimate(own, bodyweightAt(session.date));
+      if (best && lines.has(key)) lines.get(key).estimates.push({ ...best, date: session.date });
     }
     for (const { exercise, rest, gap } of setTimes(session)) {
       if (gap === null) continue;
@@ -55,17 +65,20 @@ export function longReview(state, { weeks, today, featured = [] }) {
   const muscles = fullWeeks ? statistics(full).muscles.filter(entry => entry.sets)
     .map(entry => ({ muscle: entry.muscle, average: Math.round(entry.sets / fullWeeks * 10) / 10 }))
     .sort((a, b) => b.average - a.average) : [];
-  return { weeks, start, end: today, count: sessions.length, moves, times, fullWeeks, muscles, targets: targetSummary(state) };
+  return { weeks, start, end: today, archived: !weeks && Boolean(state.archive), count: sessions.length, moves, times, fullWeeks, muscles, targets: targetSummary(state) };
 }
 
 const cell = value => String(value).replace(/\|/g, '\\|').replace(/\s*[\r\n]+\s*/g, ' ');
+const estimate = entry => entry ? `${entry.value} ${entry.unit}（${entry.date}）` : '—';
 const result = entry => entry ? `${formatRow(entry.row)}（${entry.date}）` : '—';
 
 export function reviewMarkdown(review) {
-  const lines = [`# 長期回顧：最近 ${review.weeks} 週`, '', `${review.start}～${review.end}，共 ${review.count} 次訓練。`, ''];
+  const lines = [`# 訓練回顧：${review.weeks ? `最近 ${review.weeks} 週` : '全部紀錄'}`, '', `${review.start}～${review.end}，共 ${review.count} 次訓練。${review.archived ? '一年前已封存成每週摘要的訓練不含在內。' : ''}`, ''];
   if (review.moves.length) {
-    lines.push('## 各動作', '', '期初與期末是期間內第一次與最後一次訓練的最佳組。', '', '| 動作 | 期初 | 期末 | 次數 | PR 組數 |', '|---|---|---|---:|---:|');
-    for (const line of review.moves) lines.push(`| ${cell(line.exercise.name)}（${weightBasisLabel(line.exercise)}） | ${cell(result(line.first))} | ${cell(result(line.last))} | ${line.sessions} | ${line.prs} |`);
+    lines.push('## 各動作', '', '期初與期末是期間內第一次與最後一次訓練的最佳組。', '',
+      `推估 PR 是用當次訓練推估的單次最大重量（1RM），不是實際做到的重量：最多次數＝次數＋（10 − RPE），RPE 留白當作做到力竭；1RM＝重量 × 36 ÷（37 − 最多次數），取當次最高的一組。超過 ${ESTIMATE_MAX_REPS} 次不推估；額外負重連體重一起算，再扣回體重。`, '',
+      '| 動作 | 期初 | 期末 | 推估 PR 期初 | 推估 PR 期末 | 次數 | PR 組數 |', '|---|---|---|---:|---:|---:|---:|');
+    for (const line of review.moves) lines.push(`| ${cell(line.exercise.name)}（${weightBasisLabel(line.exercise)}） | ${cell(result(line.first))} | ${cell(result(line.last))} | ${estimate(line.estimates[0])} | ${estimate(line.estimates.slice(1).at(-1))} | ${line.sessions} | ${line.prs} |`);
     lines.push('');
   }
   if (review.targets.length) {

@@ -820,12 +820,13 @@ try {
     assert.equal(await evaluate("document.querySelectorAll('#week-muscles th').length"), 3);
     assert.equal(await evaluate("document.querySelector('#week-export')"), null);
     assert.equal(await evaluate("document.querySelector('#week-muscles').open"), false);
+    await click('[data-action=review-weeks][data-weeks="0"]');
     const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-metric=highest]'), button => [button.dataset.id, button.ariaPressed])");
     assert.ok(weightedCharts.length);
     for (const [id, pressed] of weightedCharts) {
-      assert.equal(pressed, 'true', '負重計次圖預設訓練使用重量');
+      assert.equal(pressed, 'true', '負重計次圖預設訓練重量');
       const selector = `[data-action=chart-metric][data-id="${id}"]`;
-      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${selector}'), b=>b.dataset.metric)`), ['highest','volume']);
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${selector}'), b=>b.dataset.metric)`), ['highest','estimate','volume']);
       if (id === weightedCharts[0][0]) {
         await evaluate(`document.querySelector('${selector}').closest('article').scrollIntoView({block:'center',behavior:'instant'})`);
         await screenshot('194-history-highest.png');

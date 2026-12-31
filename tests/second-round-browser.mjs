@@ -74,13 +74,10 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
     assert.deepEqual(saved.sessions, next.sessions);
   }));
 
-  await check('組間時間：結束摘要、舊場次與長期回顧都列出；三語與 320 寬不溢出', () => fresh(async () => {
+  await check('組間時間：結束摘要與舊場次都列出；三語與 320 寬不溢出', () => fresh(async () => {
     const state = await history([200, 260]);
     await load(state);
     await tab('history');
-    assert.equal(await evaluate("document.querySelector('#review-times').open"), false, '組間時間平常收起');
-    await click('#review-times > summary');
-    assert.match(await text('.review-card .time-table tbody tr'), /3:20\s+4:20$/);
     await click('#history-list summary');
     await click('#history-list [data-action=open-session]');
     await waitFor("document.querySelector('.session-details .time-table')");
@@ -93,8 +90,7 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
       await width(320);
       for (const lang of ['en', 'ja', 'zh-Hant']) {
         await language(lang); await tab('plan'); await tab('history');
-        await evaluate("document.querySelector('#review-times').open = true");
-        assert.equal(await evaluate("(() => { const table = document.querySelector('.review-card .time-table'); return table.scrollWidth <= table.parentElement.clientWidth && scroller.scrollWidth <= innerWidth; })()"), true, lang);
+        assert.equal(await evaluate("scroller.scrollWidth <= innerWidth"), true, lang);
       }
     } finally { await width(390); }
   }));

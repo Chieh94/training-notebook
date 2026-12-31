@@ -1119,6 +1119,34 @@ export function restoreSession(state, session, before) {
   return { ...state, sessions, progress: unchanged ? before.progress : state.progress };
 }
 
+// 圖表點開後刪除的一筆：只清掉這幾組，同場其他組照舊；沒有其他完成的組就整場刪除。
+export function deleteRecordedRows(state, sessionId, rowIds) {
+  const session = state.sessions.find(entry => entry.id === sessionId), removed = new Set(rowIds);
+  if (!session?.rows.some(row => removed.has(row.id))) return state;
+  const clear = row => {
+    const { confirmedBeforeTracking, ...cleared } = updateRow(row, { value: null, weight: null, rpe: null }, false);
+    delete cleared.actual.otherWalkValue;
+    return { ...cleared, confirmedAt: null, failed: false };
+  };
+  let rows = session.rows.map(row => removed.has(row.id) ? clear(row) : row);
+  const done = rows.filter(row => isMainRow(row) && !row.warmup && !row.plannedWarmup && rowStatus(row).done);
+  if (!done.length) return deleteSession(state, sessionId);
+  // 正式組都刪掉的動作，熱身組也一起清掉。
+  const cards = new Set(session.rows.filter(row => removed.has(row.id)).map(row => row.itemId)), kept = new Set(done.map(row => row.itemId));
+  rows = rows.map(row => cards.has(row.itemId) && !kept.has(row.itemId) && everConfirmed(row) ? clear(row) : row);
+  return { ...state, sessions: state.sessions.map(entry => entry === session ? { ...session, rows } : entry) };
+}
+
+// 復原上面的刪除；那場之後又改過就回傳原狀態。
+export function restoreRecordedRows(state, sessionId, before, after) {
+  const find = source => source.sessions.find(entry => entry.id === sessionId);
+  const original = find(before), left = find(after);
+  if (!left) return restoreSession(state, original, before);
+  const current = find(state);
+  if (JSON.stringify(current) !== JSON.stringify(left)) return state;
+  return { ...state, sessions: state.sessions.map(entry => entry === current ? original : entry) };
+}
+
 export function previousExercise(sessions, current, exercise) {
   const earlier = earlierSessions(sessions, current);
   const matches = row => isMainRow(row) && !row.warmup && row.exercise.id === exercise.id &&
