@@ -71,7 +71,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 
 - 單元測試：`npm test`，涵蓋資料、統計、週報、升降重、同步、計時、封存與離線快取版本。
 - 瀏覽器測試：`npm run check:browser`，使用電腦已安裝的 Chrome／Edge、獨立設定檔與假的雲端服務，不會連到正式 Supabase。找不到瀏覽器時用 `BROWSER_PATH` 指定執行檔。
-- 瀏覽器測試分成 `archive`、`tabs`、`rescue`、`speed`、`usability`、`features`、`cards`、`login`、`main` 九部分，可用 `BROWSER_CHECK_PART` 只跑其中一部分。畫面與結果保留於 `.local/`，不加入 Git。
+- 瀏覽器測試分成 `archive`、`tabs`、`rescue`、`speed`、`usability`、`features`、`templates`、`units`、`cards`、`login`、`main` 十一部分，可用 `BROWSER_CHECK_PART` 只跑其中一部分。畫面與結果保留於 `.local/`，不加入 Git。
 - 推送到 GitHub 或開 PR 時，`.github/workflows/test.yml` 會自動跑單元測試，結果顯示在提交旁與 Actions 頁。GitHub Pages 是分開的流程，**測試失敗不會擋下正式站更新**，所以推送前仍要先在本機跑完兩種測試。
 
 ## 維護

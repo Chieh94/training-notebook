@@ -13,7 +13,7 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     const state = trainedState(0, 1), original = structuredClone(plan(state).days);
     await load(state);
     await tab('plan');
-    assert.match(await text('.plan-choice'), /平常/);
+    assert.match(await text('.plan-choice'), /標準/);
     await click('[data-action=choose-plan]'); await click('[data-action=new-plan]');
     await fill('#plan-name-form [name=name]', '出差（只有啞鈴）');
     await click('#plan-name-form [type=submit]');
@@ -31,7 +31,7 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     assert.equal(await count('.plan-option'), 2);
     await screenshot('plan-list.png');
     await click('[data-action=switch-plan][data-id=plan-1]');
-    await waitFor("document.querySelector('.plan-choice')?.innerText.includes('平常')"); await idle();
+    await waitFor("document.querySelector('.plan-choice')?.innerText.includes('標準')"); await idle();
     saved = await readState();
     assert.deepEqual(plan(saved).days, original);
     await tab('plan'); await click('[data-action=choose-plan]'); await click('[data-action=edit-plan-name][data-id=plan-2]');

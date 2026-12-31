@@ -1646,7 +1646,7 @@ export function weeklyBodyweights(state, start, end, asOf) {
 // 有備用課表時，匯出要寫明是哪一份。
 function planTitle(state, planId) {
   const plan = state.plans?.find(entry => entry.id === planId);
-  return plan ? `「${markdownText(plan.name || '平常')}」` : '';
+  return plan ? `「${markdownText(plan.name || '標準')}」` : '';
 }
 function reportSessionLabel(state, session, sessions) {
   const sameDay = sessions.filter(other => other.date === session.date);

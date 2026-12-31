@@ -117,17 +117,17 @@ export async function checkUsageFixes({ check, fresh, evaluate, send, click, fil
     state = copyPlan(state, '出差住飯店只有啞鈴的那一份課表', today);
     await load(state);
     await click('[data-action=open-session]'); await waitFor("document.querySelector('.session-card')");
-    assert.equal(await text('.session-plan'), '平常');
+    assert.equal(await text('.session-plan'), '標準');
     await click(`[data-action=session-options]`);
-    assert.match(await text('dialog[open]'), /這場用的是「平常」課表/);
+    assert.match(await text('dialog[open]'), /這場用的是「標準」課表/);
     assert.equal(await evaluate("document.querySelector('dialog[open] [data-page=write]').disabled"), true);
     await click('dialog[open] .close'); await closed();
     await click('[data-action=leave-session]'); await tab('history');
     assert.match(await text('.week-card h2'), /本週 0／4 次/);
-    assert.equal(await text('.week-plans'), '出差住飯店只有啞鈴的那一份課表 0／4 次 · 平常 1 次');
+    assert.equal(await text('.week-plans'), '出差住飯店只有啞鈴的那一份課表 0／4 次 · 標準 1 次');
     await screenshot('fix-week-plans.png');
     await narrow(async () => { await tab('plan'); await tab('history'); });
-    assert.match(exportWeekly(state, today, today), /另外用其他課表練了：「平常」1 次/);
+    assert.match(exportWeekly(state, today, today), /另外用其他課表練了：「標準」1 次/);
     await tab('training'); await evaluate("document.querySelector('#start-form button.primary').click()"); await waitFor("document.querySelector('.session-plan')?.innerText.startsWith('出差')");
     await screenshot('fix-session-plan.png');
     await narrow(async lang => {
