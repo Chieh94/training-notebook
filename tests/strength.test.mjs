@@ -6,7 +6,7 @@ import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { archiveOldSessions } from '../src/retention.mjs';
 import { QUESTS, TOP_RANK, rankOf, strengthModel, weightHistory } from '../src/strength.mjs';
 import { rankThresholds } from '../src/strength-standards.mjs';
-import { createGrowthMoments, growthCards } from '../src/home-growth.mjs';
+import { createGrowthMoments, growthCards, liftsDialog } from '../src/home-growth.mjs';
 import { liftState } from './strength-fixtures.mjs';
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.05, `${actual} ≠ ${expected}`);
@@ -92,8 +92,13 @@ test('段位每段五顆星，從初學一顆開始；頂尖滿星後不再往�
     [[1, 1], [1, 2], [1, 5], [2, 1], [3, 1], [4, 1], [5, 1], [TOP_RANK, 1], [TOP_RANK, 5]]);
   const model = strengthModel(lifter([['2026-11-02', lifts(70, 45, 90)], ['2026-11-09', lifts(80, 50, 100)]], { sex: 'male' }));
   assert.deepEqual([model.rank.rank, model.rank.star, Math.round(model.value), model.rank.left], [2, 3, 230, 9]);
+  // 進度條從拿到第三顆星的重量走到第四顆星。
+  assert.deepEqual([model.rank.from, model.rank.to, model.rank.part].map(value => Math.round(value * 100) / 100), [219.2, 238.8, .55]);
+  assert.deepEqual(model.lifts.records.map(({ lift, value, date }) => [lift, value, date]), [['squat', 80, '2026-11-09'], ['bench', 50, '2026-11-09'], ['deadlift', 100, '2026-11-09']]);
+  const dialog = liftsDialog(model);
+  assert.match(dialog, /深蹲[^]*11\/9[^]*80 kg × 1[^]*臥推[^]*硬舉[^]*三大項總和<\/strong><b>230</);
   const top = strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(400, 300, 400)]], { sex: 'male' }));
-  assert.deepEqual([top.rank.rank, top.rank.star, top.rank.left, top.rank.parts], [TOP_RANK, 5, null, [1, 1, 1, 1, 1]]);
+  assert.deepEqual([top.rank.rank, top.rank.star, top.rank.left, top.rank.part], [TOP_RANK, 5, null, 1]);
 });
 
 test('段位只升不降：變重後仍保留當時的段位；同一天手動改的體重優先於訓練時填的', () => {
@@ -137,13 +142,14 @@ test('升級動畫：第一次只記住不播，總和變高升段才播；改�
   const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   const box = { shown: 0, addEventListener() {}, showModal() { this.shown++; } };
   const check = createGrowthMoments(box, storage);
-  const stars = { classList: { added: 0, add() { this.added++; } } }, card = () => ({ querySelector: () => stars });
+  // 沒有段位區塊就不播；這裡只數找了幾次。
+  const stars = { asked: 0 }, card = () => ({ querySelector: () => { stars.asked++; return null; } });
   const model = (rank, star, value, sex = 'male') => ({ visible: true, view: 'total', value, rank: { rank, star, sex } });
   assert.equal(check(model(2, 3, 495), 'a', card), null);
   assert.equal(box.shown, 0, '第一次');
   check(model(3, 1, 495), 'a', card); assert.equal(box.shown, 0, '只有體重變');
   check(model(2, 2, 460), 'a', card);
-  check(model(2, 3, 480), 'a', card); assert.deepEqual([box.shown, stars.classList.added], [0, 1], '只多一顆星');
+  check(model(2, 3, 480), 'a', card); assert.deepEqual([box.shown, stars.asked], [0, 1], '只多一顆星');
   assert.equal(check(model(3, 1, 505), 'a', card), 'rank'); assert.equal(box.shown, 1);
   assert.match(box.innerHTML, /中級/); assert.match(box.innerHTML, /plate-3 added-left/);
   check(model(3, 1, 505), 'a', card); assert.equal(box.shown, 1, '不重播');

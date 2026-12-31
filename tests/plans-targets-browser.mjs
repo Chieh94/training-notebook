@@ -118,8 +118,14 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     assert.match(await evaluate("document.querySelector('.chart-target text').textContent"), /✓ 目標 85 kg × 3/);
     assert.match(await text(button), /填下一個目標/);
     await show('target-reached.png');
+    assert.equal(await count('.chart-past-target'), 0);
     await set(90, 3);
     assert.equal(await count('.chart-target:not(.reached)'), 1);
+    assert.equal(await evaluate("document.querySelector('.chart-past-target text').textContent"), '✓ 85');
+    await show('target-past.png');
+    await narrow(async lang => assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true, lang));
+    // 推估 PR 與總訓練量的圖不畫目標。
+    await click('[data-metric=estimate]'); assert.equal(await count('.chart-past-target'), 0); await click('[data-metric=highest]');
     await click(button);
     assert.match(await text('.target-history'), /85 kg × 3/);
     await screenshot('target-next.png');
@@ -127,5 +133,6 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     const list = (await readState()).profile.liftTargets[id];
     assert.deepEqual(list.map(target => [target.weight, target.doneAt]), [[85, today]]);
     assert.equal(await count('.chart-target'), 0);
+    assert.equal(await count('.chart-past-target'), 1);
   }));
 }

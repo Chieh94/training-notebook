@@ -52,9 +52,10 @@ function strengthLines(sessions, archive, weights) {
   const add = (row, key, date) => {
     const value = strengthOf(row, weightOn(weights, date));
     if (!value) return;
-    if (!lines.has(key)) lines.set(key, { exerciseId: row.exercise.id, weightBasis: row.exercise.weightBasis, days: new Map() });
-    const { days } = lines.get(key);
+    if (!lines.has(key)) lines.set(key, { exerciseId: row.exercise.id, weightBasis: row.exercise.weightBasis, days: new Map(), best: null });
+    const line = lines.get(key), { days } = line;
     days.set(date, Math.max(value, days.get(date) ?? 0));
+    if (value > (line.best?.value ?? 0)) line.best = { value, date, row };
   };
   for (const { line, point } of expandArchive(archive).points) if (line.volume) add(point.row, line.key, point.date);
   for (const session of sessions) for (const raw of session.rows) {
@@ -113,7 +114,10 @@ function liftCurve(state, lines) {
     for (const lift of LIFTS) best[lift] = Math.max(best[lift], byLift[lift].get(date) ?? 0);
     return { date, value: LIFTS.reduce((sum, lift) => sum + best[lift], 0) };
   });
-  return { done, missing, curve };
+  // 每一項目前的推估 PR 與算出它的那一組，加起來就是總和。
+  const records = LIFTS.map(lift => ({ lift, ...lines.filter(line => line.weightBasis === 'barbell' && liftById.get(line.exerciseId) === lift)
+    .map(line => line.best).reduce((top, best) => best.value > top.value ? best : top) }));
+  return { done, missing, curve, records };
 }
 
 // 每關目前做到哪裡：best 是做滿 3 組 × 8 下的最高重量，sets 是過關重量已做到的組數。
@@ -149,7 +153,12 @@ export function rankOf(total, thresholds) {
   const edges = [-Infinity, ...thresholds];
   const rank = edges.findLastIndex((edge, index) => index <= TOP_RANK && total >= edge);
   const size = (edges[rank + 1] - edges[rank]) / STARS;
-  return { rank, star: Math.min(STARS, Math.floor((total - edges[rank]) / size) + 1), edges };
+  return { rank, star: Math.min(STARS, Math.floor((total - edges[rank]) / size) + 1) };
+}
+// 拿到這顆星的重量，到拿到下一顆星（或下一個段位）的重量。
+export function starRange(thresholds, rank, star) {
+  const from = thresholds[rank - 1], size = (thresholds[rank] - from) / STARS;
+  return { from: from + size * (star - 1), to: from + size * star };
 }
 function rankProgress(curve, sex, weights) {
   const bodyweight = weights.at(-1).value;
@@ -161,14 +170,12 @@ function rankProgress(curve, sex, weights) {
     if (reached.rank * STARS + reached.star > held.rank * STARS + held.star) held = reached;
   }
   const total = curve.at(-1).value;
-  const now = rankOf(total, thresholds), { edges } = now;
+  const now = rankOf(total, thresholds);
   if (now.rank * STARS + now.star > held.rank * STARS + held.star) held = now;
   const { rank, star } = held;
-  const size = (edges[rank + 1] - edges[rank]) / STARS;
-  const parts = Array.from({ length: STARS }, (_, index) => index < star - 1 ? 1 : index >= star ? 0 : Math.min(1, Math.max(0, (total - edges[rank] - index * size) / size)));
-  const last = rank === TOP_RANK && star === STARS;
-  if (last) parts[STARS - 1] = 1;
-  return { rank, star, parts, thresholds, sex, bodyweight, left: last ? null : Math.max(1, Math.ceil(edges[rank] + size * star - total)) };
+  const { from, to } = starRange(thresholds, rank, star), last = rank === TOP_RANK && star === STARS;
+  const part = last ? 1 : Math.min(1, Math.max(0, (total - from) / (to - from)));
+  return { rank, star, part, from, to, thresholds, sex, bodyweight, left: last ? null : Math.max(1, Math.ceil(to - total)) };
 }
 
 const cache = new WeakMap();

@@ -26,7 +26,7 @@ import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needs
 import { PLAN_NAME_LENGTH, copyPlan, planAfterRemoval, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
 import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
 import { strengthModel } from './strength.mjs';
-import { bodyDialog, createGrowthMoments, growthCards, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
+import { bodyDialog, createGrowthMoments, growthCards, liftsDialog, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { sameData } from './merge.mjs';
@@ -842,7 +842,8 @@ function datePill(label, caption, date, attributes) {
 }
 function trainingDateCaption(date) {
   if (!date) return t('選擇日期');
-  return date === localDate() ? t('今天 {date}', { date: shortDate(date) }) : shortDate(date);
+  const caption = `${shortDate(date)} (${new Intl.DateTimeFormat(getLanguage(), { weekday: getLanguage() === 'en' ? 'short' : 'narrow' }).format(new Date(`${date}T12:00:00`))})`;
+  return date === localDate() ? t('今天 {date}', { date: caption }) : caption;
 }
 function dayExercises(day) {
   return day.items.map(item => displayExerciseName(exercise(item.exerciseId))).join(' · ') || t('先在課表加入動作');
@@ -1747,6 +1748,16 @@ function targetLine({ active, reached }, height, width, points, top) {
   }
   return `<g class="chart-target${reached ? ' reached' : ''}"><line x1="25" x2="${width - 25}" y1="${height}" y2="${height}" />${labels.map(x => `<text x="${x}" y="${top[0] > x - 25 && top[0] < x + 160 && Math.abs(top[1] - height + 8) < 20 ? Math.min(height - 8, top[1] - 16) : height - 8}">${esc(text)}</text>`).join('')}</g>`;
 }
+// 達成過的目標：留一條淺色虛線，重量寫在圖的右邊。範圍外的不畫，免得把折線壓扁；太靠近的只寫一個。
+const PAST_MARGIN = 28;
+function pastTargetLines(values, y, width) {
+  let written = -Infinity;
+  return values.map(value => {
+    const height = y(value), label = height - written >= 12;
+    if (label) written = height;
+    return `<g class="chart-past-target"><line x1="25" x2="${width - 25}" y1="${height}" y2="${height}" />${label ? `<text x="${width - 21}" y="${height + 4}">✓ ${value < 0 ? '−' : ''}${Math.abs(value)}</text>` : ''}</g>`;
+  }).join('');
+}
 function targetRow(exerciseId, series, { active, reached, best }) {
   const status = active ? `<span class="${reached ? 'target-reached' : ''}">${reached ? '✓ ' : ''}${esc(targetLabel(active))}${reached ? `<small>${esc(t('{date} 達成', { date: shortDate(reached.date) }))}</small>` : ''}</span>` : '';
   return `<div class="target-row"><div>${status}${best ? `<span class="muted">${esc(t('目前最佳 {record}', { record: bestText(best, t) }))}</span>` : ''}</div>
@@ -1838,12 +1849,15 @@ function renderHistoryChart(chart, chartIndex) {
     const lines = targetable(sample) ? entries.map(({ index }) => fullLine(chart, chart.series[index])) : null;
     const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines, chart.full.series, shownLines(chart));
     // 輔助圖是負值，徒手就是 0；單位不同的目標不畫線，只列在下面。
-    const targetValue = metric !== 'highest' || repsOnly(sample) || !goal?.active ? null : sample.weightBasis === 'assisted'
-      ? repsOnly(goal.active) ? 0 : goal.active.weightBasis === 'assisted' ? -goal.active.weight : null
-      : goal.active.weightBasis === sample.weightBasis && goal.active.unit === sample.unit ? goal.active.weight : null;
+    const heightOf = target => metric !== 'highest' || repsOnly(sample) || !target ? null : sample.weightBasis === 'assisted'
+      ? repsOnly(target) ? 0 : target.weightBasis === 'assisted' ? -target.weight : null
+      : target.weightBasis === sample.weightBasis && target.unit === sample.unit ? target.weight : null;
+    const targetValue = heightOf(goal?.active);
     const target = targetValue == null ? null : goal.active;
     const min = Math.min(...entries.map(({ series }) => series.min), ...(target ? [targetValue] : []));
     const max = Math.max(...entries.map(({ series }) => series.max), ...(target ? [targetValue] : []));
+    const past = [...new Set((goal?.done ?? []).map(heightOf))].filter(value => value != null && value !== targetValue && value >= min && value <= max).sort((a, b) => b - a);
+    const margin = past.length ? PAST_MARGIN : 0;
     const x = id => dates.length === 1 ? width / 2 : 40 + dates.findIndex(([key]) => key === id) / (dates.length - 1) * (width - 80);
     const drawn = entries.map(({ series, index }, lane) => {
       const top = lane * laneHeight;
@@ -1859,6 +1873,7 @@ function renderHistoryChart(chart, chartIndex) {
       return `<g class="chart-series ${series.side === 'right' ? 'chart-right' : ''}" data-unit="${esc(t(series.unit))}">
         ${series.volume && metric === 'volume' ? '' : `<text class="chart-unit" x="10" y="${top + 17}">${esc(label)}</text>`}
         <line class="chart-axis" x1="25" x2="${width - 25}" y1="${top + 160}" y2="${top + 160}" />
+        ${pastTargetLines(past, y, width)}
         ${target ? targetLine(goal, y(targetValue), width, plotted.map(point => [x(point.sessionId), y(point.value)]),
           [x(series.points.find(point => point.value === series.max).sessionId), y(series.max) - 17]) : ''}
         ${segments.filter(points => points.length).map(points => `<polyline class="chart-line" points="${points.join(' ')}" />`).join('')}
@@ -1884,7 +1899,7 @@ function renderHistoryChart(chart, chartIndex) {
     if (metric === 'estimate' && entries.every(({ series }) => series.points.every(point => point.value == null))) {
       return `<section class="chart-panel">${caption}<p class="muted">${esc(t('超過 {count} 下的組不推估', { count: ESTIMATE_MAX_REPS }))}</p></section>`;
     }
-    return `<section class="chart-panel">${caption}<div class="chart-scroll${fit ? ' fitted' : ''}" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 ${target ? -18 : 0} ${width} ${height + (target ? 18 : 0)}" width="${width}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${lines ? targetRow(chart.exerciseId, index, goal) : ''}</section>`;
+    return `<section class="chart-panel">${caption}<div class="chart-scroll${fit ? ' fitted' : ''}" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 ${target ? -18 : 0} ${width + margin} ${height + (target ? 18 : 0)}" width="${width + margin}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${lines ? targetRow(chart.exerciseId, index, goal) : ''}</section>`;
   }).join('');
   const toggle = chart.series.some(line=>line.volume) ? `<div class="unit-choices chart-metric">${[['highest','訓練重量'],['estimate','推估 PR'],['volume','總訓練量']].map(([key,label])=>`<button data-action="chart-metric" data-id="${esc(chart.exerciseId)}" data-metric="${key}" aria-pressed="${key===metric}">${t(label)}</button>`).join('')}</div>` : '';
   return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${chart.series.length ? toggle + content : `<p class="muted">${t('這段期間沒有訓練')}</p>`}</article>`;
@@ -3588,6 +3603,7 @@ document.addEventListener('click', async event => {
     if (action === 'set-theme') { setDark(button.dataset.themeValue === 'dark'); return; }
     if (action === 'toggle-theme') { setDark(!isDark()); return; }
     if (action === 'growth-history') { tab = 'history'; render(); scroller.scrollTo(0, 0); return; }
+    if (action === 'growth-lifts') { showGrowthDialog(action, liftsDialog(strengthModel(state))); return; }
     if (action === 'growth-mode') { showGrowthDialog(action, modeDialog()); return; }
     if (action === 'growth-body') { showGrowthDialog(action, bodyDialog(state.profile.sex, strengthModel(state).bodyweight)); return; }
     if (action === 'growth-ranks') { showGrowthDialog(action, ranksDialog(strengthModel(state))); return; }

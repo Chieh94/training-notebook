@@ -510,7 +510,8 @@ body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
 .home-guide-entry button:hover { background: var(--pale); }
 /* 有成長卡時，使用導覽排在「編輯這天課表」同一列，不浮在卡片上。 */
 .home-edit .home-guide-entry { position: static; margin: 0 auto 0 0; padding: 0; }
-#main .home-edit .home-guide-entry button { padding-inline: 15px; border: 0; background: transparent; font-size: inherit; box-shadow: none; font-weight: 650; }
+#main .home-edit .home-guide-entry button { padding-inline: 15px; border: 1px solid #b9c8bb; background: var(--card); font-size: inherit; box-shadow: 0 1px 3px #183b2c1f; font-weight: 650; }
+#main .home-edit .home-guide-entry button:hover { background: var(--pale); }
 /* 使用導覽：手機滿版，電腦是左下角的視窗。畫面示範只用 guide-* 樣式，不受真正頁面的版面影響。 */
 #home-guide {
   --guide-surface: var(--pale); --guide-ink: var(--ink); --guide-soft: var(--muted);
@@ -732,7 +733,7 @@ body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
 .app-page:has(.home-hero, .plan-page) {
   padding-bottom: calc(var(--nav-height, 70px) + 16px);
 }
-.app-page:has(.home-growth) { padding-bottom: calc(var(--nav-height, 70px) + 8px); }
+.app-page:has(.home-growth) { padding-bottom: calc(var(--nav-height, 70px) + 4px); }
 /* 內容不滿一頁時撐滿，讓底部的按鈕仍貼在導覽列上方。 */
 .app-page:has(.home-hero, .plan-page) { min-height: 100%; display: flex; flex-direction: column; }
 #main:has(> .home-hero, > .plan-page), #main > .plan-page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -943,6 +944,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .home-preview summary::after { content:'⌄'; }
 .home-preview p { margin:0 0 8px; }
 .home-edit { display:flex; align-items:center; justify-content:flex-end; }
+.home-edit:has(.home-guide-entry) { margin-block:2px 3px; }
 .home-edit button,.new-training summary { color:var(--green); background:transparent; border:0; }
 .home-hero { margin-bottom:0; }
 .new-training summary { text-align:end; cursor:pointer; padding:.6em 0; }
@@ -1191,6 +1193,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .chart-target ~ .chart-extreme { stroke: var(--card); stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
 .chart-target.reached line { stroke: #8fc39b; stroke-width: 2.5; }
 .chart-target.reached text { fill: #3d7a4e; }
+.chart-past-target line { stroke: #a9cdb0; stroke-width: 1.5; stroke-dasharray: 3 5; }
+.chart-past-target text { fill: #547f5e; font-size: 12px; font-weight: 600; }
 .target-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .target-row div { min-width: 0; }
 .target-row div > span { display: block; font-weight: 650; }
@@ -1294,10 +1298,17 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-stars { letter-spacing: 1px; white-space: nowrap; }
 .growth-stars i { color: var(--line); font-style: normal; }
 .growth-stars i.lit { color: var(--gold, #d9a520); }
-.growth-steps { grid-column: 1 / -1; display: flex; gap: 3px; align-items: center; }
-.growth-steps .growth-bar { flex: 1; width: 0; height: 12px; border-radius: 7px; }
-.growth-steps b { margin-left: 6px; font-size: .8rem; }
-.growth-steps rect { fill: var(--step); }
+.growth-next { grid-column: 1 / -1; display: grid; gap: 4px; }
+.growth-next .growth-bar { height: 12px; border-radius: 7px; }
+.growth-next rect { fill: var(--step); }
+.growth-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: .82rem; }
+.growth-ends i { color: #d9a520; font-style: normal; }
+.growth-lift-records { margin: 0; padding: 0; list-style: none; }
+.growth-lift-records li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.growth-lift-records li:last-child { padding-bottom: 0; border: 0; }
+.growth-lift-records li > small { color: var(--muted); }
+.growth-lift-records b { grid-column: 3; font-size: 1.35rem; white-space: nowrap; }
+.growth-lift-records b small { margin-left: 3px; font-size: .82rem; font-weight: 600; }
 .barbell .bar { fill: #9aa59d; }
 .barbell .collar { fill: #7f8b83; }
 .barbell .plate { stroke: #00000030; }
@@ -1350,11 +1361,13 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   .rank-up > :is(.rank-up-label, h2) { animation: rank-in .4s .9s ease-out both; }
   .rank-up > .growth-stars { animation: rank-in .3s 1.3s ease-out both; }
   .rank-up > :is(.rank-up-total, button) { animation: rank-in .3s 1.5s ease-out both; }
-  .growth-stars.earned i.lit, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
+  .growth-stars i.earned, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
+  .growth-stars i.earned { position: relative; z-index: 1; animation-name: star-earned; }
   @keyframes plate-left { from { transform: translateX(-140px); opacity: 0; } }
   @keyframes plate-right { from { transform: translateX(140px); opacity: 0; } }
   @keyframes bar-hit { 50% { transform: scale(1.07); } }
   @keyframes rank-in { from { opacity: 0; transform: translateY(16px); } }
+  @keyframes star-earned { 0% { transform: scale(.4); } 45%, 60% { transform: scale(1.9); text-shadow: 0 0 8px #ffd45e, 0 0 16px #ffd45e; } }
   @keyframes earned { 0% { transform: scale(.4); } 55% { transform: scale(1.45); } }
 }
 
@@ -1406,6 +1419,13 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 :where(html[data-theme=dark]) .auto-preference input:checked {background:#5fae74;border-color:#5fae74}
 :where(html[data-theme=dark]) .chart-scroll svg {fill:var(--ink)}
 :where(html[data-theme=dark]) .chart-target.reached text {fill:#9fd6aa}
+:where(html[data-theme=dark]) .chart-past-target line {stroke:#55785d}
+:where(html[data-theme=dark]) .chart-past-target text {fill:#8fb898}
+:where(html[data-theme=dark]) .growth-grid .trained {fill:#4f8a61}
+:where(html[data-theme=dark]) .growth-legend i.trained {background:#4f8a61}
+:where(html[data-theme=dark]) .growth-grid .pr {fill:#c4f2cb}
+:where(html[data-theme=dark]) .growth-legend i.pr {background:#c4f2cb}
+:where(html[data-theme=dark]) #main .home-edit .home-guide-entry button {background:var(--pale);border-color:#4a5a4f;box-shadow:none}
 :where(html[data-theme=dark]) .chart-right .chart-point:hover .chart-dot, :where(html[data-theme=dark]) .chart-right .chart-point:focus-visible .chart-dot {fill:#e0a876}
 :where(html[data-theme=dark]) .google-button, :where(html[data-theme=dark]) .google-button:hover {background:#131314;border-color:#8e918f;color:#e3e3e3}
 

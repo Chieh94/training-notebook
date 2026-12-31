@@ -33,6 +33,8 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.equal(await evaluate("document.querySelectorAll('.growth-grid :is(.trained, .pr)').length"), 4);
     await screenshot('growth-quests.png');
     await click('.growth-chart'); await waitFor("document.querySelector('[data-tab=history].active')");
+    await click('[data-tab=training]');
+    assert.match(await text('#start-form .pill-caption'), /^今天 \d+\/\d+ \([日一二三四五六]\)$/);
   }));
 
   await check('訓練方式：維持器械訓練改看自己的級數，再改晉級時先存好再選課表，不自動換課表', () => fresh(async () => {
@@ -80,6 +82,13 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.equal(await evaluate("document.querySelector('#growth-body-form').elements.weight.value"), '75');
     await fill('#growth-body-form [name=weight]', '76.5'); await click('#growth-body-form [type=submit]'); await closed(); await idle();
     assert.deepEqual((await readState()).bodyweights.map(entry => entry.value), [76.5], '同一天取代');
+    assert.equal(await count('.growth-next .growth-bar'), 1);
+    assert.match(await text('.growth-ends'), /^\d+ kg\s*★ \d+ kg$/);
+    await click('.growth-chart');
+    assert.match(await text('#exercise-dialog'), /推估 PR[\s\S]*深蹲[\s\S]*145 kg × 1[\s\S]*臥推[\s\S]*90[\s\S]*硬舉[\s\S]*190[\s\S]*三大項總和\s*425\s*kg/);
+    assert.equal(await count('[data-tab=training].active'), 1);
+    await screenshot('growth-lifts.png');
+    await click('[data-action=close-dialog]'); await closed();
     await click('.growth-rank');
     assert.equal(await count('.growth-ranks li'), 6);
     assert.match(await text('.growth-ranks .current'), /高手/);
@@ -106,6 +115,27 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
       await screenshot(`growth-one-page-${name}.png`);
       await evaluate("document.querySelector('.app-page').style.paddingTop = document.querySelector('.bottom-nav').style.paddingBottom = ''");
     }
+  }));
+
+  await check('總和多一顆星時在卡片上播：進度條跑滿、星星亮起、從頭開始；減少動態效果時直接是結果', () => fresh(async () => {
+    const date = addDays(await today(), -9), base = await barbell(165);
+    const state = { ...base, profile: { ...base.profile, sex: 'male' }, bodyweights: [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }] };
+    const look = () => evaluate("({ stars: document.querySelectorAll('.growth-stars .lit').length, ends: document.querySelector('.growth-ends').innerText.replace(/\\s+/g, ' '), width: document.querySelector('.growth-next rect').getAttribute('width'), running: document.querySelector('.growth-next rect').getAnimations().length })");
+    await open(state);
+    const final = await look();
+    assert.equal(final.running, 0, '第一次不播');
+    const place = 25 + final.stars, mark = { owner: null, ladder: { place: place - 1, sex: 'male', value: 430 } };
+    await reopen(mark);
+    await waitFor("document.querySelector('.growth-stars .earned')");
+    await screenshot('growth-star.png');
+    await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
+    assert.deepEqual(await look(), final);
+    assert.equal(await count('dialog[open]'), 0);
+    try {
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await reopen(mark);
+      assert.deepEqual(await look(), final);
+    } finally { await send('Emulation.setEmulatedMedia', { features: [] }); }
   }));
 
   await check('總和升上新段位時播一次升級畫面，按繼續回首頁；減少動態效果時不播動畫', () => fresh(async () => {
@@ -148,12 +178,13 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
         await pageFits(`${name} ${lang}`);
         assert.deepEqual(await clipped('.home-growth'), [], `${name} ${lang}`);
         if (name === 'ranked') {
-          for (const action of ['growth-body', 'growth-ranks']) { await click(`[data-action=${action}]`); assert.deepEqual(await clipped('#exercise-dialog'), [], `${action} ${lang}`); await click('[data-action=close-dialog]'); await closed(); }
+          for (const action of ['growth-body', 'growth-ranks', 'growth-lifts']) { await click(`[data-action=${action}]`); assert.deepEqual(await clipped('#exercise-dialog'), [], `${action} ${lang}`); await click('[data-action=close-dialog]'); await closed(); }
         }
         if (name === 'machine') { await click('[data-action=growth-mode]'); assert.deepEqual(await clipped('#exercise-dialog'), [], lang); await click('[data-action=close-dialog]'); await closed(); }
       });
       await readable();
     }
     await click('.growth-rank'); await readable();
+    await click('[data-action=close-dialog]'); await closed(); await click('.growth-chart'); await readable();
   }));
 }
