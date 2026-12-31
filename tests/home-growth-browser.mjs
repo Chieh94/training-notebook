@@ -74,7 +74,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('#growth-body-form [value=male]'); await click('#growth-body-form [type=submit]'); await closed(); await idle();
     const state = await readState();
     assert.deepEqual([state.profile.sex, state.bodyweights.length, state.bodyweights[0].value, state.bodyweights[0].date], ['male', 1, 75, await today()]);
-    assert.match(await text('.growth-card'), /男・75 kg[\s\S]*初學[\s\S]*升上新手還差 5 kg/);
+    assert.match(await text('.growth-card'), /男・75 kg[\s\S]*高手[\s\S]*下一顆星還差 18 kg/);
     await screenshot('growth-rank.png');
     await click('[data-action=growth-body]');
     assert.equal(await evaluate("document.querySelector('#growth-body-form').elements.weight.value"), '75');
@@ -82,17 +82,38 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.deepEqual((await readState()).bodyweights.map(entry => entry.value), [76.5], '同一天取代');
     await click('.growth-rank');
     assert.equal(await count('.growth-ranks li'), 6);
-    assert.match(await text('.growth-ranks .current'), /初學/);
-    assert.match(await text('#exercise-dialog'), /和參賽選手比/);
+    assert.match(await text('.growth-ranks .current'), /高手/);
+    assert.equal(await count('.growth-stars i'), 5);
     await screenshot('growth-ranks.png');
+  }));
+
+  await check('手機一頁看得到兩張成長卡，不用捲動；使用導覽排在編輯課表同一列', () => fresh(async () => {
+    const date = addDays(await today(), -9), base = await barbell(145);
+    const ranked = { ...base, profile: { ...base.profile, sex: 'male' }, bodyweights: [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }] };
+    for (const [name, state] of Object.entries({ machine: await machines(20), ranked })) {
+      await open(state);
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      // 模擬已登入、從主畫面開啟的 iPhone：上方 47、下方 34 的安全區。
+      const view = await evaluate(`(async () => {
+        document.querySelector('#home-login')?.remove();
+        document.querySelector('.app-page').style.paddingTop = '47px'; document.querySelector('.bottom-nav').style.paddingBottom = '34px';
+        document.documentElement.style.setProperty('--nav-height', document.querySelector('.bottom-nav').offsetHeight + 'px');
+        await new Promise(requestAnimationFrame);
+        const box = selector => document.querySelector(selector).getBoundingClientRect(), guide = box('[data-action=open-home-guide]'), edit = box('.home-edit [data-action=go-plan]');
+        return { scroll: scroller.scrollHeight - scroller.clientHeight, gap: box('.bottom-nav').top - box('.growth-card:last-child').bottom, row: Math.abs(guide.top + guide.height / 2 - edit.top - edit.height / 2), apart: edit.left - guide.right, starts: box('.start-training').height };
+      })()`);
+      assert.ok(view.scroll <= 0 && view.gap >= 0 && view.row <= 1 && view.apart > 0 && view.starts >= 44, `${name} ${JSON.stringify(view)}`);
+      await screenshot(`growth-one-page-${name}.png`);
+      await evaluate("document.querySelector('.app-page').style.paddingTop = document.querySelector('.bottom-nav').style.paddingBottom = ''");
+    }
   }));
 
   await check('總和升上新段位時播一次升級畫面，按繼續回首頁；減少動態效果時不播動畫', () => fresh(async () => {
     const date = addDays(await today(), -9), weight = [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }];
     const state = await barbell(160, { bodyweights: weight });
-    await open({ ...state, profile: { ...state.profile, sex: 'male' } }, { owner: null, rank: { place: 5, sex: 'male', value: 420 } });
+    await open({ ...state, profile: { ...state.profile, sex: 'male' } }, { owner: null, ladder: { place: 25, sex: 'male', value: 412 } });
     await waitFor("document.querySelector('#rank-up[open]')");
-    assert.match(await text('#rank-up'), /升級[\s\S]*新手[\s\S]*三大項總和 440 kg[\s\S]*繼續/);
+    assert.match(await text('#rank-up'), /升級[\s\S]*高手[\s\S]*三大項總和 440 kg[\s\S]*繼續/);
     await waitFor("document.getAnimations().every(animation => animation.playState === 'finished')");
     await screenshot('growth-rank-up.png');
     assert.deepEqual(await evaluate("(() => { const box = document.querySelector('#rank-up').getBoundingClientRect(); return [box.x, box.y, box.width === innerWidth, box.height >= innerHeight - 1]; })()"), [0, 0, true, true]);
@@ -101,7 +122,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.equal(await count('dialog[open]'), 0);
     try {
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-      await reopen({ owner: null, rank: { place: 5, sex: 'male', value: 420 } });
+      await reopen({ owner: null, ladder: { place: 25, sex: 'male', value: 412 } });
       await waitFor("document.querySelector('#rank-up[open]')");
       assert.equal(await evaluate("document.querySelector('#rank-up').getAnimations({ subtree: true }).length"), 0);
     } finally { await send('Emulation.setEmulatedMedia', { features: [] }); }

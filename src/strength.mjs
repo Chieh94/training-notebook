@@ -143,31 +143,31 @@ function questProgress(state, sessions) {
   });
 }
 
-// 段位：0 是還沒到初學（起步），1–6 是六個段位；每段平分三顆星。頂尖的星距沿用前一段。
-export const TOP_RANK = 6;
+// 段位 1–6 是初學到頂尖，三大項都有紀錄就從初學開始；每段平分五顆星。
+export const TOP_RANK = 6, STARS = 5;
 export function rankOf(total, thresholds) {
-  const edges = [0, ...thresholds, thresholds[TOP_RANK - 1] * 2 - thresholds[TOP_RANK - 2]];
+  const edges = [-Infinity, ...thresholds];
   const rank = edges.findLastIndex((edge, index) => index <= TOP_RANK && total >= edge);
-  const size = (edges[rank + 1] - edges[rank]) / 3;
-  return { rank, star: Math.min(3, Math.floor((total - edges[rank]) / size) + 1), edges };
+  const size = (edges[rank + 1] - edges[rank]) / STARS;
+  return { rank, star: Math.min(STARS, Math.floor((total - edges[rank]) / size) + 1), edges };
 }
 function rankProgress(curve, sex, weights) {
   const bodyweight = weights.at(-1).value;
   const thresholds = rankThresholds(sex, bodyweight);
   // 只升不降：體重變重後門檻提高，仍保留當時達到的段位。
-  let held = { rank: 0, star: 1 };
+  let held = { rank: 1, star: 1 };
   for (const { date, value } of curve) {
     const reached = rankOf(value, rankThresholds(sex, weightOn(weights, date)));
-    if (reached.rank * 3 + reached.star > held.rank * 3 + held.star) held = reached;
+    if (reached.rank * STARS + reached.star > held.rank * STARS + held.star) held = reached;
   }
   const total = curve.at(-1).value;
   const now = rankOf(total, thresholds), { edges } = now;
-  if (now.rank * 3 + now.star > held.rank * 3 + held.star) held = now;
+  if (now.rank * STARS + now.star > held.rank * STARS + held.star) held = now;
   const { rank, star } = held;
-  const size = (edges[rank + 1] - edges[rank]) / 3;
-  const parts = [0, 1, 2].map(index => index < star - 1 ? 1 : index >= star ? 0 : Math.min(1, Math.max(0, (total - edges[rank] - index * size) / size)));
-  const last = rank === TOP_RANK && star === 3;
-  if (last) parts[2] = 1;
+  const size = (edges[rank + 1] - edges[rank]) / STARS;
+  const parts = Array.from({ length: STARS }, (_, index) => index < star - 1 ? 1 : index >= star ? 0 : Math.min(1, Math.max(0, (total - edges[rank] - index * size) / size)));
+  const last = rank === TOP_RANK && star === STARS;
+  if (last) parts[STARS - 1] = 1;
   return { rank, star, parts, thresholds, sex, bodyweight, left: last ? null : Math.max(1, Math.ceil(edges[rank] + size * star - total)) };
 }
 

@@ -2,9 +2,9 @@
 // 正式版的內容安全政策不收 style 屬性，長度一律用 SVG 屬性畫。
 import { addDays, weekStart } from './core.mjs';
 import { esc, formatDate, getLanguage, t } from './i18n.mjs';
-import { LEVEL_PERCENT, QUEST_REPS, QUEST_SETS, TOP_RANK } from './strength.mjs';
+import { LEVEL_PERCENT, QUEST_REPS, QUEST_SETS, STARS, TOP_RANK } from './strength.mjs';
 
-export const RANKS = ['起步', '初學', '新手', '中級', '進階', '菁英', '頂尖'];
+export const RANKS = ['', '初學', '新手', '中級', '進階', '高手', '頂尖'];
 const LIFT_NAMES = { squat: '深蹲', bench: '臥推', deadlift: 'growth.deadlift' };
 const SEXES = { male: '男', female: '女' };
 const WEEKS = 26, SEEN_KEY = 'training-notebook-growth';
@@ -20,7 +20,7 @@ export function barbell(plates, className = '', fresh = false) {
   }
   return `<svg class="barbell ${className}" viewBox="0 0 200 60" aria-hidden="true">${shapes}</svg>`;
 }
-const stars = count => `<span class="growth-stars" role="img" aria-label="${esc(t('{count} 顆星', { count }))}">${[1, 2, 3].map(index => `<i class="${index <= count ? 'lit' : ''}">★</i>`).join('')}</span>`;
+const stars = count => `<span class="growth-stars" role="img" aria-label="${esc(t('{count} 顆星', { count }))}">${Array.from({ length: STARS }, (_, index) => index + 1).map(index => `<i class="${index <= count ? 'lit' : ''}">★</i>`).join('')}</span>`;
 const bar = (part, className = '') => `<svg class="growth-bar ${className}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(Math.min(1, Math.max(0, part)) * 100).toFixed(1)}" height="10"/></svg>`;
 const pill = (label, action) => `<button type="button" class="growth-pill" data-action="${action}">${esc(label)} <span aria-hidden="true">⌄</span></button>`;
 const head = (title, button, value, unit) => `<div class="growth-head"><h2>${t(title)}</h2>${button}${value === null ? '' : `<span class="growth-value">${value}<small>${unit}</small></span>`}</div>`;
@@ -28,7 +28,7 @@ const number = value => Math.round(value).toLocaleString(getLanguage());
 
 // 只升不降的階梯線：從第一次訓練畫到今天。
 function curveChart(curve, today) {
-  const width = 310, height = 84, base = height - 20, day = date => Date.parse(date);
+  const width = 310, height = 70, base = height - 20, day = date => Date.parse(date);
   const start = day(curve[0].date), span = Math.max(1, day(today) - start);
   const low = curve[0].value, range = curve.at(-1).value - low || 1;
   const x = date => (6 + Math.min(1, (day(date) - start) / span) * (width - 14)).toFixed(1);
@@ -61,7 +61,7 @@ function liftList({ lifts }) {
 function rankPart({ rank }) {
   if (!rank) return '';
   const next = RANKS[rank.rank + 1];
-  const gap = rank.left === null ? '' : rank.star < 3 || !next ? t('下一顆星還差 {weight} kg', { weight: rank.left }) : t('升上{rank}還差 {weight} kg', { rank: t(next), weight: rank.left });
+  const gap = rank.left === null ? '' : rank.star < STARS || !next ? t('下一顆星還差 {weight} kg', { weight: rank.left }) : t('升上{rank}還差 {weight} kg', { rank: t(next), weight: rank.left });
   return `<button type="button" class="growth-part growth-rank" data-action="growth-ranks">${barbell(rank.rank)}<span class="growth-rank-name"><strong>${t(RANKS[rank.rank])}</strong>${stars(rank.star)}<small>${gap}</small></span><span aria-hidden="true">›</span>
     <span class="growth-steps rank-${rank.rank}">${rank.parts.map(part => bar(part)).join('')}${next ? `<b>${t(next)}</b>` : ''}</span></button>`;
 }
@@ -110,9 +110,9 @@ export const bodyDialog = (sex, weight) => `<h2 id="exercise-dialog-title">${t('
   <div class="actions end"><button type="submit" class="primary">${t('儲存')}</button></div></form>`;
 export function ranksDialog(model) {
   const { rank } = model;
-  const rows = rank.thresholds.map((weight, index) => ({ weight, place: index + 1 })).reverse().map(({ weight, place }) =>
+  const rows = rank.thresholds.slice(0, TOP_RANK).map((weight, index) => ({ weight, place: index + 1 })).reverse().map(({ weight, place }) =>
     `<li class="${place === rank.rank ? 'current' : place > rank.rank ? 'ahead' : ''}"${place === rank.rank ? ' aria-current="true"' : ''}>${barbell(place)}<strong>${t(RANKS[place])}</strong><span>${weight} kg</span><i>${place <= rank.rank ? '✓' : ''}</i></li>`).join('');
-  return `<h2 id="exercise-dialog-title">${t('段位')}</h2><p class="hint">${esc(t('{body}，和參賽選手比', { body: sexLabel(model) }))}</p><ol class="growth-ranks">${rows}</ol><p class="hint growth-source">${t('資料：{source}', { source: 'OpenPowerlifting' })}</p>`;
+  return `<h2 id="exercise-dialog-title">${t('段位')}</h2><p class="hint">${esc(sexLabel(model))}</p><ol class="growth-ranks">${rows}</ol>`;
 }
 
 // 這台裝置上次看到的段位與級數；升級時才播動畫。改紀錄往下掉時跟著更新，不提示。
@@ -131,11 +131,11 @@ export function createGrowthMoments(box, storage = globalThis.localStorage) {
     const saved = read(), before = saved?.owner === owner ? saved : { owner }, next = { ...before };
     let result = null;
     if (model.rank) {
-      const { rank, star, sex } = model.rank, place = rank * 3 + star, last = before.rank;
-      next.rank = { place, sex, value: model.value };
+      const { rank, star, sex } = model.rank, place = rank * STARS + star, last = before.ladder;
+      next.ladder = { place, sex, value: model.value };
       // 只有總和變高才算升級；改性別或體重換了門檻不算。
       if (last && last.sex === sex && place > last.place && model.value > last.value) {
-        if (Math.floor((place - 1) / 3) > Math.floor((last.place - 1) / 3)) result = 'rank';
+        if (Math.floor((place - 1) / STARS) > Math.floor((last.place - 1) / STARS)) result = 'rank';
         else card()?.querySelector('.growth-stars')?.classList.add('earned');
       }
     }

@@ -470,7 +470,7 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 :lang(ja) .home-choices :is(.pill-face, .edit-day-pill span) { gap: 4px; padding-inline: 7px; }
 .edit-day-pill, .edit-day-pill:hover { margin-inline-start: auto; padding: 0; border: 0; background: transparent; }
 .edit-day-pill span { color: var(--green); }
-.start-training { width: 100%; margin-top: 7px; }
+.start-training { width: 100%; margin-top: 4px; }
 #main :is(.other-days, .unfinished-sessions) > h2 { margin: 12px 0 6px; color: var(--muted); font-size: var(--secondary-size); font-weight: 700; }
 .day-card {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px;
@@ -483,7 +483,7 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .resume-card { border-color: var(--green); }
 .resume-card small { grid-column: 1; }
 .resume-card span { grid-column: 2; grid-row: 1 / 3; font-size: 20px; color: var(--green); }
-#home-login { margin: 12px 0 4px; }
+#home-login { margin: 8px 0; }
 .google-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding-inline: 12px; border-color: #747775; background: #fff; color: #1f1f1f; }
 .google-button:hover { background: #f7f8f8; }
 .google-button svg { flex: none; width: 20px; height: 20px; }
@@ -492,12 +492,12 @@ input[type=date], select { min-width: 0; max-width: 100%; }
   position: sticky; z-index: 5; width: fit-content; margin-bottom: -12px; padding-top: 30px; pointer-events: none;
   bottom: calc(var(--nav-height, 70px) + 10px);
 }
-.app-shell:has(.home-hero) #rest-bar {
+.app-shell:has(#main > .home-guide-entry) #rest-bar {
   bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 70px) + 56px);
 }
 /* 倒數疊在圖解膠囊上方，最後一張卡要捲得到倒數之上。 */
-html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) .app-page:has(.home-hero) { padding-bottom: calc(var(--nav-height, 70px) + 16px); }
-body:has(#rest-bar:not([hidden])) .home-guide-entry {
+html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) .app-page:has(#main > .home-guide-entry) { padding-bottom: calc(var(--nav-height, 70px) + 16px); }
+body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
   padding-top: calc(var(--rest-height, 128px) + 30px);
   bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 70px) + 10px);
 }
@@ -508,6 +508,9 @@ body:has(#rest-bar:not([hidden])) .home-guide-entry {
   box-shadow: 0 2px 8px #183b2c24;
 }
 .home-guide-entry button:hover { background: var(--pale); }
+/* 有成長卡時，使用導覽排在「編輯這天課表」同一列，不浮在卡片上。 */
+.home-edit .home-guide-entry { position: static; margin: 0 auto 0 0; padding: 0; }
+#main .home-edit .home-guide-entry button { padding-inline: 15px; border: 0; background: transparent; font-size: inherit; box-shadow: none; font-weight: 650; }
 /* 使用導覽：手機滿版，電腦是左下角的視窗。畫面示範只用 guide-* 樣式，不受真正頁面的版面影響。 */
 #home-guide {
   --guide-surface: var(--pale); --guide-ink: var(--ink); --guide-soft: var(--muted);
@@ -729,6 +732,7 @@ body:has(#rest-bar:not([hidden])) .home-guide-entry {
 .app-page:has(.home-hero, .plan-page) {
   padding-bottom: calc(var(--nav-height, 70px) + 16px);
 }
+.app-page:has(.home-growth) { padding-bottom: calc(var(--nav-height, 70px) + 8px); }
 /* 內容不滿一頁時撐滿，讓底部的按鈕仍貼在導覽列上方。 */
 .app-page:has(.home-hero, .plan-page) { min-height: 100%; display: flex; flex-direction: column; }
 #main:has(> .home-hero, > .plan-page), #main > .plan-page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -927,16 +931,18 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 /* The four tabs share the same page frame, including an active workout. */
 .compact-page-heading #page-title { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); }
 .compact-page-heading { justify-content:flex-end; }
-#start-form { display:grid; gap:10px; }
-#start-form > .picker-pill { justify-self:start; }
-#start-form > .picker-pill .pill-face { background:transparent; padding-inline:0; }
+#start-form { display:grid; gap:0; }
+.home-when { display:flex; align-items:center; gap:0 12px; margin-block:-8px -4px; }
+.home-when .plan-name { min-width:0; margin:0 0 0 auto; text-align:end; letter-spacing:.04em; }
+.home-when .picker-pill { flex:none; }
+#start-form .home-when .pill-face { background:transparent; padding-inline:0; }
 .home-choices { display:flex; justify-content:space-between; align-items:center; margin:0; }
 .home-choices .change-training .pill-face { background:#ffffff22; color:#fff; }
 .home-preview { color:#dfebde; }
 .home-preview summary { display:flex; justify-content:space-between; gap:12px; align-items:center; min-height:40px; cursor:pointer; }
 .home-preview summary::after { content:'⌄'; }
 .home-preview p { margin:0 0 8px; }
-.home-edit { text-align:end; }
+.home-edit { display:flex; align-items:center; justify-content:flex-end; }
 .home-edit button,.new-training summary { color:var(--green); background:transparent; border:0; }
 .home-hero { margin-bottom:0; }
 .new-training summary { text-align:end; cursor:pointer; padding:.6em 0; }
@@ -1243,8 +1249,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 #theme-choice svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
 /* 首頁下方：力量成長與累積訓練。段位用的六種槓片色在亮色與黑色背景相同。 */
-.home-growth { --gold: #d9a520; --step: #9aa59d; display: grid; gap: var(--card-gap); margin: 4px 0 12px; }
-#main .home-growth > .card { min-width: 0; margin: 0; padding: 12px 16px; }
+.home-growth { --gold: #d9a520; --step: #9aa59d; display: grid; gap: var(--card-gap); margin: 0; }
+#main .home-growth > .card { min-width: 0; margin: 0; padding: 10px 16px; }
 .growth-head, .growth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .growth-head h2 { margin: 0; font-size: 1rem; white-space: nowrap; }
 .growth-pill { position: relative; min-width: 0; min-height: 30px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--green); font-size: .82rem; font-weight: 650; white-space: nowrap; }
@@ -1260,7 +1266,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-line { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; }
 .growth-axis { stroke: var(--line); }
 .growth-dot { fill: var(--green); stroke: var(--card); stroke-width: 2; }
-.growth-part { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.growth-part { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .growth-row { justify-content: space-between; align-items: baseline; }
 .growth-row > span { color: var(--muted); font-size: .88rem; }
 .growth-bar { display: block; width: 100%; height: 8px; border-radius: 5px; overflow: hidden; background: var(--pale); }
@@ -1268,7 +1274,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-bar.gold { height: 12px; border-radius: 7px; margin-top: 6px; }
 .growth-bar.gold rect, .growth-quests .passed rect { fill: var(--gold); }
 .growth-quests { margin: 0; padding: 0; list-style: none; }
-.growth-quests li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 9px; align-items: center; margin-top: 8px; }
+.growth-quests li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 9px; align-items: center; margin-top: 4px; }
 .growth-quests i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--pale); color: var(--green); font-style: normal; font-weight: 800; }
 .growth-quests .passed i { background: var(--gold); color: #2b2208; }
 .growth-quests strong { display: block; margin-bottom: 4px; font-size: .86rem; font-weight: 600; line-height: 1.2; }
@@ -1306,7 +1312,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .growth-legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
 .growth-legend i.pr { background: var(--green); }
-.growth-grid { margin-top: 10px; }
+.growth-grid { margin-top: 6px; }
 .growth-grid rect { fill: var(--pale); }
 .growth-grid .trained { fill: var(--accent); }
 .growth-grid .pr { fill: var(--green); }
@@ -1326,7 +1332,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-ranks .ahead { color: var(--muted); }
 .growth-ranks .ahead .barbell { opacity: .55; }
 .growth-ranks i { color: #d9a520; font-style: normal; }
-.growth-source { margin: 0; font-size: .78rem; }
 #rank-up { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: radial-gradient(circle at 50% 38%, #3b7a5f, #173a2c 65%); color: #fff; }
 .rank-up { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 100%; padding: 24px 16px; text-align: center; overflow: hidden; }
 .rank-up > * { margin: 0; }

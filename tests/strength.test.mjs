@@ -76,25 +76,24 @@ test('訓練方式：選維持器械訓練一律看自己的級數，按過晉�
   assert.deepEqual([promoted.view, promoted.lifts.missing.length], ['partial', 3]);
 });
 
-test('段位門檻隨體重增加不變低，六段由低到高；男 75 kg 與使用者看過的表一致', () => {
-  assert.deepEqual(rankThresholds('male', 75), [345, 430, 500, 570, 642, 705]);
-  assert.deepEqual(rankThresholds('male', 30), rankThresholds('male', 50));
-  assert.deepEqual(rankThresholds('female', 200), rankThresholds('female', 110));
+test('段位門檻是體重的倍數：六段由低到高、隨體重增加，超過 113 kg 不再提高', () => {
+  assert.deepEqual(rankThresholds('male', 75), [0, 180, 278, 338, 413, 563, 656]);
+  assert.deepEqual(rankThresholds('female', 60), [0, 108, 168, 222, 261, 300, 390]);
+  assert.deepEqual(rankThresholds('male', 140), rankThresholds('male', 113));
   for (const sex of ['male', 'female']) for (let weight = 40; weight <= 150; weight += 0.5) {
     const now = rankThresholds(sex, weight), next = rankThresholds(sex, weight + 0.5);
     assert.ok(now.every((value, index) => value <= next[index] && (!index || value > now[index - 1])), `${sex} ${weight}`);
   }
 });
 
-test('段位每段三顆星，剛進段位一顆；還沒到初學是起步，頂尖滿星後不再往上', () => {
+test('段位每段五顆星，從初學一顆開始；頂尖滿星後不再往上', () => {
   const edges = rankThresholds('male', 75), place = total => { const { rank, star } = rankOf(total, edges); return [rank, star]; };
-  assert.deepEqual([place(0), place(344), place(345), place(429), place(430), place(705), place(9999)],
-    [[0, 1], [0, 3], [1, 1], [1, 3], [2, 1], [TOP_RANK, 1], [TOP_RANK, 3]]);
-  const model = strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(145, 100, 195)]], { sex: 'male' }));
-  assert.deepEqual([model.rank.rank, model.rank.star, Math.round(model.value)], [2, 1, 440]);
-  assert.equal(model.rank.left, 14);
+  assert.deepEqual([place(1), place(36), place(179), place(180), place(278), place(338), place(413), place(563), place(9999)],
+    [[1, 1], [1, 2], [1, 5], [2, 1], [3, 1], [4, 1], [5, 1], [TOP_RANK, 1], [TOP_RANK, 5]]);
+  const model = strengthModel(lifter([['2026-11-02', lifts(70, 45, 90)], ['2026-11-09', lifts(80, 50, 100)]], { sex: 'male' }));
+  assert.deepEqual([model.rank.rank, model.rank.star, Math.round(model.value), model.rank.left], [2, 3, 230, 9]);
   const top = strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(400, 300, 400)]], { sex: 'male' }));
-  assert.deepEqual([top.rank.rank, top.rank.star, top.rank.left, top.rank.parts], [TOP_RANK, 3, null, [1, 1, 1]]);
+  assert.deepEqual([top.rank.rank, top.rank.star, top.rank.left, top.rank.parts], [TOP_RANK, 5, null, [1, 1, 1, 1, 1]]);
 });
 
 test('段位只升不降：變重後仍保留當時的段位；同一天手動改的體重優先於訓練時填的', () => {

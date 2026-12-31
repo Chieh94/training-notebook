@@ -190,6 +190,10 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
     }
   }
+  async function tapEntry() {
+    await evaluate(`document.querySelector('${entry}').scrollIntoView({ block:'center' })`);
+    await tap(entry);
+  }
   await check('P250 在 375 px 用手指與滑鼠取消或前往課表儲存，Tab 可恢復焦點框', async () => {
     const original = await readState();
     await reload(createState('2026-12-01'));
@@ -236,7 +240,21 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await reload(original);
     }
   });
+  // 有成長卡時，使用導覽排在「編輯這天課表」同一列。
+  async function checkEntryInRow() {
+    await bottom(); await bottom(); // 換語言時導覽列高度晚一格更新，第二次才是真的底。
+    assert.ok(await evaluate("document.querySelector('.growth-card:last-child').getBoundingClientRect().bottom <= document.querySelector('.bottom-nav').getBoundingClientRect().top"), '捲到底看得到最後一張卡');
+    const row = await evaluate(`(async () => {
+      const entry = document.querySelector('.home-edit [data-action=open-home-guide]'), edit = document.querySelector('.home-edit [data-action=go-plan]');
+      entry.scrollIntoView({ block:'center' }); await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const hit = el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)); };
+      const a = entry.getBoundingClientRect(), b = edit.getBoundingClientRect(), hero = document.querySelector('.home-hero').getBoundingClientRect();
+      return { height:a.height, inset:a.left-hero.left, apart:b.left-a.right, level:Math.abs(a.top+a.height/2-b.top-b.height/2), singleLine:entry.scrollWidth===entry.clientWidth, reachable:[entry,edit].every(hit), fits:scroller.scrollWidth===innerWidth };
+    })()`);
+    assert.ok(row.height === 40 && Math.abs(row.inset)<1 && row.apart>=0 && row.level<=1 && row.singleLine && row.reachable && row.fits, JSON.stringify(row));
+  }
   async function checkEntryLayout() {
+    if (await evaluate("!!document.querySelector('.home-growth')")) return checkEntryInRow();
     await bottom();
     const geometry = await evaluate(`(() => {
       const entry = document.querySelector('[data-action=open-home-guide]'), nav = document.querySelector('.bottom-nav');
@@ -275,7 +293,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     }
     await evaluate("import('./src/i18n.mjs').then(m=>m.setLanguage('zh-Hant'))");
   }
-  await check('P251 圖解膠囊固定在導覽列上方 10 px，捲到底仍能看見末張卡並點到各按鈕', async () => {
+  await check('使用導覽：還沒有成長卡時固定在導覽列上方 10 px，有成長卡時和編輯課表同一列，都不擋其他按鈕', async () => {
     const original = await readState();
     for (const [hasSessions, data] of [[false,createState('2026-12-01')],[true,unfinishedHome()]]) {
       await reload(data);
@@ -283,15 +301,8 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         await viewport(w,h);
         assert.equal(await textOf(entry), '使用導覽');
         const layout = await checkEntryLayout();
-        if (hasSessions) {
-          const fromBottom = await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top");
-          const distance = await evaluate("new Promise(resolve=>{const y=scroller.scrollTop; scroller.scrollBy(0,-48); requestAnimationFrame(()=>resolve(y-scroller.scrollTop));})");
-          assert.ok(distance >= 47);
-          assert.equal(await evaluate("document.querySelector('.home-guide-entry').getBoundingClientRect().top"), fromBottom);
-          await bottom();
-          console.log(`首頁圖解 ${w}×${h}：高 ${layout.height}，上 ${layout.above}，下 ${layout.below} CSS px`);
-          await screenshot('guide-entry-'+w+'.png');
-        }
+        assert.equal(Boolean(layout), !hasSessions, '有成長卡才換位置');
+        if (hasSessions) await screenshot('guide-entry-'+w+'.png');
       }
     }
     await checkHomeLanguages();
@@ -315,7 +326,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         await tap('[data-guide=close]'); await guideClosed();
       }
     }
-    await viewport(390); await bottom(); await tap(entry); await stepIs(1); await guideSettled();
+    await viewport(390); await tapEntry(); await stepIs(1); await guideSettled();
     assert.equal(await evaluate("document.querySelector('.guide-install a').href"), 'https://chieh94.github.io/training-notebook/');
     const iphone = ['用 Safari 打開，點「⋯」再點「分享」', '往下滑，點「加入主畫面」', '開啟「打開為網頁 App」，點「加入」', '以後都從桌面圖示打開'];
     const android = ['用 Chrome 打開，點網址列旁的「⋮」', '點「安裝並建立捷徑」', '點「安裝」', '以後都從桌面圖示打開'];
@@ -329,11 +340,11 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const pretend = (name, value) => evaluate(`Object.defineProperty(navigator, '${name}', { configurable:true, value:${JSON.stringify(value)} })`);
     const restore = name => evaluate(`delete navigator.${name}`);
     await pretend('userAgent', 'Mozilla/5.0 (Linux; Android 16) Chrome/150');
-    await tap(entry); await stepIs(1); await guideSettled();
+    await tapEntry(); await stepIs(1); await guideSettled();
     assert.deepEqual(await installTitles(), android);
     await tap('[data-guide=close]'); await guideClosed(); await restore('userAgent');
     await pretend('standalone', true);
-    await tap(entry); await stepIs(1, 7); await guideSettled();
+    await tapEntry(); await stepIs(1, 7); await guideSettled();
     await expectGuidePage(2);
     for (let number = 2; number <= 7; number++) { await tap('[data-guide=next]'); await stepIs(number, 7); }
     assert.equal(await textOf('[data-guide=finish]'), '開始使用');
@@ -353,7 +364,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     };
     await send('Emulation.setTouchEmulationEnabled', { enabled:true, maxTouchPoints:2 });
     for (const [w,h] of [[320,568],[390,844]]) {
-      await viewport(w,h); await bottom(); await tap(entry); await stepIs(1); await guideSettled();
+      await viewport(w,h); await tapEntry(); await stepIs(1); await guideSettled();
       assert.ok(await evaluate("(r => r.top <= 1 && Math.abs(r.bottom-innerHeight) < 1 && r.width === innerWidth)(document.querySelector('#home-guide').getBoundingClientRect())"));
       await swipe([w-40,300],[60,310]); await stepIs(2);
       await swipe([w-40,300],[w-60,120]); await stepIs(2);
@@ -365,7 +376,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await waitFor("!document.querySelector('#home-guide').open && document.activeElement.matches('[data-action=open-home-guide]')");
       await waitFor("document.querySelector('#home-guide').childElementCount === 0");
     }
-    await tap(entry); await stepIs(1); await guideSettled();
+    await tapEntry(); await stepIs(1); await guideSettled();
     for (let n = 2; n <= 8; n++) { await tap('[data-guide=next]'); await stepIs(n); }
     await tap('[data-guide=finish]'); await guideClosed();
     await send('Page.reload'); await waitFor("document.querySelector('[data-action=open-home-guide]')");

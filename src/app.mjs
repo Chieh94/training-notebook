@@ -881,21 +881,22 @@ function renderTraining() {
   const [latest, ...older] = state.sessions.filter(session => !session.ended).reverse().sort((a, b) => b.date.localeCompare(a.date));
   const homeDay = days[next - 1];
   const planName = planList(state).length > 1 ? `<p class="eyebrow plan-name">${esc(planLabel())}</p>` : '';
-  const start = `<form id="start-form">${planName}${datePill(t('訓練日期'), trainingDateCaption(today), today, `name="date" max="${today}"`)}
+  const start = `<form id="start-form"><div class="home-when">${datePill(t('訓練日期'), trainingDateCaption(today), today, `name="date" max="${today}"`)}${planName}</div>
     <div class="home-choices"><h2>${esc(dayTitle(next, homeDay.name))}</h2><label class="picker-pill change-training"><span class="pill-face">⇄ ${t('換訓練日')}</span>
       <select name="day" aria-label="${t('換訓練日')}">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${esc(dayTitle(day.day, day.name))}</option>`).join('')}</select></label></div>
     <details class="home-preview"><summary>${homeOverview(homeDay)}</summary><p class="muted home-exercises">${esc(dayExercises(homeDay))}</p></details>
     <button class="primary start-training" type="submit"><span aria-hidden="true">▷</span> ${t('開始訓練')}</button></form>`;
+  const growth = growthCards(strengthModel(state), today), guide = homeGuide.entry();
   return `<section class="card hero home-hero">${latest ? resumeHero(latest) : start}</section>
     ${latest ? `<details class="new-training"><summary>${t('改開新的訓練（{day}）', {day:esc(dayTitle(next, homeDay.name))})}</summary><div class="card hero">${start}</div></details>` : ''}
-    <div class="home-edit"><button type="button" data-action="go-plan">✎ ${t('編輯這天課表')}</button></div>
+    <div class="home-edit">${growth && guide}<button type="button" data-action="go-plan">✎ ${t('編輯這天課表')}</button></div>
     ${cloudUI.renderHomeLogin(Boolean(cloudApi.getSession()))}
     ${older.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${older.map(session =>
       `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`
     ).join('')}</section>` : ''}
-    ${growthCards(strengthModel(state), today)}
-    ${homeGuide.entry()}`;
+    ${growth}
+    ${growth ? '' : guide}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
 const invalidSessionFields = '[data-actual]:invalid, [data-bodyweight-reference]:invalid, [data-session-field]:invalid';
