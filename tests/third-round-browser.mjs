@@ -29,6 +29,40 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     const goal = await evaluate("Number(document.querySelector('.chart-target line').getAttribute('y1'))");
     assert.ok(goal < heights[2], '目標輔助更少，線在最高點上方');
     await screenshot('chart-assisted.png');
+    // 改以徒手為目標：線在 0，訓練中也看得到。
+    await click('[data-action=edit-target]');
+    await screenshot('target-choice-assisted.png');
+    await click('[data-action=target-basis][data-basis=bodyweight]');
+    assert.equal(await count('#target-form [name=weight]'), 0);
+    await fill('#target-form [name=value]', '5'); await screenshot('target-choice-bodyweight.png');
+    await click('#target-form [type=submit]'); await closed(); await idle();
+    assert.match(await text('.target-row'), /目標 徒手 × 5/);
+    assert.ok(await evaluate("Number(document.querySelector('.chart-target line').getAttribute('y1'))") < heights[2]);
+    await screenshot('chart-target-bodyweight.png');
+    assert.deepEqual((await readState()).profile.liftTargets[pull.id].map(target => target.weightBasis), ['bodyweight']);
+    await tab('training'); await pick('#start-form [name=day]', String(source.day));
+    await click('#start-form button.primary'); await waitFor("document.querySelector('.session-target')");
+    assert.equal(await text('.session-target'), '目標 徒手 × 5');
+  }));
+
+  await check('徒手動作的目標可選額外負重與單位；三語與 320 寬不溢出', () => fresh(async () => {
+    const state = trainedState(0, 1), row = state.sessions[0].rows.find(entry => entry.exercise.name === '懸垂屈膝抬腿');
+    state.profile.historyChartIds = [row.exercise.id];
+    await load(state);
+    await tab('history'); await click('[data-action=edit-target]');
+    await click('[data-action=target-basis][data-basis=weighted]');
+    await fill('#target-form [name=weight]', '5'); await fill('#target-form [name=value]', '8');
+    await screenshot('target-choice-weighted.png');
+    await click('#target-form [type=submit]'); await closed(); await idle();
+    assert.match(await text('.target-row'), /目標 外加 5 kg × 8/);
+    assert.equal(await count('.chart-target'), 0, '次數圖不畫重量線');
+    await narrow(async lang => {
+      await tab('history'); await click('[data-action=edit-target]');
+      assert.equal(await evaluate("document.querySelector('#target-form [name=unit]').value"), 'kg');
+      assert.equal(await fits('dialog[open]'), true, lang); await screenshot(`target-choice-${lang}-320.png`); await click('dialog[open] .close');
+    });
+    await click('[data-action=edit-target]'); await evaluate('window.confirm = () => true'); await click('[data-action=remove-target]'); await closed(); await idle();
+    assert.equal((await readState()).profile.liftTargets[row.exercise.id], undefined);
   }));
 
   await check('訓練中看得到目標與當天備註：做到當下打勾，摘要列出；引體向上可設目標', () => fresh(async () => {

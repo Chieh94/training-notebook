@@ -427,6 +427,8 @@ export const appStrings = {
   "上次沒存的內容和目前的資料不符，沒有接回。": ["Unsaved content from last time does not match the current data, so it was not brought back.", "前回の未保存の内容は現在のデータと合わないため、復元していません。"],
   "{move} 空白的組全部帶入上次": ["{move}: fill blank sets with last time", "{move}：空欄のセットに前回の記録を入力"],
   "徒手 × {value}": ["Bodyweight × {value}", "自重 × {value}"],
+  "單位": ["Unit","単位"],
+  "外加 {load}": ["Added {load}","追加 {load}"],
   "輔助 {load}": ["Assisted {load}", "補助 {load}"],
   "目標次數": ["Target reps", "目標回数"],
   "輔助重量": ["Assistance", "補助重量"],

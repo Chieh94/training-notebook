@@ -1195,6 +1195,11 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .target-history { margin: 14px 0 0; padding: 0; list-style: none; }
 .target-history li { display: flex; align-items: center; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .target-history span { color: #3d7a4e; font-weight: 650; }
+#target-form > .unit-choices { margin-bottom: 14px; }
+#target-weight:empty { display: none; }
+#target-weight { display: flex; gap: 8px; min-width: 0; }
+#target-weight .field { flex: 1; min-width: 0; }
+#target-form .form-grid:has(#target-weight [name=unit]) { grid-template-columns: 1fr; }
 .target-history small { margin-left: auto; color: var(--muted); }
 .target-history button { min-width: 44px; padding: 0; }
 

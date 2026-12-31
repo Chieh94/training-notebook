@@ -1726,15 +1726,35 @@ function targetContext(exerciseId, series) {
   const chart = displayedCharts.find(entry => entry.exerciseId === exerciseId);
   const lines = chart && targetLines(chart.full).find(group => group.includes(fullLine(chart, chart.series[series])));
   if (!lines) throw new Error(t('資料已變更，請重新核對。'));
-  return { chart, lines };
+  return { chart, lines, all: chart.full.series, shown: shownLines(chart) };
+}
+const shownLines = chart => chart.series.map(line => fullLine(chart, line));
+// 輔助可以直接以徒手為目標，徒手可以加上額外負重。
+const TARGET_CHOICES = { assisted: [['assisted', '輔助重量'], ['bodyweight', '徒手']], bodyweight: [['bodyweight', '徒手'], ['weighted', '額外負重']] };
+function targetWeightField(line, basis, active, all) {
+  if (repsOnly({ weightBasis: basis })) return '';
+  const saved = active?.weightBasis === basis ? active : null, own = basis === line.weightBasis;
+  const unit = own ? line.unit : saved?.unit ?? all.find(entry => entry.weightBasis === basis)?.unit ?? 'kg';
+  const label = t(basis === 'assisted' ? '輔助重量' : own ? '重量' : '額外負重');
+  return `<label class="field"><span>${label}${own ? `（${unit}）` : ''}</span><input name="weight" type="number" inputmode="decimal" min="0.01" step="any" required value="${saved?.weight ?? ''}"></label>
+    ${own ? '' : `<label class="field"><span>${t('單位')}</span><select name="unit">${options({ kg: 'kg', lb: 'lb' }, unit)}</select></label>`}`;
+}
+function selectTargetBasis(basis) {
+  const { exerciseId, series } = modalContext, { lines, all, shown } = targetContext(exerciseId, series);
+  const { active, reached } = targetStatus(state.profile.liftTargets?.[exerciseId], lines, all, shown);
+  modalContext.basis = basis;
+  dialog.querySelector('#target-weight').innerHTML = targetWeightField(lines[0], basis, reached ? null : active, all);
+  for (const button of dialog.querySelectorAll('[data-action=target-basis]')) button.setAttribute('aria-pressed', button.dataset.basis === basis);
 }
 function showTarget(exerciseId, series) {
-  const { chart, lines } = targetContext(exerciseId, series), { active, reached, done } = targetStatus(state.profile.liftTargets?.[exerciseId], lines);
+  const { chart, lines, all, shown } = targetContext(exerciseId, series), { active, reached, done } = targetStatus(state.profile.liftTargets?.[exerciseId], lines, all, shown);
   const past = [...done.map(target => ({ target, date: target.doneAt })), ...(reached ? [{ target: active, date: reached.date }] : [])].reverse(), editing = active && !reached;
-  modalContext = { type: 'target', exerciseId, series, past: past.map(entry => entry.target) };
+  const choices = TARGET_CHOICES[lines[0].weightBasis], basis = active?.weightBasis ?? lines[0].weightBasis;
+  modalContext = { type: 'target', exerciseId, series, basis, past: past.map(entry => entry.target) };
   dialog.innerHTML = `${closeButton()}
-    <p class="hint">${esc(chart.name)}</p><h2 id="exercise-dialog-title">${t(reached ? '下一個目標' : repsOnly(lines[0]) ? '目標次數' : '目標重量')}</h2>
-    <form id="target-form"><div class="form-grid">${repsOnly(lines[0]) ? '' : `<label class="field"><span>${t(lines[0].weightBasis === 'assisted' ? '輔助重量' : '重量')}（${lines[0].unit}）</span><input name="weight" type="number" inputmode="decimal" min="0.01" step="any" required value="${editing ? active.weight : ''}"></label>`}
+    <p class="hint">${esc(chart.name)}</p><h2 id="exercise-dialog-title">${t(reached ? '下一個目標' : choices ? '設定目標' : '目標重量')}</h2>
+    <form id="target-form">${choices ? `<div class="unit-choices" role="group" aria-label="${t('目標')}">${choices.map(([key, label]) => `<button type="button" data-action="target-basis" data-basis="${key}" aria-pressed="${key === basis}">${t(label)}</button>`).join('')}</div>` : ''}
+      <div class="form-grid"><div id="target-weight">${targetWeightField(lines[0], basis, editing ? active : null, all)}</div>
       <label class="field"><span>${t('次數')}</span><input name="value" type="number" inputmode="numeric" min="1" max="999" step="1" required value="${active?.value ?? ''}"></label></div>
       ${past.length ? `<ul class="target-history">${past.map(({ target, date }, index) => `<li><span>✓ ${esc(targetText(target, t))}</span><small>${esc(t('{date} 達成', { date: formatDate(date) }))}</small><button type="button" class="quiet" data-action="remove-past-target" data-index="${index}" aria-label="${esc(t('刪除目標 {target}', { target: targetText(target, t) }))}">×</button></li>`).join('')}</ul>` : ''}
       <div class="actions end">${editing ? `<button type="button" class="danger" data-action="remove-target">${t('刪除')}</button>` : ''}<button type="submit" class="primary">${t('儲存')}</button></div></form>`;
@@ -1742,10 +1762,10 @@ function showTarget(exerciseId, series) {
 }
 async function saveTargets(change) {
   if (dialog.inert) return;
-  const { exerciseId, series } = modalContext, { lines } = targetContext(exerciseId, series);
+  const { exerciseId, series } = modalContext, context = targetContext(exerciseId, series);
   dialog.inert = true;
   try {
-    await persist(state, { profilePatch: { liftTargets: change(state.profile.liftTargets ?? {}, exerciseId, lines) }, expectedState: state });
+    await persist(state, { profilePatch: { liftTargets: change(state.profile.liftTargets ?? {}, exerciseId, context) }, expectedState: state });
     const top = scroller.scrollTop;
     dialog.close(); render(); scroller.scrollTo(0, top);
     main.querySelector(`[data-action=edit-target][data-id="${CSS.escape(exerciseId)}"][data-series="${series}"]`)?.focus({ preventScroll: true });
@@ -1784,8 +1804,12 @@ function renderHistoryChart(chart, chartIndex) {
     const labelled = new Set(dates.filter((_, i) => (dates.length - 1 - i) % every === 0).map(([id]) => id));
     const hasRpe = entries.some(({ series }) => series.points.some(pointRpe)), laneHeight = hasRpe ? 208 : 190, height = entries.length * laneHeight + 30;
     const lines = targetable(sample) ? entries.map(({ index }) => fullLine(chart, chart.series[index])) : null;
-    const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines), target = metric === 'highest' && !repsOnly(sample) ? goal?.active : null;
-    const targetValue = target && (target.weightBasis === 'assisted' ? -target.weight : target.weight);
+    const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines, chart.full.series, shownLines(chart));
+    // 輔助圖是負值，徒手就是 0；單位不同的目標不畫線，只列在下面。
+    const targetValue = metric !== 'highest' || repsOnly(sample) || !goal?.active ? null : sample.weightBasis === 'assisted'
+      ? repsOnly(goal.active) ? 0 : goal.active.weightBasis === 'assisted' ? -goal.active.weight : null
+      : goal.active.weightBasis === sample.weightBasis && goal.active.unit === sample.unit ? goal.active.weight : null;
+    const target = targetValue == null ? null : goal.active;
     const min = Math.min(...entries.map(({ series }) => series.min), ...(target ? [targetValue] : []));
     const max = Math.max(...entries.map(({ series }) => series.max), ...(target ? [targetValue] : []));
     const x = id => dates.length === 1 ? width / 2 : 40 + dates.findIndex(([key]) => key === id) / (dates.length - 1) * (width - 80);
@@ -3483,12 +3507,13 @@ document.addEventListener('click', async event => {
       }
       return;
     }
+    if (action === 'target-basis') { selectTargetBasis(button.dataset.basis); return; }
     if (action === 'edit-target') { showTarget(id, Number(button.dataset.series)); return; }
-    if (action === 'remove-target') { await saveTargets(removeTarget); return; }
+    if (action === 'remove-target') { await saveTargets((targets, exerciseId, { lines, all, shown }) => removeTarget(targets, exerciseId, lines, targetStatus(targets[exerciseId], lines, all, shown).active)); return; }
     if (action === 'remove-past-target') {
       const target = modalContext.past[Number(button.dataset.index)];
       if (confirm(t('要刪除已達成的目標「{target}」嗎？訓練紀錄會保留。', { target: targetText(target, t) }))) {
-        await saveTargets((targets, exerciseId, lines) => removeTarget(targets, exerciseId, lines, target));
+        await saveTargets((targets, exerciseId, { lines }) => removeTarget(targets, exerciseId, lines, target));
       }
       return;
     }
@@ -4254,7 +4279,8 @@ document.addEventListener('submit', async event => {
     if (form.id === 'plan-adjust-form' && modalContext.days) restorePlanVersion();
     if (form.id === 'target-form') {
       const weight = Number(form.elements.weight?.value), value = Number(form.elements.value.value);
-      await saveTargets((targets, exerciseId, lines) => setTarget(targets, exerciseId, lines, { weight, value }, localDate()));
+      const { basis: weightBasis } = modalContext, unit = form.elements.unit?.value;
+      await saveTargets((targets, exerciseId, { lines, all, shown }) => setTarget(targets, exerciseId, lines, { weightBasis, unit, weight, value }, localDate(), all, shown));
     }
     if (form.id === 'profile-form') {
       for (const input of form.querySelectorAll('[data-stock-kind] input')) {

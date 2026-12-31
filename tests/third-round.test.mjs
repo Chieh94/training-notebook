@@ -89,6 +89,45 @@ test('目標：輔助重量越低越好、徒手只看單組次數，訓練中�
   assert.ok(!validTargets({ [id]: [{ ...reps, unit: 'kg' }] }));
 });
 
+test('目標：輔助可選徒手、徒手可選額外負重；還沒有那種紀錄前掛在目前的圖上，做到就認得', () => {
+  let state = core.createState('2026-11-01'); const id = pull(state);
+  const put = (source, targets) => roundTrip({ ...source, schemaVersion: core.MOVE_NOTES_VERSION, profile: { ...source.profile, liftTargets: targets } });
+  const flat = source => chartLines(source, id).flat(), panel = (source, basis) => chartLines(source, id).find(lines => lines[0].weightBasis === basis);
+  const status = (source, basis) => targetStatus(source.profile.liftTargets[id], panel(source, basis), flat(source));
+  const change = (source, basis, target, date) => put(source, setTarget(source.profile.liftTargets, id, panel(source, basis), target, date, flat(source)));
+  state = core.saveSession(state, { ...pullUps(state, '2026-11-02', 'a', [{ value: 8, weight: 20 }]), ended: true });
+  state = change(state, 'assisted', { weight: 10, value: 8 }, '2026-11-03');
+  // 換成徒手：取代還沒達成的輔助目標，仍顯示在輔助的圖上。
+  state = change(state, 'assisted', { weightBasis: 'bodyweight', value: 5 }, '2026-11-03');
+  assert.deepEqual(state.profile.liftTargets[id], [{ weightBasis: 'bodyweight', unit: '下', value: 5, setAt: '2026-11-03' }]);
+  assert.deepEqual([status(state, 'assisted').active.value, status(state, 'assisted').reached], [5, null]);
+  const rows = session => session.rows.filter(row => row.exercise.id === id);
+  const helped = pullUps(state, '2026-11-04', 'b', [{ value: 8, weight: 5 }]);
+  assert.deepEqual(cardTargets(state, helped, rows(helped)).map(entry => entry.reached), [null], '練輔助時也看得到徒手目標');
+  // 輔助 0 就是徒手。
+  const free = pullUps(state, '2026-11-04', 'b', [{ value: 5, weight: 0 }]);
+  assert.equal(reachedTargets(state, free).length, 1);
+  state = core.saveSession(state, { ...free, ended: true });
+  assert.equal(status(state, 'assisted').reached.sessionId, 'b');
+
+  // 徒手的圖上改追額外負重；kg 與 lb 換算後比較。
+  const as = (session, weightBasis) => ({ ...session, counted: true, ended: true, rows: session.rows.map(row => row.exercise.id === id ? { ...row, exercise: { ...row.exercise, weightBasis } } : row) });
+  const seen = (sessions, targets) => {
+    const all = historyCharts(sessions).find(chart => chart.exerciseId === id).series;
+    return basis => targetStatus(targets, all.filter(line => line.weightBasis === basis), all);
+  };
+  const body = as(pullUps(state, '2026-11-05', 'c', [{ value: 8, weight: null }]), 'bodyweight');
+  const all = historyCharts([body]).find(chart => chart.exerciseId === id).series;
+  const targets = setTarget({}, id, all, { weightBasis: 'weighted', unit: 'lb', weight: 10, value: 5 }, '2026-11-05', all)[id];
+  assert.ok(validTargets({ [id]: targets }));
+  assert.equal(targetText(targets[0]), '外加 10 lb × 5');
+  assert.equal(seen([body], targets)('bodyweight').active, targets[0]);
+  const loaded = weight => as(pullUps(state, '2026-11-06', 'd', [{ value: 5, weight }]), 'weighted');
+  assert.equal(seen([body, loaded(4)], targets)('weighted').reached, null);
+  assert.equal(seen([body, loaded(5)], targets)('bodyweight').active, null, '有負重紀錄後改放在負重的圖上');
+  assert.equal(seen([body, loaded(5)], targets)('weighted').reached.sessionId, 'd');
+});
+
 test('當天備註：只屬於這場的這張卡，最近紀錄與週報看得到，用到才升格式', () => {
   let state = core.createState('2026-11-01');
   state = train(state, '2026-11-02', 1, 'a', {}, session => core.setMoveNote(session, session.plannedItems[0].id, '  左肩有點緊  '));
