@@ -1359,6 +1359,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 #rank-up { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: radial-gradient(circle at 50% 38%, #3b7a5f, #173a2c 65%); color: #fff; }
 .growth-stage { font-size: .92rem; font-weight: 600; white-space: nowrap; }
 .growth-rank.with-icon { grid-template-columns: 54px minmax(0, 1fr) auto; }
+.with-icon .growth-rank-name { align-items: center; }
 .growth-ranks.with-icon li { grid-template-columns: 40px minmax(0, 1fr) max-content 16px; padding-block: 5px; }
 .growth-ranks strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 500; }
 .growth-ranks.with-icon .ahead .rank-icon { opacity: .6; }
