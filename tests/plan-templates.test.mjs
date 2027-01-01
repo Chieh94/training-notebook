@@ -127,7 +127,7 @@ test('新手課表每次達標時，每張卡六週內都會建議加重', () =>
 });
 
 test('進階課表第一次自填重量後，有重量的卡都接得上升降重', () => {
-  const actions = train('advanced', 2, row => ({ barbell: { weight: 60 }, machine: { weight: 20 }, assisted: { weight: 30 }, dumbbell: { weight: 9.07, weightLb: 20 } })[row.exercise.weightBasis] ?? {});
+  const actions = train('advanced', 2, row => row.exercise.name === '反向划船' ? { rackPosition: 6 } : ({ barbell: { weight: 60 }, machine: { weight: 20 }, assisted: { weight: 30 }, dumbbell: { weight: 9.07, weightLb: 20 } })[row.exercise.weightBasis] ?? {});
   const stuck = [...actions].filter(([, list]) => !['increase', 'reps', 'matchActual', 'bodyweight'].includes(list[1])).map(([id]) => id);
   // 兩張壺鈴行走與一張農夫走路按步數記，沒有自動規則。
   assert.deepEqual(stuck, ['advanced-2-7', 'advanced-3-6', 'advanced-4-7']);

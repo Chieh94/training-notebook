@@ -414,8 +414,27 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await apply('card0', 'arms-back-apply.png', /15 kg，3 × 12/);
   }));
 
+  await check('其他輔助動作：徒手、課表沒填重量、各組重量不同、級距未設定，都會提示並能套用', () => fresh(async () => {
+    const sets = (...weights) => weights.map(weight => ({ value: 8, weight }));
+    await load(withCards([['懸垂屈膝抬腿', sets(null, null, null)], ['腿彎舉', sets(null, null, null)], ['坐姿腿彎舉', sets(15, 17.5, 17.5)], ['T 槓划船', sets(15, 15, 15)]]));
+    await start(1);
+    const ids = await rowIds(), weights = [null, null, null, 15, 17.5, 17.5, 15, 17.5, 17.5, 17.5, 17.5, 17.5];
+    for (const [i, weight] of weights.entries()) await setRow(ids[i], { ...(weight == null ? {} : { weight }), value: i % 3 ? 10 : 8, rpe: [6.5, 7.5, 8][i % 3] });
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=summary-plan]'); await waitFor("document.querySelectorAll('.plan-suggestion').length === 4");
+    await screenshot('others-plan.png');
+    for (const [id, expected] of [['card0', /維持重量，各組 11／11／11 下/], ['card1', /17\.5 kg，3 × 11/], ['card2', /15 kg × 11 下2.*17\.5 kg × 11 下3.*17\.5 kg × 11 下/], ['card3', /17\.5 kg，3 × 11/]]) {
+      await click(`[data-item=${id}] [data-plan-suggestion] button`); await waitFor("document.querySelector('#progression-apply-form')");
+      assert.match(await evaluate("document.querySelector('#progression-apply-form').textContent"), expected);
+      await screenshot(`others-${id}.png`);
+      await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    }
+    await click('[data-tab=training]'); await start(1);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].map(row => row.querySelector('[data-actual=value]').value)"), Array(12).fill('11'));
+  }));
+
   await check('U3／U4 調整規則寫出沒有建議的原因與高次數提示，課表卡不多文字', () => fresh(async () => {
-    await load(withCards([['腿推', [20, 20, 20].map(value => ({ value, weight: 100 }))], ['腿伸展', [40, 30, 30].map(weight => ({ value: 10, weight }))]]));
+    await load(withCards([['腿推', [20, 20, 20].map(value => ({ value, weight: 100 }))], ['槓鈴臥推', [60, 50, 50].map(weight => ({ value: 10, weight })), { progression: { role: 'main', overrides: {} } }]]));
     await start(1);
     for (const id of await rowIds()) await setRow(id, { rpe: 8 });
     await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");

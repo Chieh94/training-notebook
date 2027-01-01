@@ -33,8 +33,8 @@ test('P352／P353 課表 10 kg×10，實做 15 kg×15 且 RPE 不超過 8：更�
 });
 
 test('P352 只有 1 組較重、RPE 沒填、有組低於次數下限或比課表輕，都不提示更新', () => {
-  assert.equal(attempt({ actual: [10, 10, 15], done: [10, 10, 15] }).action, 'insufficient');
-  assert.equal(attempt({ actual: [10, 12.5, 15], done: [10, 10, 15] }).action, 'insufficient', '兩組較重但重量不同');
+  assert.deepEqual(plan(attempt({ actual: [10, 10, 15], done: [10, 10, 10] })), ['reps', [[10, 11], [10, 11], [10, 11]]], 'P515 照課表重量加次數');
+  assert.equal(attempt({ actual: [10, 12.5, 15], done: [10, 10, 15] }).action, 'reps', '兩組較重但重量不同');
   assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, null, 8] }).action, 'insufficient');
   assert.notEqual(attempt({ actual: [10, 15, 15], done: [10, 15, 7] }).action, 'matchActual');
   assert.notEqual(attempt({ actual: [7.5, 15, 15], done: [15, 15, 15] }).action, 'matchActual', '有組比課表輕');
@@ -69,10 +69,50 @@ test('P513 各組推算都做得到最好一組再加一下時，統一次數', 
   for (const load of [15, 17.5]) assert.deepEqual(curl(load), [[17.5, 11], [17.5, 11], [17.5, 11]]);
 });
 
+test('輔助動作課表各組重量不同、沒填重量或級距未設定，也照同一套規則建議', () => {
+  const mixed = extra => attempt({ load: [15, 17.5, 17.5], target: [8, 8, 8], actual: [15, 17.5, 17.5], done: [8, 10, 10], rpes: [6.5, 7.5, 8], ...extra });
+  assert.deepEqual(plan(mixed({})), ['reps', [[15, 11], [17.5, 11], [17.5, 11]]]);
+  assert.deepEqual([mixed({ done: [12, 12, 12] }).action, mixed({ done: [12, 12, 12] }).choices[0].sets.map(set => [set.weight, set.value])], ['increase', [[17.5, 8], [20, 8], [20, 8]]]);
+  assert.equal(mixed({ rpes: [7, 8, 10] }).action, 'hold');
+  assert.deepEqual(plan(mixed({ actual: [17.5, 17.5, 17.5], rpes: [7, 8, 10] })), ['matchActual', [[17.5, 8], [17.5, 8], [17.5, 8]]]);
+  assert.deepEqual(mixed({ kind: 'assisted', load: [30, 27.5, 27.5], actual: [30, 27.5, 27.5], done: [12, 12, 12] }).choices[0].sets.map(set => set.weight), [27.5, 25, 25]);
+
+  const blank = { load: [null, null, null], actual: [15, 17.5, 17.5], done: [10, 10, 8], rpes: [6, 8, 10] };
+  assert.deepEqual(plan(attempt(blank)), ['matchActual', [[17.5, 8], [17.5, 8], [17.5, 8]]]);
+  const next = { load: 17.5, target: [8, 8, 8], actual: [17.5, 17.5, 17.5], done: [8, 8, 8], rpes: [8, 9, 10] };
+  assert.deepEqual(plan(attemptAll([blank, next])), ['deload', [[15, 12], [15, 12], [15, 12]]]);
+  const light = attempt({ ...blank, target: [8, 8, 8], done: [8, 10, 10], rpes: [6.5, 7.5, 8] });
+  assert.deepEqual([light.choices[0].sets.map(set => [set.weight, set.value]), light.reason],
+    [[[17.5, 11], [17.5, 11], [17.5, 11]], '有 2 組以 17.5 kg 達標，可先將課表更新至本次實績。']);
+  assert.equal(attempt({ ...blank, actual: [15, 15, 17.5] }).action, 'insufficient', 'RPE 太高時不知道是哪個重量太重');
+});
+
+test('所有按次數記錄的動作當輔助動作時，較重 RPE 10、較重 RPE 8、同重 RPE 8 的建議都一樣', () => {
+  const base = createState('2026-12-01'), heavy = { machine: [15, 17.5], barbell: [40, 42.5], dumbbell: [20, 25], assisted: [30, 27.5], weighted: [10, 12.5] };
+  for (const move of base.exercises.filter(entry => entry.mode === 'reps')) {
+    const card = createPlanItem(move, 'card', base), [light, more] = heavy[move.weightBasis] ?? [];
+    card.progression = { role: 'accessory' };
+    const advise = (target, loads, reps, rpes) => {
+      const days = structuredClone(currentProgram(base).days);
+      days[0].items = [{ ...card, sets: target.map((value, i) => ({ id: 's' + i, value, weight: light ?? null, rpe: null, warmup: false })) }];
+      let state = reviseProgram(base, days, '2026-12-01');
+      const session = startSession(state, 1, '2026-12-02', 'one');
+      session.rows = session.rows.map(row => { const i = Number(row.setId.slice(1)); return updateRow(row, { value: reps[i], rpe: rpes[i], ...(light ? { weight: loads[i] } : {}) }, true); });
+      state = saveSession(state, { ...session, ended: true });
+      return evaluateProgression(state.sessions, state.sessions[0], 'card', undefined, undefined, undefined, state).choices[0]?.sets.map(set => `${set.weight}×${set.value}`).join(' ');
+    };
+    const all = (weight, value) => Array(3).fill(`${weight ?? null}×${value}`).join(' ');
+    assert.equal(advise([8, 8, 8], [light, light, light], [8, 10, 10], [6.5, 7.5, 8]), all(light, 11), move.name);
+    if (!light) continue;
+    assert.equal(advise([8, 8, 8], [more, more, more], [8, 10, 10], [6.5, 7.5, 8]), all(more, 11), move.name);
+    assert.equal(advise([10, 10, 10], [light, more, more], [10, 10, 8], [6, 8, 10]), all(more, 8), move.name);
+  }
+});
+
 test('P352 主項保留課表次數；單側兩邊都要做到；輔助機往較少輔助採認', () => {
   assert.deepEqual(plan(attempt({ role: 'main', kind: 'barbell', load: 60, target: [5, 5, 5], actual: [60, 80, 80], done: [5, 8, 8] })),
     ['matchActual', [[80, 5], [80, 5], [80, 5]]]);
-  assert.equal(attempt({ unilateral: true, actual: [[15, 15], [15, 10], [10, 10]], done: [12, 12, 12] }).action, 'insufficient');
+  assert.equal(attempt({ unilateral: true, actual: [[15, 15], [15, 10], [10, 10]], done: [12, 12, 12] }).action, 'increase');
   assert.deepEqual(plan(attempt({ unilateral: true, actual: [[15, 15], [15, 15], [10, 10]], done: [[12, 11], [12, 12], 12] })),
     ['matchActual', [[15, 11], [15, 12], [15, 11]]], '次數看較弱的一側');
   assert.deepEqual(plan(attempt({ kind: 'assisted', load: 40, actual: [40, 30, 30], done: [10, 10, 10] })),
@@ -110,8 +150,8 @@ test('P396 做到更重的重量且最高 RPE 在 8.5 以內：從實做重量�
   assert.deepEqual(options(attempt({ actual: [15, 15, 15], done: [15, 15, 15], overrides: { maxIncreasePct: 10 } })), [all(15)], '超過本卡明訂的增幅上限');
 });
 
-test('U4 課表各組重量不同時，說明不自動建議的原因', () => {
-  const result = attempt({ load: [20, 15, 15], actual: [20, 15, 15], done: [10, 10, 10] });
+test('U4 主項課表各組重量不同時，說明不自動建議的原因', () => {
+  const result = attempt({ role: 'main', kind: 'barbell', load: [60, 50, 50], actual: [60, 50, 50], done: [10, 10, 10] });
   assert.deepEqual([result.action, result.reason], ['insufficient', '各組重量不同，不自動建議升降重。']);
 });
 

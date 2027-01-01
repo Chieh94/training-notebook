@@ -277,7 +277,7 @@ test('磅制機械和啞鈴使用原值，正值與負值輔助循正確方向�
   }
   const body = attempt('bw', {kind:'bodyweight',role:'accessory',reps:[8,8,8],done:[8,9,9],loads:[null,null,null],actual:[80,80,80]});
   r=evaluation([body]);
-  assert.deepEqual(r.choices[0].sets.map(s=>[s.weight,s.value]),[[null,9],[null,10],[null,10]]);
+  assert.deepEqual(r.choices[0].sets.map(s=>[s.weight,s.value]),[[null,10],[null,10],[null,10]]);
 });
 
 test('已選槓片庫存缺少預設幅度時找下一個真的可配總重', () => {
