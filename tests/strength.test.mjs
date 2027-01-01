@@ -5,8 +5,9 @@ import { addDays, createState } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { archiveOldSessions } from '../src/retention.mjs';
 import { QUESTS, TOP_RANK, rankOf, strengthModel, weightHistory } from '../src/strength.mjs';
+import { RANK_STYLES } from '../src/rank-styles.mjs';
 import { rankThresholds } from '../src/strength-standards.mjs';
-import { createGrowthMoments, growthCards, liftsDialog } from '../src/home-growth.mjs';
+import { createGrowthMoments, growthCards, liftsDialog, ranksDialog } from '../src/home-growth.mjs';
 import { liftState } from './strength-fixtures.mjs';
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.05, `${actual} ≠ ${expected}`);
@@ -157,4 +158,29 @@ test('升級動畫：第一次只記住不播，總和變高升段才播；改�
   const quests = { visible: true, view: 'quests', quests: [{ passed: true }] };
   assert.equal(check(quests, 'b', card), 'unlock');
   assert.equal(check(quests, 'b', card), null);
+});
+
+test('段位名稱版本：門檻與進度不變，只換名稱、圖示與小境界；存檔只收三種版本', () => {
+  const at = rankStyle => strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(145, 90, 190)]], { sex: 'male', ...rankStyle && { rankStyle } }));
+  const standard = at(), cultivation = at('cultivation'), body = at('body');
+  for (const { rank } of [cultivation, body]) assert.deepEqual({ ...rank, style: 'standard' }, standard.rank);
+  assert.match(growthCards(standard, today), /高階[^]*growth-stars/);
+  assert.match(growthCards(cultivation, today), /rank-icon-4[^]*元嬰[^]*第三重．靈動[^]*下一重還差 11 kg[^]*幻寂 436 kg/);
+  assert.match(growthCards(body, today), /煉神[^]*第三重．凝意/);
+  assert.doesNotMatch(growthCards(body, today), /barbell|growth-stars/);
+  const state = createState('2026-11-01'), save = rankStyle => parseBackup(JSON.stringify({ ...state, profile: { ...state.profile, rankStyle } }));
+  assert.equal(save('body').profile.rankStyle, 'body'); assert.equal(save('body').schemaVersion, state.schemaVersion);
+  assert.throws(() => save('wuxia'));
+  for (const { ranks, stages } of Object.values(RANK_STYLES)) {
+    assert.equal(ranks.length, TOP_RANK);
+    if (stages) assert.deepEqual(stages.map(list => new Set(list).size), Array(TOP_RANK).fill(5));
+  }
+});
+
+test('段位表只列已達到的與下一段，更高的收成一行隱藏段位', () => {
+  const thresholds = rankThresholds('male', 75), at = rank => ranksDialog({ rank: { rank, star: 1, style: 'standard', thresholds, sex: 'male', bodyweight: 75 } });
+  for (const rank of [1, 4, 6, 7, 8]) {
+    assert.equal(at(rank).match(/<li /g).length, Math.min(8, rank + 1));
+    assert.equal(/隱藏段位[^]*晉級後逐一解鎖/.test(at(rank)), rank < 7, String(rank));
+  }
 });

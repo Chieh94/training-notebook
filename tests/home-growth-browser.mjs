@@ -92,10 +92,10 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await screenshot('growth-lifts.png');
     await click('[data-action=close-dialog]'); await closed();
     await click('.growth-rank');
-    assert.equal(await count('.growth-ranks li'), 6);
+    assert.equal(await count('.growth-ranks li'), 5);
     assert.match(await text('.growth-ranks .current'), /高階/);
-    assert.match(await text('.rank-hidden'), /^隱藏段位\s*升上競技選手後解鎖$/);
-    assert.doesNotMatch(await text('#exercise-dialog'), /頂尖選手|世界頂尖/);
+    assert.match(await text('.rank-hidden'), /^隱藏段位\s*晉級後逐一解鎖$/);
+    assert.doesNotMatch(await text('#exercise-dialog'), /競技選手|頂尖選手|世界頂尖/);
     assert.equal(await count('.growth-stars i'), 5);
     await screenshot('growth-ranks.png');
   }));
@@ -172,7 +172,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await open({ ...state, profile: { ...state.profile, sex: 'male' } }, { owner: null, ladder: { place: 25, sex: 'male', value: 412 } });
     await waitFor("document.querySelector('#rank-up[open]')");
     assert.match(await text('#rank-up'), /升級[\s\S]*菁英[\s\S]*三大項總和 505 kg[\s\S]*繼續/);
-    assert.equal(await count('.rank-reveal'), 0);
+    assert.match(await text('.rank-reveal'), /^解鎖隱藏段位\s*競技選手$/);
     await waitFor("document.getAnimations().every(animation => animation.playState === 'finished')");
     await screenshot('growth-rank-up.png');
     assert.deepEqual(await evaluate("(() => { const box = document.querySelector('#rank-up').getBoundingClientRect(); return [box.x, box.y, box.width === innerWidth, box.height >= innerHeight - 1]; })()"), [0, 0, true, true]);
@@ -187,18 +187,18 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     } finally { await send('Emulation.setEmulatedMedia', { features: [] }); }
   }));
 
-  await check('268 升上競技選手時揭曉兩個隱藏段位，段位表改列八段；三種語言窄螢幕不溢出', () => fresh(async () => {
+  await check('268 升上競技選手時揭曉下一段，更高的仍鎖著；三種語言窄螢幕不溢出', () => fresh(async () => {
     const date = addDays(await today(), -9), state = await barbell(330, { bodyweights: [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }] });
     const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
     await open({ ...state, profile: { ...state.profile, sex: 'male' } }, mark);
     await waitFor("document.querySelector('#rank-up[open]')");
-    assert.match(await text('#rank-up'), /競技選手[\s\S]*610 kg[\s\S]*解鎖隱藏段位[\s\S]*頂尖選手[\s\S]*世界頂尖/);
+    assert.match(await text('#rank-up'), /競技選手[\s\S]*610 kg[\s\S]*解鎖隱藏段位\s*頂尖選手/);
     await waitFor("document.getAnimations().every(animation => animation.playState === 'finished')");
     await screenshot('growth-reveal.png');
     await click('#rank-up button'); await closed();
     await click('.growth-rank');
-    assert.equal(await count('.growth-ranks li'), 8); assert.equal(await count('.rank-hidden'), 0);
-    assert.match(await text('.growth-ranks li:first-child'), /世界頂尖\s*801 kg/);
+    assert.equal(await count('.growth-ranks li'), 7); assert.equal(await count('.rank-hidden'), 1);
+    assert.match(await text('.growth-ranks li:first-child'), /頂尖選手\s*704 kg/);
     await screenshot('growth-ranks-revealed.png');
     await click('[data-action=close-dialog]'); await closed();
     await narrow(async lang => {
@@ -212,6 +212,50 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
       await screenshot(`growth-ranks-${lang}.png`);
       await click('[data-action=close-dialog]'); await closed();
     });
+  }));
+
+  await check('269 段位表可換名稱版本：彈窗留著直接換，首頁、升星與升級畫面一起換成圖示與小境界；窄螢幕三語不溢出', () => fresh(async () => {
+    const date = addDays(await today(), -9), at = async (squat, rankStyle) => {
+      const state = await barbell(squat, { bodyweights: [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }] });
+      return { ...state, profile: { ...state.profile, sex: 'male', ...rankStyle && { rankStyle } } };
+    };
+    const choose = async value => {
+      await evaluate(`(() => { const select = document.querySelector('#rank-style'); select.value = '${value}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await waitFor(`document.querySelector('#exercise-dialog[open] #rank-style')?.value === '${value}' && document.querySelectorAll('.growth-ranks .rank-icon').length === ${value === 'standard' ? 0 : 5}`); await idle();
+    };
+    await open(await at(165));
+    await click('.growth-rank'); await screenshot('style-standard.png');
+    await choose('cultivation');
+    assert.equal((await readState()).profile.rankStyle, 'cultivation');
+    assert.match(await text('.growth-ranks'), /^化神\s*500 kg\s*元嬰\s*第四重．幻寂\s*338 kg/);
+    await screenshot('style-cultivation.png');
+    await choose('body'); await screenshot('style-body.png');
+    assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．開竅/);
+    await click('[data-action=close-dialog]'); await closed();
+    assert.match(await text('.growth-rank'), /煉神\s*第四重．開竅\s*下一重還差 23 kg/);
+    await screenshot('style-body-home.png');
+    await page.reload(); await waitFor("document.querySelector('.growth-rank .rank-icon')"); await idle();
+    // 升一重：在卡片上播，結束後文字是新的一重。
+    await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
+    await waitFor("document.querySelector('.growth-stage.earned')");
+    await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
+    assert.equal(await text('.growth-stage'), '第四重．開竅'); assert.match(await text('.growth-ends'), /通明 468 kg/);
+    await click('.growth-rank'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
+    assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
+    for (const style of ['cultivation', 'body']) {
+      const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
+      await open(await at(330, style), mark);
+      await waitFor("document.querySelector('#rank-up[open]') && document.getAnimations().every(animation => animation.playState === 'finished')");
+      await screenshot(`style-${style}-up.png`);
+      await click('#rank-up button'); await closed();
+      await narrow(async lang => {
+        await pageFits(`${style} ${lang}`); assert.deepEqual(await clipped('.home-growth'), [], `${style} ${lang}`);
+        await screenshot(`style-${style}-home-${lang}.png`);
+        await click('.growth-rank'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
+        await screenshot(`style-${style}-${lang}.png`);
+        await click('[data-action=close-dialog]'); await closed();
+      });
+    }
   }));
 
   await check('320 寬三種語言與黑色背景：卡片與彈窗不溢出、文字對比足夠', () => fresh(async () => {

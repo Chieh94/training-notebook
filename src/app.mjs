@@ -792,14 +792,22 @@ function showGrowthDialog(type, content) {
   dialog.innerHTML = closeButton() + content;
   showDialog(dialog);
 }
-async function saveGrowth(options) {
+async function saveGrowth(options, keepOpen = false) {
   if (dialog.inert) return false;
   dialog.inert = true;
   try {
     await persist(state, { ...options, expectedState: state });
-    dialog.close(); render();
+    if (!keepOpen) dialog.close();
+    render();
     return true;
   } finally { dialog.inert = false; }
+}
+// 換段位名稱後彈窗留著，直接看到新的段位表。
+async function saveRankStyle(select) {
+  if (await saveGrowth({ profilePatch: { rankStyle: select.value } }, true).catch(error => { select.value = state.profile.rankStyle ?? 'standard'; throw error; })) {
+    showGrowthDialog('growth-ranks', ranksDialog(strengthModel(state)));
+    dialog.querySelector('#rank-style').focus({ preventScroll: true });
+  }
 }
 function saveGrowthBody(form) {
   const sex = form.elements.sex.value, value = Number(form.elements.weight.value), date = localDate();
@@ -4456,6 +4464,7 @@ dialog.addEventListener('change', event => {
 document.addEventListener('change', async event => {
   const input = event.target;
   try {
+    if (input.id === 'rank-style') { await saveRankStyle(input); return; }
     if (input.name === 'progressionRole') { changeRuleRole(input.form); return; }
     if (['hasAssistanceEquipment', 'equipmentAssistUnit', 'applyAssistanceToCard'].includes(input.name)) {
       updateAssistanceEditor(input.form, input);

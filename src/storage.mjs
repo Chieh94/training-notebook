@@ -273,6 +273,7 @@ function validateDocument(state, version) {
     for (const key of Object.values(state.profile.skippedSuggestions)) string(key, '個人資料');
   }
   if (Object.hasOwn(state.profile, 'growthMode') && !['machine', 'barbell'].includes(state.profile.growthMode)) fail('個人資料');
+  if (Object.hasOwn(state.profile, 'rankStyle') && !['standard', 'cultivation', 'body'].includes(state.profile.rankStyle)) fail('個人資料');
   if (Object.hasOwn(state.profile, 'liftTargets')) {
     if (!validTargets(state.profile.liftTargets)) fail('目標重量');
     if (version < targetsVersion(state.profile.liftTargets)) fail('不支援的資料格式版本');

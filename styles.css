@@ -1357,6 +1357,30 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-ranks .ahead .barbell { opacity: .55; }
 .growth-ranks i { color: #d9a520; font-style: normal; }
 #rank-up { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: radial-gradient(circle at 50% 38%, #3b7a5f, #173a2c 65%); color: #fff; }
+.growth-stage { font-size: .92rem; font-weight: 600; white-space: nowrap; }
+.growth-rank.with-icon { grid-template-columns: 54px minmax(0, 1fr) auto; }
+.growth-ranks.with-icon li { grid-template-columns: 40px minmax(0, 1fr) max-content 16px; padding-block: 5px; }
+.growth-ranks strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 500; }
+.growth-ranks.with-icon .ahead .rank-icon { opacity: .6; }
+.rank-icon { --disc: #8d8a78; display: block; width: 100%; }
+.rank-icon .f { fill: #fff; }
+.rank-icon .s { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
+.rank-icon :is(.disc, .cut) { fill: var(--disc); }
+.rank-icon .cutline { fill: none; stroke: var(--disc); stroke-width: 2.4; stroke-linecap: round; }
+.rank-icon-2 { --disc: #4f8a5d; }
+.rank-icon-3 { --disc: #b98d1c; }
+.rank-icon-4 { --disc: #3f78a8; }
+.rank-icon-5 { --disc: #b5483a; }
+.rank-icon-6 { --disc: #2b2f2d; }
+.rank-icon-7 { --disc: #6b4596; }
+.rank-icon-8 { --disc: #c98a12; }
+:is(.rank-icon-6, .rank-icon-7, .rank-icon-8) .disc { stroke: #f0c64a; stroke-width: 3; }
+.rank-icon.rank-up-bar { width: 132px; }
+.rank-reveal .rank-icon { width: 56px; }
+.rank-up .growth-stage { color: #f2cf63; font-size: 1.35rem; }
+.rank-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.rank-head h2 { margin: 0; white-space: nowrap; }
+.rank-head select { min-width: 0; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--card); color: var(--green); font-size: .9rem; font-weight: 650; }
 .rank-hidden { display: grid; grid-template-columns: 16px auto 1fr; gap: 10px; align-items: center; margin: 8px 0 0; padding: 9px 10px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); }
 .rank-hidden span { font-size: .8rem; text-align: right; }
 .rank-lock { display: block; width: 16px; }
@@ -1368,18 +1392,18 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .rank-up .growth-stars { font-size: 2rem; }
 .rank-up .growth-stars i:not(.lit) { color: #ffffff33; }
 .rank-up-total { font-size: 1.1rem; }
-.rank-reveal { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; width: min(290px, 78vw); padding: 14px; border: 1px solid #f2cf6366; border-radius: 14px; }
-.rank-reveal p { grid-column: 1 / -1; margin: 0; color: #f2cf63; font-weight: 700; }
-.rank-reveal span { display: grid; gap: 6px; }
+.rank-reveal { display: grid; justify-items: center; gap: 8px; min-width: 190px; padding: 14px; border: 1px solid #f2cf6366; border-radius: 14px; }
+.rank-reveal p { margin: 0; color: #f2cf63; font-weight: 700; }
+.rank-reveal .barbell { width: 120px; }
 #rank-up button.primary { width: 240px; margin-top: 22px; border-color: #dbe8c8; background: #dbe8c8; color: #183b2c; }
 @media (prefers-reduced-motion: no-preference) {
   .rank-up .added-left { animation: plate-left .9s cubic-bezier(.2, .8, .3, 1) both; }
   .rank-up .added-right { animation: plate-right .9s cubic-bezier(.2, .8, .3, 1) both; }
   .rank-up-bar { animation: bar-hit .3s .75s ease-out; }
   .rank-up > :is(.rank-up-label, h2) { animation: rank-in .4s .9s ease-out both; }
-  .rank-up > .growth-stars { animation: rank-in .3s 1.3s ease-out both; }
+  .rank-up > :is(.growth-stars, .growth-stage) { animation: rank-in .3s 1.3s ease-out both; }
   .rank-up > :is(.rank-up-total, .rank-reveal, button) { animation: rank-in .3s 1.5s ease-out both; }
-  .growth-stars i.earned, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
+  .growth-stars i.earned, .growth-stage.earned, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
   .growth-stars i.earned { position: relative; z-index: 1; animation-name: star-earned; }
   @keyframes plate-left { from { transform: translateX(-140px); opacity: 0; } }
   @keyframes plate-right { from { transform: translateX(140px); opacity: 0; } }

@@ -7,6 +7,7 @@ import { chartGroup } from './history.mjs';
 import { dumbbellDisplayWeight, snapshotWeightUnit } from './plates.mjs';
 import { libraryEquipmentId } from './plan-equipment.mjs';
 import { hasStandards, rankThresholds } from './strength-standards.mjs';
+import { styleOf } from './rank-styles.mjs';
 import { isMainRow } from './training-groups.mjs';
 
 const LB_PER_KG = 2.2046226218;
@@ -181,7 +182,7 @@ function rankProgress(curve, sex, weights) {
 const cache = new WeakMap();
 export function strengthModel(state) {
   const { sessions, archive, bodyweights, exercises, profile } = state;
-  const key = [archive, bodyweights, exercises, profile.historyChartIds, profile.growthMode, profile.sex];
+  const key = [archive, bodyweights, exercises, profile.historyChartIds, profile.growthMode, profile.sex, profile.rankStyle];
   const kept = cache.get(sessions);
   if (kept && kept.key.every((value, index) => value === key[index])) return kept.model;
   const model = buildModel(state);
@@ -204,6 +205,6 @@ function buildModel(state) {
     model.level = Math.floor(model.value / LEVEL_PERCENT + 1e-9) + 1;
     model.levelPart = Math.max(0, model.value / LEVEL_PERCENT - (model.level - 1));
   }
-  if (view === 'total' && hasStandards(state.profile.sex) && weights.length) model.rank = rankProgress(curve, state.profile.sex, weights);
+  if (view === 'total' && hasStandards(state.profile.sex) && weights.length) model.rank = { ...rankProgress(curve, state.profile.sex, weights), style: styleOf(state.profile.rankStyle) };
   return model;
 }
