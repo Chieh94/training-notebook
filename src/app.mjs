@@ -1816,7 +1816,7 @@ async function saveTargets(change) {
 }
 // 當天最重那組的 RPE；徒手是次數最多的那組。體重圖沒有組。
 const pointRpe = point => point.row?.actual.rpe;
-const fittedChartWidth = () => matchMedia('(max-width: 680px)').matches ? Math.max(240, innerWidth - 64) : 360;
+const fittedChartWidth = () => matchMedia('(max-width: 680px)').matches ? Math.max(240, innerWidth - 64) : 398;
 // 第一次與最後一次的數字也標出來；和最高、最低同值或靠太近就不重複標。
 function edgeLabels(points, extrema, x) {
   const marked = extrema.map(value => points.find(point => point.value === value));

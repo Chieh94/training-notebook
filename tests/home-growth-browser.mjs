@@ -116,6 +116,31 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     }
   }));
 
+  await check('267 電腦版和手機同一套單欄版面：成長卡上下排、左右對齊，訓練與課表表格不超出卡片，彈窗同寬', () => fresh(async () => {
+    await open(await barbell(145));
+    try {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+      const edges = selector => evaluate(`[...document.querySelectorAll('${selector}')].map(node => node.getBoundingClientRect()).map(box => [box.left, box.right])`);
+      const [column] = await edges('.home-hero');
+      assert.equal(column[1] - column[0], 430);
+      assert.deepEqual(await edges('.growth-card, .bottom-nav'), [column, column, column]);
+      await click('[data-action=growth-body]');
+      assert.deepEqual(await edges('#exercise-dialog'), [column]);
+      await click('[data-action=close-dialog]'); await closed();
+      const inside = card => evaluate(`[...document.querySelectorAll('${card} *')].filter(node => { const box = node.getBoundingClientRect(); return box.width && (box.left < ${column[0]} || box.right > ${column[1]}); }).map(node => node.className || node.tagName)`);
+      for (const lang of ['en', 'ja', 'zh-Hant']) {
+        await page.language(lang);
+        await click('[data-tab=plan]'); await click('[data-action=expand-card]');
+        assert.deepEqual(await inside('.plan-item'), [], lang);
+        await click('[data-action=expand-card]'); await click('[data-tab=training]');
+        await click('#start-form [type=submit]'); await waitFor("document.querySelector('.session-row')");
+        assert.deepEqual(await inside('.session-card'), [], lang);
+        await screenshot(`desktop-session-${lang}.png`);
+        await click('[data-action=leave-session]'); await waitFor("document.querySelector('#start-form')");
+      }
+    } finally { await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); }
+  }));
+
   await check('總和多一顆星時在卡片上播：進度條跑滿、星星亮起、從頭開始；減少動態效果時直接是結果', () => fresh(async () => {
     const date = addDays(await today(), -9), base = await barbell(165);
     const state = { ...base, profile: { ...base.profile, sex: 'male' }, bodyweights: [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }] };

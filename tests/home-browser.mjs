@@ -412,7 +412,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await viewport(width, height);
       await click('[data-tab=plan]');
       const available = await evaluate('document.body.clientWidth');
-      const navInset = Math.max(0, (available - 790) / 2);
+      const navInset = Math.max(0, (available - 430) / 2);
       const contentInset = Math.max(width <= 680 ? 16 : 28, navInset);
       const tabs = await edges('.bottom-nav button');
       for (const [tab, selectors] of pages) {
@@ -473,7 +473,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const original = await readState();
     const fixture = createState('2026-12-01');
     const assertEdges = async (selector, width, mobileInset) => {
-      const halfWidth = width <= 680 ? width / 2 - mobileInset : 790 / 2;
+      const halfWidth = width <= 680 ? width / 2 - mobileInset : 430 / 2;
       const center = await evaluate('document.body.clientWidth / 2');
       await expectEdges(selector, [center - halfWidth, center + halfWidth], `${width}px`);
     };
