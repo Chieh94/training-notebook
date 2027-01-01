@@ -230,10 +230,11 @@ test('缺 RPE 或負荷時不加重；空白處方只採完全確認且同重實
   assert.equal(evaluation([mixed]).action, 'insufficient');
 });
 
-test('P179 P180：各組各加一下，上下限、RPE、短少與停止進階分開', () => {
+test('P179 P180：依 RPE 各組都做得到就統一次數，否則各加一下；上下限、RPE、短少與停止進階分開', () => {
   const options = { role:'accessory',reps:[8,8,8],done:[12,11,10] };
   const first = attempt('a', options);
-  assert.deepEqual(evaluation([first]).choices[0].sets.map(s => s.value), [12,12,11]);
+  assert.deepEqual(evaluation([first]).choices[0].sets.map(s => s.value), [12,12,12]);
+  assert.deepEqual(evaluation([attempt('hard', { ...options, rpes:[8,8,9] })]).choices[0].sets.map(s => s.value), [12,12,11]);
   const split = attempt('split', { ...options, unilateral: true, done: [[8, 10], [12, 11], [9, 9]] });
   split.rows.reverse();
   assert.deepEqual(evaluation([split]).choices[0].sets.map(s => s.value), [9,12,10]);

@@ -148,7 +148,7 @@ test('#11–#14 配不出降幅時保留直接選項優先，較輕一格須手�
 test('#15 單側逐組依較弱側，缺側與未達下限的正式列不進階', () => {
   const state = plan('啞鈴保加利亞分腿蹲',{load:25,count:3,reps:10,weights:[25,30]});
   const a = latest(train(state,{done:[12,12,12,11,11,10],rpe:8}));
-  assert.deepEqual(counts(a.choices[0]), [12,12,11]);
+  assert.deepEqual(counts(a.choices[0]), [12,12,12]);
   assert.ok(a.choices[0].sets.every(s=>s.weightLb===25));
   const alternating = latest(train(state,{done:[10,12,12,9,12,11],rpe:8}));
   assert.deepEqual(counts(alternating.choices[0]), [11,10,12]);

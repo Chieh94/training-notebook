@@ -77,6 +77,7 @@ export function planSuggestion(item, result, choices, catalog) {
     return hint(t(assistance ? '減少輔助量至 {weight}' : '加重至 {weight}', { weight }));
   }
   if (action === 'matchActual') {
+    if (first.evenReps) return hint(t(assistance ? '輔助量改為 {weight}，各組 {reps} 下' : '改用 {weight}，各組 {reps} 下', { weight: weightText(first.load), reps: first.evenReps }));
     if (first.repScheme) return hint(t(assistance ? '輔助量改為 {weight}，並增加反覆' : '改用 {weight}，並增加反覆', { weight: first.loadText ? `${first.loadText} ${unit}` : weightText(first.load) }));
     return hint(t(assistance ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: first.loadText ? `${first.loadText} ${unit}` : weightText(first.load) }));
   }

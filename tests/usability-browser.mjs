@@ -385,23 +385,33 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       [['17.5', '8'], ['17.5', '8'], ['17.5', '8']]);
   }));
 
-  await check('P513 繩索下壓最後一組 RPE 10 仍改用 17.5 kg；彎舉比課表重時各組再加一下，套用後課表更新', () => fresh(async () => {
+  await check('P513 繩索下壓最後一組 RPE 10：改用 17.5 kg 各組 8 下；彎舉各組 11 下；下次下壓 RPE 還是 10 就退回 15 kg 各組 12 下', () => fresh(async () => {
     await load(withCards([['繩索下壓', [10, 10, 10].map(value => ({ value, weight: 15 }))], ['繩索錘式彎舉', [8, 8, 8].map(value => ({ value, weight: 15 }))]]));
     await start(1);
     const ids = await rowIds(), done = [[15, 10, 6], [17.5, 10, 8], [17.5, 8, 10], [17.5, 8, 6.5], [17.5, 10, 7.5], [17.5, 10, 8]];
     for (const [i, [weight, value, rpe]] of done.entries()) await setRow(ids[i], { weight, value, rpe });
     await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
     await click('[data-action=summary-plan]'); await waitFor("document.querySelectorAll('.plan-suggestion').length === 2");
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-suggestion')].map(node => node.textContent.match(/課表可更新為實做的 17\\.5 kg|改用 17\\.5 kg，並增加反覆/)?.[0])"),
-      ['課表可更新為實做的 17.5 kg', '改用 17.5 kg，並增加反覆']);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-suggestion')].map(node => node.textContent.match(/改用 17\\.5 kg，(各組 8 下|並增加反覆)/)?.[0])"),
+      ['改用 17.5 kg，各組 8 下', '改用 17.5 kg，並增加反覆']);
     await screenshot('arms-plan.png');
-    await click('[data-item=card1] [data-plan-suggestion] button'); await waitFor("document.querySelector('#progression-apply-form')");
-    assert.match(await evaluate("document.querySelector('#progression-apply-form select').selectedOptions[0].textContent"), /17\.5 kg，9／11／11 下/);
-    await screenshot('arms-apply.png');
-    await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    const apply = async (id, shot, expected) => {
+      await click(`[data-item=${id}] [data-plan-suggestion] button`); await waitFor("document.querySelector('#progression-apply-form')");
+      assert.match(await evaluate("document.querySelector('#progression-apply-form select').selectedOptions[0].textContent"), expected);
+      await screenshot(shot);
+      await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    };
+    await apply('card0', 'arms-apply.png', /17\.5 kg，3 × 8/);
+    await apply('card1', 'arms-apply-curl.png', /17\.5 kg，3 × 11/);
+    const values = () => evaluate("[...document.querySelectorAll('.session-row')].map(row => ['weight','value'].map(key => row.querySelector('[data-actual='+key+']').value).join('×'))");
     await click('[data-tab=training]'); await start(1);
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].slice(3).map(row => ['weight','value'].map(key => row.querySelector('[data-actual='+key+']').value))"),
-      [['17.5', '9'], ['17.5', '11'], ['17.5', '11']]);
+    assert.deepEqual(await values(), ['17.5×8', '17.5×8', '17.5×8', '17.5×11', '17.5×11', '17.5×11']);
+    for (const [i, id] of (await rowIds()).entries()) await setRow(id, { rpe: i === 2 ? 10 : 8 });
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=summary-plan]'); await waitFor("document.querySelector('[data-item=card0] .plan-suggestion')");
+    assert.match(await evaluate("document.querySelector('[data-item=card0] .plan-suggestion').textContent"), /降重至 15 kg/);
+    await screenshot('arms-back.png');
+    await apply('card0', 'arms-back-apply.png', /15 kg，3 × 12/);
   }));
 
   await check('U3／U4 調整規則寫出沒有建議的原因與高次數提示，課表卡不多文字', () => fresh(async () => {

@@ -4,7 +4,7 @@ import { createPlanItem, createState, currentProgram, exportWeekly, personalReco
 import { evaluateProgression, makeProgressionSnapshot, progressionDefaults } from '../src/progression.mjs';
 import { createRestTimer } from '../src/rest.mjs';
 
-function attempt({ role = 'accessory', kind = 'machine', target = [10, 10, 10], load = 10, actual, done, rpes = [8, 8, 8], unilateral = false, overrides = {} }) {
+function trained({ role = 'accessory', kind = 'machine', target = [10, 10, 10], load = 10, actual, done, rpes = [8, 8, 8], unilateral = false, overrides = {} }) {
   const exercise = { id: 'lift', name: '測試', unilateral, mode: 'reps', weightBasis: kind };
   const progression = makeProgressionSnapshot(progressionDefaults(), { role, overrides }, exercise, { barWeight: 20, plates: [{ weight: 1.25, pairs: 4 }, { weight: 20, pairs: 4 }] });
   const loads = Array.isArray(load) ? load : target.map(() => load);
@@ -14,9 +14,14 @@ function attempt({ role = 'accessory', kind = 'machine', target = [10, 10, 10], 
     itemId: 'slot', setId: set.id, exercise, target: { ...set }, actual: { value: pick(done[i], j), weight: pick(actual[i], j), rpe: rpes[i] },
     side, confirmed: true, added: false, warmup: false, plannedWarmup: false,
   })));
-  const session = { id: 'one', date: '2026-12-22', day: 1, ended: true, counted: true, plannedItems: [{ id: 'slot', exercise, sets, progression, progressionSince: 'p' }], rows };
-  return evaluateProgression([session], session, 'slot');
+  return { id: 'one', date: '2026-12-22', day: 1, ended: true, counted: true, plannedItems: [{ id: 'slot', exercise, sets, progression, progressionSince: 'p' }], rows };
 }
+// 依序每週練一次，回傳最後一場的判定。
+function attemptAll(list) {
+  const sessions = list.map((options, i) => ({ ...trained(options), id: 'week' + i, date: `2026-12-${String(1 + i * 7).padStart(2, '0')}` }));
+  return evaluateProgression(sessions, sessions.at(-1), 'slot');
+}
+const attempt = options => attemptAll([options]);
 // 最後一個選項是實做重量本身。
 const plan = result => [result.action, result.choices.at(-1)?.sets.map(set => [set.weight, set.value])];
 
@@ -35,20 +40,33 @@ test('P352 只有 1 組較重、RPE 沒填、有組低於次數下限或比課�
   assert.notEqual(attempt({ actual: [7.5, 15, 15], done: [15, 15, 15] }).action, 'matchActual', '有組比課表輕');
 });
 
-test('P513 輔助動作 2 組以上用更重的重量且都在次數區間內：不看 RPE 與課表次數，採認新重量', () => {
+test('P513 輔助動作 2 組以上用更重的重量：RPE 太高改成各組 8 下，還是太高就退回原重量各組 12 下', () => {
   // 使用者 2027-01-01 的繩索下壓：15×10@6、17.5×10@8、17.5×8@10。
-  const pushdown = extra => attempt({ load: 15, actual: [15, 17.5, 17.5], done: [10, 10, 8], rpes: [6, 8, 10], ...extra });
-  assert.deepEqual([plan(pushdown({})), pushdown({}).choices.length], [['matchActual', [[17.5, 8], [17.5, 10], [17.5, 8]]], 1], 'RPE 超過 9 不再加一下');
-  assert.deepEqual(pushdown({ rpes: [6, 8, 9] }).choices[0].sets.map(set => set.value), [9, 11, 9], 'RPE 9 以內各組再加一下');
+  const today = { load: 15, actual: [15, 17.5, 17.5], done: [10, 10, 8], rpes: [6, 8, 10] };
+  const pushdown = extra => attempt({ ...today, ...extra }), all = (...set) => [set, set, set];
+  assert.deepEqual([plan(pushdown({})), pushdown({}).choices.length], [['matchActual', all(17.5, 8)], 1]);
+  assert.deepEqual(plan(pushdown({ actual: [17.5, 17.5, 17.5], done: [12, 12, 10] })), ['matchActual', all(17.5, 8)], '全部都用新重量也一樣');
+  assert.deepEqual(pushdown({ rpes: [6, 8, 9] }).choices[0].sets.map(set => set.value), [9, 9, 9], 'RPE 9 以內加次數，以做得到為準');
   assert.notEqual(pushdown({ done: [10, 10, 7] }).action, 'matchActual', '低於區間下限');
   assert.notEqual(pushdown({ actual: [15, 15, 17.5] }).action, 'matchActual', '只有 1 組較重');
   assert.notEqual(pushdown({ actual: [12.5, 17.5, 17.5] }).action, 'matchActual', '有組比課表輕');
   assert.notEqual(pushdown({ rpes: [6, null, 10] }).action, 'matchActual', 'RPE 沒填');
   assert.notEqual(pushdown({ role: 'main', kind: 'barbell', load: 60, actual: [60, 80, 80] }).action, 'matchActual', '主項照舊');
-  assert.deepEqual(plan(pushdown({ kind: 'assisted', load: 40, actual: [40, 30, 30] })), ['matchActual', [[30, 8], [30, 10], [30, 8]]]);
-  // 同一天的繩索錘式彎舉：17.5×8@6.5、×10@7.5、×10@8；課表還是 15 kg 時也要往上加。
-  const curl = attempt({ load: 15, target: [8, 8, 8], actual: [17.5, 17.5, 17.5], done: [8, 10, 10], rpes: [6.5, 7.5, 8] });
-  assert.deepEqual(curl.choices[0].sets.map(set => [set.weight, set.value]), [[17.5, 9], [17.5, 11], [17.5, 11]]);
+  assert.deepEqual(plan(pushdown({ kind: 'assisted', load: 40, actual: [40, 30, 30] })), ['matchActual', all(30, 8)]);
+
+  const next = { load: 17.5, target: [8, 8, 8], actual: [17.5, 17.5, 17.5], done: [8, 8, 8] };
+  const after = (...weeks) => attemptAll([today, ...weeks.map(week => ({ ...next, ...week }))]);
+  assert.deepEqual(plan(after({ rpes: [8, 9, 10] })), ['deload', all(15, 12)]);
+  assert.deepEqual(plan(after({ rpes: [8, 9, 10], done: [8, 8, 6] })), ['deload', all(15, 12)], '沒做滿也退回');
+  assert.deepEqual(plan(after({ rpes: [8, 8, 10] }, { rpes: [8, 8, 10] })), ['deload', all(15, 12)], '略過後再練還是太高');
+  assert.deepEqual(plan(after({ rpes: [8, 8, 9] })), ['reps', all(17.5, 9)], 'RPE 降下來就繼續加次數');
+  assert.equal(after({ rpes: [8, 8, 9] }, { rpes: [8, 8, 10] }).action, 'hold', '中間適應過就不算連續');
+});
+
+test('P513 各組推算都做得到最好一組再加一下時，統一次數', () => {
+  // 同一天的繩索錘式彎舉：17.5×8@6.5、×10@7.5、×10@8，課表寫 15 或 17.5 kg 都一樣。
+  const curl = load => attempt({ load, target: [8, 8, 8], actual: [17.5, 17.5, 17.5], done: [8, 10, 10], rpes: [6.5, 7.5, 8] }).choices[0].sets.map(set => [set.weight, set.value]);
+  for (const load of [15, 17.5]) assert.deepEqual(curl(load), [[17.5, 11], [17.5, 11], [17.5, 11]]);
 });
 
 test('P352 主項保留課表次數；單側兩邊都要做到；輔助機往較少輔助採認', () => {
