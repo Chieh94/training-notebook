@@ -231,6 +231,10 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await screenshot('style-cultivation.png');
     assert.match(await text('#exercise-dialog'), /^[^]*境界[^]*隱藏境界/); assert.doesNotMatch(await text('.rank-head h2'), /程度|段位/);
     await choose('body'); await screenshot('style-body.png');
+    await click('.growth-ranks .current summary');
+    assert.match(await text('.growth-ranks .current details ol'), /^第一重．抱元\s*338 kg\s*✓[^]*第四重．通明\s*436 kg\s*✓\s*第五重．盛神\s*468 kg$/);
+    await screenshot('style-body-open.png');
+    await click('.growth-ranks .current summary'); assert.equal(await count('.growth-ranks details[open]'), 0);
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
     assert.match(await text('.growth-rank'), /煉神\s*第四重．通明\s*下一重還差 23 kg/);
@@ -242,9 +246,11 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
     await waitFor("document.querySelector('.growth-stage.earned')");
     await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
-    assert.equal(await text('.growth-stage'), '第四重．通明'); assert.match(await text('.growth-ends'), /盛神 468 kg/);
+    assert.equal(await text('.growth-stage'), '第四重．通明'); assert.match(await text('.growth-ends'), /^通明 436 kg\s*盛神 468 kg$/);
     await click('.growth-rank'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
+    await open(await at(800, 'cultivation'));
+    assert.match(await text('.growth-rank'), /超脫\s*第五重．永恆[^]*學無止境$/); await screenshot('style-full.png');
     for (const style of ['cultivation', 'body']) {
       const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
       await open(await at(330, style), mark);
@@ -255,7 +261,8 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
         await pageFits(`${style} ${lang}`); assert.deepEqual(await clipped('.home-growth'), [], `${style} ${lang}`);
         assert.match(await text('.growth-rank'), style === 'body' ? /入聖\s*第一重．叩闕/ : /飛昇\s*第一重．玉璞/, `${lang} 名稱維持中文`);
         await screenshot(`style-${style}-home-${lang}.png`);
-        await click('.growth-rank'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
+        await click('.growth-rank'); await click('.growth-ranks .current summary'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
+        assert.ok(await evaluate("[...document.querySelectorAll('.growth-ranks details[open] b, .growth-ranks .current small')].every(node => node.getBoundingClientRect().right <= (node.closest('strong') ?? node).nextElementSibling.getBoundingClientRect().left)"), `小境界不蓋到重量 ${style} ${lang}`);
         await screenshot(`style-${style}-${lang}.png`);
         await click('[data-action=close-dialog]'); await closed();
       });

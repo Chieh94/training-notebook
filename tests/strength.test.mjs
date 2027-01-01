@@ -165,7 +165,7 @@ test('段位名稱版本：門檻與進度不變，只換名稱、圖示與小�
   const standard = at(), cultivation = at('cultivation'), body = at('body');
   for (const { rank } of [cultivation, body]) assert.deepEqual({ ...rank, style: 'standard' }, standard.rank);
   assert.match(growthCards(standard, today), /高階[^]*growth-stars/);
-  assert.match(growthCards(cultivation, today), /rank-icon-4[^]*元嬰[^]*第三重．靈動[^]*下一重還差 11 kg[^]*幻寂 436 kg/);
+  assert.match(growthCards(cultivation, today), /rank-icon-4[^]*元嬰[^]*第三重．靈動[^]*下一重還差 11 kg[^]*靈動 403 kg[^]*幻寂 436 kg/);
   assert.match(growthCards(body, today), /煉神[^]*第三重．凝意/);
   assert.doesNotMatch(growthCards(body, today), /barbell|growth-stars/);
   const state = createState('2026-11-01'), save = rankStyle => parseBackup(JSON.stringify({ ...state, profile: { ...state.profile, rankStyle } }));
@@ -183,4 +183,16 @@ test('段位表只列已達到的與下一段，更高的收成一行隱藏段�
     assert.equal(at(rank).match(/<li /g).length, Math.min(8, rank + 1));
     assert.equal(/隱藏程度[^]*晉級後逐一解鎖/.test(at(rank)), rank < 7, String(rank));
   }
+});
+
+test('進度條兩端是小境界：第五重右端寫下一個境界，全部練滿寫學無止境；境界可展開五個小境界', () => {
+  const thresholds = rankThresholds('male', 75), at = (rank, star, left = 5) => ({ visible: true, view: 'total', value: 1, count: 2, trained: [], curve: [{ date: today, value: 1 }], rank: { rank, star, part: 1, left, style: 'cultivation', thresholds, sex: 'male', bodyweight: 75, from: thresholds[rank - 1], to: thresholds[rank] } });
+  const ends = (...args) => growthCards(at(...args), today).match(/growth-ends">(.*?)<\/span><\/span>/)[1].replace(/<[^>]*>/g, '|');
+  assert.match(ends(4, 5), /純陽 338 kg\|+化神 500 kg/);
+  assert.match(ends(8, 4), /不朽[^]*永恆 902 kg/);
+  assert.match(ends(8, 5, null), /永恆 801 kg\|+學無止境$/);
+  const table = ranksDialog(at(4, 2));
+  assert.equal(table.match(/<details>/g).length, 5);
+  assert.match(table, /第一重．凝煞[^]*338 kg[^]*✓[^]*class="now"[^]*第二重．煉罡[^]*371 kg/);
+  assert.equal(ranksDialog({ ...at(4, 2), rank: { ...at(4, 2).rank, style: 'standard' } }).includes('<details>'), false);
 });

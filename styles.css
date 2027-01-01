@@ -1362,7 +1362,17 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .with-icon .growth-rank-name { align-items: center; }
 /* 小境界放在名稱與箭頭之間的正中間。 */
 .with-icon .growth-stage { margin-inline: auto; }
-.growth-ranks.with-icon li { grid-template-columns: 40px minmax(0, 1fr) max-content 16px; padding-block: 5px; }
+.growth-ranks.with-icon > li { display: block; padding: 0; }
+.growth-ranks summary { display: grid; grid-template-columns: 36px minmax(0, 1fr) max-content 16px 12px; gap: 7px; align-items: center; padding: 5px 10px; border-radius: 12px; cursor: pointer; list-style: none; }
+.growth-ranks summary::-webkit-details-marker { display: none; }
+.growth-ranks summary::after { content: ''; width: 7px; height: 7px; margin: -4px 0 0 2px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.growth-ranks [open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.growth-ranks details ol { margin: 0; padding: 0 29px 8px 53px; list-style: none; }
+.growth-ranks details li { grid-template-columns: minmax(0, 1fr) max-content 16px; gap: 7px; padding: 4px 0; border-radius: 0; font-size: .88rem; }
+.growth-ranks details :is(b, small) { white-space: nowrap; }
+.growth-ranks details b { font-weight: 500; }
+.growth-ranks .now { color: var(--green); }
+.growth-ranks .now b { font-weight: 700; }
 .growth-ranks strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 500; }
 .growth-ranks.with-icon .ahead .rank-icon { opacity: .6; }
 .rank-icon { --disc: #8d8a78; display: block; width: 100%; }

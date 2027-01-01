@@ -70,10 +70,12 @@ function liftList({ lifts }) {
   return `<div class="growth-part"><div class="growth-row"><strong>${t('三大項 {done}／3', { done: lifts.done.length })}</strong><span>${esc(t('還差{lifts}', { lifts: missing }))}</span></div>
     <div class="growth-lifts">${Object.entries(LIFT_NAMES).map(([lift, name]) => { const done = lifts.done.includes(lift); return `<span class="${done ? 'done' : ''}">${bar(done ? 1 : 0)}${t(name)}${done ? ' ✓' : ''}</span>`; }).join('')}</div></div>`;
 }
-// 進度條兩端的重量；五顆星（五重）都有了，右端就是下一個段位。
+// 進度條兩端：標準版是重量與下一顆星；其他版本是這一重與下一重的名稱，第五重的右端是下一個境界，全部練滿就沒有下一個。
 function starEnds({ from, to }, rank, star, style = 'standard') {
-  const next = star < STARS ? style === 'standard' ? '<i>★</i>' : esc(stageName(style, rank, star + 1)) : rank === TOP_RANK ? '<i>★</i>' : esc(named(style, rank + 1));
-  return `<span>${Math.ceil(from)} kg</span><span>${next} ${Math.ceil(to)} kg</span>`;
+  const start = `${Math.ceil(from)} kg`, end = `${Math.ceil(to)} kg`, last = star === STARS;
+  if (style === 'standard') return `<span>${start}</span><span>${last && rank < TOP_RANK ? esc(named(style, rank + 1)) : '<i>★</i>'} ${end}</span>`;
+  const next = !last ? `${stageName(style, rank, star + 1)} ${end}` : rank < TOP_RANK ? `${named(style, rank + 1)} ${end}` : '學無止境';
+  return `<span lang="zh-Hant">${stageName(style, rank, star)} ${start}</span><span lang="zh-Hant">${next}</span>`;
 }
 function rankPart({ rank }) {
   if (!rank) return '';
@@ -139,8 +141,15 @@ const LOCK = '<svg class="rank-lock" viewBox="0 0 20 20" aria-hidden="true"><pat
 export function ranksDialog(model) {
   const { rank } = model, { style } = rank, shown = Math.min(TOP_RANK, rank.rank + 1);
   const rows = rank.thresholds.slice(0, shown).map((weight, index) => ({ weight, place: index + 1 })).reverse().map(({ weight, place }) => {
-    const current = place === rank.rank, stage = current && style !== 'standard' ? `<small>${esc(stageText(style, place, rank.star))}</small>` : '';
-    return `<li class="${current ? 'current' : place > rank.rank ? 'ahead' : ''}"${current ? ' aria-current="true"' : ''}>${rankArt(style, place)}<strong${chinese(style)}>${named(style, place)}${stage}</strong><span>${weight} kg</span><i>${place <= rank.rank ? '✓' : ''}</i></li>`;
+    const current = place === rank.rank, state = `class="${current ? 'current' : place > rank.rank ? 'ahead' : ''}"${current ? ' aria-current="true"' : ''}`;
+    const mark = reached => `<i>${reached ? '✓' : ''}</i>`, cells = stage => `${rankArt(style, place)}<strong${chinese(style)}>${named(style, place)}${stage}</strong><span>${weight} kg</span>${mark(place <= rank.rank)}`;
+    if (style === 'standard') return `<li ${state}>${cells('')}</li>`;
+    // 點開看這個境界的五個小境界與各自的起點。
+    const stages = STAGES.map((_, index) => index + 1).map(star => {
+      const now = current && star === rank.star, reached = place < rank.rank || current && star <= rank.star;
+      return `<li class="${now ? 'now' : reached ? '' : 'ahead'}"><b lang="zh-Hant">${stageText(style, place, star)}</b><span>${Math.ceil(starRange(rank.thresholds, place, star).from)} kg</span>${mark(reached)}</li>`;
+    }).join('');
+    return `<li ${state}><details><summary>${cells(current ? `<small>${stageText(style, place, rank.star)}</small>` : '')}</summary><ol>${stages}</ol></details></li>`;
   }).join('');
   const choices = Object.entries(RANK_STYLES).map(([key, { label }]) => `<option value="${key}" ${key === style ? 'selected' : ''}>${t(label)}</option>`).join('');
   return `<div class="rank-head"><h2 id="exercise-dialog-title">${worded(style, '程度', '境界')}</h2><select id="rank-style" aria-label="${t('名稱版本')}">${choices}</select></div><p class="hint">${esc(sexLabel(model))}</p>
