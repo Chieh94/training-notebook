@@ -1363,7 +1363,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 /* 小境界放在名稱與箭頭之間的正中間。 */
 .with-icon .growth-stage { margin-inline: auto; }
 .growth-ranks.with-icon > li { display: block; padding: 0; }
-.growth-ranks summary { display: grid; grid-template-columns: 36px minmax(0, 1fr) max-content 16px 12px; gap: 7px; align-items: center; padding: 5px 10px; border-radius: 12px; cursor: pointer; list-style: none; }
+.growth-ranks summary { display: grid; grid-template-columns: 36px minmax(0, 1fr) max-content 16px 12px; gap: 7px; align-items: center; min-height: 54px; padding: 5px 10px; border-radius: 12px; cursor: pointer; list-style: none; }
 .growth-ranks summary::-webkit-details-marker { display: none; }
 .growth-ranks summary::after { content: ''; width: 7px; height: 7px; margin: -4px 0 0 2px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .growth-ranks [open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
@@ -1374,6 +1374,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-ranks .now { color: var(--green); }
 .growth-ranks .now b { font-weight: 700; }
 .growth-ranks strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 500; }
+.growth-ranks [open] .at-stage { display: none; }
 .growth-ranks.with-icon .ahead .rank-icon { opacity: .6; }
 .rank-icon { --disc: #8d8a78; display: block; width: 100%; }
 .rank-icon .f { fill: #fff; }

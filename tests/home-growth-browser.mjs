@@ -227,12 +227,13 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-rank'); await screenshot('style-standard.png');
     await choose('cultivation');
     assert.equal((await readState()).profile.rankStyle, 'cultivation');
-    assert.match(await text('.growth-ranks'), /^化神\s*500 kg\s*元嬰\s*第四重．幻寂\s*338 kg/);
+    assert.match(await text('.growth-ranks'), /^化神\s*500 kg\s*元嬰\s*第四重．幻寂\s*338 kg\s*✓\s*金丹\s*圓滿大成\s*278 kg/);
     await screenshot('style-cultivation.png');
     assert.match(await text('#exercise-dialog'), /^[^]*境界[^]*隱藏境界/); assert.doesNotMatch(await text('.rank-head h2'), /程度|段位/);
     await choose('body'); await screenshot('style-body.png');
     await click('.growth-ranks .current summary');
     assert.match(await text('.growth-ranks .current details ol'), /^第一重．抱元\s*338 kg\s*✓[^]*第四重．通明\s*436 kg\s*✓\s*第五重．盛神\s*468 kg$/);
+    assert.doesNotMatch(await text('.growth-ranks .current summary'), /通明/, '展開後標題不重複小境界');
     await screenshot('style-body-open.png');
     await click('.growth-ranks .current summary'); assert.equal(await count('.growth-ranks details[open]'), 0);
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
@@ -251,6 +252,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));
     assert.match(await text('.growth-rank'), /超脫\s*第五重．永恆[^]*學無止境$/); await screenshot('style-full.png');
+    await click('.growth-rank'); assert.equal((await text('.growth-ranks')).match(/圓滿大成/g).length, 8, '全部練滿'); await screenshot('style-full-table.png'); await click('[data-action=close-dialog]'); await closed();
     for (const style of ['cultivation', 'body']) {
       const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
       await open(await at(330, style), mark);

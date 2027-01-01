@@ -149,7 +149,10 @@ export function ranksDialog(model) {
       const now = current && star === rank.star, reached = place < rank.rank || current && star <= rank.star;
       return `<li class="${now ? 'now' : reached ? '' : 'ahead'}"><b lang="zh-Hant">${stageText(style, place, star)}</b><span>${Math.ceil(starRange(rank.thresholds, place, star).from)} kg</span>${mark(reached)}</li>`;
     }).join('');
-    return `<li ${state}><details><summary>${cells(current ? `<small>${stageText(style, place, rank.star)}</small>` : '')}</summary><ol>${stages}</ol></details></li>`;
+    // 走完的境界寫圓滿大成；進行中的寫目前小境界，展開後清單裡就有，由樣式收起。
+    const done = place < rank.rank || place === TOP_RANK && current && rank.left === null;
+    const note = done ? '<small>圓滿大成</small>' : current ? `<small class="at-stage">${stageText(style, place, rank.star)}</small>` : '';
+    return `<li ${state}><details><summary>${cells(note)}</summary><ol>${stages}</ol></details></li>`;
   }).join('');
   const choices = Object.entries(RANK_STYLES).map(([key, { label }]) => `<option value="${key}" ${key === style ? 'selected' : ''}>${t(label)}</option>`).join('');
   return `<div class="rank-head"><h2 id="exercise-dialog-title">${worded(style, '程度', '境界')}</h2><select id="rank-style" aria-label="${t('名稱版本')}">${choices}</select></div><p class="hint">${esc(sexLabel(model))}</p>

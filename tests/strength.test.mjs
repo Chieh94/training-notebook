@@ -194,5 +194,9 @@ test('進度條兩端是小境界：第五重右端寫下一個境界，全部�
   const table = ranksDialog(at(4, 2));
   assert.equal(table.match(/<details>/g).length, 5);
   assert.match(table, /第一重．凝煞[^]*338 kg[^]*✓[^]*class="now"[^]*第二重．煉罡[^]*371 kg/);
+  const notes = (...args) => [...ranksDialog(at(...args)).matchAll(/<small[^>]*>(.*?)<\/small>/g)].map(match => match[1].replace(/<[^>]*>/g, ''));
+  assert.deepEqual(notes(4, 2), ['第二重．煉罡', '圓滿大成', '圓滿大成', '圓滿大成']);
+  assert.equal(notes(8, 5)[0].startsWith('第五重'), true);
+  assert.deepEqual(notes(8, 5, null), Array(8).fill('圓滿大成'));
   assert.equal(ranksDialog({ ...at(4, 2), rank: { ...at(4, 2).rank, style: 'standard' } }).includes('<details>'), false);
 });
