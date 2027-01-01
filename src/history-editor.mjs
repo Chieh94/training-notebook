@@ -7,7 +7,7 @@ export function createHistoryChartEditor(dialog, { escapeHtml, save }) {
   const availableList = dialog.querySelector('[data-chart-available]');
   const done = dialog.querySelector('[data-chart-done]');
   const errorMessage = dialog.querySelector('[role=alert]');
-  let candidates, original, draft, opener, hadSetting, startedOutside;
+  let candidates, original, draft, opener, hadSetting;
 
   const ids = () => draft ?? original;
   const checkedIds = () => ids().filter(id => candidates.has(id));
@@ -70,15 +70,7 @@ export function createHistoryChartEditor(dialog, { escapeHtml, save }) {
       const id = button.closest('[data-item]').dataset.item;
       move(id, checkedIds().indexOf(id) + Number(button.dataset.direction), button.dataset.direction);
     }
-    if (startedOutside && outside(event) && !done.disabled) dialog.close();
-    startedOutside = false;
   });
-  function outside(event) {
-    if (event.target !== dialog) return false;
-    const { left, right, top, bottom } = dialog.getBoundingClientRect();
-    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
-  }
-  dialog.addEventListener('pointerdown', event => { startedOutside = outside(event); });
   dialog.addEventListener('cancel', event => { if (done.disabled) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
@@ -116,7 +108,6 @@ export function createHistoryChartEditor(dialog, { escapeHtml, save }) {
       hadSetting = Object.hasOwn(state.profile, 'historyChartIds');
       draft = null;
       opener = button;
-      startedOutside = false;
       errorMessage.hidden = true;
       renderRows();
       dialog.showModal();

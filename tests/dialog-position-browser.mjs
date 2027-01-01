@@ -102,8 +102,9 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
       assert.ok(seen >= 180, `高 ${height}、推 ${offset}：只露出 ${seen}`);
     }
     await viewport(null);
-    await click('[data-action=close-summary]');
-    await waitFor("document.querySelector('#start-form')");
+    // 點摘要外面等同按「好」。
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, x: 4, y: 4 });
+    await waitFor("!document.querySelector('#session-summary').open && document.querySelector('#start-form')");
   }));
 
   await check('課表選單往放得下的一邊展開，不捲動頁面；鍵盤開著時先收鍵盤', () => fresh(async () => {

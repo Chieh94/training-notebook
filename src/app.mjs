@@ -82,6 +82,29 @@ function showDialog(box) {
   }
   box.scrollTop = 0;
 }
+// 點彈窗外的空白處就關閉。走 cancel 事件，和按 Esc 一樣：存檔中、必須選一份的彈窗會擋下來。
+// 正在打字且內容改過時，第一下只收鍵盤，避免想收鍵盤卻丟掉剛打的字。
+function closeOnOutsideTap(box) {
+  const outside = event => {
+    if (event.target !== box) return false;
+    const { left, right, top, bottom } = box.getBoundingClientRect();
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+  };
+  let started = false, typing = null;
+  box.addEventListener('pointerdown', event => {
+    const field = document.activeElement;
+    started = outside(event);
+    typing = box.contains(field) && field.matches('input:not([type=checkbox], [type=radio]), textarea') && field.value !== field.defaultValue ? field : null;
+  });
+  box.addEventListener('click', event => {
+    const tapped = started && outside(event);
+    started = false;
+    if (!tapped) return;
+    if (typing) typing.blur();
+    else if (box.dispatchEvent(new Event('cancel', { cancelable: true })) && box.open) box.close();
+  });
+}
+document.querySelectorAll('dialog').forEach(closeOnOutsideTap);
 const historyChartDialog = document.querySelector('#history-chart-dialog');
 const historyEditor = createHistoryChartEditor(historyChartDialog, { escapeHtml: esc, save: saveHistoryChartIds });
 const summaryDialog = document.querySelector('#session-summary');

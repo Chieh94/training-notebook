@@ -264,6 +264,8 @@ export async function checkTabSafety({ check, fresh, secondWindow, evaluate, sen
       assert.equal(await noteOf('past-1'), '乙的版本', '選擇前資料不動');
       await send('Page.bringToFront');
       await screenshot('tab-conflict-375.png');
+      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, x: 4, y: 4 });
+      assert.equal(await evaluate(asking), true, '必須選一份，點外面不關');
       await choose('mine');
     });
     assert.equal(await noteOf('past-1'), '甲的版本');

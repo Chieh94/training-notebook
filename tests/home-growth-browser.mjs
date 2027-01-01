@@ -100,6 +100,35 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await screenshot('growth-ranks.png');
   }));
 
+  await check('點彈窗外的空白處就關閉；打到一半先收鍵盤，從裡面拖到外面與存檔中不關', () => fresh(async () => {
+    const press = async (from, to = from) => {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...from });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...to });
+    };
+    const outside = { x: 4, y: 4 }, opened = () => count('dialog[open]');
+    await open(await barbell(145));
+    await click('[data-action=growth-body]'); await press(outside); await closed();
+    await click('[data-action=growth-body]'); await evaluate("document.querySelector('#growth-body-form').elements.weight.focus()"); await send('Input.insertText', { text: '75' });
+    await press(outside);
+    assert.equal(await opened(), 1, '第一下只收鍵盤');
+    assert.equal(await evaluate("document.querySelector('#growth-body-form').elements.weight.value + document.activeElement.matches('input')"), '75false');
+    await evaluate("document.querySelector('#exercise-dialog').inert = true"); await press(outside);
+    assert.equal(await opened(), 1, '存檔中不關'); await evaluate("document.querySelector('#exercise-dialog').inert = false");
+    const inside = await evaluate("(() => { const { x, y } = document.querySelector('#exercise-dialog h2').getBoundingClientRect(); return { x: x + 5, y: y + 5 }; })()");
+    await press(inside, outside); await press(outside, inside); await press(inside);
+    assert.equal(await opened(), 1, '要在外面按下並放開');
+    await press(outside); await closed();
+    assert.equal((await readState()).bodyweights.length, 0);
+    // 其他彈窗都走同一段；使用導覽與升級畫面佔滿整頁，沒有外面可點。
+    const ids = await evaluate("[...document.querySelectorAll('dialog')].map(box => box.id)");
+    assert.deepEqual(ids.sort(), ['chart-point-dialog', 'dumbbell-picker', 'exercise-dialog', 'history-chart-dialog', 'home-guide', 'plate-calculator', 'rank-up', 'session-summary', 'tab-conflict', 'task-progress']);
+    for (const id of ['chart-point-dialog', 'dumbbell-picker', 'history-chart-dialog', 'plate-calculator', 'task-progress']) {
+      await evaluate(`document.querySelector('#${id}').showModal()`); await press(outside);
+      assert.equal(await count(`#${id}[open]`), id === 'task-progress' ? 1 : 0, id);
+      await evaluate(`document.querySelector('#${id}').close()`);
+    }
+  }));
+
   await check('手機一頁看得到兩張成長卡，不用捲動；使用導覽排在編輯課表同一列', () => fresh(async () => {
     const date = addDays(await today(), -9), base = await barbell(145);
     const ranked = { ...base, profile: { ...base.profile, sex: 'male' }, bodyweights: [{ id: 'weight', date, value: 75, createdAt: `${date}T08:00:00.000Z` }] };
