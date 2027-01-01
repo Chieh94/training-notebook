@@ -235,6 +235,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.match(await text('.growth-rank'), /煉神\s*第四重．通明\s*下一重還差 23 kg/);
     await screenshot('style-body-home.png');
     assert.ok(await evaluate("(() => { const middle = node => { const box = node.getBoundingClientRect(); return box.y + box.height / 2; }; return Math.abs(middle(document.querySelector('.growth-rank-name strong')) - middle(document.querySelector('.growth-stage'))) < 1; })()"), '小境界和段位名稱上下置中');
+    assert.ok(await evaluate("(() => { const box = selector => document.querySelector(selector).getBoundingClientRect(), stage = box('.growth-stage'); return Math.abs((stage.left - box('.growth-rank-name strong').right) - (box('.growth-rank > [aria-hidden]:not(svg)').left - stage.right)) < 10; })()"), '小境界在名稱與箭頭之間左右置中');
     await page.reload(); await waitFor("document.querySelector('.growth-rank .rank-icon')"); await idle();
     // 升一重：在卡片上播，結束後文字是新的一重。
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });

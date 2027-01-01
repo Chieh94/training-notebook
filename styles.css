@@ -1360,6 +1360,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-stage { font-size: .92rem; font-weight: 600; white-space: nowrap; }
 .growth-rank.with-icon { grid-template-columns: 54px minmax(0, 1fr) auto; }
 .with-icon .growth-rank-name { align-items: center; }
+/* 小境界放在名稱與箭頭之間的正中間；英文較長會換行，維持靠左。 */
+.with-icon .growth-stage:not(:lang(en)) { margin-inline: auto; }
 .growth-ranks.with-icon li { grid-template-columns: 40px minmax(0, 1fr) max-content 16px; padding-block: 5px; }
 .growth-ranks strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 500; }
 .growth-ranks.with-icon .ahead .rank-icon { opacity: .6; }
