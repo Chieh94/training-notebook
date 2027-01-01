@@ -147,8 +147,8 @@ function questProgress(state, sessions) {
   });
 }
 
-// 段位 1–7 由低到高，三大項都有紀錄就從第一段開始；每段平分五顆星。
-export const TOP_RANK = 7, STARS = 5;
+// 段位 1–8 由低到高，三大項都有紀錄就從第一段開始；每段平分五顆星。
+export const TOP_RANK = 8, STARS = 5;
 export function rankOf(total, thresholds) {
   const edges = [-Infinity, ...thresholds];
   const rank = edges.findLastIndex((edge, index) => index <= TOP_RANK && total >= edge);

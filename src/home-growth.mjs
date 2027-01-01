@@ -4,7 +4,7 @@ import { addDays, formatRow, weekStart } from './core.mjs';
 import { esc, formatDate, getLanguage, t } from './i18n.mjs';
 import { LEVEL_PERCENT, QUEST_REPS, QUEST_SETS, STARS, starRange, TOP_RANK } from './strength.mjs';
 
-export const RANKS = ['', '初學', '新手', '中級', '進階', '高手', '頂尖', '職業'];
+export const RANKS = ['', '入門', '初階', '中階', '高階', '菁英', '競技選手', '頂尖選手', '世界頂尖'];
 const LIFT_NAMES = { squat: '深蹲', bench: '臥推', deadlift: 'growth.deadlift' };
 const SEXES = { male: '男', female: '女' };
 const WEEKS = 26, SEEN_KEY = 'training-notebook-growth';
@@ -12,10 +12,10 @@ const WEEKS = 26, SEEN_KEY = 'training-notebook-growth';
 // 每升一個段位，槓鈴兩邊各多一片。fresh 時最外側新加的一片帶滑入動畫。
 export function barbell(plates, className = '', fresh = false) {
   let shapes = '<rect class="bar" x="4" y="27" width="192" height="6" rx="3"/><rect class="collar" x="58" y="22" width="5" height="16" rx="2"/><rect class="collar" x="137" y="22" width="5" height="16" rx="2"/>';
-  // 七片時縮窄，兩側才放得進槓子。
+  // 七片以上縮窄，兩側才放得進槓子。
   const pitch = Math.min(8.6, 50 / plates), width = pitch - 1;
   for (let index = 0; index < plates; index++) {
-    const height = 28 + index * 4.6, x = 55.6 - width - (plates - 1 - index) * pitch, added = fresh && index === plates - 1;
+    const height = 28 + index * 4.2, x = 55.6 - width - (plates - 1 - index) * pitch, added = fresh && index === plates - 1;
     for (const [side, left] of [['left', x], ['right', 200 - width - x]]) {
       shapes += `<rect class="plate plate-${index + 1}${added ? ` added-${side}` : ''}" x="${left.toFixed(1)}" y="${(30 - height / 2).toFixed(1)}" width="${width.toFixed(1)}" height="${height.toFixed(1)}" rx="2.6"/>`;
     }
