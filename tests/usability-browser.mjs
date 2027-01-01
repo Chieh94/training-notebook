@@ -385,6 +385,25 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
       [['17.5', '8'], ['17.5', '8'], ['17.5', '8']]);
   }));
 
+  await check('P513 繩索下壓最後一組 RPE 10 仍改用 17.5 kg；彎舉比課表重時各組再加一下，套用後課表更新', () => fresh(async () => {
+    await load(withCards([['繩索下壓', [10, 10, 10].map(value => ({ value, weight: 15 }))], ['繩索錘式彎舉', [8, 8, 8].map(value => ({ value, weight: 15 }))]]));
+    await start(1);
+    const ids = await rowIds(), done = [[15, 10, 6], [17.5, 10, 8], [17.5, 8, 10], [17.5, 8, 6.5], [17.5, 10, 7.5], [17.5, 10, 8]];
+    for (const [i, [weight, value, rpe]] of done.entries()) await setRow(ids[i], { weight, value, rpe });
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=summary-plan]'); await waitFor("document.querySelectorAll('.plan-suggestion').length === 2");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-suggestion')].map(node => node.textContent.match(/課表可更新為實做的 17\\.5 kg|改用 17\\.5 kg，並增加反覆/)?.[0])"),
+      ['課表可更新為實做的 17.5 kg', '改用 17.5 kg，並增加反覆']);
+    await screenshot('arms-plan.png');
+    await click('[data-item=card1] [data-plan-suggestion] button'); await waitFor("document.querySelector('#progression-apply-form')");
+    assert.match(await evaluate("document.querySelector('#progression-apply-form select').selectedOptions[0].textContent"), /17\.5 kg，9／11／11 下/);
+    await screenshot('arms-apply.png');
+    await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle();
+    await click('[data-tab=training]'); await start(1);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].slice(3).map(row => ['weight','value'].map(key => row.querySelector('[data-actual='+key+']').value))"),
+      [['17.5', '9'], ['17.5', '11'], ['17.5', '11']]);
+  }));
+
   await check('U3／U4 調整規則寫出沒有建議的原因與高次數提示，課表卡不多文字', () => fresh(async () => {
     await load(withCards([['腿推', [20, 20, 20].map(value => ({ value, weight: 100 }))], ['腿伸展', [40, 30, 30].map(weight => ({ value: 10, weight }))]]));
     await start(1);

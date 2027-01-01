@@ -343,6 +343,18 @@ function evidence(session, item, policy, options) {
       raised = { load, setIds: sets.filter((set, i) => perSet[i] === load).map(set => set.id) };
     }
   }
+  // P513：輔助動作至少 2 組用同一個更重的重量，且各組都在次數區間內，就採認新重量，不看 RPE 與課表次數。
+  if (!raised && performedLoad == null && rule.role === 'accessory' && item.progression.version === 2 && planBase > 0 && done.length === expectedRows &&
+      comparable && sameRack && !policy?.rack && !zeroAssistance && equipment.kind !== 'bodyweight' && result.rpeCount === expectedRows &&
+      done.every(row => row.actual.value >= rule.minReps)) {
+    const gain = load => equipment.kind === 'assisted' ? planBase - load : load - planBase;
+    const perSet = sets.map(set => uniform(done.filter(row => row.setId === set.id).map(actualLoad)));
+    const heavier = perSet.filter((load, i) => load > 0 && gain(load) > 0 && perSet.indexOf(load) !== i);
+    if (heavier.length && done.every(row => actualLoad(row) != null && gain(actualLoad(row)) >= 0)) {
+      const load = heavier.reduce((best, value) => gain(value) > gain(best) ? value : best);
+      raised = { load, adopted: true, setIds: sets.filter((set, i) => perSet[i] === load).map(set => set.id) };
+    }
+  }
   // For a change of difficulty, each formal row must confirm the same condition.
   // A personal bodyweight reference does not count as an external load.
   let regressionLoad = null;
@@ -553,7 +565,7 @@ function loadChoice(item, load, resetReps, equipment, translate) {
   return { label, sets, load };
 }
 
-// P353：輔助動作的次數用實際做到的，最多到區間上限；主項維持課表次數。
+// P353：輔助動作的次數用實際做到的，最多到區間上限；P513 採認的新重量也可以比課表次數少；主項維持課表次數。
 function matchActualChoice(item, data, load, setIds, translate, loads) {
   const { rule, equipment, reps, sets } = data;
   const choice = loadChoice(item, load, null, equipment, translate);
@@ -567,18 +579,29 @@ function matchActualChoice(item, data, load, setIds, translate, loads) {
   const done = new Map(sets.map((set, i) => [set.id, Math.min(...reps[i])]));
   const lowest = Math.min(...setIds.map(id => done.get(id)));
   choice.sets = choice.sets.map(set => set.warmup || set.value == null ? set
-    : { ...set, value: Math.max(set.value, Math.min(rule.maxReps, setIds.includes(set.id) ? done.get(set.id) : lowest)) });
+    : { ...set, value: Math.max(data.raised?.adopted ? 0 : set.value, Math.min(rule.maxReps, setIds.includes(set.id) ? done.get(set.id) : lowest)) });
   return choice;
 }
 
-// P396：先列從實做重量再加一階的處方，最後保留實做重量本身。輔助動作做到次數上限才加重。
+// 做得比課表重但還沒到次數上限：用實做重量，各組再加一下。
+function moreRepsChoice(actual, rule, equipment) {
+  const sets = actual.sets.map(set => set.warmup || set.value == null || set.value >= rule.maxReps ? set : { ...set, value: set.value + 1 });
+  if (sets.every((set, i) => set.value === actual.sets[i].value)) return null;
+  return { ...actual, sets, repScheme: true, label: `${actual.loadText ?? actual.load} ${equipment.unit}，${sets.filter(set => !set.warmup).map(set => set.value).join('／')}` };
+}
+
+// P396：先列從實做重量再加一階的處方，最後保留實做重量本身。輔助動作沒做到次數上限時改列各組加一下。
 function raisedChoices(item, data, load, setIds, translate, currentItem, catalog, loads) {
   const actual = matchActualChoice(item, data, load, setIds, translate, loads);
   const { rule, equipment, result } = data;
   const mixed = !!actual.loadText;
+  if (rule.role === 'accessory' && !data.atTop) {
+    const more = result.maxRpe <= rule.topRpe ? moreRepsChoice(actual, rule, equipment) : null;
+    return more ? [more, actual] : [actual];
+  }
   if (result.rpeCount !== result.expectedRows || result.maxRpe > raisedRpe ||
       (rule.role === 'accessory' && result.maxRpe > rule.topRpe) || data.policy?.rack ||
-      (rule.role === 'accessory' && !data.atTop) || (mixed && equipment.kind === 'assisted')) return [actual];
+      (mixed && equipment.kind === 'assisted')) return [actual];
   const base = mixed ? Math.max(...loads) : load;
   const from = { ...data, result: { ...result, baseWeight: base } };
   let steps = increaseChoices(item, from, translate, currentItem);
@@ -722,6 +745,7 @@ function bodyweightDeloadChoices(item, data, translate) {
   return choices;
 }
 
+const moreRepsReason = '實做比課表重且達標，用實做重量，各組再加一下。';
 const raisedReason = '實做比課表重且達標，最高 RPE {rpe}，可從實做重量再加一階。';
 
 function decide(session, ended, item, data, translate, catalog, currentItem) {
@@ -796,11 +820,13 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     const { loads, setIds, count } = data.raised;
     r.choices = raisedChoices(item, data, loads[0], setIds, translate, currentItem, catalog, loads);
     if (r.choices[0].raised) return finish('matchActual', raisedReason, { rpe: r.maxRpe });
+    if (r.choices[0].repScheme) return finish('matchActual', moreRepsReason);
     return finish('matchActual', '有 {count} 組比課表重且達標，可先將課表更新至本次實績。', { count });
   }
   if (data.raised && data.performedLoad == null && sets.length && canAdjustLoad) {
     r.choices = raisedChoices(item, data, data.raised.load, data.raised.setIds, translate, currentItem, catalog);
     if (r.choices[0].raised) return finish('matchActual', raisedReason, { rpe: r.maxRpe });
+    if (r.choices[0].repScheme) return finish('matchActual', moreRepsReason);
     return finish('matchActual', '有 {count} 組以 {weight} 達標，可先將課表更新至本次實績。', { count: data.raised.setIds.length, weight: `${data.raised.load} ${equipment.unit}` });
   }
   const planned = sets.map(set => nativeLoad(set, equipment));
@@ -825,6 +851,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   if (item.progression.version === 2 && data.performedLoad != null && !zeroAssistance && canAdjustLoad) {
     r.choices = raisedChoices(item, data, data.performedLoad, sets.map(set => set.id), translate, currentItem, catalog);
     if (r.choices[0].raised) return finish('matchActual', raisedReason, { rpe: r.maxRpe });
+    if (r.choices[0].repScheme) return finish('matchActual', moreRepsReason);
     return finish('matchActual', '所有正式組以相同實做負荷達標，可先將課表更新至本次實績。');
   }
   if (rule.role === 'accessory' && !atTop) {

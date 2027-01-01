@@ -27,13 +27,28 @@ test('P352／P353 課表 10 kg×10，實做 15 kg×15 且 RPE 不超過 8：更�
   assert.deepEqual(plan(attempt({ actual: [10, 15, 15], done: [10, 12, 12] }))[0], 'matchActual');
 });
 
-test('P352 只有 1 組較重、RPE 超過 8.5、RPE 沒填或有組沒達標，都不提示更新', () => {
+test('P352 只有 1 組較重、RPE 沒填、有組低於次數下限或比課表輕，都不提示更新', () => {
   assert.equal(attempt({ actual: [10, 10, 15], done: [10, 10, 15] }).action, 'insufficient');
   assert.equal(attempt({ actual: [10, 12.5, 15], done: [10, 10, 15] }).action, 'insufficient', '兩組較重但重量不同');
-  assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, 8, 9] }).action, 'insufficient');
   assert.equal(attempt({ actual: [10, 15, 15], done: [10, 15, 15], rpes: [7, null, 8] }).action, 'insufficient');
-  assert.notEqual(attempt({ actual: [10, 15, 15], done: [10, 15, 9] }).action, 'matchActual');
+  assert.notEqual(attempt({ actual: [10, 15, 15], done: [10, 15, 7] }).action, 'matchActual');
   assert.notEqual(attempt({ actual: [7.5, 15, 15], done: [15, 15, 15] }).action, 'matchActual', '有組比課表輕');
+});
+
+test('P513 輔助動作 2 組以上用更重的重量且都在次數區間內：不看 RPE 與課表次數，採認新重量', () => {
+  // 使用者 2027-01-01 的繩索下壓：15×10@6、17.5×10@8、17.5×8@10。
+  const pushdown = extra => attempt({ load: 15, actual: [15, 17.5, 17.5], done: [10, 10, 8], rpes: [6, 8, 10], ...extra });
+  assert.deepEqual([plan(pushdown({})), pushdown({}).choices.length], [['matchActual', [[17.5, 8], [17.5, 10], [17.5, 8]]], 1], 'RPE 超過 9 不再加一下');
+  assert.deepEqual(pushdown({ rpes: [6, 8, 9] }).choices[0].sets.map(set => set.value), [9, 11, 9], 'RPE 9 以內各組再加一下');
+  assert.notEqual(pushdown({ done: [10, 10, 7] }).action, 'matchActual', '低於區間下限');
+  assert.notEqual(pushdown({ actual: [15, 15, 17.5] }).action, 'matchActual', '只有 1 組較重');
+  assert.notEqual(pushdown({ actual: [12.5, 17.5, 17.5] }).action, 'matchActual', '有組比課表輕');
+  assert.notEqual(pushdown({ rpes: [6, null, 10] }).action, 'matchActual', 'RPE 沒填');
+  assert.notEqual(pushdown({ role: 'main', kind: 'barbell', load: 60, actual: [60, 80, 80] }).action, 'matchActual', '主項照舊');
+  assert.deepEqual(plan(pushdown({ kind: 'assisted', load: 40, actual: [40, 30, 30] })), ['matchActual', [[30, 8], [30, 10], [30, 8]]]);
+  // 同一天的繩索錘式彎舉：17.5×8@6.5、×10@7.5、×10@8；課表還是 15 kg 時也要往上加。
+  const curl = attempt({ load: 15, target: [8, 8, 8], actual: [17.5, 17.5, 17.5], done: [8, 10, 10], rpes: [6.5, 7.5, 8] });
+  assert.deepEqual(curl.choices[0].sets.map(set => [set.weight, set.value]), [[17.5, 9], [17.5, 11], [17.5, 11]]);
 });
 
 test('P352 主項保留課表次數；單側兩邊都要做到；輔助機往較少輔助採認', () => {
@@ -71,7 +86,7 @@ test('P396 做到更重的重量且最高 RPE 在 8.5 以內：從實做重量�
   }
   assert.deepEqual(options(lift({ load: [125, 125, 125], rpes: [8, 9, 9] })), [all(135)], 'RPE 9 只更新到實做重量');
   assert.deepEqual(options(lift({ actual: [135, 125, 125] })), [[137.5, 127.5, 127.5], [135, 125, 125]]);
-  assert.deepEqual(options(attempt({ actual: [15, 15, 15], done: [11, 10, 10] })), [all(15)], '輔助動作還沒到次數上限');
+  assert.deepEqual(options(attempt({ actual: [15, 15, 15], done: [11, 10, 10] })), [all(15), all(15)], '輔助動作還沒到次數上限，只加次數不加重');
   const top = attempt({ actual: [15, 15, 15], done: [15, 15, 15] });
   assert.deepEqual([options(top), top.choices[0].sets.map(set => set.value)], [[all(17.5), all(15)], [8, 8, 8]]);
   assert.deepEqual(options(attempt({ actual: [15, 15, 15], done: [15, 15, 15], overrides: { maxIncreasePct: 10 } })), [all(15)], '超過本卡明訂的增幅上限');
