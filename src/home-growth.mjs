@@ -25,10 +25,14 @@ export function barbell(plates, className = '', fresh = false) {
 const stars = count => `<span class="growth-stars" role="img" aria-label="${esc(t('{count} 顆星', { count }))}">${Array.from({ length: STARS }, (_, index) => index + 1).map(index => `<i class="${index <= count ? 'lit' : ''}">★</i>`).join('')}</span>`;
 const STAGES = ['第一重', '第二重', '第三重', '第四重', '第五重'];
 // 標準版是槓鈴與星星，其他版本是圖示與小境界。style 沒帶時（例如舊的呼叫）當標準版。
-const named = (style = 'standard', rank) => t(rankName(style, rank));
+// 境界與小境界在英文、日文介面也維持繁體中文，意境才不會跑掉。
+const named = (style = 'standard', rank) => style === 'standard' ? t(rankName(style, rank)) : rankName(style, rank);
+const chinese = style => !style || style === 'standard' ? '' : ' lang="zh-Hant"';
+// 標準版叫「程度」，修真與煉體版叫「境界」。
+const worded = (style, level, realm) => t(!style || style === 'standard' ? level : realm);
 const rankArt = (style = 'standard', rank, className = '', fresh = false) => style === 'standard' ? barbell(rank, className, fresh) : rankIcon(style, rank, className);
-const stageText = (style, rank, star) => t('{stage}．{name}', { stage: t(STAGES[star - 1]), name: t(stageName(style, rank, star)) });
-const progress = (style = 'standard', rank, star) => style === 'standard' ? stars(star) : `<span class="growth-stage">${esc(stageText(style, rank, star))}</span>`;
+const stageText = (style, rank, star) => `${STAGES[star - 1]}．${stageName(style, rank, star)}`;
+const progress = (style = 'standard', rank, star) => style === 'standard' ? stars(star) : `<span class="growth-stage" lang="zh-Hant">${esc(stageText(style, rank, star))}</span>`;
 const bar = (part, className = '') => `<svg class="growth-bar ${className}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(Math.min(1, Math.max(0, part)) * 100).toFixed(1)}" height="10"/></svg>`;
 const pill = (label, action) => `<button type="button" class="growth-pill" data-action="${action}">${esc(label)} <span aria-hidden="true">⌄</span></button>`;
 const head = (title, button, value, unit) => `<div class="growth-head"><h2>${t(title)}</h2>${button}${value === null ? '' : `<span class="growth-value">${value}<small>${unit}</small></span>`}</div>`;
@@ -68,7 +72,7 @@ function liftList({ lifts }) {
 }
 // 進度條兩端的重量；五顆星（五重）都有了，右端就是下一個段位。
 function starEnds({ from, to }, rank, star, style = 'standard') {
-  const next = star < STARS ? style === 'standard' ? '<i>★</i>' : esc(t(stageName(style, rank, star + 1))) : rank === TOP_RANK ? '<i>★</i>' : esc(named(style, rank + 1));
+  const next = star < STARS ? style === 'standard' ? '<i>★</i>' : esc(stageName(style, rank, star + 1)) : rank === TOP_RANK ? '<i>★</i>' : esc(named(style, rank + 1));
   return `<span>${Math.ceil(from)} kg</span><span>${next} ${Math.ceil(to)} kg</span>`;
 }
 function rankPart({ rank }) {
@@ -76,7 +80,7 @@ function rankPart({ rank }) {
   const { style } = rank, standard = style === 'standard';
   const gap = rank.left === null ? '' : rank.star < STARS || rank.rank === TOP_RANK ? t(standard ? '下一顆星還差 {weight} kg' : '下一重還差 {weight} kg', { weight: rank.left })
     : t('升上{rank}還差 {weight} kg', { rank: named(style, rank.rank + 1), weight: rank.left });
-  return `<button type="button" class="growth-part growth-rank${standard ? '' : ' with-icon'}" data-action="growth-ranks">${rankArt(style, rank.rank)}<span class="growth-rank-name"><strong>${named(style, rank.rank)}</strong>${progress(style, rank.rank, rank.star)}<small>${gap}</small></span><span aria-hidden="true">›</span>
+  return `<button type="button" class="growth-part growth-rank${standard ? '' : ' with-icon'}" data-action="growth-ranks">${rankArt(style, rank.rank)}<span class="growth-rank-name"><strong${chinese(style)}>${named(style, rank.rank)}</strong>${progress(style, rank.rank, rank.star)}<small>${gap}</small></span><span aria-hidden="true">›</span>
     <span class="growth-next rank-${rank.rank}">${bar(rank.part)}<span class="growth-ends">${starEnds(rank, rank.rank, rank.star, style)}</span></span></button>`;
 }
 
@@ -136,11 +140,11 @@ export function ranksDialog(model) {
   const { rank } = model, { style } = rank, shown = Math.min(TOP_RANK, rank.rank + 1);
   const rows = rank.thresholds.slice(0, shown).map((weight, index) => ({ weight, place: index + 1 })).reverse().map(({ weight, place }) => {
     const current = place === rank.rank, stage = current && style !== 'standard' ? `<small>${esc(stageText(style, place, rank.star))}</small>` : '';
-    return `<li class="${current ? 'current' : place > rank.rank ? 'ahead' : ''}"${current ? ' aria-current="true"' : ''}>${rankArt(style, place)}<strong>${named(style, place)}${stage}</strong><span>${weight} kg</span><i>${place <= rank.rank ? '✓' : ''}</i></li>`;
+    return `<li class="${current ? 'current' : place > rank.rank ? 'ahead' : ''}"${current ? ' aria-current="true"' : ''}>${rankArt(style, place)}<strong${chinese(style)}>${named(style, place)}${stage}</strong><span>${weight} kg</span><i>${place <= rank.rank ? '✓' : ''}</i></li>`;
   }).join('');
   const choices = Object.entries(RANK_STYLES).map(([key, { label }]) => `<option value="${key}" ${key === style ? 'selected' : ''}>${t(label)}</option>`).join('');
-  return `<div class="rank-head"><h2 id="exercise-dialog-title">${t('段位')}</h2><select id="rank-style" aria-label="${t('段位名稱')}">${choices}</select></div><p class="hint">${esc(sexLabel(model))}</p>
-    ${shown < TOP_RANK ? `<p class="rank-hidden">${LOCK}<strong>${t('隱藏段位')}</strong><span>${t('晉級後逐一解鎖')}</span></p>` : ''}<ol class="growth-ranks${style === 'standard' ? '' : ' with-icon'}">${rows}</ol>`;
+  return `<div class="rank-head"><h2 id="exercise-dialog-title">${worded(style, '程度', '境界')}</h2><select id="rank-style" aria-label="${t('名稱版本')}">${choices}</select></div><p class="hint">${esc(sexLabel(model))}</p>
+    ${shown < TOP_RANK ? `<p class="rank-hidden">${LOCK}<strong>${worded(style, '隱藏程度', '隱藏境界')}</strong><span>${t('晉級後逐一解鎖')}</span></p>` : ''}<ol class="growth-ranks${style === 'standard' ? '' : ' with-icon'}">${rows}</ol>`;
 }
 
 // 得到一顆星：進度條先跑滿，星星亮起，再從頭開始。畫面本來就是最後的樣子，動畫中斷也不會停在半途。
@@ -174,8 +178,8 @@ export function createGrowthMoments(box, storage = globalThis.localStorage) {
   const read = () => { try { return JSON.parse(storage.getItem(SEEN_KEY)) ?? memory; } catch { return memory; } };
   const write = value => { memory = value; try { storage.setItem(SEEN_KEY, JSON.stringify(value)); } catch { /* 私密模式只記到關閉頁面。 */ } };
   function celebrate({ rank: { rank, star, style }, value }) {
-    const next = rank < TOP_RANK ? `<div class="rank-reveal"><p>${t('解鎖隱藏段位')}</p>${rankArt(style, rank + 1)}<b>${named(style, rank + 1)}</b></div>` : '';
-    box.innerHTML = `<div class="rank-up"><p class="rank-up-label">${t('升級')}</p>${rankArt(style, rank, 'rank-up-bar', true)}<h2 id="rank-up-title">${named(style, rank)}</h2>${progress(style, rank, star)}<p class="rank-up-total">${t('三大項總和')} ${number(value)} kg</p>${next}<button type="button" class="primary">${t('繼續')}</button></div>`;
+    const next = rank < TOP_RANK ? `<div class="rank-reveal"><p>${worded(style, '解鎖隱藏程度', '解鎖隱藏境界')}</p>${rankArt(style, rank + 1)}<b${chinese(style)}>${named(style, rank + 1)}</b></div>` : '';
+    box.innerHTML = `<div class="rank-up"><p class="rank-up-label">${t('升級')}</p>${rankArt(style, rank, 'rank-up-bar', true)}<h2 id="rank-up-title"${chinese(style)}>${named(style, rank)}</h2>${progress(style, rank, star)}<p class="rank-up-total">${t('三大項總和')} ${number(value)} kg</p>${next}<button type="button" class="primary">${t('繼續')}</button></div>`;
     box.showModal();
   }
   // 回傳 'unlock' 時由呼叫端開啟解鎖三大項的彈窗。

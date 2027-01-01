@@ -181,6 +181,6 @@ test('段位表只列已達到的與下一段，更高的收成一行隱藏段�
   const thresholds = rankThresholds('male', 75), at = rank => ranksDialog({ rank: { rank, star: 1, style: 'standard', thresholds, sex: 'male', bodyweight: 75 } });
   for (const rank of [1, 4, 6, 7, 8]) {
     assert.equal(at(rank).match(/<li /g).length, Math.min(8, rank + 1));
-    assert.equal(/隱藏段位[^]*晉級後逐一解鎖/.test(at(rank)), rank < 7, String(rank));
+    assert.equal(/隱藏程度[^]*晉級後逐一解鎖/.test(at(rank)), rank < 7, String(rank));
   }
 });

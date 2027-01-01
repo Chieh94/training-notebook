@@ -94,7 +94,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-rank');
     assert.equal(await count('.growth-ranks li'), 5);
     assert.match(await text('.growth-ranks .current'), /高階/);
-    assert.match(await text('.rank-hidden'), /^隱藏段位\s*晉級後逐一解鎖$/);
+    assert.match(await text('.rank-hidden'), /^隱藏程度\s*晉級後逐一解鎖$/);
     assert.doesNotMatch(await text('#exercise-dialog'), /競技選手|頂尖選手|世界頂尖/);
     assert.equal(await count('.growth-stars i'), 5);
     await screenshot('growth-ranks.png');
@@ -172,7 +172,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await open({ ...state, profile: { ...state.profile, sex: 'male' } }, { owner: null, ladder: { place: 25, sex: 'male', value: 412 } });
     await waitFor("document.querySelector('#rank-up[open]')");
     assert.match(await text('#rank-up'), /升級[\s\S]*菁英[\s\S]*三大項總和 505 kg[\s\S]*繼續/);
-    assert.match(await text('.rank-reveal'), /^解鎖隱藏段位\s*競技選手$/);
+    assert.match(await text('.rank-reveal'), /^解鎖隱藏程度\s*競技選手$/);
     await waitFor("document.getAnimations().every(animation => animation.playState === 'finished')");
     await screenshot('growth-rank-up.png');
     assert.deepEqual(await evaluate("(() => { const box = document.querySelector('#rank-up').getBoundingClientRect(); return [box.x, box.y, box.width === innerWidth, box.height >= innerHeight - 1]; })()"), [0, 0, true, true]);
@@ -192,7 +192,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
     await open({ ...state, profile: { ...state.profile, sex: 'male' } }, mark);
     await waitFor("document.querySelector('#rank-up[open]')");
-    assert.match(await text('#rank-up'), /競技選手[\s\S]*610 kg[\s\S]*解鎖隱藏段位\s*頂尖選手/);
+    assert.match(await text('#rank-up'), /競技選手[\s\S]*610 kg[\s\S]*解鎖隱藏程度\s*頂尖選手/);
     await waitFor("document.getAnimations().every(animation => animation.playState === 'finished')");
     await screenshot('growth-reveal.png');
     await click('#rank-up button'); await closed();
@@ -229,6 +229,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.equal((await readState()).profile.rankStyle, 'cultivation');
     assert.match(await text('.growth-ranks'), /^化神\s*500 kg\s*元嬰\s*第四重．幻寂\s*338 kg/);
     await screenshot('style-cultivation.png');
+    assert.match(await text('#exercise-dialog'), /^[^]*境界[^]*隱藏境界/); assert.doesNotMatch(await text('.rank-head h2'), /程度|段位/);
     await choose('body'); await screenshot('style-body.png');
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
@@ -252,6 +253,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
       await click('#rank-up button'); await closed();
       await narrow(async lang => {
         await pageFits(`${style} ${lang}`); assert.deepEqual(await clipped('.home-growth'), [], `${style} ${lang}`);
+        assert.match(await text('.growth-rank'), style === 'body' ? /入聖\s*第一重．叩闕/ : /飛昇\s*第一重．玉璞/, `${lang} 名稱維持中文`);
         await screenshot(`style-${style}-home-${lang}.png`);
         await click('.growth-rank'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
         await screenshot(`style-${style}-${lang}.png`);
