@@ -1,7 +1,7 @@
 // 規格總表 v5 §12 v1.1：H01–H07 對應七列歷史圖表樣例。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featuredHistoryCharts, historyChartCandidates, historyCharts, metricSeries } from '../src/history.mjs';
+import { featuredHistoryCharts, historyChartCandidates, historyCharts, metricSeries, stagedLanes } from '../src/history.mjs';
 import { addExercise, deleteExercise, historyChartIds, saveSession, startSession, statistics, updateExercise, updateRow } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 import { fixtureState, makeRow, rowSession } from './fixtures.mjs';
@@ -317,4 +317,35 @@ test('刪除已選且已無紀錄的動作之後，即使新動作重用 ID 也�
   const reused = addExercise(parseBackup(exportJSON(older)), { name: '另一個新動作' });
   assert.equal(reused.exercises.at(-1).id, removedId);
   assert.deepEqual(reused.profile.historyChartIds, ['squat']);
+});
+
+test('P525 輔助、徒手、額外負重疊成一條線：每天一點、依日期接續，同一天畫最高的一段並保留其餘', () => {
+  const sessions = sequence([[-20, 8], [-10, 8], [null, 6], [null, 10], [5, 6], [10, 5]], pullUp);
+  sessions[4].rows.push(record(null, 7, pullUp));
+  const [chart] = historyCharts(sessions);
+  const [lane, ...rest] = stagedLanes(chart, 'highest');
+  assert.equal(rest.length, 0);
+  assert.deepEqual(lane.points.map(entry => [entry.stage, entry.value]), [[0, -20], [0, -10], [1, 6], [1, 10], [2, 5], [2, 10]]);
+  assert.deepEqual(lane.zones.map(zone => [zone.stage, zone.unit, zone.min, zone.max]), [[0, 'kg', -20, -10], [1, '下', 6, 10], [2, 'kg', 5, 10]]);
+  assert.deepEqual(lane.points.map(entry => entry.others.length), [0, 0, 0, 0, 1, 0]);
+  const [other] = lane.points[4].others;
+  assert.equal(chart.series[other.index].points[other.pointIndex].row.actual.value, 7);
+  assert.deepEqual(stagedLanes(chart, 'volume')[0].points.map(entry => entry.value), [-20, -10, 6, 10, 30, 50]);
+});
+
+test('P525 只有一段、或不是同一條路線時不合併；混用 kg 與 lb 時換成最近用的單位', () => {
+  assert.equal(stagedLanes(historyCharts(sequence([[null, 8], [null, 10]], pullUp))[0], 'highest'), null);
+  assert.equal(stagedLanes(historyCharts(sequence([[100, 5], [105, 5]]))[0], 'highest'), null);
+  const sessions = sequence([[null, 8], [10, 5], [10, 5]], pullUp);
+  Object.assign(sessions[1].rows[0].actual, { weight: 10 * .45359237, weightLb: 10, weightUnit: 'lb' });
+  const [lane] = stagedLanes(historyCharts(sessions)[0], 'highest');
+  assert.deepEqual(lane.points.map(entry => entry.value), [8, 4.5, 10]);
+  assert.equal(lane.zones[1].unit, 'kg');
+});
+
+test('P525 左右分記各一排，額外負重兩排都有', () => {
+  const exercise = { ...pullUp, unilateral: true };
+  const pair = (weight, left, right, index) => session([record(weight, left, exercise, { side: 'left' }), record(weight, right, exercise, { side: 'right' })], index);
+  const lanes = stagedLanes(historyCharts([pair(null, 8, 7, 0), pair(null, 10, 9, 1), pair(5, 6, 6, 2)])[0], 'highest');
+  assert.deepEqual(lanes.map(lane => [lane.side, lane.points.map(entry => entry.value)]), [['left', [8, 10, 5]], ['right', [7, 9, 5]]]);
 });

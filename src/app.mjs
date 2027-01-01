@@ -19,7 +19,7 @@ import { ruleEditor, changeRuleRole, readRuleEditor, planSuggestion, suggestionK
 import { applyCardPrescription, confirmableBodyweightOrigins, resolveBodyweightChoice } from './bodyweight.mjs';
 import { activeProgressionProgram, effectiveProgression } from './progression.mjs';
 import { exerciseFigure } from './exercise-figures.mjs';
-import { chartSince, featuredHistoryCharts, historyChartCandidates, metricSeries } from './history.mjs';
+import { chartSince, featuredHistoryCharts, historyChartCandidates, metricSeries, STAGES, stagedLanes } from './history.mjs';
 import { archivedRecordRows } from './archive.mjs';
 import { activePlanId, hasPlans, planList, planName, planProgram, sessionPlans } from './plans.mjs';
 import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needsPlanChoice, startWithTemplate, templateDayCount, templateSetCount } from './plan-templates.mjs';
@@ -1857,25 +1857,101 @@ function edgeLabels(points, extrema, x) {
   }
   return labels;
 }
+// 一張圖的日期與寬度。選了週數就整段塞進畫面，日期與 RPE 隔幾個才標；「全部」維持固定間距，可以左右滑。
+function chartFrame(points) {
+  const sessions = new Map(points.map(point => [point.sessionId, point.date]));
+  const dates = [...sessions].sort((a, b) => a[1].localeCompare(b[1]) || state.sessions.findIndex(session => session.id === a[0]) - state.sessions.findIndex(session => session.id === b[0]));
+  const fit = reviewWeeks > 0, width = fit ? fittedChartWidth() : Math.max(300, dates.length * 72);
+  const step = (width - 80) / Math.max(1, dates.length - 1), every = fit ? Math.max(1, Math.ceil(50 / step)) : 1;
+  const labelled = new Set(dates.filter((_, i) => (dates.length - 1 - i) % every === 0).map(([id]) => id));
+  const order = new Map(dates.map(([id], index) => [id, index]));
+  return { dates, fit, width, step, labelled, x: id => dates.length === 1 ? width / 2 : 40 + order.get(id) / (dates.length - 1) * (width - 80) };
+}
+function chartMark(point, value, metric, cx, cy, step, top, height) {
+  const marker = value == null ? `<text x="${cx}" y="${cy}" text-anchor="middle">${step < 80 ? '–' : t('資料不完整')}</text>`
+    : point.isPR && metric !== 'estimate'
+      ? `<path class="pr-star" transform="translate(${cx} ${cy})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
+      : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="5"/>`;
+  return (step < 36 ? `<rect class="chart-hit" x="${cx - step / 2}" y="${top}" width="${step}" height="${height}"/>` : `<circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>`) + marker;
+}
+const chartFooter = (points, dates, labelled, x, axis) => points.filter(point => pointRpe(point) && labelled.has(point.sessionId)).map(point => `<text class="chart-rpe" x="${x(point.sessionId)}" y="${axis + 37}" text-anchor="middle">RPE ${pointRpe(point)}</text>`).join('')
+  + dates.filter(([id]) => labelled.has(id)).map(([id, date]) => `<text class="chart-date" x="${x(id)}" y="${axis + 20}" text-anchor="middle">${esc(getLanguage() === 'zh-Hant' ? date.slice(5) : formatDate(date, {short:true}))}</text>`).join('');
+// 輔助、徒手、額外負重疊成一張：每段一條色帶、各用自己的刻度，折線由下往上接起來。
+const ZONE = { height: 106, top: 46, plot: 38 };
+function stagedPanel(chart, chartIndex, lanes, metric) {
+  const { dates, fit, width, step, labelled, x } = chartFrame(lanes.flatMap(lane => lane.points.map(entry => entry.point)));
+  const laneHeight = lanes[0].zones.length * ZONE.height + (lanes.some(lane => lane.points.some(({ point }) => pointRpe(point))) ? 48 : 30);
+  const all = chart.full.series, shown = shownLines(chart), targets = state.profile.liftTargets?.[chart.exerciseId];
+  const goals = targetLines(chart).filter(([line]) => lanes[0].zones.some(zone => chart.series[zone.index].weightBasis === line.weightBasis)).map(([line]) => {
+    const lines = targetLines(chart.full).find(group => group.includes(fullLine(chart, line)));
+    return { line, index: chart.series.indexOf(line), ...targetStatus(targets, lines, all, shown) };
+  });
+  const top = chart.series[lanes[0].zones.at(-1).index];
+  const sameUnit = (line, other) => line.weightBasis === other.weightBasis && line.unit === other.unit;
+  let margin = 0;
+  const drawn = lanes.map(({ side, points, zones }, lane) => {
+    const start = lane * laneHeight, axis = start + zones.length * ZONE.height, px = entry => x(entry.point.sessionId);
+    const sideLabel = side ? t(side === 'left' ? '左側' : '右側') + ' · ' : '';
+    const heights = new Map();
+    const bands = zones.map((zone, level) => {
+      const line = chart.series[zone.index], bandTop = axis - (level + 1) * ZONE.height, plotted = zone.points.filter(entry => entry.value != null);
+      const goal = metric === 'highest' && !repsOnly(line) ? goals.find(entry => sameUnit(entry.line, line)) : null;
+      // 徒手是當天總次數，目標看單組，不畫線；輔助畫成負值。
+      const heightOf = target => target && sameUnit(target, line) ? line.weightBasis === 'assisted' ? -target.weight : target.weight : null;
+      const targetValue = heightOf(goal?.active), limits = [...plotted.map(entry => entry.value), ...(targetValue == null ? [] : [targetValue])];
+      const min = Math.min(...limits), max = Math.max(...limits);
+      const y = value => bandTop + ZONE.top + (max === min ? ZONE.plot / 2 : (max - value) / (max - min) * ZONE.plot);
+      for (const entry of zone.points) heights.set(entry, entry.value == null ? bandTop + ZONE.top + ZONE.plot / 2 : y(entry.value));
+      const past = [...new Set((goal?.done ?? []).map(heightOf))].filter(value => value != null && value !== targetValue && value >= min && value <= max).sort((a, b) => b - a);
+      if (past.length) margin = PAST_MARGIN;
+      const extrema = plotted.length ? [...new Set([zone.max, zone.min])] : [], peak = plotted.find(entry => entry.value === zone.max);
+      const edges = fit ? edgeLabels(plotted, extrema, px) : [];
+      const empty = metric === 'estimate' && zone.points.length && !plotted.length;
+      return { back: `<rect class="chart-zone zone-${line.weightBasis}" x="0" y="${bandTop}" width="${width}" height="${ZONE.height}"/>`,
+        front: `<g class="chart-stage" data-stage="${line.weightBasis}"><text class="chart-stage-name" x="10" y="${bandTop + 16}">${esc(`${sideLabel}${t(weightBasisLabel(line.points[0].row.exercise))} · ${t(zone.unit)}`)}</text>
+        ${empty ? `<text class="chart-stage-name" x="${width - 10}" y="${bandTop + 16}" text-anchor="end">${esc(t('超過 {count} 下的組不推估', { count: ESTIMATE_MAX_REPS }))}</text>` : ''}
+        ${pastTargetLines(past, y, width)}${targetValue == null ? '' : targetLine(goal, y(targetValue), width, plotted.map(entry => [px(entry), y(entry.value)]), peak ? [px(peak), y(zone.max) - 14] : [-999, -999])}
+        ${[...extrema.map(value => [plotted.find(entry => entry.value === value), value === zone.max ? -14 : 21]), ...edges.map(entry => [entry, -14])]
+          .map(([entry, shift]) => `<text class="chart-extreme" data-value="${entry.value}" x="${px(entry)}" y="${y(entry.value) + shift}" text-anchor="middle">${entry.value}</text>`).join('')}</g>` };
+    });
+    const segments = [[]];
+    for (const entry of points) {
+      if (entry.value == null) { if (metric !== 'estimate') segments.push([]); continue; }
+      segments.at(-1).push(px(entry) + ',' + heights.get(entry));
+    }
+    return `<g class="chart-series ${side === 'right' ? 'chart-right' : ''}">${bands.map(band => band.back).join('')}
+      <line class="chart-axis" x1="0" x2="${width}" y1="${axis}" y2="${axis}" />
+      ${segments.filter(entries => entries.length).map(entries => `<polyline class="chart-line" points="${entries.join(' ')}" />`).join('')}
+      ${bands.map(band => band.front).join('')}
+      ${points.map(entry => {
+        const { point, value, index, pointIndex, others } = entry, line = chart.series[index];
+        if (value == null && metric === 'estimate') return '';
+        const label = `${sideLabel}${t(weightBasisLabel(point.row.exercise))}`;
+        const result = metric === 'estimate' && line.volume ? `${t('推估 PR')} ${point.value} ${t(line.unit)}` : core.formatRow(point.row, false, t);
+        return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}"${others.length ? ` data-others="${others.map(other => `${other.index}:${other.pointIndex}`).join(' ')}"` : ''} role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(`${formatDate(point.date)} ${chart.name} ${label} ${result}${point.isPR ? ' PR' : ''}`)}">${chartMark(point, value, metric, px(entry), heights.get(entry), step, start, axis - start)}</g>`;
+      }).join('')}
+      ${chartFooter(points.map(entry => entry.point), dates, labelled, x, axis)}</g>`;
+  }).join('');
+  // 目標列：最高一段一定有，其他段有設過目標才列。
+  const rows = goals.filter(goal => sameUnit(goal.line, top) || goal.active || goal.done.length)
+    .sort((a, b) => STAGES.indexOf(b.line.weightBasis) - STAGES.indexOf(a.line.weightBasis));
+  return `<section class="chart-panel chart-staged"><div class="chart-scroll${fit ? ' fitted' : ''}" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width + margin} ${lanes.length * laneHeight}" width="${width + margin}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${rows.map(goal => targetRow(chart.exerciseId, goal.index, goal)).join('')}</section>`;
+}
 function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
   const metric = chartMetrics.get(chart.exerciseId) ?? 'highest';
+  const lanes = stagedLanes(chart, metric), staged = new Set(lanes ? chart.series.filter(line => targetable(line) && STAGES.includes(line.weightBasis)) : []);
   const panels = new Map();
   chart.series.forEach((line, index) => {
+    if (staged.has(line)) return;
     const series = metricSeries(line,metric);
     const key = JSON.stringify([series.mode, series.weightBasis, series.equipmentId, series.loadKind, series.unit]);
     if (!panels.has(key)) panels.set(key, []);
     panels.get(key).push({ series, index });
   });
-  const content = [...panels.values()].map(entries => {
+  const content = (lanes ? stagedPanel(chart, chartIndex, lanes, metric) : '') + [...panels.values()].map(entries => {
     const { series: sample, index } = entries[0];
-    const sessions = new Map();
-    for (const { series } of entries) for (const point of series.points) sessions.set(point.sessionId, point.date);
-    const dates = [...sessions].sort((a, b) => a[1].localeCompare(b[1]) || state.sessions.findIndex(session => session.id === a[0]) - state.sessions.findIndex(session => session.id === b[0]));
-    // 選了週數就整段塞進畫面，日期與 RPE 隔幾個才標；「全部」維持固定間距，可以左右滑。
-    const fit = reviewWeeks > 0, width = fit ? fittedChartWidth() : Math.max(300, dates.length * 72);
-    const step = (width - 80) / Math.max(1, dates.length - 1), every = fit ? Math.max(1, Math.ceil(50 / step)) : 1;
-    const labelled = new Set(dates.filter((_, i) => (dates.length - 1 - i) % every === 0).map(([id]) => id));
+    const { dates, fit, width, step, labelled, x } = chartFrame(entries.flatMap(({ series }) => series.points));
     const hasRpe = entries.some(({ series }) => series.points.some(pointRpe)), laneHeight = hasRpe ? 208 : 190, height = entries.length * laneHeight + 30;
     const lines = targetable(sample) ? entries.map(({ index }) => fullLine(chart, chart.series[index])) : null;
     const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines, chart.full.series, shownLines(chart));
@@ -1889,7 +1965,6 @@ function renderHistoryChart(chart, chartIndex) {
     const max = Math.max(...entries.map(({ series }) => series.max), ...(target ? [targetValue] : []));
     const past = [...new Set((goal?.done ?? []).map(heightOf))].filter(value => value != null && value !== targetValue && value >= min && value <= max).sort((a, b) => b - a);
     const margin = past.length ? PAST_MARGIN : 0;
-    const x = id => dates.length === 1 ? width / 2 : 40 + dates.findIndex(([key]) => key === id) / (dates.length - 1) * (width - 80);
     const drawn = entries.map(({ series, index }, lane) => {
       const top = lane * laneHeight;
       const y = value => top + (max === min ? 91 : 45 + (max - value) / (max - min) * 82);
@@ -1916,14 +1991,10 @@ function renderHistoryChart(chart, chartIndex) {
         ${series.points.map((point, pointIndex) => {
           if (point.value == null && metric === 'estimate') return '';
           const cx = x(point.sessionId), cy = point.value == null ? top+125 : y(point.value);
-          const marker = point.isPR && metric !== 'estimate'
-            ? `<path class="pr-star" transform="translate(${cx} ${cy})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
-            : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="5"/>`;
           const detail = `${formatDate(point.date)} ${chart.name} ${label} ${metric === 'estimate' ? `${t('推估 PR')} ${point.value} ${t(series.unit)}` : core.formatRow(point.row, false, t)}${point.isPR ? ' PR' : ''}`;
-          return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(detail)}">${step < 36 ? `<rect class="chart-hit" x="${cx - step / 2}" y="${top + 22}" width="${step}" height="138"/>` : `<circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>`}${point.value == null ? `<text x="${cx}" y="${cy}" text-anchor="middle">${step < 80 ? '–' : t('資料不完整')}</text>` : marker}</g>`;
+          return `<g class="chart-point" data-action="chart-point" data-chart="${chartIndex}" data-series="${index}" data-point="${pointIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(detail)}">${chartMark(point, point.value, metric, cx, cy, step, top + 22, 138)}</g>`;
         }).join('')}
-        ${series.points.filter(point => pointRpe(point) && labelled.has(point.sessionId)).map(point => `<text class="chart-rpe" x="${x(point.sessionId)}" y="${top + 197}" text-anchor="middle">RPE ${pointRpe(point)}</text>`).join('')}
-        ${dates.filter(([id]) => labelled.has(id)).map(([id, date]) => `<text class="chart-date" x="${x(id)}" y="${top + 180}" text-anchor="middle">${esc(getLanguage() === 'zh-Hant' ? date.slice(5) : formatDate(date, {short:true}))}</text>`).join('')}
+        ${chartFooter(series.points, dates, labelled, x, top + 160)}
       </g>`;
     }).join('');
     const caption = sample.volume ? (panels.size > 1 ? `<p class="hint">${esc(t(weightBasisLabel(sample.points[0].row.exercise)))} · ${esc(t(chart.series[entries[0].index].unit))}</p>` : '') : `<p class="hint">${esc(t(MODES[sample.mode]))} · ${esc(t(weightBasisLabel(sample.points[0].row.exercise)))}${sample.weightBasis === 'dumbbell' ? ' · '+t('單顆口徑') : sample.weightBasis === 'weighted' ? ' · '+t('只計外加重量') : ''}</p>`;
@@ -1944,6 +2015,8 @@ function showChartPoint(element) {
   const chart = displayedCharts[Number(element.dataset.chart)];
   const series = chart.series[Number(element.dataset.series)];
   const point = series.points[Number(element.dataset.point)];
+  // 同一天還做了其他段（例如先外加重量再徒手），一起列出，也一起刪除。
+  const others = (element.dataset.others ?? '').split(' ').filter(Boolean).map(key => { const [line, at] = key.split(':').map(Number); return chart.series[line].points[at]; });
   const popup = document.querySelector('#chart-point-dialog');
   const kinds = new Set(chart.series.map(line => JSON.stringify([line.mode, line.weightBasis, line.equipmentId])));
   const detail = kinds.size > 1 ? `<p>${esc(t(MODES[series.mode]))} · ${esc(t(weightBasisLabel(point.row.exercise)))}</p>` : '';
@@ -1964,8 +2037,9 @@ function showChartPoint(element) {
       +`<p>${t('{count} 組',{count:point.sets ?? point.rows.length})} · ${point.reps} ${t('次')}</p>${point.archived ? `<p class="muted">${t('一年前的紀錄只保留每週摘要')}</p>` : ''}${pointRows(point)}`;
   }
   if (!series.volume && point.rows?.length > 1) metrics = pointRows(point);
+  for (const other of others) metrics += `<p class="hint">${esc(t(weightBasisLabel(other.row.exercise)))}</p>${pointRows({ ...other, rows: other.rows?.length ? other.rows : [other.row] })}`;
   popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions between">${point.archived ? '<span></span>' : `<button type="button" class="danger" data-action="ask-delete-point">${t('刪除這筆紀錄')}</button>`}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
-  chartPoint = point.archived ? null : { sessionId: point.sessionId, rowIds: (point.rows?.length ? point.rows : [point.row]).map(row => row.id), date: point.date, name: displayExerciseName(point.row.exercise) };
+  chartPoint = point.archived ? null : { sessionId: point.sessionId, rowIds: [point, ...others].flatMap(entry => entry.rows?.length ? entry.rows : [entry.row]).map(row => row.id), date: point.date, name: displayExerciseName(point.row.exercise) };
   showDialog(popup);
 }
 let chartPoint = null;

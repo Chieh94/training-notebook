@@ -1,6 +1,6 @@
 // 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、整份調整、過去的訓練篩選。
 import assert from 'node:assert/strict';
-import { addDays, localDate, reviseProgram } from '../src/core.mjs';
+import { addDays, addExtraRows, createState, localDate, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { pageHelpers } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
@@ -43,6 +43,54 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     await tab('training'); await pick('#start-form [name=day]', String(source.day));
     await click('#start-form button.primary'); await waitFor("document.querySelector('.session-target')");
     assert.equal(await text('.session-target'), '目標 徒手 × 5');
+  }));
+
+  await check('輔助、徒手、額外負重疊成一張連續上升的圖；目標各在自己那段，同一天兩段一起列出與刪除', () => fresh(async () => {
+    // 增減重量：負數是輔助，留白是徒手，正數是外加。
+    const steps = [[-30, 6], [-20, 7], [-10, 8], [null, 5], [null, 7], [null, 9], [2.5, 6], [5, 6]];
+    const dateOf = index => addDays(localDate(), index * 6 - 46);
+    let state = createState(dateOf(0));
+    const source = state.exercises.find(move => move.name === '引體向上'), { equipmentOrigin, ...rest } = source;
+    const pull = { ...rest, id: 'pull-up-added', name: '引體向上（增減重量）', weightBasis: 'added' };
+    state = { ...state, schemaVersion: Math.max(state.schemaVersion, 7), exercises: [...state.exercises, pull] };
+    steps.forEach(([weight, value], index) => {
+      const session = addExtraRows(startSession(state, 1, dateOf(index), `stage-${index}`), pull, 3, state);
+      // 最後一場：第一組外加重量，其餘改做徒手。
+      let at = 0;
+      session.rows = session.rows.map(row => row.exercise.id === pull.id
+        ? updateRow(row, { weight: index === 7 && at++ ? null : weight, value, rpe: 8 }, true) : row);
+      state = saveSession(state, { ...session, ended: true, bodyweight: 70 });
+    });
+    state.profile.historyChartIds = [pull.id];
+    state.profile.liftTargets = { [pull.id]: [{ weightBasis: 'weighted', unit: 'kg', weight: 10, value: 5, setAt: localDate() }] };
+    state.schemaVersion = 27;
+    await load(state); await tab('history');
+    assert.equal(await count('.history-chart .chart-panel'), 1);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.chart-stage')].map(zone => zone.dataset.stage)"), ['assisted', 'bodyweight', 'weighted']);
+    const heights = () => evaluate("[...document.querySelectorAll('.history-chart .chart-line')].map(line => line.getAttribute('points').split(' ').map(point => Number(point.split(',')[1])))");
+    const [line, ...more] = await heights();
+    assert.equal(more.length, 0);
+    assert.ok(line.length === 8 && line.every((y, index) => !index || y < line[index - 1]), line.join());
+    assert.equal(await count('.chart-target'), 1);
+    assert.ok(await evaluate("Number(document.querySelector('.chart-target line').getAttribute('y1'))") < line[7]);
+    assert.match(await text('.target-row'), /目標 外加 10 kg × 5/);
+    await show('.history-chart', 'chart-staged.png');
+    await evaluate("document.documentElement.dataset.theme = 'dark'"); await show('.history-chart', 'chart-staged-dark.png'); await evaluate("document.documentElement.dataset.theme = 'light'");
+    for (const metric of ['estimate', 'volume']) { await click(`[data-metric=${metric}]`); assert.equal((await heights())[0].length, 8, metric); await show('.history-chart', `chart-staged-${metric}.png`); }
+    await click('[data-metric=highest]');
+    await narrow(async lang => { await pageFits(lang); await show('.history-chart', `chart-staged-${lang}-320.png`); });
+    const before = (await readState()).sessions.at(-1).rows.filter(row => row.exercise.id === pull.id && row.confirmed).length;
+    await evaluate("[...document.querySelectorAll('.chart-point')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    await waitFor("document.querySelector('#chart-point-dialog').open");
+    assert.equal(await count('#chart-point-dialog .point-rows li'), before, '當天每一組都列出');
+    assert.equal(await count('#chart-point-dialog .point-rows'), 2);
+    await screenshot('chart-staged-point.png');
+    await click('[data-action=ask-delete-point]');
+    assert.match(await text('#chart-point-dialog'), new RegExp(`共 ${before} 組`));
+    await click('[data-action=delete-point]'); await closed(); await idle();
+    assert.equal(await count('.history-chart .chart-point'), 7);
+    await click('[data-action=undo-removal]'); await idle();
+    assert.equal(await count('.history-chart .chart-point'), 8);
   }));
 
   await check('徒手動作的目標可選額外負重與單位；三語與 320 寬不溢出', () => fresh(async () => {

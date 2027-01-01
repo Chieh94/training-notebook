@@ -1,6 +1,6 @@
 import { bestResults, bodyweightPoints, countedByDate, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
 
-import { inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
+import { convertedStep, inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
 import { isMainRow } from './training-groups.mjs';
 import { expandArchive } from './archive.mjs';
@@ -117,6 +117,43 @@ export function chartSince(chart, start) {
     const points = line.points.filter(point => point.date >= start);
     return { ...line, points, ...pointRange(points.filter(point => point.value != null)) };
   }).filter(line => line.points.length) };
+}
+
+// 輔助 → 徒手 → 額外負重是同一條進步路線：期間內出現兩段以上就疊成一張圖，上一段的頂接下一段的底。
+// 每段保留自己的數字與單位；同一天做了兩段以上時畫最高的那段，其餘放在 others。左右分記時各一排，
+// 額外負重本來就左右合計，兩排都畫。只有一段時回傳 null，照原本的畫法。
+export const STAGES = ['assisted', 'bodyweight', 'weighted'];
+const stageOf = line => line.mode === 'reps' && !line.equipmentId ? STAGES.indexOf(line.weightBasis) : -1;
+export function stagedLanes(chart, metric) {
+  const lines = chart.series.map((line, index) => ({ line: metricSeries(line, metric), index, stage: stageOf(line) })).filter(entry => entry.stage >= 0);
+  const stages = [...new Set(lines.map(entry => entry.stage))].sort();
+  if (stages.length < 2) return null;
+  const latest = line => line.points.at(-1).date;
+  // 同一段換過 kg 與 lb 時，以最近用的單位為準。
+  const units = new Map(stages.map(stage => [stage, lines.filter(entry => entry.stage === stage)
+    .reduce((last, entry) => latest(entry.line) >= latest(last.line) ? entry : last).index]));
+  const sides = [...new Set(lines.map(entry => entry.line.side).filter(Boolean))].sort();
+  return (sides.length ? sides : [null]).map(side => {
+    const days = new Map();
+    for (const { line, index, stage } of lines) {
+      if (line.side && line.side !== side) continue;
+      const own = chart.series[index].unit, unit = chart.series[units.get(stage)].unit;
+      line.points.forEach((point, pointIndex) => {
+        const value = point.value == null || own === unit ? point.value : Number(convertedStep(point.value, own, unit).toFixed(1));
+        if (!days.has(point.sessionId)) days.set(point.sessionId, []);
+        days.get(point.sessionId).push({ stage, index, pointIndex, point, value });
+      });
+    }
+    const points = [...days.values()].map(entries => {
+      const [top, ...others] = entries.sort((a, b) => b.stage - a.stage || (b.value ?? -Infinity) - (a.value ?? -Infinity));
+      return { ...top, others };
+    }).sort((a, b) => a.point.date.localeCompare(b.point.date));
+    const zones = stages.map(stage => {
+      const own = points.filter(entry => entry.stage === stage);
+      return { stage, index: units.get(stage), unit: metricSeries(chart.series[units.get(stage)], metric).unit, points: own, ...pointRange(own.filter(entry => entry.value != null)) };
+    });
+    return { side, points, zones };
+  });
 }
 
 export function historyChartCandidates(state, nameOf = move => move.name) {
