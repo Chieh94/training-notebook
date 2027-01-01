@@ -210,7 +210,7 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     assert.equal(await isOpen(), false, 'Esc 收起');
     // 選了會開彈窗的項目，選單不留在後面。
-    for (const [selector, action] of [['.plan-menu', 'plan-drops'], ['.plan-tools', 'adjust-plan']]) {
+    for (const [selector, action] of [['.plan-menu', 'plan-drops'], ['.plan-tools', 'progression-defaults']]) {
       await open(selector);
       await click(`${selector}[open] [data-action=${action}]`);
       await waitFor("document.querySelector('#exercise-dialog').open");

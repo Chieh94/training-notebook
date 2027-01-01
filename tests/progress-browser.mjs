@@ -157,7 +157,7 @@ export async function checkProgressFlows({ check, fresh, evaluate, click, fill, 
     await fill('[data-plan-field=value]','13'); await settings();
     await revision('waiting'); await waitFor("document.querySelector('#apply-update')");
     const before = await count(); await click(checkRow);
-    await waitFor("document.querySelector('#notice').textContent.includes('課表還有未儲存')");
+    await waitFor("document.querySelector('#flash').textContent.includes('課表還有未儲存')");
     assert.equal(await evaluate(visible),false); assert.equal(await count(),before);
     assert.ok(await evaluate("Boolean(document.querySelector('#apply-update'))"));
     await click('[data-tab=plan]'); assert.equal(await evaluate("document.querySelector('[data-plan-field=value]').value"),'13');

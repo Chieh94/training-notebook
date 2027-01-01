@@ -1,4 +1,4 @@
-// 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、整份調整、過去的訓練篩選。
+// 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、過去的訓練篩選。
 import assert from 'node:assert/strict';
 import { addDays, addExtraRows, createState, localDate, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { pageHelpers } from './browser-helpers.mjs';
@@ -233,46 +233,6 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.equal(saved.sessions.some(session => session.id === alone.id), false);
     await click('[data-action=undo-removal]'); await idle();
     assert.deepEqual((await readState()).sessions, original.sessions);
-  }));
-
-  await check('整份調整：先看前後差異，放進草稿後按儲存才生效', () => fresh(async () => {
-    let state = trainedState(0, 1); const plan = saved => saved.programs.find(entry => entry.id === saved.currentProgramId);
-    const days = structuredClone(plan(state).days);
-    for (const day of days) for (const item of day.items) for (const set of item.sets) {
-      const move = state.exercises.find(entry => entry.id === item.exerciseId);
-      if (move.weightBasis === 'barbell') set.weight = 100;
-      if (move.weightBasis === 'assisted') set.weight = 20;
-    }
-    state = reviseProgram(state, days, localDate());
-    await load(state);
-    const before = plan(await readState()), total = days => days.flatMap(day => day.items).flatMap(item => item.sets).length;
-    await tab('plan');
-    const open = async () => { await click('.plan-tools summary'); await click('[data-action=adjust-plan]'); };
-    await open();
-    assert.ok(await count('#adjust-changes .reply-change') > 5);
-    await fill('#plan-adjust-form [name=percent]', '90');
-    assert.equal(await evaluate("document.querySelector('#plan-adjust-form').elements.type.value"), 'weight');
-    assert.match(await text('#adjust-changes'), /槓鈴臥推[^]*100 kg → 90 kg/);
-    assert.doesNotMatch(await text('#adjust-changes'), /引體向上/);
-    await screenshot('plan-adjust.png');
-    await narrow(async lang => {
-      assert.equal(await fits('dialog[open]'), true, lang);
-      await click('dialog[open] .close'); await pageFits(lang); await open();
-      await fill('#plan-adjust-form [name=percent]', '90');
-    });
-    await fill('#plan-adjust-form [name=percent]', '100');
-    assert.equal(await evaluate("document.querySelector('#plan-adjust-form [type=submit]').hidden"), true);
-    await fill('#plan-adjust-form [name=percent]', '90');
-    await click('#plan-adjust-form [type=submit]'); await closed(); await idle();
-    assert.equal((await readState()).currentProgramId, before.id, '還沒儲存');
-    await click('[data-action=save-plan]'); await idle();
-    let saved = plan(await readState());
-    const loads = days => days.flatMap(day => day.items).filter(item => state.exercises.find(move => move.id === item.exerciseId).weightBasis === 'barbell').flatMap(item => item.sets.map(set => set.weight));
-    assert.ok(loads(saved.days).every(weight => weight === 90));
-    await open(); await click('#plan-adjust-form [type=submit]'); await closed();
-    await click('[data-action=save-plan]'); await idle();
-    saved = plan(await readState());
-    assert.equal(total(saved.days), total(before.days) - before.days.flatMap(day => day.items).filter(item => item.sets.length > 1).length);
   }));
 
   await check('過去的訓練：依月份、訓練日、動作篩選，進出訓練後仍保留，可一鍵清除', () => fresh(async () => {

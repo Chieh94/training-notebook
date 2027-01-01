@@ -67,28 +67,6 @@ export async function checkUsageFixes({ check, fresh, evaluate, send, click, fil
     assert.equal(await count('.plan-suggestion'), 0);
   }));
 
-  await check('整份調整：沒有可乘的重量、百分比不對時都有說明', () => fresh(async () => {
-    await load(createState(localDate()));
-    await tab('plan'); await click('.plan-tools summary'); await click('[data-action=adjust-plan]');
-    await fill('#plan-adjust-form [name=percent]', '90');
-    assert.match(await text('#adjust-changes'), /課表還沒填可以調整的重量/);
-    await click('dialog[open] .close'); await closed();
-    let state = createState(localDate());
-    const days = structuredClone(currentProgram(state).days);
-    for (const set of days[0].items[0].sets) set.weight = 100;
-    state = reviseProgram(state, days, localDate());
-    await load(state);
-    await tab('plan'); await click('.plan-tools summary'); await click('[data-action=adjust-plan]');
-    for (const value of ['5', '300', '90.5']) {
-      await fill('#plan-adjust-form [name=percent]', value);
-      assert.equal(await text('#adjust-changes'), '請填 10–200 的整數', value);
-    }
-    await fill('#plan-adjust-form [name=percent]', '100');
-    assert.equal(await text('#adjust-changes'), '和目前課表相同');
-    await fill('#plan-adjust-form [name=percent]', '90');
-    assert.match(await text('#adjust-changes'), /100 kg → 90 kg/);
-  }));
-
   await check('AI 回覆：找不到的動作可挑相近的，配不出的重量有提醒，其他勾選不變', () => fresh(async () => {
     await load(createState(localDate()));
     await tab('plan');

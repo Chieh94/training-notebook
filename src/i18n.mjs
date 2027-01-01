@@ -17,6 +17,7 @@ for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, ach
 
 // Context-specific labels whose Chinese text also appears in another role.
 for (const [key, [zh, en, ja]] of Object.entries({
+  'plan.history': ['歷史紀錄', 'History', '履歴'],
   'nav.training': ['訓練', 'Training', '筋トレ'],
   'nav.achievements': ['成就', 'Badges', '実績'],
   'finish.sets': ['組', 'sets', 'セット'],

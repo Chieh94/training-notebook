@@ -123,7 +123,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     assert.match(await text('#plan-reply-input [data-dialog-error]'), /找不到課表修改/, '錯誤寫在彈窗裡');
     await pasteReply('這週不用修改。');
     await waitFor("!document.querySelector('#exercise-dialog').open");
-    assert.equal(await text('#notice'), 'AI 認為這次不用修改課表。');
+    assert.equal(await text('#flash'), 'AI 認為這次不用修改課表。');
     await pasteReply(`好的。\n【課表修改】\n訓練一｜${name(card)}｜2×6｜重量不變\n訓練一｜刪除｜${name(removed)}\n訓練一｜新增｜繩索下壓｜3×10｜20 kg\n訓練一｜不存在的動作｜3×8\n【結束】`);
     await waitFor("document.querySelector('#plan-reply-form')");
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.reply-change input')].map(input => [input.checked, input.disabled])"), [[true, false], [true, false], [true, false], [false, true]]);

@@ -107,7 +107,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await screenshot('report-flash.png');
     await waitFor("document.querySelector('#flash').hidden");
     const shown = Date.now() - started;
-    assert.ok(shown >= 1700 && shown < 4000, `提示約兩秒後消失：${shown}`);
+    assert.ok(shown >= 1200 && shown < 3500, `提示約 1.5 秒後消失：${shown}`);
     await fill('#report-date', older);
     assert.equal(weekStart(await value('#report-date')), older);
     assert.doesNotMatch(await copy(copyWeek), /## 身體資料/, '那週沒有體重就不列');
@@ -172,7 +172,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.equal(await value('#plan-reply'), '今天天氣很好', '貼錯時內容還在');
     await pasteReply('這週不用修改');
     await waitFor("!document.querySelector('#exercise-dialog').open");
-    assert.equal(await text('#notice'), 'AI 認為這次不用修改課表。');
+    assert.equal(await text('#flash'), 'AI 認為這次不用修改課表。');
     await pasteReply('```\n【課表修改】\n訓練一｜低背槓深蹲｜3×6｜90 kg\n【結束】\n```');
     await waitFor("document.querySelector('#plan-reply-form')");
     await click('#plan-reply-form [type=submit]');
@@ -188,7 +188,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   await check('課表草稿與已存版本完整匯出，各自計算肌群組數並在複製失敗時全選課表', async () => {
     await load(fixture);
     await click('[data-tab=plan]');
-    assert.equal(await text(copyPlan), '複製本週課表內容');
+    assert.equal(await text(copyPlan), '複製本週課表');
     assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), true, '課表頁平常不顯示匯出文字');
     await evaluate("document.querySelector('[data-action=copy-plan]').scrollIntoView({block:'center', behavior:'instant'})");
     await screenshot('ai-export-plan.png');

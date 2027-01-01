@@ -30,7 +30,7 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
     await waitFor("document.querySelector('#start-form')");
     await evaluate("window.asked=[];window.confirm=message=>{window.asked.push(message);return window.answer??true}");
   };
-  const notice = () => evaluate("document.querySelector('#notice').hidden ? '' : document.querySelector('#notice').textContent");
+  const notice = () => evaluate("[...document.querySelectorAll('#notice, #flash')].find(box => !box.hidden)?.textContent ?? ''");
   const startAndConfirm = async (date = today) => {
     await fill('#start-form [name=date]', date);
     await evaluate("document.querySelector('#start-form').requestSubmit()");

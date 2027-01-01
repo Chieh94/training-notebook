@@ -108,9 +108,9 @@ export function finishScreen({ title, minutes, progress, gains, fresh, model, gr
 }
 
 // 操作類成就先記在這台裝置，下一次存檔時一起寫進資料，不為了它另外同步一次。
-const KEY = 'training-notebook-achievements', SHOW_MS = 4500;
-export function createClaims({ owner, storage = globalThis.localStorage, toast }) {
-  let memory = null, timer;
+const KEY = 'training-notebook-achievements';
+export function createClaims({ owner, storage = globalThis.localStorage, show }) {
+  let memory = null;
   const read = () => {
     let saved = memory;
     try { saved = JSON.parse(storage.getItem(KEY)) ?? memory; } catch { /* 讀不到時用這次開啟期間記得的。 */ }
@@ -122,13 +122,7 @@ export function createClaims({ owner, storage = globalThis.localStorage, toast }
   };
   const pending = profile => Object.fromEntries(Object.entries(read()).filter(([id]) => !Object.hasOwn(profile.achievements ?? {}, id)));
   function announce(ids) {
-    if (!ids.length) return;
-    clearTimeout(timer);
-    toast.innerHTML = ids.map(id => `<div>${medal(id, 'hidden')}<span><small>${t('隱藏成就')}</small><strong>${t(HIDDEN.find(entry => entry.id === id).name)}</strong></span></div>`).join('');
-    toast.hidden = false;
-    // 重新開啟才會蓋在剛打開的彈窗上面。
-    try { toast.hidePopover?.(); toast.showPopover?.(); } catch { /* 舊瀏覽器照一般方式顯示。 */ }
-    timer = setTimeout(() => { try { toast.hidePopover?.(); } catch { /* 同上。 */ } toast.hidden = true; }, SHOW_MS);
+    for (const id of ids) show(`${medal(id, 'hidden')}<span><small>${t('隱藏成就')}</small><strong>${t(HIDDEN.find(entry => entry.id === id).name)}</strong></span>`);
   }
   // 記下還沒拿過的，回傳這次新記的。
   function note(ids, profile) {

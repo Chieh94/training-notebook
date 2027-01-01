@@ -9,7 +9,7 @@ const KEY = 'training-notebook-achievements';
 export async function checkAchievements({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
   const { load, idle, text, count, closed, tab, fits, pageFits, narrow, today, language } = pageHelpers({ evaluate, send, click, waitFor });
   const quiet = () => evaluate("Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))).then(() => true)");
-  const toast = () => evaluate("(box => box.matches(':popover-open') ? box.innerText : '')(document.querySelector('#achievement-toast'))");
+  const toast = () => evaluate("(box => box.matches(':popover-open') ? box.innerText : '')(document.querySelector('#flash'))");
   const clipped = root => evaluate(`[...document.querySelectorAll('${root} :is(h2, button, span, strong, small, b, em)')].filter(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth && getComputedStyle(node).display !== 'inline').map(node => node.innerText)`);
   const finish = async () => { await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary').open"); await quiet(); };
   // 練過 offsets 那幾天，今天正在練；bench 是今天的重量。
@@ -94,11 +94,11 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     await idle();
     assert.equal((await readState()).meta.updatedAt, meta.updatedAt);
     await openToday(); await click('[data-action=open-plates]');
-    assert.match(await toast(), /槓片數學家/);
-    assert.equal(await evaluate("(box => document.elementsFromPoint(0, 0).length >= 0 && box.getBoundingClientRect().height > 0)(document.querySelector('#achievement-toast'))"), true);
+    await waitFor(async () => /槓片數學家/.test(await toast()));
+    assert.deepEqual(await evaluate("(box => [box.classList.contains('badge-flash'), box.getBoundingClientRect().height > 0])(document.querySelector('#flash'))"), [true, true]);
     await screenshot('achievement-toast.png');
     await click('[data-action=close-plates]');
-    await waitFor("!document.querySelector('#achievement-toast').matches(':popover-open')");
+    await waitFor("!document.querySelector('#flash').matches(':popover-open')");
     await click('[data-action=confirm-row]'); await idle();
     assert.deepEqual(Object.keys((await readState()).profile.achievements).sort(), ['dark', 'plates']);
     assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('${KEY}')).dates`), {});
@@ -110,7 +110,7 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
   await check('改課表得到「我是編劇」；以前就改過的開啟時直接記下，不跳提示', () => fresh(async () => {
     await load(liftState([[await today(), { 槓鈴臥推: [60, 8] }]])); await tab('plan');
     await click('[data-action=add-set]'); await click('[data-action=save-plan]'); await idle();
-    assert.match(await toast(), /我是編劇/);
+    await waitFor(async () => /我是編劇/.test(await toast())); // 先顯示「已儲存」，再換徽章
     const state = await readState();
     assert.ok(state.profile.achievements.editor);
     delete state.profile.achievements;

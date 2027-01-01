@@ -37,7 +37,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
   };
   const confirmDeletion = async () => {
     await click(remove);
-    await waitFor("document.querySelector('#start-form') && !document.querySelector('#notice').hidden && document.querySelector('#notice').textContent === '已刪除這次訓練'");
+    await waitFor("document.querySelector('#start-form') && !document.querySelector('#flash').hidden && document.querySelector('#flash').textContent === '已刪除這次訓練'");
   };
   const answerNextPrompt = answer => evaluate(`(() => {
     const nativeConfirm = window.confirm;
@@ -150,7 +150,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
       await click(remove);
       await waitFor("document.querySelector('#start-form')");
       assert.match(await evaluate('window.deletePrompt'), prompt);
-      assert.equal(await evaluate("document.querySelector('#notice').textContent"), notice);
+      assert.equal(await evaluate("document.querySelector('#flash').textContent"), notice);
     }
     await changeLanguage('zh-Hant');
     await load(original);

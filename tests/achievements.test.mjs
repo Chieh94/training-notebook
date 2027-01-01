@@ -179,14 +179,14 @@ test('個人資料裡的操作類成就：格式不變、只收認得的代號�
 
 test('操作類成就先記在裝置上，跟著下次存檔寫入；換帳號不帶過去，做過的不再提示', () => {
   const data = new Map(), storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
-  const toast = { innerHTML: '', hidden: true };
+  let shown = '';
   let account = null;
-  const claims = createClaims({ owner: () => account, storage, toast });
+  const claims = createClaims({ owner: () => account, storage, show: html => { shown += html; } });
   claims.claim('plates', {});
-  assert.match(toast.innerHTML, /槓片數學家/);
-  toast.innerHTML = '';
+  assert.match(shown, /槓片數學家/);
+  shown = '';
   claims.claim('plates', {}); claims.claim('dark', { achievements: { dark: START } });
-  assert.equal(toast.innerHTML, '');
+  assert.equal(shown, '');
   account = 'a';
   const profile = claims.withPending({ background: '' });
   assert.deepEqual(ids(Object.keys(profile.achievements).map(id => ({ id }))), ['plates']);

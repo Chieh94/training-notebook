@@ -16,10 +16,10 @@ async function importFile(evaluate, waitFor, openSetting, backup) {
     const transfer = new DataTransfer();
     transfer.items.add(new File([${JSON.stringify(JSON.stringify(backup))}], 'zones.json', {type:'application/json'}));
     form.elements.backup.files = transfer.files;
-    document.querySelector('#notice').textContent = '';
+    document.querySelector('#flash').textContent = '';
     form.requestSubmit();
   })()`);
-  await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
+  await waitFor("document.querySelector('#flash').textContent.includes('匯入完成')");
 }
 
 export async function checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting}) {

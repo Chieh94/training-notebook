@@ -1,4 +1,4 @@
-// 第三輪（224）：週報的課表、輔助與徒手目標、當天備註、整份調整。
+// 第三輪（224）：週報的課表、輔助與徒手目標、當天備註。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../src/core.mjs';
@@ -8,7 +8,6 @@ import { archiveBefore, archiveOldSessions, verifyArchive } from '../src/retenti
 import { historyCharts } from '../src/history.mjs';
 import { cardTargets, reachedTargets, setTarget, targetLines, targetsVersion, targetStatus, targetText, validTargets } from '../src/lift-targets.mjs';
 import { recentSessions } from '../src/recent-sessions.mjs';
-import { adjustedDays, validPercent } from '../src/plan-adjust.mjs';
 import { longReview, reviewMarkdown } from '../src/review.mjs';
 
 const roundTrip = state => parseBackup(JSON.stringify(state));
@@ -142,32 +141,4 @@ test('當天備註：只屬於這場的這張卡，最近紀錄與週報看得�
   assert.throws(() => roundTrip({ ...state, schemaVersion: 26 }));
   assert.throws(() => roundTrip({ ...state, sessions: [{ ...session, moveNotes: { nobody: '?' } }] }));
   assert.ok(train(core.createState('2026-11-01'), '2026-11-02', 1, 'a').schemaVersion < core.MOVE_NOTES_VERSION);
-});
-
-test('整份調整：少一組留下遞減組，百分比取配得出來的重量，原草稿不變', () => {
-  let state = core.createState('2026-11-01');
-  const days = structuredClone(core.currentProgram(state).days);
-  const move = name => state.exercises.find(entry => entry.name === name).id;
-  const card = (name, basis) => days.flatMap(day => day.items).find(item => item.exerciseId === move(name));
-  const bench = card('槓鈴臥推'), chin = card('引體向上'), dumbbell = card('上斜啞鈴臥推');
-  for (const set of bench.sets) set.weight = 83; // 90% 是 74.7，配得出來的是 75
-  for (const set of chin.sets) set.weight = 20;
-  for (const set of dumbbell.sets) Object.assign(set, { weight: 22.68, weightLb: 50 });
-  bench.sets.at(-1).dropCount = 1;
-  const before = structuredClone(days), context = { state, exerciseOf: id => state.exercises.find(entry => entry.id === id), defaults: core.currentProgram(state).progressionDefaults };
-  const find = (list, item) => list.flatMap(day => day.items).find(entry => entry.id === item.id);
-
-  const fewer = adjustedDays(days, { type: 'sets' }, context);
-  assert.equal(find(fewer, bench).sets.length, bench.sets.length - 1);
-  assert.equal(find(fewer, bench).sets.at(-1).dropCount, 1);
-  const single = structuredClone(days); single[0].items[0].sets.length = 1;
-  assert.equal(adjustedDays(single, { type: 'sets' }, context)[0].items[0].sets.length, 1);
-
-  const lighter = adjustedDays(days, { type: 'weight', percent: 90 }, context);
-  assert.ok(find(lighter, bench).sets.every(set => set.weight === 75));
-  assert.ok(find(lighter, chin).sets.every(set => set.weight === 20), '輔助不動');
-  assert.ok(find(lighter, dumbbell).sets.every(set => set.weightLb === 45 && set.weight === 20.41));
-  assert.deepEqual(days, before);
-  assert.doesNotThrow(() => roundTrip(core.reviseProgram(state, lighter, '2026-11-02')));
-  assert.deepEqual([90, 100, 9, 201, 92.5, NaN].map(validPercent), [true, false, false, false, false, false]);
 });

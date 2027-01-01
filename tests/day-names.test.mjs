@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../src/core.mjs';
 import { parseBackup, validateState } from '../src/storage.mjs';
-import { cleanDayName, copiedDay, renamedDay, sessionDayName } from '../src/plan-days.mjs';
+import { cleanDayName, renamedDay, sessionDayName } from '../src/plan-days.mjs';
 import { parsePlanReply } from '../src/plan-import.mjs';
 import { planDifferences, restoredDays } from '../src/plan-versions.mjs';
 import { copyPlan } from '../src/plan-switch.mjs';
@@ -66,26 +66,4 @@ test('以前的版本：名稱不同會列出來，還原時一起放回', () =>
   const moveOf = item => state.exercises.find(move => move.id === item.exerciseId);
   assert.deepEqual(planDifferences(now.days, old.days, moveOf), [{ day: 1, action: 'name', from: '推', to: '胸' }]);
   assert.equal(restoredDays(state, old.id, now.days, '2026-12-03').days[0].name, '胸');
-});
-
-test('複製：動作、組數、重量、組合與名稱照帶，編號全換，存檔通過，兩天的升降重各算各的', () => {
-  let state = train(core.createState('2026-12-01'), '2026-12-01', 1, 'a');
-  const days = structuredClone(core.currentProgram(state).days), [first, second] = days[0].items;
-  Object.assign(first, { group: 'group-1', transitionSeconds: 0, roundRestSeconds: 90 }); second.group = 'group-1';
-  days[0].name = '腿';
-  const source = structuredClone(days[0]);
-  days[3] = copiedDay(days[0], 4, ids());
-  days.push(copiedDay(days[0], 5, prefix => `${prefix}-five-${Math.random()}`));
-  assert.deepEqual(days[0], source, '原本那天不變');
-  state = roundTrip(core.reviseProgram(state, days, '2026-12-02'));
-  const plan = core.currentProgram(state).days;
-  const shape = day => day.items.map(({ id, progressionSince, sets, ...card }) => ({ ...card, sets: sets.map(({ id: setId, ...set }) => set) }));
-  assert.equal(plan.length, 5);
-  for (const day of [plan[3], plan[4]]) { assert.deepEqual(shape(day), shape(plan[0])); assert.equal(day.name, '腿'); }
-  const last = plan[0].items.at(-1).id, copied = plan[3].items.at(-1).id;
-  assert.equal(core.currentProgression(state, 1, last, '2026-12-03').session?.id, 'a');
-  assert.equal(core.currentProgression(state, 4, copied, '2026-12-03').session, null);
-  state = train(state, '2026-12-04', 4, 'd');
-  assert.equal(core.currentProgression(state, 1, last, '2026-12-05').session?.id, 'a');
-  assert.equal(core.currentProgression(state, 4, copied, '2026-12-05').session?.id, 'd');
 });

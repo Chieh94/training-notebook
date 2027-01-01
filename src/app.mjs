@@ -1,7 +1,7 @@
 import { displayExerciseName, hasCatalogueName, matchesExerciseName } from './library.mjs';
 import { compareSessions, differenceList, sideDetails } from './differences.mjs';
 import { esc, t, messageKey, getLanguage, setLanguage, dayName, dayTitle, formatDate } from './i18n.mjs';
-import { DAY_NAME_LENGTH, copiedDay, dayNameIn, renamedDay, sessionDayName } from './plan-days.mjs';
+import { DAY_NAME_LENGTH, dayNameIn, renamedDay, sessionDayName } from './plan-days.mjs';
 import { convertedStep, inputWeightUnit, interpretedRow, isWalk, originalWeight, physicalStock, rowMode, selectableWeight, sessionMeasure, switchPlanWalk, switchSessionMeasure } from './card-measures.mjs';
 import { archivedUnit, correctUnits, fixableUnit, unitFixSessions } from './unit-fix.mjs';
 import { editSessionGroup, planSessionDrops, remainingDropSets, writebackDays, writebackChanges, writebackOptions } from './session-card-settings.mjs';
@@ -35,12 +35,12 @@ import { sameData } from './merge.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
 import { createCloudUI, embeddedBrowser } from './cloud-ui.mjs';
+import { createFlash } from './flash.mjs';
 import { createDrafts } from './drafts.mjs';
 import { damagedFile, showRescue } from './rescue.mjs';
 import { isDark, setDark } from './theme.mjs';
 import { createKeepAwake } from './wake-lock.mjs';
 import { planOverview } from './plan-overview.mjs';
-import { adjustedDays, hasScalableWeight, validPercent } from './plan-adjust.mjs';
 import { planDifferences, planVersions, restoredDays } from './plan-versions.mjs';
 import { archiveBefore } from './retention.mjs';
 import { recentSessions } from './recent-sessions.mjs';
@@ -116,7 +116,8 @@ const restBar = document.querySelector('#rest-bar');
 const bottomNav = document.querySelector('.bottom-nav');
 const homeGuide = createHomeGuide(document.querySelector('#home-guide'));
 const growthMoments = createGrowthMoments(document.querySelector('#rank-up'));
-const claims = createClaims({ owner: () => store.accountOf(base), toast: document.querySelector('#achievement-toast') });
+const flash = createFlash(document.querySelector('#flash'));
+const claims = createClaims({ owner: () => store.accountOf(base), show: html => flash.badge(html) });
 const achievements = () => achievementModel(state, localDate(), claims.pending(state.profile));
 const keepAwake = createKeepAwake({ wakeLock: navigator.wakeLock, storage: (() => { try { return window.localStorage; } catch { return null; } })(),
   visible: () => !document.hidden, wanted: () => Boolean(activeSession && !activeSession.ended && tab === 'training') });
@@ -451,7 +452,7 @@ window.addEventListener('pagehide', pauseRestAudio);
 let state, store, activeSession = null, planDraft = null, selectedPlanDay = 1, modalContext = null;
 // state 在寫入完成前就可能更新；捷徑操作以最後一次成功保存的設定為準。
 let savedProfile, settingsPage = null;
-let tab = 'training', exerciseList = null, noticeTimer, backups = [], damagedCopy = null;
+let tab = 'training', exerciseList = null, renamingDay = null, backups = [], damagedCopy = null;
 let saveQueue = Promise.resolve();
 // base 是這一頁所依據、最後一次和資料庫一致的資料；behind 表示其他分頁有更新但畫面還有未存輸入。
 let base, behind = false, saveFailed = false, viewGeneration = 0, draftOutdated = false;
@@ -514,11 +515,11 @@ function setSaveStatus(message, failed = false) {
 }
 let noticeMessage;
 function notify(message, error = false, values) {
-  noticeMessage = { key: messageKey(message), values };
-  clearTimeout(noticeTimer);
   const element = document.querySelector('#notice');
-  element.hidden = false; element.textContent = t(noticeMessage.key, values); element.classList.toggle('error', error);
-  if (!error) noticeTimer = setTimeout(() => { element.hidden = true; }, 6500);
+  element.hidden = !error;
+  if (!error) { flash.show(t(messageKey(message), values)); return; }
+  noticeMessage = { key: messageKey(message), values };
+  element.textContent = t(noticeMessage.key, values); element.classList.add('error');
 }
 // S2：刪除後短時間內可以復原。restore 回傳 false 代表內容已再改過，不再套用。
 const undoBar = document.querySelector('#undo-bar');
@@ -792,6 +793,8 @@ function returnFocus(spot) {
 }
 function render() {
   const focused = rememberFocus();
+  // 換到別天或別頁就收起改名欄。
+  if (tab !== 'plan' || renamingDay !== selectedPlanDay) renamingDay = null;
   if (settingsPage !== 'shortcut') stopSoundPreview?.();
   if (tab !== 'plan') discardDragOrders();
   const inExerciseLibrary = tab === 'plan' || (tab === 'profile' && settingsPage === 'exercises');
@@ -1426,6 +1429,7 @@ function renderPlanReport() {
       <button type="button" data-action="import-plan-reply" aria-haspopup="dialog">${t('匯入課表修改')}</button></div>
     ${exportPreview('week', '')}</section>`;
 }
+const dayTabLabel = ({ day, name }) => `${dayName(day)}${name ? `<small>${esc(name)}</small>` : ''}`;
 function renderPlan() {
   if (exerciseList) return renderExercises();
   ensureDraft();
@@ -1434,8 +1438,8 @@ function renderPlan() {
   for (const card of day.items) stageAutomaticSuggestion(day.day, card);
   const membership = groupMembership(day.items);
   const tabs = planDraft.map(item => {
-    const selected = item.day === day.day, name = dayName(item.day);
-    return `<button type="button" data-action="select-plan-day" data-day="${item.day}" aria-label="${esc(dayTitle(item.day, item.name))}" aria-pressed="${selected}" class="${selected ? 'selected' : ''}">${name}${item.name ? `<small>${esc(item.name)}</small>` : ''}</button>`;
+    const selected = item.day === day.day;
+    return `<button type="button" data-action="select-plan-day" data-day="${item.day}" aria-label="${esc(dayTitle(item.day, item.name))}" aria-pressed="${selected}" class="${selected ? 'selected' : ''}">${dayTabLabel(item)}</button>`;
   }).join('');
   const counts = Array.from({ length: 7 }, (_, i) => i + 1).map(n =>
     `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${dayCount(n)}</option>`).join('');
@@ -1443,12 +1447,11 @@ function renderPlan() {
     <label class="week-days-control"><strong>${t('每週')}</strong><select id="day-count" aria-label="${t('每週訓練天數')}">${counts}</select></label></div>
     ${renderPlanReport()}
     <div class="plan-day-row">
-    <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div></div>
+    <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div>${renamingDay === day.day ? dayNameForm(day) : ''}</div>
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
-      <details class="plan-tools"><summary><span><svg aria-hidden="true"><use href="#icon-wrench"/></svg>${t('課表工具')}</span></summary><div><button type="button" data-action="edit-day" aria-haspopup="dialog">${t('{day}：改名或複製', { day: dayName(day.day) })}</button>
-      ${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('以前的版本')}</button>` : ''}
-      <button type="button" data-action="adjust-plan" aria-haspopup="dialog">${t('整份調整')}</button>
-      <button type="button" data-action="copy-plan">${t('複製本週課表內容')}</button>
+      <details class="plan-tools"><summary><span><svg aria-hidden="true"><use href="#icon-wrench"/></svg>${t('課表工具')}</span></summary><div><button type="button" data-action="edit-day">${t('變更訓練日名稱')}</button>
+      ${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('plan.history')}</button>` : ''}
+      <button type="button" data-action="copy-plan">${t('複製本週課表')}</button>
       <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button>
       <button type="button" data-action="discard-plan">${t('放棄未儲存的修改')}</button></div></details></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
@@ -3470,10 +3473,10 @@ function showPlanVersions() {
   const line = ({ date, days, sets, id, nextId }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([dayCount(days), t('{count} 組', { count: sets })].join(' · '))}</small>${nextId ? versionSummary(id, nextId) : ''}</span>`;
   modalContext = { type: 'plan-versions' };
   dialog.innerHTML = `${closeButton()}
-    <h2 id="exercise-dialog-title">${t('以前的版本')}${hasPlans(state) ? ` · ${esc(planLabel())}` : ''}</h2><div class="version-list">
+    <h2 id="exercise-dialog-title">${t('plan.history')}${hasPlans(state) ? ` · ${esc(planLabel())}` : ''}</h2><div class="version-list">
     <div class="version-row">${line({ date: active.effectiveDate, days: active.days.length, sets: formalSetCount(active.days) })}<span class="muted">${t('目前')}</span></div>
     ${versions.map(version => `<button type="button" class="version-row" data-action="show-plan-version" data-id="${esc(version.id)}">${line(version)}<span aria-hidden="true">›</span></button>`).join('')}</div>
-    ${versions.length ? '' : `<p class="empty">${t('沒有以前的版本')}</p>`}`;
+    ${versions.length ? '' : `<p class="empty">${t('沒有歷史紀錄')}</p>`}`;
   showDialog(dialog);
 }
 function describeDifference({ action, card, cardMove, move, after, from, to, group, cardGroup }) {
@@ -3486,74 +3489,25 @@ function describeDifference({ action, card, cardMove, move, after, from, to, gro
 }
 const differenceRow = (day, title, body, error = false) => `<div class="reply-change plain${error ? ' failed' : ''}"><span><b>${esc(title)}</b>${day ? `<small>${dayName(day)}</small>` : ''}${body}</span></div>`;
 const differenceLine = change => change.move ? differenceRow(change.day, displayExerciseName(change.move), describeDifference(change)) : differenceRow(null, dayName(change.day), describeDifference(change));
-// 訓練日改名，或整天複製到另一天；都只改草稿，按「儲存課表」才生效。
-function showDayEditor() {
+// 訓練日名稱直接在課表頁改；打字時就寫進草稿，按「儲存課表」才生效。
+function dayNameForm({ day, name = '' }) {
+  return `<form id="day-name-form" class="day-name-form"><input name="dayName" maxlength="${DAY_NAME_LENGTH}" autocomplete="off" enterkeyhint="done" aria-label="${esc(`${dayName(day)} ${t('名稱（可留白）')}`)}" placeholder="${t('名稱（可留白）')}" value="${esc(name)}"><button type="submit">${t('history.done')}</button></form>`;
+}
+function startDayRename() {
   ensureDraft();
   requireCurrentDraft();
-  const { day, name = '' } = selectedDraftDay(), added = planDraft.length + 1;
-  modalContext = { type: 'day-editor', draft: planDraft, day };
-  dialog.innerHTML = `${closeButton()}
-    <h2 id="exercise-dialog-title">${dayName(day)}</h2><form id="day-name-form"><label class="field"><span>${t('名稱（可留白）')}</span>
-      <input name="name" maxlength="${DAY_NAME_LENGTH}" autocomplete="off" value="${esc(name)}"></label>
-      <div class="actions end"><button type="submit" class="primary">${t('套用')}</button></div></form>
-    <form id="day-copy-form"><label class="field"><span>${t('複製到')}</span><select name="day">${planDraft.filter(entry => entry.day !== day).map(entry =>
-      `<option value="${entry.day}">${esc(t('{day}（目前 {count} 個動作）', { day: dayTitle(entry.day, entry.name), count: entry.items.length }))}</option>`).join('')}
-      ${added <= 7 ? `<option value="${added}">${t('新增{day}', { day: dayName(added) })}</option>` : ''}</select></label>
-      <p class="hint" ${planDraft.length > 1 ? '' : 'hidden'}>${t('會取代那天目前的動作和名稱。')}</p>
-      <div class="actions end"><button type="submit">${t('複製')}</button></div></form>`;
-  showDialog(dialog);
-}
-function requireDayEditor() {
-  const { type, draft, day } = modalContext;
-  if (type !== 'day-editor' || draft !== planDraft) throw new Error(t('資料已變更，請重新核對課表。'));
-  return planDraft.findIndex(entry => entry.day === day);
+  renamingDay = selectedDraftDay().day;
+  render();
+  main.querySelector('#day-name-form input').select();
 }
 // 換掉整個物件而不是改內容，拖曳前順序要跟著搬過去。
 function applyDayName(value) {
-  const index = requireDayEditor(), previous = planDraft[index], next = renamedDay(previous, value);
+  const index = planDraft.findIndex(entry => entry.day === renamingDay), previous = planDraft[index], next = renamedDay(previous, value);
   if (orderBeforeDrag.has(previous)) orderBeforeDrag.set(next, orderBeforeDrag.get(previous));
   planDraft[index] = next;
-  dialog.close(); closeUndo(); render();
-}
-function copyDayTo(target) {
-  const source = planDraft[requireDayEditor()], draft = planDraft, index = target - 1, replaced = draft[index];
-  const copy = copiedDay(source, target, uid), after = JSON.stringify(copy);
-  draft[index] = copy;
-  selectedPlanDay = target;
-  dialog.close(); render(); scroller.scrollTo(0, 0);
-  offerUndo('已複製到{day}', () => {
-    if (planDraft !== draft || draft[index] !== copy || JSON.stringify(copy) !== after || !replaced && draft.length !== target) return false;
-    if (replaced) draft[index] = replaced; else draft.pop();
-    tab = 'plan'; exerciseList = null; settingsPage = null; selectedPlanDay = source.day;
-    render();
-  }, { day: dayName(target) });
-}
-// 整份課表一次少一組或乘上百分比；先列差異，放進草稿後照常儲存。
-function showPlanAdjust() {
-  ensureDraft();
-  requireCurrentDraft();
-  // 自動帶入的升降重先放進草稿，前後差異才和課表頁看到的一致。
-  for (const day of planDraft) for (const card of day.items) stageAutomaticSuggestion(day.day, card);
-  modalContext = { type: 'plan-adjust', draft: planDraft, days: null };
-  dialog.innerHTML = `${closeButton()}
-    <h2 id="exercise-dialog-title">${t('整份調整')}</h2><form id="plan-adjust-form">
-      <label class="adjust-choice"><input type="radio" name="type" value="sets" checked><span>${t('每個動作少 1 組')}</span></label>
-      <label class="adjust-choice"><input type="radio" name="type" value="weight"><span>${t('重量乘上')}</span><input name="percent" type="number" inputmode="numeric" min="10" max="200" step="1" aria-label="${t('重量百分比')}"><span>%</span></label>
-      <div id="adjust-changes" class="adjust-changes"></div>
-      <div class="actions end"><button type="submit" class="primary">${t('放進課表草稿')}</button></div></form>`;
-  showDialog(dialog);
-  previewPlanAdjust(dialog.querySelector('form'));
-}
-function previewPlanAdjust(form) {
-  const type = form.elements.type.value, percent = Number(form.elements.percent.value), ready = type === 'sets' || validPercent(percent);
-  const days = ready ? adjustedDays(planDraft, { type, percent }, { state, exerciseOf: draftExercise, defaults: progressionDraft }) : null;
-  const changes = days ? planDifferences(planDraft, days, draftMove) : [];
-  modalContext.days = changes.length ? days : null;
-  form.elements.percent.required = type === 'weight';
-  const empty = type === 'weight' && !hasScalableWeight(planDraft, { state, exerciseOf: draftExercise }) ? '課表還沒填可以調整的重量。輔助與徒手動作不會調整。'
-    : ready || percent === 100 ? '和目前課表相同' : '請填 10–200 的整數';
-  form.querySelector('#adjust-changes').innerHTML = changes.map((change, index) => (change.day === changes[index - 1]?.day ? '' : `<h3>${dayName(change.day)}</h3>`) + differenceRow(null, displayExerciseName(change.move), describeDifference(change))).join('') || `<p class="empty">${t(empty)}</p>`;
-  form.querySelector('[type=submit]').hidden = !changes.length;
+  const button = main.querySelector(`.day-tabs [data-day="${renamingDay}"]`);
+  button.innerHTML = dayTabLabel(next); button.setAttribute('aria-label', dayTitle(next.day, next.name));
+  closeUndo(); updatePlanSaveNote();
 }
 function showPlanVersion(id) {
   ensureDraft();
@@ -3568,7 +3522,7 @@ function showPlanVersion(id) {
     ...changes.map(differenceLine),
   ];
   dialog.innerHTML = `${closeButton()}
-    <p class="hint">${t('以前的版本')}</p><h2 id="exercise-dialog-title">${esc(t('改回 {date} 的課表', { date: shortDate(version.effectiveDate) }))}</h2>
+    <p class="hint">${t('plan.history')}</p><h2 id="exercise-dialog-title">${esc(t('改回 {date} 的課表', { date: shortDate(version.effectiveDate) }))}</h2>
     ${lines.join('') || `<p class="empty">${t('和目前課表相同')}</p>`}
     <div class="actions end"><button type="button" data-action="plan-versions">${t('返回')}</button>${changes.length || planDraft.length !== days.length ? `<button type="button" class="primary" data-action="restore-plan-version">${t('放進課表草稿')}</button>` : ''}</div>`;
   dialog.scrollTop = 0;
@@ -3617,20 +3571,12 @@ async function copyText(text, message) {
   try { await navigator.clipboard.writeText(text); notify(message); claims.claim('ai', state.profile); }
   catch { notify('無法自動複製，請再按一次。', true); }
 }
-const FLASH_MS = 2000;
-let flashTimer;
-function flash(message) {
-  const box = document.querySelector('#flash');
-  clearTimeout(flashTimer);
-  box.textContent = t(message); box.hidden = false;
-  flashTimer = setTimeout(() => { box.hidden = true; }, FLASH_MS);
-}
 async function copyExport(plan) {
   const output = main.querySelector(plan ? '#plan-markdown' : '#weekly-markdown');
   output.value = plan ? visiblePlanMarkdown() : weeklyMarkdown();
   try {
     await navigator.clipboard.writeText(output.value);
-    if (plan) notify('課表已複製。'); else flash('已複製目前完成的訓練資料');
+    notify(plan ? '課表已複製' : '已複製目前完成的訓練資料');
     claims.claim('ai', state.profile);
   } catch {
     const preview = output.closest('details');
@@ -4191,8 +4137,7 @@ document.addEventListener('click', async event => {
       for (const select of main.querySelectorAll('[data-history-filter]')) { select.value = ''; historyFilter[select.dataset.historyFilter] = ''; }
       updateHistoryResults(); main.querySelector('[data-history-filter]').focus({ preventScroll: true }); return;
     }
-    if (action === 'edit-day') { showDayEditor(); return; }
-    if (action === 'adjust-plan') { showPlanAdjust(); return; }
+    if (action === 'edit-day') { startDayRename(); return; }
     if (action === 'restore-plan-version') { restorePlanVersion(); return; }
     if (action === 'import-plan-reply') { if (validPlan()) showReplyInput(); return; }
     if (action === 'review-weeks') {
@@ -4463,9 +4408,7 @@ document.addEventListener('submit', async event => {
       if (planId) await changePlans(source => renamePlan(source, planId, name), '已儲存');
       else if (planEditsDropped()) await changePlans(source => copyPlan(source, name, localDate()), '已建立新課表，正在使用這一份。');
     }
-    if (form.id === 'day-name-form') applyDayName(form.elements.name.value);
-    if (form.id === 'day-copy-form') copyDayTo(Number(form.elements.day.value));
-    if (form.id === 'plan-adjust-form' && modalContext.days) restorePlanVersion();
+    if (form.id === 'day-name-form') { renamingDay = null; render(); }
     if (form.id === 'target-form') {
       const weight = Number(form.elements.weight?.value), value = Number(form.elements.value.value);
       const { basis: weightBasis } = modalContext, unit = form.elements.unit?.value;
@@ -4513,10 +4456,7 @@ document.addEventListener('focusin', event => {
 document.addEventListener('input', event => {
   const input = event.target;
   if (input.id === 'plan-reply') { replyText = input.value; return; }
-  if (input.form?.id === 'plan-adjust-form') {
-    if (input.name === 'percent') input.form.elements.type.value = 'weight';
-    previewPlanAdjust(input.form); return;
-  }
+  if (input.name === 'dayName') { applyDayName(input.value); return; }
   if (input.id === 'swap-search') { dialog.querySelector('#swap-choices').innerHTML = swapChoices(modalContext.itemId, input.value); return; }
   if (input.id === 'exercise-search') {
     exerciseSearch = input.value;

@@ -347,8 +347,8 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
     const kept = new Map(fixture.rows); fixture.rows.clear();
     try {
       await homeLogin();
-      await waitFor(onHome + " && /可能是用別的帳號登入/.test(document.querySelector('#notice').textContent)");
-      assert.equal(await evaluate("document.querySelector('#notice').hidden"), false);
+      await waitFor(onHome + " && /可能是用別的帳號登入/.test(document.querySelector('#flash').textContent)");
+      assert.equal(await evaluate("document.querySelector('#flash').hidden"), false);
     } finally { fixture.rows.clear(); for (const [key, row] of kept) fixture.rows.set(key, row); }
   }));
 

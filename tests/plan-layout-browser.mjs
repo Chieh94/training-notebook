@@ -754,7 +754,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
         form.requestSubmit();
       } finally { store.close(); }
     })()`);
-    await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
+    await waitFor("document.querySelector('#flash').textContent.includes('匯入完成')");
     const restored = await readState();
     assert.deepEqual(restored.sessions.at(-1), session);
     assert.equal(restored.schemaVersion, configured.schemaVersion);

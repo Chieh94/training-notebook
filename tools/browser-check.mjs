@@ -573,7 +573,7 @@ try {
     assert.match(markdown, /訓練一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async()=>{throw new Error('acceptance denied')}}})");
     await click('[data-action="copy-week"]');
-    await waitFor("document.querySelector('#notice').textContent.includes('已選取')");
+    await waitFor("document.querySelector('#flash').textContent.includes('已選取')");
     assert.equal(await evaluate("document.querySelector('#weekly-markdown').selectionEnd"), markdown.length);
     assert.equal(await evaluate("document.querySelector('#week-export').open"), true);
     await screenshot('mobile-week.png');
@@ -591,10 +591,10 @@ try {
     await waitFor("document.querySelector('#notice').textContent.includes('備份格式不正確')");
     assert.equal((await readState()).sessions.length, 1);
     await importFile("JSON.stringify({...window.acceptanceOriginal,profile:{...window.acceptanceOriginal.profile,background:'匯入測試'}})");
-    await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
+    await waitFor("document.querySelector('#flash').textContent.includes('匯入完成')");
     assert.equal((await readState()).profile.background, '匯入測試');
     await click('[data-action="restore-backup"]');
-    await waitFor("document.querySelector('#notice').textContent.includes('已還原')");
+    await waitFor("document.querySelector('#flash').textContent.includes('已還原')");
     assert.notEqual((await readState()).profile.background, '匯入測試');
     assert.equal((await readState()).sessions.length, 1);
   });
@@ -1329,7 +1329,7 @@ try {
       const form = document.querySelector('#import-form');
       form.elements.backup.files = transfer.files; form.requestSubmit();
     })()`);
-    await waitFor("document.querySelector('#notice').textContent.includes('匯入完成')");
+    await waitFor("document.querySelector('#flash').textContent.includes('匯入完成')");
     assert.deepEqual((await readState()).profile, original.profile);
     await cloudProfile(); await click('[data-action=cloud-sync]'); await synced();
   });
@@ -1357,7 +1357,7 @@ try {
     const originalWeight = await evaluate("document.querySelector('[data-plan-field=weight]').value");
     await click('[data-action=save-plan]'); await saved();
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), true);
-    assert.equal(await evaluate("document.querySelector('#notice').textContent"), '已儲存');
+    assert.equal(await evaluate("document.querySelector('#flash').textContent"), '已儲存');
     await savedFeedback('[data-action=save-plan]', '✓ 儲存課表');
     assert.equal(await evaluate("document.querySelector('[data-action=save-plan] [aria-hidden=true]').textContent.trim()"), '✓');
     await fill('[data-plan-field=weight]', '-1');

@@ -7,7 +7,6 @@ import { copyPlan, removePlan, switchPlan } from '../src/plan-switch.mjs';
 import { archiveOldSessions, verifyArchive } from '../src/retention.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { removeTarget, reachedTargets, setTarget, targetLines, targetStatus, validTargets } from '../src/lift-targets.mjs';
-import { hasScalableWeight } from '../src/plan-adjust.mjs';
 import { planDifferences, planVersions } from '../src/plan-versions.mjs';
 import { parsePlanReply, planReplyChanges } from '../src/plan-import.mjs';
 import { similarExercises } from '../src/library.mjs';
@@ -119,15 +118,6 @@ test('N8：訓練屬於另一份課表時說明原因，換回來就能修改', 
   assert.match(other.reason, /這場用的是「\{plan\}」課表/);
   assert.equal(other.target, undefined);
   assert.equal(writebackOptions(switchPlan(state, 'plan-1', '2026-12-14'), session, id, false).reason, '');
-});
-
-test('N4：課表沒有可以乘的重量時認得出來', () => {
-  const state = core.createState('2026-12-14'), exerciseOf = id => state.exercises.find(move => move.id === id);
-  const days = structuredClone(core.currentProgram(state).days);
-  for (const set of days.flatMap(day => day.items).flatMap(item => item.sets)) set.weight = null;
-  assert.equal(hasScalableWeight(days, { state, exerciseOf }), false);
-  days[0].items[0].sets.findLast(set => !set.warmup).weight = 100;
-  assert.equal(hasScalableWeight(days, { state, exerciseOf }), true);
 });
 
 test('N5：清單沒有同名動作時列出相近的，選好才能套用', () => {

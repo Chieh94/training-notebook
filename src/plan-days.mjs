@@ -12,15 +12,3 @@ export function renamedDay(day, value) {
   const { name, ...rest } = day, next = cleanDayName(value);
   return next ? { ...rest, name: next } : rest;
 }
-
-// 卡片和組都換新編號，兩天的升降重才不會互相算進去。
-export function copiedDay(source, day, newId) {
-  const copy = { ...structuredClone(source), day };
-  for (const card of copy.items) {
-    card.id = newId('item');
-    delete card.progressionSince;
-    delete card.autoProgressionSession;
-    for (const set of card.sets) { set.id = newId('set'); set.rpe = null; }
-  }
-  return copy;
-}

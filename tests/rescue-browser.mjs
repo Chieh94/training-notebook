@@ -130,7 +130,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     assert.equal(await evaluate("(()=>{const button=document.querySelector('#undo-bar button'),box=button.getBoundingClientRect();return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button&&box.bottom<=document.querySelector('.bottom-nav').getBoundingClientRect().top})()"), true);
     await screenshot('undo-session.png');
     await click('[data-action=undo-removal]');
-    await waitFor("document.querySelector('#notice').textContent === '已復原'");
+    await waitFor("document.querySelector('#flash').textContent === '已復原'");
     const after = await readState();
     assert.deepEqual([after.sessions, after.progress], [before.sessions, before.progress]);
     assert.equal(await undoVisible(), false);
@@ -160,7 +160,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await click('[data-action=add-set]');
     const edited = await plan();
     await click('[data-action=undo-removal]');
-    await waitFor("document.querySelector('#notice').textContent === '內容已再改過，沒有復原。'");
+    await waitFor("document.querySelector('#flash').textContent === '內容已再改過，沒有復原。'");
     assert.deepEqual(await plan(), edited);
   }));
 
@@ -168,7 +168,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await waitFor("document.querySelector('.session-toolbar')");
   };
-  const notice = () => evaluate("document.querySelector('#notice').hidden ? '' : document.querySelector('#notice').textContent");
+  const notice = () => evaluate("[...document.querySelectorAll('#notice, #flash')].find(box => !box.hidden)?.textContent ?? ''");
   const type = (selector, value) => evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(String(value))};input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
   const signIn = () => evaluate(`localStorage.setItem('training-notebook-auth-v1', ${JSON.stringify(JSON.stringify({ access_token: 'access-a', refresh_token: 'refresh-a', expires_at: 9999999999, user: fixture.accounts.a }))})`);
   // 登入後重新整理會先讀一次雲端；等讀完再做下一步，避免請求被下一次重新整理打斷。

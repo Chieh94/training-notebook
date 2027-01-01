@@ -493,10 +493,9 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await screenshot(`plan-rest-${width}.png`);
 
       await click('[data-action=save-plan]');
-      await waitFor("document.querySelector('#notice:not([hidden])')?.textContent === '已儲存'");
+      await waitFor("document.querySelector('#flash:not([hidden])')?.textContent === '已儲存'");
       await click('[data-tab=training]');
-      await assertEdges('#notice:not([hidden])', width, 12);
-      assert.equal(await textOf('#notice'), '已儲存');
+      assert.equal(await textOf('#flash'), '已儲存');
       await assertEdges('.session-card', width, 12);
       await assertEdges('.session-heading', width, 12);
       await assertEdges('#rest-bar:not([hidden])', width, 8);
