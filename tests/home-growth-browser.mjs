@@ -90,7 +90,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await screenshot('growth-lifts.png');
     await click('[data-action=close-dialog]'); await closed();
     await click('.growth-rank');
-    assert.equal(await count('.growth-ranks li'), 6);
+    assert.equal(await count('.growth-ranks li'), 7);
     assert.match(await text('.growth-ranks .current'), /高手/);
     assert.equal(await count('.growth-stars i'), 5);
     await screenshot('growth-ranks.png');

@@ -1328,6 +1328,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .barbell .plate-5, .rank-5 { --step: #b5483a; fill: #b5483a; }
 .barbell .plate-6 { stroke: #e0b53f; fill: #2b2f2d; }
 .rank-6 { --step: #d9a520; }
+.barbell .plate-7 { stroke: #e0b53f; fill: #6b4596; }
+.rank-7 { --step: #8a63b8; }
 .growth-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0 9px; color: var(--muted); font-size: .76rem; }
 .growth-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .growth-legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }

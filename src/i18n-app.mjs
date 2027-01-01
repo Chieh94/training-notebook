@@ -479,6 +479,7 @@ export const appStrings = {
   "中級": ["Intermediate", "中級"],
   "高手": ["Expert", "熟練"],
   "頂尖": ["Top", "トップ"],
+  "職業": ["Pro", "プロ"],
   "{count} 顆星": ["{count} of 5 stars", "星{count}つ"],
   "下一顆星還差 {weight} kg": ["{weight} kg to next star", "次の星まで{weight} kg"],
   "升上{rank}還差 {weight} kg": ["{weight} kg to {rank}", "{rank}まで{weight} kg"],
