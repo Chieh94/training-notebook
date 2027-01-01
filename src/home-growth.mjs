@@ -70,12 +70,12 @@ function liftList({ lifts }) {
   return `<div class="growth-part"><div class="growth-row"><strong>${t('三大項 {done}／3', { done: lifts.done.length })}</strong><span>${esc(t('還差{lifts}', { lifts: missing }))}</span></div>
     <div class="growth-lifts">${Object.entries(LIFT_NAMES).map(([lift, name]) => { const done = lifts.done.includes(lift); return `<span class="${done ? 'done' : ''}">${bar(done ? 1 : 0)}${t(name)}${done ? ' ✓' : ''}</span>`; }).join('')}</div></div>`;
 }
-// 進度條兩端：標準版是重量與下一顆星；其他版本是這一重與下一重的名稱，第五重的右端是下一個境界，全部練滿就沒有下一個。
+// 進度條兩端：標準版是重量與下一顆星；其他版本只寫這一重與下一重的名稱，第五重的右端是下一個境界，全部練滿就沒有下一個。
 function starEnds({ from, to }, rank, star, style = 'standard') {
-  const start = `${Math.ceil(from)} kg`, end = `${Math.ceil(to)} kg`, last = star === STARS;
-  if (style === 'standard') return `<span>${start}</span><span>${last && rank < TOP_RANK ? esc(named(style, rank + 1)) : '<i>★</i>'} ${end}</span>`;
-  const next = !last ? `${stageName(style, rank, star + 1)} ${end}` : rank < TOP_RANK ? `${named(style, rank + 1)} ${end}` : '學無止境';
-  return `<span lang="zh-Hant">${stageName(style, rank, star)} ${start}</span><span lang="zh-Hant">${next}</span>`;
+  const last = star === STARS;
+  if (style === 'standard') return `<span>${Math.ceil(from)} kg</span><span>${last && rank < TOP_RANK ? esc(named(style, rank + 1)) : '<i>★</i>'} ${Math.ceil(to)} kg</span>`;
+  const next = !last ? stageName(style, rank, star + 1) : rank < TOP_RANK ? named(style, rank + 1) : '學無止境';
+  return `<span lang="zh-Hant">${stageName(style, rank, star)}</span><span lang="zh-Hant">${next}</span>`;
 }
 function rankPart({ rank }) {
   if (!rank) return '';

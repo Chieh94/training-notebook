@@ -246,7 +246,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
     await waitFor("document.querySelector('.growth-stage.earned')");
     await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
-    assert.equal(await text('.growth-stage'), '第四重．通明'); assert.match(await text('.growth-ends'), /^通明 436 kg\s*盛神 468 kg$/);
+    assert.equal(await text('.growth-stage'), '第四重．通明'); assert.match(await text('.growth-ends'), /^通明\s*盛神$/);
     await click('.growth-rank'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));
