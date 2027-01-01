@@ -120,11 +120,14 @@ export function liftsDialog({ lifts }) {
   return `<h2 id="exercise-dialog-title">${t('推估 PR')}</h2><ul class="growth-lift-records">${rows}
     <li><strong>${t('三大項總和')}</strong>${amount(lifts.records.reduce((sum, { value }) => sum + tenth(value), 0))}</li></ul>`;
 }
+// 最上面兩段平常不顯示，升上競技選手才揭曉（P498、P501）。
+const REVEAL_RANK = 6;
+const LOCK = '<svg class="rank-lock" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 9V6.5a4 4 0 0 1 8 0V9" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="9" width="12" height="8.5" rx="2" fill="currentColor"/></svg>';
 export function ranksDialog(model) {
-  const { rank } = model;
-  const rows = rank.thresholds.slice(0, TOP_RANK).map((weight, index) => ({ weight, place: index + 1 })).reverse().map(({ weight, place }) =>
+  const { rank } = model, revealed = rank.rank >= REVEAL_RANK;
+  const rows = rank.thresholds.slice(0, revealed ? TOP_RANK : REVEAL_RANK).map((weight, index) => ({ weight, place: index + 1 })).reverse().map(({ weight, place }) =>
     `<li class="${place === rank.rank ? 'current' : place > rank.rank ? 'ahead' : ''}"${place === rank.rank ? ' aria-current="true"' : ''}>${barbell(place)}<strong>${t(RANKS[place])}</strong><span>${weight} kg</span><i>${place <= rank.rank ? '✓' : ''}</i></li>`).join('');
-  return `<h2 id="exercise-dialog-title">${t('段位')}</h2><p class="hint">${esc(sexLabel(model))}</p><ol class="growth-ranks">${rows}</ol>`;
+  return `<h2 id="exercise-dialog-title">${t('段位')}</h2><p class="hint">${esc(sexLabel(model))}</p>${revealed ? '' : `<p class="rank-hidden">${LOCK}<strong>${t('隱藏段位')}</strong><span>${t('升上競技選手後解鎖')}</span></p>`}<ol class="growth-ranks">${rows}</ol>`;
 }
 
 // 得到一顆星：進度條先跑滿，星星亮起，再從頭開始。畫面本來就是最後的樣子，動畫中斷也不會停在半途。
@@ -156,8 +159,9 @@ export function createGrowthMoments(box, storage = globalThis.localStorage) {
   let memory = null;
   const read = () => { try { return JSON.parse(storage.getItem(SEEN_KEY)) ?? memory; } catch { return memory; } };
   const write = value => { memory = value; try { storage.setItem(SEEN_KEY, JSON.stringify(value)); } catch { /* 私密模式只記到關閉頁面。 */ } };
-  function celebrate({ rank, value }) {
-    box.innerHTML = `<div class="rank-up"><p class="rank-up-label">${t('升級')}</p>${barbell(rank.rank, 'rank-up-bar', true)}<h2 id="rank-up-title">${t(RANKS[rank.rank])}</h2>${stars(rank.star)}<p class="rank-up-total">${t('三大項總和')} ${number(value)} kg</p><button type="button" class="primary">${t('繼續')}</button></div>`;
+  function celebrate({ rank, value }, from) {
+    const reveal = from < REVEAL_RANK && rank.rank >= REVEAL_RANK ? `<div class="rank-reveal"><p>${t('解鎖隱藏段位')}</p>${RANKS.slice(REVEAL_RANK + 1).map((name, index) => `<span>${barbell(REVEAL_RANK + 1 + index)}<b>${t(name)}</b></span>`).join('')}</div>` : '';
+    box.innerHTML = `<div class="rank-up"><p class="rank-up-label">${t('升級')}</p>${barbell(rank.rank, 'rank-up-bar', true)}<h2 id="rank-up-title">${t(RANKS[rank.rank])}</h2>${stars(rank.star)}<p class="rank-up-total">${t('三大項總和')} ${number(value)} kg</p>${reveal}<button type="button" class="primary">${t('繼續')}</button></div>`;
     box.showModal();
   }
   // 回傳 'unlock' 時由呼叫端開啟解鎖三大項的彈窗。
@@ -180,7 +184,7 @@ export function createGrowthMoments(box, storage = globalThis.localStorage) {
     }
     if (model.view === 'quests' && model.quests.every(quest => quest.passed) && !before.unlocked) { next.unlocked = true; result = 'unlock'; }
     if (JSON.stringify(next) !== JSON.stringify(saved)) write(next);
-    if (result === 'rank') celebrate(model);
+    if (result === 'rank') celebrate(model, Math.floor((before.ladder.place - 1) / STARS));
     return result;
   };
 }

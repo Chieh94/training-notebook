@@ -76,9 +76,9 @@ test('訓練方式：選維持器械訓練一律看自己的級數，按過晉�
   assert.deepEqual([promoted.view, promoted.lifts.missing.length], ['partial', 3]);
 });
 
-test('段位門檻：七段由低到高、隨體重增加，超過 113 kg 不再提高', () => {
-  assert.deepEqual(rankThresholds('male', 75), [0, 180, 278, 338, 413, 563, 686, 843]);
-  assert.deepEqual(rankThresholds('female', 60), [0, 108, 168, 222, 261, 300, 458, 555]);
+test('段位門檻：八段由低到高、隨體重增加，超過 113 kg 不再提高', () => {
+  assert.deepEqual(rankThresholds('male', 75), [0, 180, 278, 338, 500, 601, 704, 801, 902]);
+  assert.deepEqual(rankThresholds('female', 60), [0, 108, 168, 222, 287, 373, 458, 528, 575]);
   assert.deepEqual(rankThresholds('male', 140), rankThresholds('male', 113));
   for (const sex of ['male', 'female']) for (let weight = 40; weight <= 150; weight += 0.5) {
     const now = rankThresholds(sex, weight), next = rankThresholds(sex, weight + 0.5);
@@ -86,10 +86,10 @@ test('段位門檻：七段由低到高、隨體重增加，超過 113 kg 不再
   }
 });
 
-test('段位每段五顆星，從初學一顆開始；最高段滿星後不再往上', () => {
+test('段位每段五顆星，從入門一顆開始；最高段滿星後不再往上', () => {
   const edges = rankThresholds('male', 75), place = total => { const { rank, star } = rankOf(total, edges); return [rank, star]; };
-  assert.deepEqual([place(1), place(36), place(179), place(180), place(278), place(338), place(413), place(563), place(685), place(686), place(811), place(812), place(9999)],
-    [[1, 1], [1, 2], [1, 5], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [6, 5], [TOP_RANK, 1], [TOP_RANK, 4], [TOP_RANK, 5], [TOP_RANK, 5]]);
+  assert.deepEqual([place(1), place(36), place(179), place(180), place(278), place(338), place(499), place(500), place(601), place(704), place(800), place(801), place(9999)],
+    [[1, 1], [1, 2], [1, 5], [2, 1], [3, 1], [4, 1], [4, 5], [5, 1], [6, 1], [7, 1], [7, 5], [TOP_RANK, 1], [TOP_RANK, 5]]);
   const model = strengthModel(lifter([['2026-11-02', lifts(70, 45, 90)], ['2026-11-09', lifts(80, 50, 100)]], { sex: 'male' }));
   assert.deepEqual([model.rank.rank, model.rank.star, Math.round(model.value), model.rank.left], [2, 3, 230, 9]);
   // 進度條從拿到第三顆星的重量走到第四顆星。
@@ -151,7 +151,7 @@ test('升級動畫：第一次只記住不播，總和變高升段才播；改�
   check(model(2, 2, 460), 'a', card);
   check(model(2, 3, 480), 'a', card); assert.deepEqual([box.shown, stars.asked], [0, 1], '只多一顆星');
   assert.equal(check(model(3, 1, 505), 'a', card), 'rank'); assert.equal(box.shown, 1);
-  assert.match(box.innerHTML, /中級/); assert.match(box.innerHTML, /plate-3 added-left/);
+  assert.match(box.innerHTML, /中階/); assert.match(box.innerHTML, /plate-3 added-left/);
   check(model(3, 1, 505), 'a', card); assert.equal(box.shown, 1, '不重播');
   check(model(4, 1, 600), 'b', card); assert.equal(box.shown, 1, '換帳號');
   const quests = { visible: true, view: 'quests', quests: [{ passed: true }] };
