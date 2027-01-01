@@ -164,7 +164,7 @@ export function resolveBodyweightChoice(item, choice, input = {}) {
     delete set.weightUnit;
     delete set.inputWeightBasis;
     Object.assign(set, fields);
-    if (!assisted) set.value = item.progression.rule.minReps;
+    if (!assisted) set.value = choice.range?.minReps ?? item.progression.rule.minReps;
     if (choice.hole != null) set.rackPosition = choice.hole;
   }
   return next;

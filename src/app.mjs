@@ -2452,6 +2452,7 @@ function selectProgressionPath(form, path) {
 
 // P342：課表次數高於區間時，加重後會回到下限，提醒可以自訂。
 function highRepsNote(card) {
+  if (core.planExercise(exercise(card.exerciseId), card, state).mode !== 'reps') return '';
   const rule = card.progression && effectiveProgression(progressionDraft, card.progression);
   if (rule?.role !== 'accessory' || !card.sets.some(set => !set.warmup && set.value > rule.maxReps)) return '';
   return `<p class="hint">${esc(t('課表次數高於區間 {min}–{max} 下，加重後會回到 {min} 下。要維持高次數，請在調整規則自訂區間。', { min: rule.minReps, max: rule.maxReps }))}</p>`;
@@ -2488,7 +2489,7 @@ function showProgressionPreview(day, id) {
       ${choices[0]?.oversized && item.progression.rule.role === 'accessory' ? `<button type="button" data-action="progression-item" data-id="${esc(id)}">${t('調整此卡的次數上限')}</button>` : ''}
       ${planHasEdits() ? `<p class="hint">${t('確認僅儲存本項調整，其他草稿會保留。')}</p>` : ''}` : ''}
     <p role="alert" class="error" data-dialog-error hidden></p>
-    ${(transition && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
+    ${(transition && !result.measure && choices.some(c => c.kind === 'externalLoad')) || result?.bodyweightNotice ? `<button type="button" data-action="mute-load-prompt">${t('這張卡不再提示轉負重')}</button>` : ''}
     <div class="actions end"><button type="button" data-action="${choices.length ? 'skip-suggestion' : 'close-dialog'}">${t(transition ? (result.action === 'deload' || item.exercise.weightBasis === 'weighted' ? '繼續目前處方' : '繼續徒手') : choices.length ? '這次略過' : '關閉')}</button>
     ${choices.length ? `<button type="submit" class="primary" ${manual ? 'disabled' : ''}>${t('確認套用至課表')}</button>` : ''}</div></form>`;
   const form = dialog.querySelector('form');
@@ -2580,6 +2581,8 @@ async function applyProgressionPreview(form, mute = false) {
       const choice = fresh.choices[choiceIndex];
       const patch = choice.kind ? resolveBodyweightChoice(fresh.item, choice, transitionInput(form, choice)) : { sets: choice.sets };
       patch.sets = withCurrentDrops(patch.sets, card);
+      // 走路與計秒：把這次用的區間存進卡片。
+      if (choice.range) card.progression = { ...card.progression, overrides: { ...card.progression.overrides, ...choice.range } };
       if (form.elements.autoProgression) {
         if (form.elements.autoProgression.checked) {
           card.autoProgression = choicePath(choice);

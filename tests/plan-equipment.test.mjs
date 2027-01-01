@@ -21,7 +21,7 @@ test('167 個內建動作逐項檢查；四日範本 12 張固定、5 張可切�
   const state = createState(date);
   const options = new Map();
   function group(kind, ids) { for (const id of ids.split(' ')) options.set('library-' + id, kind.split(' ').sort()); }
-  group('bodyweight weighted', 'back-03 back-16 back-17 chest-09 chest-10 triceps-08 triceps-09 triceps-10 hamstrings-12 hamstrings-13 hamstrings-14 glutes-10 calves-11 core-01 core-02 forearms-04 forearms-05 forearms-06');
+  group('bodyweight weighted', 'back-03 back-16 back-17 chest-09 chest-10 triceps-08 triceps-09 triceps-10 hamstrings-12 hamstrings-13 hamstrings-14 glutes-10 calves-11 core-01 core-02 core-07 core-08 core-09 forearms-04 forearms-05 forearms-06');
   group('bodyweight weighted assisted', 'back-01 back-02');
   group('dumbbell bodyweight', 'shoulders-10 quads-09 quads-10 glutes-09');
   const special = new Set('back-06 shoulders-04 core-13 hamstrings-07 core-14 forearms-03 forearms-09 forearms-13 forearms-14'.split(' ').map(id => 'library-' + id));
@@ -35,7 +35,7 @@ test('167 個內建動作逐項檢查；四日範本 12 張固定、5 張可切�
     assert.ok(expected.includes(card.weightBasis ?? move.weightBasis), move.name);
     assert.equal(Boolean(card.loadEquipment), special.has(id), move.name);
   }
-  assert.equal(options.size, 24);
+  assert.equal(options.size, 27);
   assert.deepEqual(currentProgram(state).days.map(day => day.items.filter(card =>
     bases(state, state.exercises.find(move => move.id === card.exerciseId)).length > 1).length), [1,2,0,2]);
   assert.equal(measureLabel(names(state, '握力器')), '握合次數');
@@ -352,7 +352,7 @@ test('同場同器材的兩種單位各留圖點，公斤卡可由備份取回�
   assert.equal(statistics(after.sessions).best.filter(best=>best.exerciseId === row.id).length,2);
 });
 
-test('單卡改器材單位保留熱身、其他日及原始磅數，計秒無次數升降重', () => {
+test('單卡改器材單位保留熱身、其他日及原始磅數，計秒照 P518 加秒數', () => {
   let state = createState(date);
   const move = names(state,'壺鈴擺盪'), hang = names(state,'懸吊');
   const kettle = createPlanItem(move,'kb',state.exercises);
@@ -366,7 +366,7 @@ test('單卡改器材單位保留熱身、其他日及原始磅數，計秒無�
   session.rows = session.rows.map(row => updateRow(row,{value:row.target.value,rpe:8},true));
   session.ended = true;
   state = roundTrip(saveSession(state,session));
-  assert.equal(currentProgression(state,1,'hang',date).result.action, 'insufficient');
+  assert.equal(currentProgression(state,1,'hang',date).result.choices[0].sets[0].value, 35);
   assert.match(exportPlan(state), /單顆壺鈴（lb）[^\n]*17\.125 lb/);
   assert.match(exportWeekly(state,date,date), /額外負重 5 lb × 30 秒/);
   const days = structuredClone(currentProgram(state).days);

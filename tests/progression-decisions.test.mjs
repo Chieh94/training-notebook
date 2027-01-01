@@ -199,15 +199,15 @@ test('#20–#23 採認實績優先，器械主項與組合、遞減的正式主�
   assert.equal(latest(train(plan('腿伸展',{load:50,machineStep:2.5,drop:true}),{done:2,dropReps:10})).failures,1);
 });
 
-test('#24、P224 步數、秒數、純計時與自訂距離只列當次數字', () => {
+test('#24、P224 步數、秒數、純計時與自訂距離：P517 走路、P518 計秒加 5，跳繩只列當次數字', () => {
   const distance = addExercise(createState(date), { name: '負重行走距離', mode: 'distance', weightBasis: 'dumbbell' });
-  for (const [name, load, unit, state] of [
-    ['單側農夫走路', 25, '步'], ['懸吊', null, '秒'], ['跳繩', null, '秒'], ['負重行走距離', 25, '公尺', distance],
+  for (const [name, load, unit, state, none] of [
+    ['單側農夫走路', 25, '步'], ['懸吊', null, '秒'], ['跳繩', null, '秒', undefined, true], ['負重行走距離', 25, '公尺', distance],
   ]) {
     const trained = train(plan(name, { state, load, count: 3, reps: 60 }));
     const result = latest(trained);
-    assert.deepEqual([result.choices, result.failures, result.successes], [[], 0, 0]);
-    assert.match(result.reason, /未設定次數進階/);
+    assert.deepEqual([result.choices.map(choice => choice.sets.map(set => set.value)), result.failures, result.successes], [none ? [] : [[65, 65, 65]], 0, 0]);
+    if (none) assert.match(result.reason, /未設定次數進階/);
     assert.match(exportWeekly(trained, date, '2026-12-07'), new RegExp('60 ' + unit));
   }
 });

@@ -2,13 +2,13 @@ import { t } from './i18n.mjs';
 import { needsCardEquipment } from './plan-equipment.mjs';
 import { assistanceTargets, bodyweightOptions, currentAssistanceChanges, validateBodyweightCard } from './bodyweight.mjs';
 import { snapshotWeightUnit } from './plates.mjs';
-import { progressionDefaults, validateItemProgression, validateProgressionDefaults, stepFields, MAX_PROGRESSION_STEPS } from './progression.mjs';
+import { progressionDefaults, validateItemProgression, validateProgressionDefaults, stepFields, MAX_PROGRESSION_STEPS, measuredRange } from './progression.mjs';
 
 const roles = { main: '主項', accessory: '輔助動作' };
 
 // Only show the paths actually offered by the engine, in prescription order.
 export function usesProgressionPaths(item, result, choices) {
-  return choices.length > 0 && ['increase', 'reps'].includes(result.action) &&
+  return choices.length > 0 && !result.measure && ['increase', 'reps'].includes(result.action) &&
     result.baseWeight > 0 && !['assisted', 'bodyweight'].includes(item.progression.equipment.kind) &&
     !item.bodyweightPolicy?.rack && !choices.some(choice => choice.kind);
 }
@@ -25,8 +25,10 @@ export function progressionChoiceLabel(choice, result) {
   if (load == null) return choice.label;
   const weight = `${choice.loadText ?? load} ${result.unit}`;
   const reps = choice.sets.filter(set => !set.warmup).map(set => set.value);
+  const uneven = reps.some(value => value !== reps[0]);
   let label;
-  if (choice.loadText || reps.some(value => value !== reps[0])) label = t('{weight}，{reps} 下', { weight, reps: reps.join('／') });
+  if (result.measure) label = t(uneven ? '{weight}，{amount}' : '{weight}，各組 {amount}', { weight, amount: `${uneven ? reps.join('／') : reps[0]} ${t(result.measure)}` });
+  else if (choice.loadText || reps.some(value => value !== reps[0])) label = t('{weight}，{reps} 下', { weight, reps: reps.join('／') });
   else if (result.action === 'reps' && !choice.repScheme && choice.load == null) label = t('{weight}，各組 {reps} 下', { weight, reps: reps[0] });
   else label = t('{weight}，{sets} × {reps}', { weight, sets: reps.length, reps: reps[0] });
   return choice.kind === 'rackLoadStep' ? t('同孔加重至 {target}', { target: label }) : label;
@@ -77,12 +79,13 @@ export function planSuggestion(item, result, choices, catalog) {
     return hint(t(assistance ? '減少輔助量至 {weight}' : '加重至 {weight}', { weight }));
   }
   if (action === 'matchActual') {
+    if (first.evenReps && result.measure) return hint(t('改用 {weight}，各組 {amount}', { weight: weightText(first.load), amount: `${first.evenReps} ${t(result.measure)}` }));
     if (first.evenReps) return hint(t(assistance ? '輔助量改為 {weight}，各組 {reps} 下' : '改用 {weight}，各組 {reps} 下', { weight: weightText(first.load), reps: first.evenReps }));
     if (first.repScheme) return hint(t(assistance ? '輔助量改為 {weight}，並增加反覆' : '改用 {weight}，並增加反覆', { weight: first.loadText ? `${first.loadText} ${unit}` : weightText(first.load) }));
     return hint(t(assistance ? '課表可更新為實做的輔助量 {weight}' : '課表可更新為實做的 {weight}', { weight: first.loadText ? `${first.loadText} ${unit}` : weightText(first.load) }));
   }
   const weightChoice = choices.find(choice => choice.load != null);
-  if (!weightChoice) return hint(t('增加反覆'));
+  if (!weightChoice) return hint(t({ 步: '增加步數', 秒: '增加秒數', 公尺: '增加距離' }[result.measure] ?? '增加反覆'));
   const weight = weightText(weightChoice.load);
   if (first.repScheme) return hint(t('增加反覆，或手選 {weight}', { weight }));
   if (first.manual) return hint(t('下一個重量 {weight}', { weight }));
@@ -109,18 +112,19 @@ const fields = {
   maxIncreasePct: ['可選的總增幅上限（%）', 0, null, 'any'],
 };
 
-function ruleFields(role, base, overrides, hidden) {
+function ruleFields(role, base, overrides, hidden, unit) {
   const local = overrides !== null;
   function inputFor(key) {
-    const [label, min, max, step] = fields[key];
+    const [name, min, max, step] = fields[key];
+    const label = unit && key === 'minReps' ? '每組下限（{unit}）' : unit && key === 'maxReps' ? '每組上限（{unit}）' : name;
     const value = local ? overrides[key] ?? '' : base[key];
     const inherited = !local ? 'required' : base[key] == null ? `placeholder="${t('級距未設定')}"`
       : `placeholder="${base[key]}" aria-description="${t('繼承值 {value}', { value: base[key] })}"`;
-    return `<label class="field"><span>${t(label)}</span><input type="number" name="${role}.${key}" data-rule-field="${key}"
+    return `<label class="field"><span>${t(label, unit ? { unit: t(unit) } : {})}</span><input type="number" name="${role}.${key}" data-rule-field="${key}"
       inputmode="${step === 1 ? 'numeric' : 'decimal'}" min="${min}" ${max == null ? '' : `max="${max}"`} step="${step}" value="${value}" ${inherited}></label>`;
   }
   const inputs = Object.keys(fields).filter(key => Object.hasOwn(base, key) && !stepFields.includes(key)).map(inputFor);
-  return `<fieldset class="progression-fields" data-rule-role="${role}" ${hidden ? 'hidden disabled' : ''}>
+  return `<fieldset class="progression-fields" data-rule-role="${role}" ${unit ? 'data-measured' : ''} ${hidden ? 'hidden disabled' : ''}>
     <legend>${t(roles[role])}</legend><div class="form-grid">${inputs.join('')}</div>
     <details class="progression-steps"><summary>${t('加重階數與增幅')}</summary>
       <p class="hint">${t('加重至少達本卡設定幅度的一半。多階按器材逐階計算，預選優先範圍內最高一階。')}</p>
@@ -140,7 +144,9 @@ export function ruleEditor(defaults, item, escapedName = '', move = null, fromSe
     if (move?.loadEquipment || (pendingEquipment && !item?.progression?.overrides?.step)) delete roleDefaults.step;
     else if (machineStep != null || move?.machineUnit === 'lb') roleDefaults.step = machineStep;
     const values = selected === role ? item.progression.overrides ?? {} : {};
-    return ruleFields(role, roleDefaults, item ? values : null, Boolean(item && selected !== role));
+    const range = role === 'accessory' && move && measuredRange(move, item.sets, { role }, catalog);
+    if (range) Object.assign(roleDefaults, { minReps: range.minReps, maxReps: range.maxReps });
+    return ruleFields(role, roleDefaults, item ? values : null, Boolean(item && selected !== role), range?.unit);
   });
   const heading = item ? `<h2 id="exercise-dialog-title">${escapedName} · ${t('升降重規則')}</h2>`
     : `<header class="progression-dialog-heading">
@@ -265,10 +271,15 @@ export function changeRuleRole(form) {
 }
 
 function readFields(form, role) {
-  const fields = form.querySelector(`[data-rule-role="${role}"]`).querySelectorAll('[data-rule-field]');
+  const group = form.querySelector(`[data-rule-role="${role}"]`), fields = group.querySelectorAll('[data-rule-field]');
   const values = {};
   for (const input of fields) {
     if (!input.disabled && input.value !== '') values[input.dataset.ruleField] = input.valueAsNumber;
+  }
+  // 走路與計秒的區間是從課表推出來的，只改一邊時把另一邊也存起來。
+  if (group.hasAttribute('data-measured') && (values.minReps != null) !== (values.maxReps != null)) {
+    const missing = values.minReps == null ? 'minReps' : 'maxReps';
+    values[missing] = Number(group.querySelector(`[data-rule-field=${missing}]`).placeholder);
   }
   return values;
 }

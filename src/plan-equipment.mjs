@@ -28,7 +28,11 @@ export function validSpecialBarWeights(weights) {
 
 export function isSpecialBarOrigin(key) { return specialBars.has(key); }
 const dumbbellOrBody = new Set(['library-shoulders-10','library-quads-09','library-quads-10','library-glutes-09']);
-const hangs = new Set(['library-forearms-04','library-forearms-05','library-forearms-06']);
+// 懸吊與撐體類計秒動作可以改成外加負重。
+export const PLANK_LOAD_VERSION = 30;
+const planks = new Set(['library-core-07','library-core-08','library-core-09']);
+export const isPlank = (move, catalog) => planks.has(libraryEquipmentId(move, catalog));
+const hangs = new Set(['library-forearms-04','library-forearms-05','library-forearms-06', ...planks]);
 const bodyweightPolicies = new Map([...library].map(([key, move]) => [key, bodyweightOptions(move)]));
 const signedDefaults = new Set(appendLibraryExercises([], {legacy:true}).filter(move => move.weightBasis === 'added').map(move => move.id));
 const smith = new Set(['library-chest-11','library-quads-13','library-calves-08']);

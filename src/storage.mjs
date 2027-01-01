@@ -2,7 +2,7 @@ import { t } from './i18n.mjs';
 // 所有取代操作都在同一筆 IndexedDB 交易保存原資料與新資料。
 import { MUSCLES, BASE_SCHEMA_VERSION, SCHEMA_VERSION, EXACT_PLAN_POUNDS_VERSION, PROGRESSION_VERSION, NATIVE_MACHINE_POUNDS_VERSION, PROGRESSION_SWITCH_VERSION, MULTI_STEP_VERSION, DEFAULT_REST_SECONDS, WEIGHT_BASES, legacyPlanEquipmentChoices, planExercise, EMPTY_BODY_PROFILE, defaultProfileSettings, isWeightBasisAllowed, isValidSetPreset, storedSetRack, isRackPosition, usesBodyweightReference, weightInterpretation } from './core.mjs';
 import { appendLibraryExercises, appendGripExercises, isEarlySeedOrigin, libraryFamilyId, rememberLibraryHistory } from './library.mjs';
-import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, usesKettlebell, isSpecialBarOrigin, matchesLibraryId, supportsStoredBasis, validateLoadEquipment, validCardLoad, validSpecialBarWeights } from './plan-equipment.mjs';
+import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, PLANK_LOAD_VERSION, KETTLEBELL_VERSION, usesKettlebell, isSpecialBarOrigin, matchesLibraryId, supportsStoredBasis, validateLoadEquipment, validCardLoad, validSpecialBarWeights } from './plan-equipment.mjs';
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
@@ -367,6 +367,7 @@ function validateDocument(state, version) {
         if (usesBodyweightFormat(item) && version < BODYWEIGHT_PROGRESSION_VERSION) fail('不支援的資料格式版本');
         validateBodyweightCard(item, originalMove, state, true);
         if (Object.hasOwn(item, 'loadEquipment') && (version < EQUIPMENT_VERSION || !validateLoadEquipment(originalMove, item))) fail('動作設定');
+        if (item.weightBasis === 'weighted' && originalMove.mode === 'time' && version < PLANK_LOAD_VERSION) fail('不支援的資料格式版本');
         if (Object.hasOwn(item, 'weightBasis')) {
           const legacy = Object.hasOwn(legacyPlanEquipmentChoices(originalMove, item), item.weightBasis);
           const modern = version >= EQUIPMENT_VERSION && (item.loadEquipment || supportsStoredBasis(originalMove, item, state));

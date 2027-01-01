@@ -2,10 +2,10 @@ import { cleanDayName, dayNameIn, sessionDayName } from './plan-days.mjs';
 import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
 import { sourceText, t } from './i18n.mjs';
 import { appendLibraryExercises, displayExerciseName, isEarlySeedOrigin, libraryFamilyId } from './library.mjs';
-import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, WEIGHT_BASES, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, usesKettlebell, weightBasisLabel } from './plan-equipment.mjs';
+import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, KETTLEBELL_VERSION, PLANK_LOAD_VERSION, WEIGHT_BASES, isPlank, isSpecialBarOrigin, libraryEquipmentId, matchesLibraryId, possibleLibraryId, newCardEquipment, planEquipmentChoices, validateLoadEquipment, needsCardEquipment, unresolvedSpecialEquipment, unknownBarWeight, validCardLoad, usesKettlebell, weightBasisLabel } from './plan-equipment.mjs';
 export { WEIGHT_BASES, planEquipmentChoices };
 import { bodyweightOptions, cardBodyweightPolicy, confirmableBodyweightOrigins, hasCustomLibraryId, storedBodyweightOptions, usesBodyweightFormat, usesConfirmedAssistanceFormat, validateBodyweightCard } from './bodyweight.mjs';
-import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasSwap, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy } from './progression.mjs';
+import { progressionDefaults, activeProgressionProgram, validateProgressionDefaults, validateItemProgression, effectiveProgression, makeProgressionSnapshot, sameProgressionPlan, sameProgressionConfig, evaluateProgression, hasSwap, hasProgressionRecord, isProgressionSessionEnded, missingMachineStep, lowerBodyLoadPolicy, measuredRange, MEASURE_STEP } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, rowMode, walkTarget, isWeightUnit, inputWeightUnit, interpretedRow, originalWeight as originalStockWeight, physicalStock } from './card-measures.mjs';
 import { DEFAULT_REST_SOUND } from './rest-bell.mjs';
 import { archivedRecordRows } from './archive.mjs';
@@ -43,7 +43,7 @@ export const MOVE_NOTES_VERSION = 27;
 export const DAY_NAMES_VERSION = 28;
 // 格式 29（P486）：封存時另記已封存幾場（archive.count），首頁的累積次數才不會變少。
 export const ARCHIVE_COUNT_VERSION = 29;
-export const SCHEMA_VERSION = ARCHIVE_COUNT_VERSION;
+export const SCHEMA_VERSION = PLANK_LOAD_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -346,7 +346,7 @@ export function addExercise(state, data) {
 function validateCardMode(move, item) {
   if (move.mode !== 'time') return;
   if (item.loadEquipment) throw new Error(t('請先調整使用單卡器材的課表，再改為只記秒數。'));
-  if (['weighted','assisted'].includes(item.weightBasis)) throw new Error(t('只記秒數不能使用輔助或負重'));
+  if (item.weightBasis === 'assisted' || (item.weightBasis === 'weighted' && !isPlank(move))) throw new Error(t('只記秒數不能使用輔助或負重'));
 }
 
 const defaultHistoryChartNames = ['槓鈴臥推', '低背槓深蹲', '硬舉', '槓鈴站姿肩推', '引體向上'];
@@ -437,7 +437,7 @@ function withDumbbellZone(exercise) {
 
 export function planExercise(exercise, item, catalog) {
   const weightBasis = item.weightBasis ?? exercise.weightBasis;
-  const weightedTimer = exercise.mode === 'time' && (item.weightBasis === 'barbell' || item.weightBasis === 'dumbbell');
+  const weightedTimer = exercise.mode === 'time' && ['barbell', 'dumbbell', 'weighted'].includes(item.weightBasis);
   const move = { ...exercise, weightBasis, mode: weightedTimer ? 'seconds' : exercise.mode, restSeconds: item.restSeconds ?? exercise.restSeconds };
   if (isWalk(item.walkMode)) move.mode = item.walkMode;
   if (item.stockUnit && weightBasis === 'dumbbell') move.equipmentZone = item.stockUnit;
@@ -560,6 +560,7 @@ export function reviseProgram(state, days, date, defaults) {
         overrides.weightBasis = item.weightBasis;
         schemaVersion = Math.max(schemaVersion, item.weightBasis === 'added' ? 7 : 6);
       }
+      if (item.weightBasis === 'weighted' && original.mode === 'time') schemaVersion = Math.max(schemaVersion, PLANK_LOAD_VERSION);
       if (Object.hasOwn(item, 'restSeconds')) {
         if (!Number.isSafeInteger(item.restSeconds) || item.restSeconds < 0) throw new Error(t('休息秒數請填非負整數'));
         overrides.restSeconds = item.restSeconds;
@@ -1710,8 +1711,12 @@ const progressionFields = {
 };
 
 function ruleDescription(item, catalog) {
-  const { rule, overridden, equipment } = item.progression;
-  if (item.exercise.mode !== 'reps') return '此記錄方式未設定次數進階規則。';
+  const range = item.progression.version === 2 && measuredRange(item.exercise, item.sets, { role: item.progression.rule.role,
+    overrides: Object.fromEntries(item.progression.overridden.map(key => [key, item.progression.rule[key]])) }, catalog);
+  const rule = { ...item.progression.rule, ...(range && !range.own ? { minReps: range.minReps, maxReps: range.maxReps } : {}) };
+  const { overridden, equipment } = item.progression;
+  if (item.exercise.mode !== 'reps') return !range ? '此記錄方式未設定次數進階規則。'
+    : `輔助。每組 ${rule.minReps}–${rule.maxReps} ${range.unit}。全組完成且最高 RPE ≤ ${rule.topRpe} 時每次加 ${MEASURE_STEP} ${range.unit}，全組達上限才加重並回下限，超過 RPE 上限維持處方。換更重重量後 RPE 太高先回下限，下次仍太高就退回原重量。`;
   let bands = rule.role === 'main'
     ? `主項。全數完成且最高 RPE ≤ ${rule.easyRpe} 即升重，超過 ${rule.easyRpe} 至 ${rule.repeatRpe} 需連續 ${rule.successCount} 次，超過 ${rule.repeatRpe} 至 ${rule.holdRpe} 維持，更高則暫緩`
     : `輔助。每組 ${rule.minReps}–${rule.maxReps} 下，低於下限計未完成${item.progression.version === 2 ? '，課表次數低於下限時以課表次數判斷' : ''}。全組完成且最高 RPE ≤ ${rule.topRpe} 時，同重逐組依實做加 1 至上限。全組達上限並符合 RPE 條件連續 ${rule.successCount} 次才升重並回下限，超過 RPE 上限維持處方`;

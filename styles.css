@@ -1067,6 +1067,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 #exercise-dialog:has(#progression-apply-form) h2 { margin-bottom: 4px; }
 #exercise-dialog:has(#progression-apply-form) > .rule-line { padding: 2px 0; min-height: 36px; margin-bottom: 4px; }
 #progression-apply-form { gap: 9px; }
+#progression-apply-form .field[hidden] { display: none; }
 #progression-apply-form .data-table :is(td,th) { padding-block: 4px; }
 #progression-apply-form .actions { margin-top: 5px; }
 @media (max-width: 540px), (min-width: 681px) {

@@ -1,7 +1,7 @@
 import { validStockList, calculatePlates, dumbbellDisplayWeight, dumbbellWeights, kettlebellWeights, dumbbellWeightFields, equipmentZone, plateInventory, snapshotWeightUnit } from './plates.mjs';
 import { sourceText, t } from './i18n.mjs';
 import { hasConfirmedResult, isMainRow, isReplaced } from './training-groups.mjs';
-import { usesKettlebell, libraryEquipmentId, needsCardEquipment, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
+import { usesKettlebell, libraryEquipmentId, needsCardEquipment, planEquipmentChoices, unknownBarWeight, unresolvedSpecialEquipment } from './plan-equipment.mjs';
 import { bodyweightChoices, bodyweightOptions } from './bodyweight.mjs';
 
 // The preview lists each selectable equipment step, as it does for deload weights.
@@ -32,6 +32,58 @@ export function lowerBodyLoadPolicy(item, catalog) {
       !squatAndDeadliftOrigins.has(libraryEquipmentId(item.exercise, catalog))) return null;
   return rule.increment === defaultIncrement && !overridden.includes('increment') ? 'prefer5kg' : 'configured';
 }
+// P516–P518：走路與計秒的輔助動作先加步數或秒數，到上限才加重。沒有自訂區間時，下限是課表數字，
+// 上限是 1.5 倍；徒手計秒到 120 秒。第一次套用建議時把區間存進卡片，課表數字之後變多也不會跟著移動。
+export const MEASURE_STEP = 5;
+const measureUnits = { steps: '步', distance: '公尺', seconds: '秒', time: '秒' };
+const bodyweightSeconds = 120;
+const cardio = new Set(['library-calves-14', 'library-calves-15']);
+const measuredLimit = min => Math.max(min + MEASURE_STEP, Math.round(min * 1.5 / MEASURE_STEP) * MEASURE_STEP);
+
+export function measuredRange(exercise, sets, config, catalog) {
+  const { mode, weightBasis } = exercise, unit = measureUnits[mode];
+  if (!unit || config?.role !== 'accessory') return null;
+  const timed = unit === '秒', body = weightBasis === 'bodyweight';
+  if (!['bodyweight', 'barbell', 'dumbbell', 'machine', 'weighted'].includes(weightBasis) || (mode === 'time' && !body)) return null;
+  const key = libraryEquipmentId(exercise, catalog);
+  if (cardio.has(key)) return null;
+  const values = sets.filter(set => !set.warmup).map(set => set.value);
+  if (!values.length || !values.every(value => value >= 1)) return null;
+  const own = config.overrides ?? {};
+  if (own.minReps != null || own.maxReps != null) return { unit, own: true };
+  const min = Math.floor(Math.min(...values));
+  // 自訂的長時間計時多半是心肺，不套用。
+  if (timed && body && !key && min > bodyweightSeconds) return null;
+  return { unit, minReps: min, maxReps: timed && body ? Math.max(min, bodyweightSeconds) : measuredLimit(min) };
+}
+
+function withMeasure(item, catalog) {
+  const { progression } = item ?? {};
+  if (progression?.version !== 2) return item;
+  const { rule, overridden } = progression;
+  const range = measuredRange(item.exercise, item.sets, { role: rule.role,
+    overrides: Object.fromEntries(overridden.map(key => [key, rule[key]])) }, catalog);
+  if (!range) return item;
+  const { unit, minReps = rule.minReps, maxReps = rule.maxReps } = range;
+  return { ...item, measure: unit, progression: { ...progression, rule: { ...rule, minReps, maxReps } } };
+}
+
+const measuredTexts = {
+  '{weight}，每組 {reps} 下': '{weight}，每組 {amount}',
+  '維持重量，各組 {reps} 下': '維持重量，各組 {amount}',
+  '改用 {weight} 後最高 RPE 仍有 {rpe}，退回原本重量，各組 {reps} 下。': '改用 {weight} 後最高 RPE 仍有 {rpe}，退回原本重量，各組 {amount}。',
+  '有 {count} 組做到 {weight}，但最高 RPE {rpe}，先用新重量，各組 {reps} 下。': '有 {count} 組做到 {weight}，但最高 RPE {rpe}，先用新重量，各組 {amount}。',
+  '尚有正式組未達次數上限，各組做到 {reps} 下': '尚有正式組未達上限，各組做到 {amount}',
+  '尚有正式組未達次數上限，各組依實際次數加一下': '尚有正式組未達上限，各組依實際成績往上加',
+  '尚有一側未達上限，各組取較弱側實做加一下，最多 {limit} 下。': '尚有一側未達上限，各組依較弱側往上加，最多 {amount}。',
+  '實做比課表重且達標，用實做重量再加次數。': '實做比課表重且達標，用實做重量再往上加。',
+  '下一格 {weight} {unit}（+{percent}%）超過全域上限 {limit}%，全組達標，預選此格並回到每組 {reps} 下。': '下一格 {weight} {unit}（+{percent}%）超過全域上限 {limit}%，全組達標，預選此格並回到每組 {amount}。',
+};
+const measuredTranslate = (translate, unit) => (key, params = {}) => {
+  const text = measuredTexts[key];
+  return text ? translate(text, { ...params, amount: `${params.reps ?? params.limit} ${translate(unit)}` }) : translate(key, params);
+};
+
 const positive = value => Number.isFinite(value) && value > 0;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 const isRpe = value => Number.isInteger(value * 2) && typeof value === 'number' && value >= 6 && value <= 10;
@@ -287,7 +339,8 @@ function evidence(session, item, policy, options) {
     ? !Object.hasOwn(row.actual, 'rackPosition') || row.actual.rackPosition == null
     : rackSignature[i] === row.target.rackPosition);
   let incomplete = rows.some(row => !hasConfirmedResult(row) || row.warmup);
-  let unknown = !expectedRows || rows.length !== expectedRows || item.exercise.mode !== 'reps';
+  let unknown = !expectedRows || rows.length !== expectedRows || (item.exercise.mode !== 'reps' && !item.measure) ||
+    (item.measure && rows.length !== sets.length * (item.exercise.unilateral ? 2 : 1));
   for (const row of done) {
     // P340：課表次數比區間下限低時，做滿課表就算完成。舊版快照照當時的規則。
     const minimum = rule.role !== 'accessory' ? row.target.value
@@ -349,7 +402,7 @@ function evidence(session, item, policy, options) {
   // P513：輔助動作至少 2 組用同一個更重的重量，且各組都在次數區間內，就採認新重量，不看課表次數。
   // RPE 超過上限也採認，但各組回到次數下限。課表沒填重量時，採認至少 2 組用過的最重重量。
   const strained = result.maxRpe > rule.topRpe;
-  if (!raised && (performedLoad == null || strained) && rule.role === 'accessory' && item.progression.version === 2 && done.length === expectedRows &&
+  if (!raised && !(item.measure && unknown) && (performedLoad == null || strained) && rule.role === 'accessory' && item.progression.version === 2 && done.length === expectedRows &&
       comparable && sameRack && (!policy?.rack || hole != null) && !zeroAssistance && equipment.kind !== 'bodyweight' && result.rpeCount === expectedRows &&
       done.every(row => row.actual.value >= rule.minReps) && (allPlanBlank ? actualBase == null : plannedLoad.every((load, i) => load >= 0 && sets[i].weight != null))) {
     const gain = (load, from) => equipment.kind === 'assisted' ? from - load : load - from;
@@ -375,7 +428,7 @@ function evidence(session, item, policy, options) {
     else if (['weighted','added'].includes(equipment.kind) && (actualBase > 0 || explicitZero) &&
         done.every(row => row.target.weight == null || nativeLoad(row.target, equipment) === actualBase)) regressionLoad = actualBase;
   }
-  return { result, rows: done, sets, rule, equipment, reps, complete, incomplete, qualifies, plannedLoad, allPlanBlank, evaluatesMixed, missingRpeOnly, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, raised, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options, regressionLoad,
+  return { result, measure: item.measure, rows: done, sets, rule, equipment, reps, complete, incomplete, qualifies, plannedLoad, allPlanBlank, evaluatesMixed, missingRpeOnly, atTop, allRpe, comparable, sameRack, rackSignature, performedLoad, raised, actualBase, explicitZero, hole, policy, legacyAssistance, zeroAssistance, options, regressionLoad,
     actualSignature: uniform(attemptLoads) ?? (attemptLoads.length ? 'mixed' : null), consistentLoads };
 }
 
@@ -597,8 +650,14 @@ function matchActualChoice(item, data, load, setIds, translate, loads) {
 
 // 下次各組做一樣的次數：最好的一組加一下。用次數＋（10 − RPE）推算每組最多能做幾下，
 // 有組做不到時 reachable 為否，reps 退到每組都做得到的次數，但至少比最少的一組多一下。
-function nextEvenReps({ rule, rows }) {
-  const values = rows.map(row => row.actual.value), want = Math.min(Math.max(...values) + 1, rule.maxReps);
+// 步數與秒數沒辦法用 RPE 推算，最少的一組有最好一組的八成就統一。
+function nextEvenReps({ rule, rows, measure }) {
+  const values = rows.map(row => row.actual.value);
+  if (measure) {
+    const best = Math.max(...values), least = Math.min(...values), reachable = least >= best * 0.8;
+    return { reachable, reps: Math.min(rule.maxReps, (reachable ? best : least) + MEASURE_STEP) };
+  }
+  const want = Math.min(Math.max(...values) + 1, rule.maxReps);
   const limit = Math.floor(Math.min(...rows.map(row => row.actual.value + 10 - row.actual.rpe)));
   return { reachable: limit >= want, reps: Math.min(rule.maxReps, Math.max(Math.min(...values) + 1, Math.min(want, limit))) };
 }
@@ -606,10 +665,10 @@ function nextEvenReps({ rule, rows }) {
 // 做得比課表重但還沒到次數上限：用實做重量，各組再加次數。課表各組重量不同時各加一下。
 function moreRepsChoice(actual, data, setIds) {
   const { rule, equipment } = data;
-  const even = actual.loadText ? null : nextEvenReps({ rule, rows: data.rows.filter(row => setIds.includes(row.setId)) }).reps;
-  const sets = actual.sets.map(set => set.warmup || set.value == null ? set : { ...set, value: even ?? Math.min(rule.maxReps, set.value + 1) });
+  const even = actual.loadText ? null : nextEvenReps({ rule, measure: data.measure, rows: data.rows.filter(row => setIds.includes(row.setId)) }).reps;
+  const sets = actual.sets.map(set => set.warmup || set.value == null ? set : { ...set, value: even ?? Math.min(rule.maxReps, set.value + (data.measure ? MEASURE_STEP : 1)) });
   if (sets.every((set, i) => set.value === actual.sets[i].value)) return null;
-  return { ...actual, sets, repScheme: true, label: `${actual.loadText ?? actual.load} ${equipment.unit}，${sets.filter(set => !set.warmup).map(set => set.value).join('／')}` };
+  return { ...actual, sets, repScheme: true, ...(data.measure && even != null ? { evenReps: even } : {}), label: `${actual.loadText ?? actual.load} ${equipment.unit}，${sets.filter(set => !set.warmup).map(set => set.value).join('／')}` };
 }
 
 // 課表各組重量不同時，每組都加同樣的幅度，並改成器材配得出來的重量。
@@ -787,7 +846,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   if (!ended) return finish('ongoing', '本場仍在進行');
   if (!hasProgressionRecord(session)) return finish('insufficient', '本場沒有已保存的有效確認');
   if (!sets.length) return finish('insufficient', '尚未設定正式組數');
-  if (item.exercise.mode !== 'reps') return finish('insufficient', '此記錄方式未設定次數進階規則');
+  if (item.exercise.mode !== 'reps' && !item.measure) return finish('insufficient', '此記錄方式未設定次數進階規則');
   const unresolved = unresolvedSpecialEquipment(item.exercise, catalog);
   const canAdjustLoad = !unresolved && !unknownBarWeight(item.exercise, catalog) && !missingMachineStep(item, catalog);
   // 輔助動作採認的是實際用過的重量，不必知道槓重或每格級距。
@@ -893,7 +952,7 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
     return finish('matchActual', '所有正式組以相同實做負荷達標，可先將課表更新至本次實績。');
   }
   if (rule.role === 'accessory' && !atTop) {
-    const targets = reps.map(group => group.map(value => Math.min(value + 1, rule.maxReps)));
+    const targets = reps.map(group => group.map(value => Math.min(value + (data.measure ? MEASURE_STEP : 1), rule.maxReps)));
     if (item.progression.version === 1 && targets.some(group => uniform(group) == null)) {
       return finish('reps', '左右側下次目標不同，各組（左／右）為 {targets} 下', { targets: targets.map(group => group.join('／')).join('、') });
     }
@@ -927,6 +986,11 @@ function decide(session, ended, item, data, translate, catalog, currentItem) {
   const needed = retry ? Math.max(2, rule.successCount) : rule.successCount;
   if (!immediate && r.successes < needed) {
     return finish('hold', '連續達標 {count}／{total} 次，維持處方', { count: r.successes, total: needed });
+  }
+  if (item.measure === '秒' && equipment.kind === 'bodyweight' && planEquipmentChoices(item.exercise, {}, catalog).weighted) {
+    const minReps = Math.min(rule.minReps, bodyweightSeconds / 1.5);
+    r.choices = [{ kind: 'externalLoad', hole: null, base: 0, unit: null, label: translate('轉負重'), range: { minReps, maxReps: measuredLimit(minReps) } }];
+    return finish('bodyweight', '各組都做到 {seconds} 秒，最高 RPE {rpe}，可以開始加重。', { seconds: rule.maxReps, rpe: r.maxRpe });
   }
   const unloaded = equipment.kind === 'bodyweight' || zeroAssistance ||
     (['added','weighted'].includes(equipment.kind) && data.explicitZero);
@@ -1051,10 +1115,12 @@ function addWorkComparisons(item, data, translate) {
 // 同一日使用原始陣列的首次計次順序。以場次為截止點，不讓當日稍晚場次進入較早的週報判定。
 export function evaluateProgression(sessions, session, itemId, translate = sourceText, asOf, previewPolicy, catalog, currentItem, beforeActivation) {
   function snapshot(entry) {
-    const item = entry.plannedItems?.find(item => item.id === itemId);
+    const item = withMeasure(entry.plannedItems?.find(item => item.id === itemId), catalog);
     return beforeActivation?.has(entry.programId) ? activatedSnapshot(entry, item, currentItem, catalog) : item;
   }
+  currentItem = withMeasure(currentItem, catalog);
   const current = snapshot(session);
+  if (current?.measure) translate = measuredTranslate(translate, current.measure);
   if (!current && beforeActivation?.has(session.programId)) return null;
   const swapped = hasSwap(session, itemId);
   if (!current?.progression || session.lightDay || swapped) return {
@@ -1128,7 +1194,7 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
     data.externalUnit = externalUnit;
     if (final && data.qualifies) r.successes = successes + 1;
     else if (final && data.missingRpeOnly) r.successes = successes;
-    r.failures = final && data.incomplete && item.exercise.mode === 'reps' ? failures + 1 : 0;
+    r.failures = final && data.incomplete && (item.exercise.mode === 'reps' || item.measure) ? failures + 1 : 0;
     if (entry === session) {
       // Evidence joins the historical rows by their own set IDs. Choices use the
       // current formal sets in the verified order, including today's warm-ups and drops.
@@ -1136,7 +1202,11 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
       const choiceItem = projected ? currentItem : item;
       if (projected) data.sets = official(choiceItem);
       const result = decide(entry, ended, choiceItem, data, translate, catalog, projected ? item : currentItem);
-      addWorkComparisons(choiceItem, data, translate);
+      if (choiceItem.measure) {
+        const { minReps, maxReps } = choiceItem.progression.rule;
+        result.measure = choiceItem.measure;
+        result.choices = result.choices.map(choice => ({ range: { minReps, maxReps }, ...choice }));
+      } else addWorkComparisons(choiceItem, data, translate);
       return result;
     }
     successes = r.successes;

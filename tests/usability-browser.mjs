@@ -433,6 +433,32 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].map(row => row.querySelector('[data-actual=value]').value)"), Array(12).fill('11'));
   }));
 
+  await check('P517／P518 走路加步數、棒式 120 秒後加重，套用後存下區間', () => fresh(async () => {
+    await load(withCards([['單側農夫走路', [50, 50, 50].map(value => ({ value, weight: 20 }))], ['棒式', [120, 120, 120].map(value => ({ value, weight: null }))]]));
+    await start(1);
+    for (const id of await rowIds()) await setRow(id, { rpe: 8 });
+    await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary')?.open");
+    await click('[data-action=summary-plan]'); await waitFor("document.querySelectorAll('.plan-suggestion').length === 2");
+    assert.match(await evaluate("document.querySelector('[data-item=card0] .plan-suggestion').textContent"), /增加步數/);
+    assert.match(await evaluate("document.querySelector('[data-item=card1] .plan-suggestion').textContent"), /轉為外加負重/);
+    await screenshot('measured-plan.png');
+    const open = async id => { await click(`[data-item=${id}] [data-plan-suggestion] button`); await waitFor("document.querySelector('#progression-apply-form')"); };
+    const submit = async () => { await evaluate("document.querySelector('#progression-apply-form').requestSubmit()"); await waitFor("!document.querySelector('dialog[open]')"); await idle(); };
+    await open('card0');
+    assert.match(await evaluate("document.querySelector('#progression-apply-form').textContent"), /44\.1 lb，各組 55 步/);
+    await screenshot('measured-walk.png'); await submit();
+    await open('card1'); await fill('[name=externalLoad]', 5);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#progression-apply-form .field')].filter(field => field.offsetHeight).map(field => field.querySelector('span').textContent)"), ['下次處方', '實際外加重量', '外加重量單位']);
+    await screenshot('measured-plank.png');
+    assert.match(await evaluate("document.querySelector('[data-progression-diff]').textContent"), /5 kg × 80 秒/); await submit();
+    await click('[data-item=card0] .plan-menu [data-action=progression-item]'); await waitFor("document.querySelector('#progression-form')");
+    assert.deepEqual(await evaluate("['accessory.minReps','accessory.maxReps'].map(name => document.querySelector(`[name='${name}']`).value)"), ['50', '75']);
+    assert.match(await evaluate("document.querySelector('#progression-form').textContent"), /每組下限（步）/);
+    await screenshot('measured-rule.png'); await click('dialog[open] [data-action=close-dialog]');
+    await click('[data-tab=training]'); await start(1);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-row')].map(row => row.querySelector('[data-actual=value]').value)"), [...Array(6).fill('55'), ...Array(3).fill('80')]);
+  }));
+
   await check('U3／U4 調整規則寫出沒有建議的原因與高次數提示，課表卡不多文字', () => fresh(async () => {
     await load(withCards([['腿推', [20, 20, 20].map(value => ({ value, weight: 100 }))], ['槓鈴臥推', [60, 50, 50].map(weight => ({ value: 10, weight })), { progression: { role: 'main', overrides: {} } }]]));
     await start(1);
