@@ -13,7 +13,7 @@ const googleMark = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4
 export function createCloudUI({ getController, beforeAction, onError }) {
   let snapshot = { status: '待同步', account: null, lastSyncedAt: null, busy: false, error: null };
   let conflict = null, accountSwitch = null, history = null, email = '', waiting = false, authAction = null, formError = null, googleError = null;
-  let googleNavigation = false;
+  let googleNavigation = false, onHome = false, homeSignedIn = true;
   const action = (name, label, disabled = false) => `<button type="button" data-action="cloud-${name}" ${disabled ? 'disabled' : ''}>${esc(t(label))}</button>`;
   // 驗證成功後，首次同步完成前可能仍帶著上次的狀態文字；以這次錯誤與選擇判斷。
   const loginSyncPending = () => ['google', 'login'].includes(authAction) && snapshot.account && !snapshot.error && !conflict && !accountSwitch;
@@ -24,13 +24,14 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     paint();
   }
 
-  // 首頁的快速登入；內建瀏覽器不能用 Google 登入，上方已提示改用別的瀏覽器。
-  function homeLoginContents() {
-    return `<button type="button" class="google-button" data-action="cloud-google" ${snapshot.busy || authAction ? 'disabled' : ''}>${googleMark}<span>${t(authAction === 'google' ? '登入中…' : '用 Google 登入')}</span></button>${googleError ? `<p class="cloud-error" role="alert">${esc(t(googleError))}</p>` : ''}`;
-  }
-  function renderHomeLogin(signedIn) {
-    if (embeddedBrowser(navigator.userAgent)) return '';
-    return `<div id="home-login" ${signedIn ? 'hidden' : ''}>${homeLoginContents()}</div>`;
+  // 首頁左上角的快速登入，放在頁首才不會擠動下方版面；窄螢幕改用短文字。內建瀏覽器不能用 Google 登入，上方已提示改用別的瀏覽器。
+  function paintHomeLogin() {
+    const box = document.querySelector('#home-login'), error = document.querySelector('#home-login-error');
+    box.hidden = !onHome || homeSignedIn || embeddedBrowser(navigator.userAgent);
+    error.hidden = box.hidden || !googleError;
+    error.textContent = error.hidden ? '' : t(googleError);
+    const loggingIn = authAction === 'google', label = t(loggingIn ? '登入中…' : '用 Google 登入');
+    box.innerHTML = box.hidden ? '' : `<button type="button" class="google-button" data-action="cloud-google" aria-label="${esc(label)}" ${snapshot.busy || authAction ? 'disabled' : ''}>${googleMark}${loggingIn ? `<span>${label}</span>` : `<span class="wide-label">${label}</span><span class="short-label">${t('登入')}</span>`}</button>`;
   }
 
   function renderConflict() {
@@ -87,8 +88,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     const note = document.querySelector('#settings-cloud-status');
     if (note) note.outerHTML = cloudNote();
     const headerStatus = document.querySelector('#header-cloud-status');
-    const homeLogin = document.querySelector('#home-login');
-    if (homeLogin) { homeLogin.hidden = Boolean(snapshot.account); homeLogin.innerHTML = homeLoginContents(); }
+    paintHomeLogin();
     headerStatus.hidden = !snapshot.account || loginSyncPending();
     headerStatus.textContent = t(snapshot.status);
     headerStatus.classList.toggle('error', ['失敗', '需重新登入', '請更新 App'].includes(snapshot.status));
@@ -119,7 +119,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
   return {
     render: () => `<section class="card" id="cloud-panel">${contents()}</section>`,
     renderConflict,
-    renderHomeLogin,
+    showHomeLogin(home, signedIn) { onHome = home; homeSignedIn = signedIn; paintHomeLogin(); },
     cloudNote,
     scrollToConflict,
     setLoginState,
@@ -128,7 +128,7 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     },
     onStatus(value) {
       if (snapshot.account?.id !== value.account?.id) history = null;
-      snapshot = value;
+      snapshot = value; homeSignedIn = Boolean(value.account);
       if (value.account) { waiting = false; email = value.account.email || ''; }
       paint();
     },

@@ -716,6 +716,7 @@ function renderPageHeader(detail) {
   document.querySelector('#settings-back').hidden = !inSettings;
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
   document.querySelector('#theme-choice').hidden = tab !== 'training';
+  cloudUI.showHomeLogin(tab === 'training', Boolean(cloudApi.getSession()));
   const action = document.querySelector('#page-action');
   action.hidden = !detail && !inList;
   if (detail) {
@@ -891,7 +892,6 @@ function renderTraining() {
   return `<section class="card hero home-hero">${latest ? resumeHero(latest) : start}</section>
     ${latest ? `<details class="new-training"><summary>${t('改開新的訓練（{day}）', {day:esc(dayTitle(next, homeDay.name))})}</summary><div class="card hero">${start}</div></details>` : ''}
     <div class="home-edit">${growth && guide}<button type="button" data-action="go-plan">✎ ${t('編輯這天課表')}</button></div>
-    ${cloudUI.renderHomeLogin(Boolean(cloudApi.getSession()))}
     ${older.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${older.map(session =>
       `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`

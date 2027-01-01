@@ -331,11 +331,11 @@ export async function checkGoogleReturns({ check, fresh, secondWindow, evaluate,
     } finally { app.release(); }
   }));
 
-  await check('P430 首頁登入沒完成時在按鈕下方說明，可再按一次', () => cold(async () => {
+  await check('P430 首頁登入沒完成時在頁首下方說明，可再按一次', () => cold(async () => {
     fixture.googleAccount = null;
     try {
       await homeLogin();
-      await waitFor(onHome + " && document.querySelector('#home-login .cloud-error')?.textContent === 'Google 登入沒有完成，請再試一次。'");
+      await waitFor(onHome + " && document.querySelector('#home-login-error').textContent === 'Google 登入沒有完成，請再試一次。'");
       await screenshot('home-google-error.png');
     } finally { fixture.googleAccount = 'a'; }
     await homeLogin();

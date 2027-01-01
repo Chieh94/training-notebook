@@ -102,9 +102,8 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     for (const [name, state] of Object.entries({ machine: await machines(20), ranked })) {
       await open(state);
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-      // 模擬已登入、從主畫面開啟的 iPhone：上方 47、下方 34 的安全區。
+      // 模擬從主畫面開啟的 iPhone，未登入時登入按鈕在頁首、不佔下方版面：上方 47、下方 34 的安全區。
       const view = await evaluate(`(async () => {
-        document.querySelector('#home-login')?.remove();
         document.querySelector('.app-page').style.paddingTop = '47px'; document.querySelector('.bottom-nav').style.paddingBottom = '34px';
         document.documentElement.style.setProperty('--nav-height', document.querySelector('.bottom-nav').offsetHeight + 'px');
         await new Promise(requestAnimationFrame);

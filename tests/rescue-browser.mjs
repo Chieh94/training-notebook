@@ -240,6 +240,35 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     assert.equal(await alert(), '');
   }));
 
+  await check('266 首頁登入按鈕在左上角，登入前後頁首一樣高；三種語言窄寬不重疊，其他頁不顯示', () => fresh(async () => {
+    fixture.rows.clear();
+    const size = width => send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+    const look = () => evaluate(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const login = box('#home-login'), status = box('.status-area'), theme = box('#theme-choice');
+      return { top: box('#main').top, hero: box('.home-hero').left, left: login.left, login: login.width, height: login.height - theme.height, gap: status.left - login.right, next: theme.left - status.right, fits: scroller.scrollWidth <= innerWidth };
+    })()`);
+    const views = [], each = async inspect => {
+      for (const width of [320, 390, 1280]) for (const lang of ['en', 'ja', 'zh-Hant']) {
+        await size(width); await evaluate(`import('./src/i18n.mjs').then(i18n => i18n.setLanguage('${lang}'))`);
+        await inspect(`${width} ${lang}`, await look());
+      }
+      await size(390);
+    };
+    await waitFor("document.querySelector('#home-login:not([hidden])')");
+    await each((name, view) => {
+      views.push(view.top);
+      assert.ok(view.login > 0 && view.height === 0 && view.left === view.hero && view.gap >= 8 && view.next >= 8 && view.fits, `${name} ${JSON.stringify(view)}`);
+    });
+    for (const tab of ['plan', 'history', 'profile']) {
+      await click(`[data-tab=${tab}]`);
+      assert.equal(await evaluate("document.querySelector('#home-login').hidden"), true, tab);
+    }
+    await store(`await s.save(${JSON.stringify(trainedState(0, 2))});`);
+    await signIn(); await reloadSynced('#start-form');
+    await each((name, view) => { assert.equal(view.login, 0, name); assert.equal(view.top, views.shift(), name); });
+  }));
+
   await check('P391 LINE 內建瀏覽器顯示提示且不超出畫面', () => fresh(async () => {
     assert.equal(await evaluate("document.querySelector('#embedded-browser').hidden"), true);
     const agent = await evaluate('navigator.userAgent');
@@ -248,7 +277,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
       await reload('#start-form');
       assert.match(await evaluate("document.querySelector('#embedded-browser').innerText"), /Chrome 或 Safari/);
       assert.equal(await fits(), true);
-      assert.equal(await evaluate("document.querySelector('#home-login')"), null, '內建瀏覽器不顯示 Google 登入');
+      assert.equal(await evaluate("document.querySelector('#home-login').hidden"), true, '內建瀏覽器不顯示 Google 登入');
       await screenshot('embedded-browser.png');
     } finally { await send('Emulation.setUserAgentOverride', { userAgent: agent }); }
   }));

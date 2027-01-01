@@ -219,6 +219,7 @@
     <header class="app-header">
       <button id="settings-back" type="button" data-action="close-setting" hidden>‹ 設定</button>
       <h1 id="page-title">訓練</h1>
+      <div id="home-login" hidden></div>
       <div class="status-area">
         <span id="save-status" role="status">正在讀取本機資料</span>
         <span id="header-cloud-status" role="status" hidden></span>
@@ -230,6 +231,7 @@
         <button type="button" data-action="set-theme" data-theme-value="dark" data-i18n-aria="黑色背景" aria-label="黑色背景" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-moon"/></svg></button>
       </div>
     </header>
+    <p id="home-login-error" role="alert" hidden></p>
     <div id="update-panel"></div>
     <button id="sync-alert" class="notice sync-alert" type="button" hidden></button>
     <div id="embedded-browser" class="notice" hidden></div>

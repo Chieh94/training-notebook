@@ -483,11 +483,19 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .resume-card { border-color: var(--green); }
 .resume-card small { grid-column: 1; }
 .resume-card span { grid-column: 2; grid-row: 1 / 3; font-size: 20px; color: var(--green); }
-#home-login { margin: 8px 0; }
-.google-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding-inline: 12px; border-color: #747775; background: #fff; color: #1f1f1f; }
+/* 高度與右邊的背景切換相同，出現或消失都不改變頁首高度。 */
+#home-login { flex: none; margin-block: -8px; margin-inline-end: auto; }
+#home-login[hidden] { display: none; }
+/* 320 寬的英文、日文狀態會折成兩行，同樣不撐高頁首。 */
+.app-header:has(#home-login:not([hidden])) .status-area { margin-block: -10px; }
+#home-login-error { margin: 0 2px 8px; color: var(--danger); font-size: var(--secondary-size); }
+.google-button { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 12px; border-color: #747775; border-radius: 999px; background: #fff; color: #1f1f1f; font-size: var(--secondary-size); white-space: nowrap; }
+.google-button::after { content: ''; position: absolute; inset: -4px 0; }
+.google-button .short-label { display: none; }
 .google-button:hover { background: #f7f8f8; }
 .google-button svg { flex: none; width: 20px; height: 20px; }
-#home-login .cloud-error { margin: 8px 2px 0; }
+@media (max-width: 359px) { .google-button .wide-label { display: none; } .google-button .short-label { display: inline; } }
+@media (max-width: 480px) { :is(:lang(en), :lang(ja)) .google-button .wide-label { display: none; } :is(:lang(en), :lang(ja)) .google-button .short-label { display: inline; } }
 .home-guide-entry {
   position: sticky; z-index: 5; width: fit-content; margin-bottom: -12px; padding-top: 30px; pointer-events: none;
   bottom: calc(var(--nav-height, 70px) + 10px);
