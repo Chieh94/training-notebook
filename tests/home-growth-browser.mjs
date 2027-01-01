@@ -230,16 +230,16 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.match(await text('.growth-ranks'), /^化神\s*500 kg\s*元嬰\s*第四重．幻寂\s*338 kg/);
     await screenshot('style-cultivation.png');
     await choose('body'); await screenshot('style-body.png');
-    assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．開竅/);
+    assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
-    assert.match(await text('.growth-rank'), /煉神\s*第四重．開竅\s*下一重還差 23 kg/);
+    assert.match(await text('.growth-rank'), /煉神\s*第四重．通明\s*下一重還差 23 kg/);
     await screenshot('style-body-home.png');
     await page.reload(); await waitFor("document.querySelector('.growth-rank .rank-icon')"); await idle();
     // 升一重：在卡片上播，結束後文字是新的一重。
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
     await waitFor("document.querySelector('.growth-stage.earned')");
     await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
-    assert.equal(await text('.growth-stage'), '第四重．開竅'); assert.match(await text('.growth-ends'), /通明 468 kg/);
+    assert.equal(await text('.growth-stage'), '第四重．通明'); assert.match(await text('.growth-ends'), /盛神 468 kg/);
     await click('.growth-rank'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     for (const style of ['cultivation', 'body']) {
