@@ -716,7 +716,7 @@ function renderPageHeader(detail) {
   document.querySelector('#settings-back').hidden = !inSettings;
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
   document.querySelector('#theme-choice').hidden = tab !== 'training';
-  cloudUI.showHomeLogin(tab === 'training', Boolean(cloudApi.getSession()));
+  cloudUI.showHomeLogin(tab === 'training' && !activeSession, Boolean(cloudApi.getSession()));
   const action = document.querySelector('#page-action');
   action.hidden = !detail && !inList;
   if (detail) {

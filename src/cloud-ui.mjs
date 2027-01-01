@@ -84,14 +84,21 @@ export function createCloudUI({ getController, beforeAction, onError }) {
     if (snapshot.status !== '失敗') return snapshot.status;
     return snapshot.willRetry ? '雲端同步失敗，紀錄已存在這台，會自動重試' : '雲端同步失敗，紀錄已存在這台';
   }
+  // 被登出時，首頁左上角已有登入按鈕，只在旁邊用紅字標「已登出」；其他頁仍用整條提醒。
+  function paintStatus() {
+    paintHomeLogin();
+    const signedOut = snapshot.status === '需重新登入' && !document.querySelector('#home-login').hidden;
+    const headerStatus = document.querySelector('#header-cloud-status'), alert = document.querySelector('#sync-alert');
+    headerStatus.hidden = !signedOut && (!snapshot.account || loginSyncPending());
+    headerStatus.textContent = t(signedOut ? '已登出' : snapshot.status);
+    headerStatus.classList.toggle('error', ['失敗', '需重新登入', '請更新 App'].includes(snapshot.status));
+    alert.hidden = signedOut || !!loginSyncPending() || !['失敗', '衝突', '需重新登入', '請更新 App'].includes(snapshot.status);
+    alert.textContent = t(alertText());
+  }
   function paint() {
     const note = document.querySelector('#settings-cloud-status');
     if (note) note.outerHTML = cloudNote();
-    const headerStatus = document.querySelector('#header-cloud-status');
-    paintHomeLogin();
-    headerStatus.hidden = !snapshot.account || loginSyncPending();
-    headerStatus.textContent = t(snapshot.status);
-    headerStatus.classList.toggle('error', ['失敗', '需重新登入', '請更新 App'].includes(snapshot.status));
+    paintStatus();
     // 只更新選擇卡片，不重畫目前頁面的輸入與草稿。
     const card = document.querySelector('#cloud-conflict');
     const markup = renderConflict();
@@ -109,17 +116,12 @@ export function createCloudUI({ getController, beforeAction, onError }) {
       if (code && panel.querySelector('[name="code"]')) panel.querySelector('[name="code"]').value = code;
       if (focused) panel.querySelector(`[name="${focused}"]`)?.focus();
     }
-    const alert = document.querySelector('#sync-alert');
-    if (alert) {
-      alert.hidden = !!loginSyncPending() || !['失敗', '衝突', '需重新登入', '請更新 App'].includes(snapshot.status);
-      alert.textContent = t(alertText());
-    }
   }
   window.addEventListener('ui-language-change', paint);
   return {
     render: () => `<section class="card" id="cloud-panel">${contents()}</section>`,
     renderConflict,
-    showHomeLogin(home, signedIn) { onHome = home; homeSignedIn = signedIn; paintHomeLogin(); },
+    showHomeLogin(home, signedIn) { onHome = home; homeSignedIn = signedIn; paintStatus(); },
     cloudNote,
     scrollToConflict,
     setLoginState,
