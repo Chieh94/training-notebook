@@ -1,12 +1,13 @@
 // P312／P316：逐組紀錄保留最近 52 週（加上本週），更早且已結束的訓練壓成每週摘要。
 // 本機與雲端是同一份資料，所以裁切後兩邊一致；完整舊資料請用「下載備份檔」自行保存。
 // P325：封存時一併清理沒有任何現存資料會用到的舊課表版本。
-import { ARCHIVE_COUNT_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
+import { ACHIEVEMENTS_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
 import { hasPlans, livePrograms, planIdOf, sessionPlans } from './plans.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { groupFields } from './training-groups.mjs';
 import { freezeReached } from './lift-targets.mjs';
 import { sessionChartPoints } from './history.mjs';
+import { frozenAchievements } from './achievements.mjs';
 import { archivedCount, expandArchive, packArchive } from './archive.mjs';
 
 export const RETENTION_WEEKS = 52;
@@ -103,12 +104,14 @@ export function archiveOldSessions(state, today) {
     if (!bodyweights.has(week) || bodyweights.get(week).date <= session.date) bodyweights.set(week, { date: session.date, value: session.bodyweight });
   }
   const archived = new Set(old.map(session => session.id));
-  const archive = packArchive(state.archive && state.archive.before > before ? state.archive.before : before, {
+  const boundary = state.archive && state.archive.before > before ? state.archive.before : before;
+  const archive = packArchive(boundary, {
     points, records: recordRows(old, previous.records),
     bodyweights: [...bodyweights.values()].sort((a, b) => a.date.localeCompare(b.date)),
     count: archivedCount(state.archive) + old.length,
   });
-  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ARCHIVE_COUNT_VERSION),
+  archive.achievements = frozenAchievements(state, archived, boundary, today);
+  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ACHIEVEMENTS_VERSION),
     sessions: state.sessions.filter(session => !archived.has(session.id)), archive, profile: freezeReached(state, archived) };
   return { ...next, programs: prunePrograms(next, before) };
 }
@@ -150,6 +153,8 @@ export function verifyArchive(previous, next, today) {
   verifyPrograms(previous, next, today);
 
   checkArchive(next.archive.count === archivedCount(previous.archive) + removed.length, 'archived count');
+  const kept = previous.archive?.achievements?.dates ?? {}, { dates } = next.archive.achievements;
+  checkArchive(Object.entries(kept).every(([id, date]) => dates[id] <= date), 'achievements');
   const before = expandArchive(previous.archive), after = expandArchive(next.archive);
   const weekKey = entry => JSON.stringify([entry.exerciseId, entry.line.key, weekStart(entry.point.date)]);
   const summaries = new Map(after.points.map(entry => [weekKey(entry), entry]));

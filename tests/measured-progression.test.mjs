@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SCHEMA_VERSION, createPlanItem, createState, currentProgram, currentProgression, exportWeekly, planExercise, reviseProgram, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
+import { createPlanItem, createState, currentProgram, currentProgression, exportWeekly, planExercise, reviseProgram, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
 import { resolveBodyweightChoice } from '../src/bodyweight.mjs';
+import { PLANK_LOAD_VERSION } from '../src/plan-equipment.mjs';
 import { nativeWeightFields, snapshotWeightUnit } from '../src/plates.mjs';
 import { planSuggestion } from '../src/progression-ui.mjs';
 import { validateState } from '../src/storage.mjs';
@@ -65,7 +66,7 @@ test('P518 棒式每次多 5 秒，各組做到 120 秒才建議加重，加重�
   const { out, state } = train('棒式', { target: 60 }, [{ done: all(60) }, { done: all(115) }, { done: all(120) }, { done: all(60), loads: all(5) }, { done: all(90), loads: all(5) }]);
   assert.deepEqual(out.map(row => row[2]), [same('徒手×65'), same('徒手×120'), same('5×60'), same('5×65'), same('7.5×60')]);
   assert.deepEqual([out[2][0], out[2][1]], ['bodyweight', '轉為外加負重']);
-  assert.equal(state.schemaVersion, SCHEMA_VERSION, '棒式外加負重需要新格式');
+  assert.equal(state.schemaVersion, PLANK_LOAD_VERSION, '棒式外加負重需要新格式');
   assert.throws(() => validateState({ ...structuredClone(state), schemaVersion: 29 }), /不支援的資料格式版本/);
   assert.match(exportWeekly(state, weekStart('2026-12-30'), '2026-12-30'), /60–90 秒/);
 });

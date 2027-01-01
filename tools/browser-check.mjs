@@ -10,6 +10,7 @@ import { checkLanguages } from '../tests/language-browser.mjs';
 import { checkBeginnerCards } from '../tests/beginner-controls-browser.mjs';
 import { checkTheme } from '../tests/theme-browser.mjs';
 import { checkRedesignedHome } from '../tests/home-browser.mjs';
+import { checkAchievements } from '../tests/achievements-browser.mjs';
 import { checkHomeGrowth } from '../tests/home-growth-browser.mjs';
 import { checkTrainingGroups } from '../tests/training-groups-browser.mjs';
 import { checkDeleteSession } from '../tests/delete-session-browser.mjs';
@@ -354,7 +355,10 @@ try {
     await checkDayNames({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
     await checkUsageFixes({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
   }
-  if (runs('growth')) await checkHomeGrowth({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+  if (runs('growth')) {
+    await checkHomeGrowth({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+    await checkAchievements({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot });
+  }
   if (runs('templates')) {
     blankStart = false;
     try { await checkPlanTemplates({ check, fresh, evaluate, send, click, waitFor, readState, screenshot, fixture: cloudFixture }); } finally { blankStart = true; }
@@ -400,7 +404,7 @@ try {
     assert.equal(await evaluate("document.querySelector('.brand-mark')"), null);
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '訓練');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.bottom-nav button'), button => [button.textContent.trim(), Boolean(button.querySelector('svg'))])"), [
-      ['訓練', true], ['課表', true], ['紀錄', true], ['設定', true],
+      ['訓練', true], ['課表', true], ['紀錄', true], ['成就', true], ['設定', true],
     ]);
     const manifest = await evaluate("fetch(document.querySelector('link[rel=manifest]').href).then(response=>response.json())");
     assert.equal(manifest.name, '健身紀錄'); assert.equal(manifest.short_name, '健身紀錄');

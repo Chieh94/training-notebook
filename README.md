@@ -81,6 +81,7 @@ JSON 匯入會整份取代。格式與參照檢查通過後，備份舊資料和
 - `src/plates.mjs` 依目標總重與庫存計算左右對稱的槓片組合。
 - `src/rest.mjs` 根據截止時刻計算分頁休息倒數與捷徑參數。
 - `src/storage.mjs`：格式版本檢查、IndexedDB、JSON 與恢復副本。
+- `src/achievements.mjs`：由訓練紀錄算出成就；`src/achievements-ui.mjs`：成就頁與訓練結算畫面。操作類成就的日期存在 `profile.achievements`，封存的訓練留在 `archive.achievements`（格式 31）。
 - `src/plans.mjs`、`src/plan-switch.mjs`：備用課表的讀取與切換；`src/lift-targets.mjs`：目標重量與達成判斷；`src/plan-versions.mjs`：以前的課表；`src/plan-adjust.mjs`：整份課表一次調整；`src/recent-sessions.mjs`、`src/set-times.mjs`：最近紀錄與組間時間。
 - `src/progression.mjs`、`src/progression-ui.mjs`：升降重計算與畫面。
 - `src/sync.mjs`、`src/supabase.mjs`、`src/merge.mjs`：雲端同步、登入與 API、兩分頁合併。

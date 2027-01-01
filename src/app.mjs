@@ -26,7 +26,9 @@ import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needs
 import { PLAN_NAME_LENGTH, copyPlan, planAfterRemoval, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
 import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
 import { strengthModel } from './strength.mjs';
-import { bodyDialog, createGrowthMoments, growthCards, liftsDialog, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
+import { achievementModel, completion, earnedBy, sessionGains } from './achievements.mjs';
+import { achievementDialog, achievementTitle, achievementsPage, createClaims, finishScreen } from './achievements-ui.mjs';
+import { bodyDialog, createGrowthMoments, finishGrowth, growthCards, liftsDialog, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence } from './storage.mjs';
 import { sameData } from './merge.mjs';
@@ -114,6 +116,8 @@ const restBar = document.querySelector('#rest-bar');
 const bottomNav = document.querySelector('.bottom-nav');
 const homeGuide = createHomeGuide(document.querySelector('#home-guide'));
 const growthMoments = createGrowthMoments(document.querySelector('#rank-up'));
+const claims = createClaims({ owner: () => store.accountOf(base), toast: document.querySelector('#achievement-toast') });
+const achievements = () => achievementModel(state, localDate(), claims.pending(state.profile));
 const keepAwake = createKeepAwake({ wakeLock: navigator.wakeLock, storage: (() => { try { return window.localStorage; } catch { return null; } })(),
   visible: () => !document.hidden, wanted: () => Boolean(activeSession && !activeSession.ended && tab === 'training') });
 document.addEventListener('visibilitychange', () => void keepAwake.sync());
@@ -617,11 +621,14 @@ function persist(next, { profilePatch, bodyweights, expectedState } = {}) {
     if (Object.hasOwn(snapshot.profile, 'kettlebellWeights')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, KETTLEBELL_VERSION);
     if (Object.hasOwn(snapshot.profile, 'liftTargets')) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, targetsVersion(snapshot.profile.liftTargets));
     snapshot.bodyweights = bodyweights ?? state.bodyweights;
+    const fresh = claims.noteState(snapshot);
+    snapshot.profile = claims.withPending(snapshot.profile);
     const saved = await saveOverBase(snapshot, expectedState);
     base = saved; saveFailed = false;
     requestPersistence();
     if (expectedState) state = nextState;
     savedProfile = saved.profile;
+    claims.settle(saved.profile); claims.announce(fresh);
     state = { ...state, schemaVersion: Math.max(state.schemaVersion, saved.schemaVersion), profile: saved.profile, bodyweights: saved.bodyweights,
       meta: editVersion === localEditVersion ? saved.meta : state.meta };
     const shortcutActions = main.querySelector('#shortcut-actions');
@@ -729,12 +736,12 @@ function renderPageHeader(detail) {
   const header = document.querySelector('.app-header');
   header.hidden = tab === 'training' && Boolean(activeSession);
   const inList = tab === 'plan' && exerciseList;
-  const pageNames = { training: t('訓練'), plan: t('課表'), history: t('紀錄'), profile: t('設定') };
+  const pageNames = { training: t('訓練'), plan: t('課表'), history: t('紀錄'), achievements: tab === 'achievements' ? achievementTitle(achievements()) : '', profile: t('設定') };
   document.querySelector('#page-title').textContent = detail ? displayExerciseName(detail) : (inList ? t('選擇動作') : pageNames[tab]);
   header.classList.toggle('exercise-detail-header', Boolean(detail));
   const inSettings = tab === 'profile' && Boolean(settingsPage) && !detail;
   header.classList.toggle('settings-header', inSettings);
-  header.classList.toggle('compact-page-heading', !detail && !inList && !inSettings && tab !== 'profile');
+  header.classList.toggle('compact-page-heading', !detail && !inList && !inSettings && !['achievements', 'profile'].includes(tab));
   document.querySelector('#settings-back').textContent = t('‹ 設定');
   document.querySelector('#settings-back').hidden = !inSettings;
   if (inSettings) document.querySelector('#page-title').textContent = t(settingTitles[settingsPage]);
@@ -794,7 +801,7 @@ function render() {
     const selected = button.dataset.tab === tab;
     button.classList.toggle('active', selected); button.setAttribute('aria-current', selected ? 'page' : 'false');
   });
-  const views = { training: renderTraining, plan: renderPlan, history: renderHistory, profile: renderProfile };
+  const views = { training: renderTraining, plan: renderPlan, history: renderHistory, achievements: () => achievementsPage(achievements()), profile: renderProfile };
   main.innerHTML = cloudUI.renderConflict() + (detail ? renderExerciseDetail(detail) : views[tab]());
   if (tab === 'plan') fitPlanSuggestionTitles(main);
   if (settingsPage === 'shortcut') refreshPushSettings();
@@ -3043,24 +3050,33 @@ function setTimeTable(session) {
     `<tr><th scope="row">${esc(displayExerciseName(move))}</th><td>${grouped ? t('組合') : rest === null ? '–' : clockText(rest)}</td><td>${gap === null ? '–' : clockText(gap)}</td><td>${esc(durationText(Math.round(seconds / 60)))}</td></tr>`).join('')}</tbody></table>`;
 }
 function showSessionSummary(summary) {
-  const adjustable = adjustableCount(activeSession);
+  const today = localDate(), pending = claims.pending(state.profile), adjustable = adjustableCount(activeSession), { id } = activeSession;
   const goals = reachedTargets(state, activeSession).map(({ exercise: move, target }) => `<li>✓ ${esc(displayExerciseName(move))} · ${esc(targetText(target, t))}</li>`);
   const records = summary.prRows.map(row =>
     `<li>${esc(core.recordSetLabel(activeSession, row, t))} · ${esc(core.formatRow(row, false, t))}</li>`);
   const leftover = [['未完成 {count} 組', summary.incomplete], ['未達標 {count} 組', summary.unmet], ['加做 {count} 組', summary.added]]
     .filter(([, count]) => count).map(([key, count]) => t(key, { count }));
-  summaryDialog.innerHTML = `<h2 id="summary-title">${esc(sessionDayTitle(activeSession))} · ${t('結束摘要')}</h2>
-    <p>${t('時長')} <strong id="summary-duration">${durationText(summary.duration)}</strong></p>
+  const details = `<p>${t('時長')} <strong id="summary-duration">${durationText(summary.duration)}</strong></p>
     ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `placeholder="${t('自動')}"`)}
-    <div class="soft-divider"></div><p>${t('完成')} <strong>${summary.completed}／${summary.planned}</strong></p>
     ${leftover.length ? `<p>${leftover.join('　')}</p>` : ''}
     ${setTimeTable(activeSession)}
     ${goals.length ? `<h3>${t('達成目標')}</h3><ul class="summary-targets">${goals.join('')}</ul>` : ''}
     ${records.length ? `<h3>${t('本次 PR')}</h3><ul>${records.join('')}</ul>` : ''}
-    ${summary.bodyweight == null ? '' : `<p>${t('體重 {value} kg',{value:summary.bodyweight})}</p>`}
-    ${adjustable ? `<button type="button" class="rule-line" data-action="summary-plan">${esc(t('{count} 個動作可調整', { count: adjustable }))} ›</button>` : ''}
-    <div class="actions end"><button type="button" class="primary" data-action="close-summary">${t('好')}</button></div>`;
+    ${summary.bodyweight == null ? '' : `<p>${t('體重 {value} kg',{value:summary.bodyweight})}</p>`}`;
+  const model = achievementModel(state, today, pending), week = core.weekStart(activeSession.date);
+  summaryDialog.innerHTML = finishScreen({
+    title: sessionDayTitle(activeSession), minutes: summary.duration, progress: completion(activeSession), model, details,
+    gains: sessionGains(state, activeSession, summary.prRows, archivedRecordRows(state)), fresh: earnedBy(state, activeSession, today, pending),
+    growth: finishGrowth(strengthModel(state), strengthModel({ ...state, sessions: state.sessions.filter(session => session.id !== id) })),
+    week: week === core.weekStart(today) ? model.weeks.find(entry => entry.week === week) : null,
+    adjustable: adjustable ? `<button type="button" class="rule-line" data-action="summary-plan">${esc(t('{count} 個動作可調整', { count: adjustable }))} ›</button>` : '',
+  });
   showDialog(summaryDialog);
+}
+// 手動時長收在「詳細」裡，填錯時要先展開才看得到提示。
+function validSummary() {
+  if (summaryDialog.querySelector('input:invalid')) summaryDialog.querySelector('.finish-details').open = true;
+  return valid(summaryDialog);
 }
 summaryDialog.addEventListener('cancel', event => {
   event.preventDefault();
@@ -3561,6 +3577,7 @@ function restorePlanVersion() {
   const { draft, days } = modalContext;
   if (draft !== planDraft) throw new Error(t('資料已變更，請重新核對課表。'));
   planDraft = days;
+  claims.claim('undo', state.profile);
   selectedPlanDay = Math.min(selectedPlanDay, planDraft.length);
   dialog.close(); closeUndo();
   render(); scroller.scrollTo(0, 0);
@@ -3597,7 +3614,7 @@ function applyPlanReply(form) {
 }
 
 async function copyText(text, message) {
-  try { await navigator.clipboard.writeText(text); notify(message); }
+  try { await navigator.clipboard.writeText(text); notify(message); claims.claim('ai', state.profile); }
   catch { notify('無法自動複製，請再按一次。', true); }
 }
 const FLASH_MS = 2000;
@@ -3614,6 +3631,7 @@ async function copyExport(plan) {
   try {
     await navigator.clipboard.writeText(output.value);
     if (plan) notify('課表已複製。'); else flash('已複製目前完成的訓練資料');
+    claims.claim('ai', state.profile);
   } catch {
     const preview = output.closest('details');
     preview.hidden = false; preview.open = true;
@@ -3708,8 +3726,12 @@ document.addEventListener('click', async event => {
       button.setAttribute('aria-checked', String(keepAwake.enabled()));
       return;
     }
-    if (action === 'set-theme') { setDark(button.dataset.themeValue === 'dark'); return; }
-    if (action === 'toggle-theme') { setDark(!isDark()); return; }
+    if (action === 'set-theme' || action === 'toggle-theme') {
+      setDark(action === 'set-theme' ? button.dataset.themeValue === 'dark' : !isDark());
+      if (isDark()) claims.claim('dark', state.profile);
+      return;
+    }
+    if (action === 'achievement') { showGrowthDialog(action, achievementDialog(achievements(), id)); return; }
     if (action === 'growth-history') { tab = 'history'; render(); scroller.scrollTo(0, 0); return; }
     if (action === 'growth-lifts') { showGrowthDialog(action, liftsDialog(strengthModel(state))); return; }
     if (action === 'growth-mode') { showGrowthDialog(action, modeDialog()); return; }
@@ -3762,7 +3784,7 @@ document.addEventListener('click', async event => {
       const equipment = sessionEquipment(sessionItemExercise(id), id);
       plateDialog.querySelector('[data-zone-field]').innerHTML = equipment ? equipmentZoneField(equipment) : '';
       plateDialog.querySelector('[name=plateTarget]').value = weight?.value ?? '';
-      renderPlateResult(); showDialog(plateDialog); return;
+      renderPlateResult(); showDialog(plateDialog); claims.claim('plates', state.profile); return;
     }
     if (action === 'open-dumbbell') {
       const scope = button.dataset.scope;
@@ -4155,7 +4177,7 @@ document.addEventListener('click', async event => {
     if (['leave-session', 'close-summary', 'summary-plan'].includes(action)) {
       const { day } = activeSession;
       if (action !== 'leave-session') {
-        if (!valid(summaryDialog)) return;
+        if (!validSummary()) return;
         await saveQueue;
         summaryDialog.close();
       }
@@ -4182,7 +4204,10 @@ document.addEventListener('click', async event => {
     if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期訓練紀錄已複製。'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
-    if (action === 'export-json') download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
+    if (action === 'export-json') {
+      download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
+      claims.claim('backup', state.profile);
+    }
     if (action === 'export-damaged') download(damagedFile(damagedCopy), 'training-notebook-original.json', 'application/json');
     if (action === 'export-login-log') download(JSON.stringify(loginDiagnostics(localStorage), null, 2), 'login-diagnostics.json', 'application/json');
     if (action === 'refresh-backups') { await loadBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
@@ -4501,7 +4526,9 @@ document.addEventListener('input', event => {
   if (input.name === 'plateTarget') { renderPlateResult(); return; }
   if (input.name === 'manualDuration' && summaryDialog.contains(input) && input.validity.valid && activeSession) {
     activeSession.manualDuration = number(input.value);
-    summaryDialog.querySelector('#summary-duration').textContent = durationText(core.sessionDuration(activeSession));
+    const duration = core.sessionDuration(activeSession);
+    summaryDialog.querySelector('#summary-duration').textContent = durationText(duration);
+    summaryDialog.querySelector('#summary-minutes').textContent = duration ?? '—';
     saveActive().catch(() => {});
   }
   if (input.matches('[data-load-step]')) {
@@ -4730,6 +4757,12 @@ async function onlyOpenTab(locks = navigator.locks) {
     return !held.some(lock => lock.name === name);
   } catch { return true; }
 }
+// 以前或在別台裝置做過的操作類成就直接記下，不跳提示。
+function noteDoneActions() {
+  if (!state) return;
+  claims.noteState(state);
+  if (isDark()) claims.note(['dark'], state.profile);
+}
 async function initialize() {
   let firstLogin;
   let syncResult = 'interrupted', choice = false;
@@ -4794,6 +4827,7 @@ async function initialize() {
       onData: next => {
         const kept = draftsUntouched() ? currentDrafts() : null;
         resetViewAfterImport(next); backups = [];
+        noteDoneActions();
         if (kept) attachDrafts(kept);
         render();
       },
@@ -4833,6 +4867,7 @@ async function initialize() {
       void googleExchange.then(() => cloudApi.finishGoogleSync(syncResult));
     }
     starting = false;
+    noteDoneActions();
     showGrowthMoment();
     if (readSharedData) scheduleResume(false, true);
   }
@@ -5012,7 +5047,7 @@ export async function prepareForUpdate() {
   catch { notify('本機資料尚未成功保存，請先匯出 JSON 備份，再重試更新。', true); return false; }
   const invalidRow = main.querySelector(invalidSessionFields);
   if (invalidRow) { invalidRow.reportValidity(); notify(invalidRow.validationMessage, true); return false; }
-  if (summaryDialog.open && !valid(summaryDialog)) return false;
+  if (summaryDialog.open && !validSummary()) return false;
   if (dialog.open || dumbbellDialog.open || plateDialog.open) {
     notify('請先完成動作設定，再套用更新。'); return false;
   }

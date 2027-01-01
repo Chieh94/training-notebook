@@ -87,7 +87,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
       await click('[data-action=confirm-row]');
       await waitFor("document.querySelector('[data-row].done')");
       await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary').open");
-      await visible(language === 'en' ? /summary/i : /まとめ/, /結束摘要|手動時長|未達標/);
+      await visible(language === 'en' ? /Workout complete/ : /トレーニング完了/, /訓練完成|手動時長|未達標/);
       await click('[data-action=close-summary]');
       await click('[data-tab=plan]'); await click('[data-action=add-set]');
       await visible(language === 'en' ? /save/i : /保存/, /儲存課表|未儲存的修改/);

@@ -43,7 +43,9 @@ export const MOVE_NOTES_VERSION = 27;
 export const DAY_NAMES_VERSION = 28;
 // 格式 29（P486）：封存時另記已封存幾場（archive.count），首頁的累積次數才不會變少。
 export const ARCHIVE_COUNT_VERSION = 29;
-export const SCHEMA_VERSION = PLANK_LOAD_VERSION;
+// 格式 31：封存時一併留下已拿到的成就（archive.achievements）。
+export const ACHIEVEMENTS_VERSION = 31;
+export const SCHEMA_VERSION = ACHIEVEMENTS_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;
@@ -1449,7 +1451,7 @@ export function programAt(state, date, planId = null) {
 
 // 過去的週用那一週練最多次的那份課表（次數相同用後練的），沒練就用該週結束時的；
 // 本週、以及早於封存界線（舊版本已清理）的週用目前課表。sessions 是該週的訓練，由舊到新。
-function weekProgram(state, sessions, end, asOf) {
+export function weekProgram(state, sessions, end, asOf) {
   if (asOf <= end || state.archive && end < state.archive.before) return currentProgram(state);
   if (!hasPlans(state) || !sessions.length) return programAt(state, end);
   const trained = sessions.map(sessionPlans(state)), counts = new Map();

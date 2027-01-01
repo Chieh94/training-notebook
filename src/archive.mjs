@@ -8,6 +8,7 @@
 //   records: [封存組],              // 各比較口徑的歷來最佳（原始組）
 //   bodyweights: [{ date, value }], // 每週最後一次訓練時的體重
 //   count?: 場數,                   // 已封存幾場（格式 29 起）
+//   achievements?: { dates, pr, full, streak }, // 已拿到的成就日期與累積數（格式 31 起，見 achievements.mjs）
 // }
 // 封存組 = { x, side, actual }
 

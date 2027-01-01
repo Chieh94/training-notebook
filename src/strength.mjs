@@ -25,7 +25,7 @@ export const LEVEL_PERCENT = 5;
 const ACTIVE_DAYS = 56;
 
 // 一組換算成單次最大重量。新手常做超過 12 下，這裡以 12 下計，寧可少算也不讓他沒有進度。
-function strengthOf(row, bodyweight) {
+export function strengthOf(row, bodyweight) {
   const { exercise, actual } = row;
   if (!isMainRow(row) || !row.confirmed || row.warmup || row.plannedWarmup || !estimable(exercise)) return null;
   if (!(actual.value > 0) || !(actual.weight > 0)) return null;
@@ -45,7 +45,7 @@ export function weightHistory(state) {
   return [...points].map(([date, value]) => ({ date, value })).sort((a, b) => a.date.localeCompare(b.date));
 }
 // 開始量體重之前的訓練，用第一次量到的體重。
-const weightOn = (points, date) => (points.findLast(point => point.date <= date) ?? points[0])?.value ?? null;
+export const weightOn = (points, date) => (points.findLast(point => point.date <= date) ?? points[0])?.value ?? null;
 
 // 每個動作、每條折線（同紀錄頁的分法）每天最好的一次。直接讀紀錄，不複製整份圖表資料。
 function strengthLines(sessions, archive, weights) {

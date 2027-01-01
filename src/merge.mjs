@@ -40,6 +40,13 @@ export function mergeStates(base, theirs, mine, accepted = []) {
   };
   const profile = {};
   for (const key of new Set([...Object.keys(theirs.profile), ...Object.keys(mine.profile), ...Object.keys(base.profile)])) {
+    // 操作類成就只會增加，兩邊都留，日期取較早的。
+    if (key === 'achievements') {
+      const [their, my] = [theirs, mine].map(state => state.profile.achievements ?? {});
+      profile[key] = { ...their, ...my };
+      for (const id of Object.keys(their)) if (their[id] < profile[key][id]) profile[key][id] = their[id];
+      continue;
+    }
     const value = pick('profile', key, base.profile[key], theirs.profile[key], mine.profile[key]);
     if (value !== undefined) profile[key] = value;
   }

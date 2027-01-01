@@ -406,6 +406,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       ['training', ['.home-hero', '.home-edit']],
       ['plan', ['.plan-page', '.plan-item']],
       ['history', ['.history-chart-tools', '.history-charts', '#history-list']],
+      ['achievements', ['.achievements', '.achievement-list']],
       ['profile', ['.settings-list', '.settings-group']],
     ];
     for (const [width, height] of [[1920, 960], [1365, 960], [1024, 960], [864, 960], [750, 844], [681, 844], [390, 844], [320, 568]]) {
@@ -500,7 +501,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       await assertEdges('.session-heading', width, 12);
       await assertEdges('#rest-bar:not([hidden])', width, 8);
       await assertEdges('.bottom-nav', width, 0);
-      assert.deepEqual(await edges('.bottom-nav button'), planTabs, `${width}px 四個頁籤切頁位置`);
+      assert.deepEqual(await edges('.bottom-nav button'), planTabs, `${width}px 五個頁籤切頁位置`);
       await screenshot(`recording-rest-${width}.png`);
       await click('[data-action=skip-rest]');
     }

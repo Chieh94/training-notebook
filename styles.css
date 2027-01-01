@@ -415,7 +415,7 @@ html, body { height: 100%; overflow: hidden; }
 .bottom-nav {
   --nav-width: 700px;
   --nav-inline-padding: 8px;
-  width: min(100%, var(--nav-width)); grid-template-columns: repeat(4,minmax(0,1fr));
+  width: min(100%, var(--nav-width)); grid-template-columns: repeat(5,minmax(0,1fr));
   padding: 4px var(--nav-inline-padding) max(5px,env(safe-area-inset-bottom)); border-radius: 0; border-inline: 0;
 }
 .bottom-nav button {
@@ -1102,7 +1102,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .difference-list span { overflow-wrap: anywhere; }
 .cloud-comparison > div > p { margin-block: 6px; }
 .cloud-comparison + h3 { margin-top: 18px; }
-#session-summary .rule-line { padding-inline: 0; }
 .skip-drops { display: block; width: 100%; min-height: 40px; margin: 4px 0; border-color: var(--line); color: var(--green); background: transparent; font-size: .9rem; }
 @media (max-width: 360px) {
   .session-row .col-previous, .session-row .col-previous button { overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: .72rem; line-height: 1.25; }
@@ -1511,3 +1510,121 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 .chart-stage :is(.chart-stage-name, .chart-extreme) { stroke: var(--card); stroke-width: 3; paint-order: stroke; stroke-linejoin: round; }
 .chart-metric + .chart-staged { margin-top: 12px; }
 .chart-staged .target-row + .target-row { margin-top: 8px; }
+
+/* 徽章、成就頁與訓練結算畫面（討論紀錄_278）。 */
+.medal { --medal: #c3c9c0; display: block; width: 48px; flex: none; }
+.medal :is(.face, .ribbon, .cut) { fill: var(--medal); }
+.medal .ribbon { filter: brightness(.72); }
+.medal .rim { fill: none; stroke: #ffffff88; stroke-width: 1.3; }
+.medal .f { fill: #fff; }
+.medal .s { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
+.medal-1 { --medal: #b57a4c; }
+.medal-2 { --medal: #8e9aa1; }
+.medal-3 { --medal: #d1a122; }
+.medal-4 { --medal: #2f8f7a; }
+.medal-5 { --medal: #7a52ab; }
+.medal-hidden { --medal: #26302b; }
+.medal-hidden .rim { stroke: #f0c64a; stroke-width: 2.4; }
+html[data-theme=dark] .medal-0 { --medal: #3a433d; }
+html[data-theme=dark] .medal-hidden { --medal: #37453d; }
+.achievements h2 { margin: 16px 2px 8px; }
+.achievements h2 span { color: var(--muted); font-weight: 600; }
+.achievement-list { margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card); list-style: none; }
+.achievement-list li + li { border-top: 1px solid var(--line); }
+.achievement-list li > * { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 76px; padding: 7px 0; border: 0; border-radius: 0; background: transparent; text-align: start; font-weight: 400; }
+.achievement-name { min-width: 0; }
+.achievement-name :is(strong, small) { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.achievement-name small { color: var(--muted); font-size: .82rem; }
+.achievement-name .growth-bar { height: 6px; margin-top: 5px; }
+.achievement-side { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.achievement-list .unknown { color: var(--muted); }
+.achievement-detail { display: grid; justify-items: center; }
+.achievement-detail .medal { width: 92px; }
+.achievement-detail h2 { margin: 6px 0 10px; }
+.achievement-tiers { margin: 0; padding: 0; list-style: none; }
+.achievement-tiers li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 52px; border-top: 1px solid var(--line); }
+.achievement-tiers .medal { width: 34px; }
+.achievement-tiers span { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.achievement-tiers .ahead b { color: var(--muted); font-weight: 600; }
+#achievement-toast { inset: calc(env(safe-area-inset-top, 0px) + 10px) 0 auto; width: max-content; max-width: calc(100% - 28px); margin: 0 auto; padding: 10px 18px 10px 12px; position: fixed; z-index: 30; border: 1px solid #f0c64a88; border-radius: 16px; background: #183b2c; color: #fff; box-shadow: 0 8px 30px #0005; pointer-events: none; }
+#achievement-toast[hidden] { display: none; }
+#achievement-toast > div { display: flex; align-items: center; gap: 12px; }
+#achievement-toast > div + div { margin-top: 8px; }
+#achievement-toast .medal { --medal: #0e1512; width: 42px; }
+#achievement-toast :is(small, strong) { display: block; line-height: 1.35; }
+#achievement-toast small { color: #f2cf63; font-weight: 700; }
+/* 結算畫面固定是深綠底，不跟背景顏色設定。 */
+#session-summary {
+  --ink: #fff; --muted: #c7d9cc; --line: #ffffff2e; --card: #ffffff14; --pale: #ffffff26; --green: #9fd6aa; --gold: #f2cf63; --on-green: #183b2c; --danger: #ffb4a2;
+  --dialog-top: var(--page-top, 0px); --dialog-bottom: var(--covered-bottom, 0px);
+  width: 100%; max-width: none; height: auto; min-height: 200px; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; color: #fff;
+  background: radial-gradient(circle at 50% 20%, #3b7a5f, #173a2c 62%) #173a2c;
+}
+.finish { display: flex; flex-direction: column; gap: 9px; width: 100%; max-width: var(--workout-content-width); min-height: 100%; margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.finish > * { margin: 0; flex: none; }
+.finish > h2 { font-size: 1.8rem; font-weight: 900; line-height: 1.2; text-align: center; outline: none; }
+.finish-day { margin-top: -8px; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
+.finish-ring { width: 106px; align-self: center; }
+.finish-ring circle { fill: none; stroke: #ffffff26; stroke-width: 11; }
+.finish-ring .filled { stroke: var(--green); stroke-linecap: round; }
+.finish-ring.complete .filled { stroke: var(--gold); }
+.finish-ring text { fill: #fff; font-weight: 800; text-anchor: middle; }
+.finish-ring .unit { fill: var(--muted); font-weight: 600; }
+.finish-stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); text-align: center; }
+.finish-stats :is(b, small) { display: block; line-height: 1.25; }
+.finish-stats b { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.finish-stats small { color: var(--muted); font-size: .82rem; }
+.finish-box { padding: 9px 14px; border: 1px solid #ffffff24; border-radius: 16px; background: #ffffff14; }
+.finish-medal { display: flex; align-items: center; gap: 14px; }
+.finish-medal .medal { width: 56px; }
+.finish-medal > div { flex: 1; min-width: 0; }
+.finish-medal :is(strong, small) { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.finish-medal strong { font-size: 1.1rem; }
+.finish-medal small { color: var(--muted); font-weight: 700; }
+.finish-medal .growth-bar { margin: 5px 0 3px; }
+.finish-medal span { color: var(--muted); font-size: .88rem; }
+.finish-fresh { display: grid; gap: 8px; border-color: #f2cf6388; background: #f2cf631c; }
+.finish-fresh .finish-medal small { color: var(--gold); }
+.finish-fresh > small { color: var(--muted); text-align: center; }
+/* 一次拿到兩枚以上時縮小，整頁才放得下。 */
+.finish-fresh:has(.finish-medal + .finish-medal) { gap: 4px; }
+.finish-fresh .finish-medal:not(:only-child) .medal { width: 38px; }
+.finish-fresh .finish-medal:not(:only-child) strong { font-size: 1rem; }
+.finish-records { list-style: none; }
+.finish-records li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(58px, auto); gap: 8px; align-items: baseline; padding: 2px 0; }
+.finish-records span { overflow-wrap: anywhere; }
+.finish-records em { color: var(--gold); font-style: normal; font-weight: 700; text-align: end; white-space: nowrap; }
+@media (max-width: 359px) { .finish-records span { grid-column: 1 / -1; } .finish-records b { grid-column: 1 / 3; } }
+.finish-growth { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 11px; align-items: center; }
+.finish-growth.with-art { grid-template-columns: 46px minmax(0, 1fr) auto; }
+.finish-growth > b { color: var(--gold); white-space: nowrap; }
+.finish-growth :is(.growth-bar, small) { grid-column: 1 / -1; }
+.finish-growth .growth-bar { height: 11px; }
+.finish-growth .gained { fill: var(--gold); }
+.finish-growth small { color: var(--muted); font-size: .88rem; }
+.finish-growth .growth-stage { color: #fff; }
+.finish-week { display: flex; align-items: center; gap: 8px; }
+.finish-week > :last-child { margin-inline-start: auto; text-align: end; }
+.finish-dots { display: flex; gap: 6px; }
+.finish-dots i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #ffffff26; color: #173a2c; font-size: .78rem; font-style: normal; font-weight: 900; }
+.finish-dots .done { background: var(--green); }
+.finish-dots .now { background: var(--gold); }
+.finish-foot { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.finish-details[open] { flex: 0 0 100%; }
+.finish-foot .rule-line, .finish-details > summary { min-height: 44px; padding: 6px 4px; border: 0; background: transparent; color: #dbe8c8; text-align: start; font-weight: 600; }
+.finish-details > summary { display: flex; align-items: center; cursor: pointer; }
+.finish-details > summary::-webkit-details-marker { display: none; }
+.finish-details > summary::after { content: '›'; margin-inline-start: 6px; }
+.finish-details[open] > summary::after { transform: rotate(90deg); }
+.finish-details > div { padding: 12px 14px 2px; border-radius: 16px; background: #0003; }
+.finish-details .field { margin-bottom: 14px; }
+#session-summary .field input { border-color: #ffffff4d; background: #ffffff1a; color: #fff; }
+#session-summary .field input::placeholder { color: var(--muted); }
+#session-summary .summary-targets { color: var(--green); }
+#session-summary button.primary { width: 100%; min-height: 50px; margin-top: auto; border-color: #dbe8c8; background: #dbe8c8; color: #183b2c; }
+@media (prefers-reduced-motion: no-preference) {
+  .finish-ring .filled { animation: ring-in .8s ease-out both; }
+  .finish-fresh .medal { animation: earned .7s .5s ease-out both; }
+  .finish-growth .gained { animation: rank-in .4s .7s ease-out both; }
+  @keyframes ring-in { from { stroke-dasharray: 0 400; } }
+}

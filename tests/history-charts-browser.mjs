@@ -249,7 +249,7 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     await waitFor("document.querySelector('#save-status').textContent === '本機已存'");
     let state;
     await waitFor(async () => (state = await readState()).archive);
-    assert.equal(state.schemaVersion, 29);
+    assert.equal(state.schemaVersion, 31);
     assert.equal(state.archive.before, before);
     assert.ok(state.sessions.every(session => session.date >= before || session.id === state.progress.lastSessionId));
     assert.ok(state.sessions.length < 121 && state.archive.points.length > 0);

@@ -102,8 +102,10 @@ export async function checkDialogPositions({ check, fresh, evaluate, send, click
       assert.ok(seen >= 180, `高 ${height}、推 ${offset}：只露出 ${seen}`);
     }
     await viewport(null);
-    // 點摘要外面等同按「好」。
+    // 整個畫面都是結算，點邊緣不會關掉。
     for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, x: 4, y: 4 });
+    assert.equal(await evaluate("document.querySelector('#session-summary').open"), true);
+    await click('[data-action=close-summary]');
     await waitFor("!document.querySelector('#session-summary').open && document.querySelector('#start-form')");
   }));
 

@@ -215,7 +215,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const expectSummaryAndReport = async expected => {
       await click('[data-action=end-session]');
       await waitFor("document.querySelector('#session-summary')?.open");
-      assert.equal(await evaluate("document.querySelectorAll('#session-summary li').length"), expected);
+      assert.equal(await evaluate("document.querySelectorAll('.finish-records li').length"), expected);
       await click('[data-action=close-summary]');
       const report = await exportReport(WEEK);
       const pr = report.slice(report.indexOf('本週 PR')).split(/\n(?=#)/)[0];
@@ -263,15 +263,17 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const finish = async () => {
       await click('[data-action=end-session]');
       await waitFor("document.querySelector('#session-summary')?.open");
+      await click('.finish-details > summary');
       return (await evaluate("document.querySelector('#session-summary').innerText")).replace(/\s+/g, '');
     };
     const summary = await finish();
-    for (const expected of ['92分','完成3／4','未完成1','未達標1','加做1','78kg','深蹲']) {
+    for (const expected of ['92分','訓練完成','3／4組','未完成1','未達標1','加做1','78kg','深蹲']) {
       assert.ok(summary.includes(expected), expected + ' in ' + summary);
     }
     await fill('#session-summary [name=manualDuration]', 100); await saved();
     assert.equal((await readState()).sessions.at(-1).manualDuration, 100);
     assert.match(await evaluate("document.querySelector('#session-summary').innerText"), /100\s*分/);
+    assert.equal(await evaluate("document.querySelector('#summary-minutes').textContent"), '100');
     await click('[data-action=close-summary]');
     await waitFor("document.querySelector('#start-form')");
     const start = async () => {
@@ -288,7 +290,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     assert.match(await evaluate(totals), /—\s*・\s*完成/);
     await fill('[data-actual=value]', ''); await saved();
     const empty = await finish();
-    assert.ok(empty.includes('完成0／4') && empty.includes('未完成4'), empty);
+    assert.ok(empty.includes('0／4組') && empty.includes('未完成4'), empty);
     await click('[data-action=close-summary]');
     await waitFor("document.querySelector('#start-form')");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');

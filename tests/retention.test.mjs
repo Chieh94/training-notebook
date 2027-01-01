@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, createState, currentProgram, currentProgression, exerciseInUse, exportWeekly, nextProgramId, reviseProgram, personalRecords, saveSession, startSession, nextDay, updateRow, ARCHIVE_COUNT_VERSION, COMPACT_ROWS_VERSION } from '../src/core.mjs';
+import { addDays, createState, currentProgram, currentProgression, exerciseInUse, exportWeekly, nextProgramId, reviseProgram, personalRecords, saveSession, startSession, nextDay, updateRow, ACHIEVEMENTS_VERSION, ARCHIVE_COUNT_VERSION, COMPACT_ROWS_VERSION } from '../src/core.mjs';
 import { exportJSON, parseBackup, validateState } from '../src/storage.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { archivedRecordRows } from '../src/archive.mjs';
@@ -23,14 +23,14 @@ function twoYears(count = 416, start = '2024-12-02') {
   return { state, today: date };
 }
 
-test('P312：一年前的訓練壓成每週摘要，格式升為 29 且能通過驗證與往返', () => {
+test('P312：一年前的訓練壓成每週摘要，格式升為 31 且能通過驗證與往返', () => {
   const { state, today } = twoYears();
   const before = archiveBefore(today);
   const result = archiveOldSessions(state, today);
   assert.ok(result.sessions.length < state.sessions.length);
   assert.ok(result.sessions.every(session => session.date >= before));
   assert.equal(result.sessions.length, state.sessions.filter(session => session.date >= before).length);
-  assert.equal(result.schemaVersion, ARCHIVE_COUNT_VERSION);
+  assert.equal(result.schemaVersion, ACHIEVEMENTS_VERSION);
   assert.equal(result.archive.before, before);
   validateState(structuredClone(result));
   const text = exportJSON(result, { compact: true });

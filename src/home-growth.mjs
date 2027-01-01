@@ -33,7 +33,9 @@ const worded = (style, level, realm) => t(!style || style === 'standard' ? level
 const rankArt = (style = 'standard', rank, className = '', fresh = false) => style === 'standard' ? barbell(rank, className, fresh) : rankIcon(style, rank, className);
 const stageText = (style, rank, star) => `${STAGES[star - 1]}．${stageName(style, rank, star)}`;
 const progress = (style = 'standard', rank, star) => style === 'standard' ? stars(star) : `<span class="growth-stage" lang="zh-Hant">${esc(stageText(style, rank, star))}</span>`;
-const bar = (part, className = '') => `<svg class="growth-bar ${className}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(Math.min(1, Math.max(0, part)) * 100).toFixed(1)}" height="10"/></svg>`;
+const percent = part => Math.min(1, Math.max(0, part)) * 100;
+// before 是這次訓練前的位置，多出來的那一段另外上色。
+export const bar = (part, className = '', before = part) => `<svg class="growth-bar ${className}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${percent(part).toFixed(1)}" height="10"/>${before < part ? `<rect class="gained" x="${percent(before).toFixed(1)}" width="${(percent(part) - percent(before)).toFixed(1)}" height="10"/>` : ''}</svg>`;
 const pill = (label, action) => `<button type="button" class="growth-pill" data-action="${action}">${esc(label)} <span aria-hidden="true">⌄</span></button>`;
 const head = (title, button, value, unit) => `<div class="growth-head"><h2>${t(title)}</h2>${button}${value === null ? '' : `<span class="growth-value">${value}<small>${unit}</small></span>`}</div>`;
 const number = value => Math.round(value).toLocaleString(getLanguage());
@@ -62,8 +64,7 @@ function questList({ quests }) {
   return `<div class="growth-part"><div class="growth-row"><strong>${t('解鎖三大項')}</strong><span>${t('各做 {sets} 組 × {reps} 下', { sets: QUEST_SETS, reps: QUEST_REPS })}</span></div><ul class="growth-quests">${rows}</ul>${button}</div>`;
 }
 function ownLevel({ level, levelPart }) {
-  const left = Math.max(0.1, (1 - levelPart) * LEVEL_PERCENT).toFixed(1);
-  return `<div class="growth-part growth-own"><b class="growth-badge">Lv.${level}</b><div><div class="growth-row"><strong>${t('第 {level} 級', { level })}</strong><span>${t('再進步 {percent}% 升級', { percent: left })}</span></div>${bar(levelPart, 'gold')}</div></div>`;
+  return `<div class="growth-part growth-own"><b class="growth-badge">Lv.${level}</b><div><div class="growth-row"><strong>${t('第 {level} 級', { level })}</strong><span>${levelGap({ levelPart })}</span></div>${bar(levelPart, 'gold')}</div></div>`;
 }
 function liftList({ lifts }) {
   const missing = lifts.missing.map(lift => t(LIFT_NAMES[lift])).join(t('、'));
@@ -77,11 +78,12 @@ function starEnds({ from, to }, rank, star, style = 'standard') {
   const next = !last ? stageName(style, rank, star + 1) : rank < TOP_RANK ? named(style, rank + 1) : '學無止境';
   return `<span lang="zh-Hant">${stageName(style, rank, star)}</span><span lang="zh-Hant">${next}</span>`;
 }
+const gapText = ({ style, rank, star, left }) => left === null ? '' : star < STARS || rank === TOP_RANK ? t(style === 'standard' ? '下一顆星還差 {weight} kg' : '下一重還差 {weight} kg', { weight: left })
+  : t('升上{rank}還差 {weight} kg', { rank: named(style, rank + 1), weight: left });
+const levelGap = ({ levelPart }) => t('再進步 {percent}% 升級', { percent: Math.max(0.1, (1 - levelPart) * LEVEL_PERCENT).toFixed(1) });
 function rankPart({ rank }) {
   if (!rank) return '';
-  const { style } = rank, standard = style === 'standard';
-  const gap = rank.left === null ? '' : rank.star < STARS || rank.rank === TOP_RANK ? t(standard ? '下一顆星還差 {weight} kg' : '下一重還差 {weight} kg', { weight: rank.left })
-    : t('升上{rank}還差 {weight} kg', { rank: named(style, rank.rank + 1), weight: rank.left });
+  const { style } = rank, standard = style === 'standard', gap = gapText(rank);
   return `<button type="button" class="growth-part growth-rank${standard ? '' : ' with-icon'}" data-action="growth-ranks">${rankArt(style, rank.rank)}<span class="growth-rank-name"><strong${chinese(style)}>${named(style, rank.rank)}</strong>${progress(style, rank.rank, rank.star)}<small>${gap}</small></span><span aria-hidden="true">›</span>
     <span class="growth-next rank-${rank.rank}">${bar(rank.part)}<span class="growth-ends">${starEnds(rank, rank.rank, rank.star, style)}</span></span></button>`;
 }
@@ -118,6 +120,23 @@ export function growthCards(model, today) {
   const growth = curve.length || view !== 'own' ? `<section class="card growth-card">${title}${curve.length ? curveChart(curve, today, total) : ''}${part}</section>` : '';
   return `<div class="home-growth">${growth}<section class="card growth-card">
     <div class="growth-head"><h2>${t('累積訓練')}</h2><span class="growth-legend"><span><i class="trained"></i>${t('有練')}</span><span><i class="pr"></i>${t('破紀錄')}</span></span><span class="growth-value">${number(model.count)}<small>${t('growth.sessions')}</small></span></div>${trainingGrid(model, today)}</section></div>`;
+}
+
+// 結算畫面用的一格：這次訓練讓段位、級數或解鎖進度前進多少。
+// 首頁還沒出現成長卡時（沒練滿兩次）這裡也不顯示。
+export function finishGrowth(model, before) {
+  if (!model.visible) return '';
+  const box = (title, gain, part, from, note, art = '') => `<div class="finish-box finish-growth${art ? ' with-art' : ''}">${art}<span>${title}</span><b>${gain}</b>${bar(part, '', from)}<small>${note}</small></div>`;
+  const { view, rank, level, levelPart, quests, lifts, curve } = model;
+  if (view === 'total') {
+    if (!rank) return '';
+    const { style, star, part, from, to } = rank, old = before.view === view ? before.value : model.value;
+    const gain = Math.round((model.value - old) * 10) / 10;
+    return box(`<strong${chinese(style)}>${named(style, rank.rank)}</strong> ${progress(style, rank.rank, star)}`, gain > 0 ? `+${gain} kg` : '', part, gain > 0 ? Math.max(0, (old - from) / (to - from)) : part, gapText(rank), rankArt(style, rank.rank));
+  }
+  if (view === 'own') return curve.length ? box(`<strong>Lv.${level}</strong>`, '', levelPart, before.view !== view || !before.curve?.length ? levelPart : before.level === level ? before.levelPart : before.level < level ? 0 : levelPart, levelGap(model)) : '';
+  const done = view === 'quests' ? quests.filter(quest => quest.passed).length : lifts.done.length;
+  return box(`<strong>${t(view === 'quests' ? '解鎖三大項' : '三大項總和')}</strong>`, `${done}／3`, done / 3, done / 3, view === 'quests' ? t('各做 {sets} 組 × {reps} 下', { sets: QUEST_SETS, reps: QUEST_REPS }) : esc(t('還差{lifts}', { lifts: lifts.missing.map(lift => t(LIFT_NAMES[lift])).join(t('、')) })));
 }
 
 export const modeDialog = () => `<h2 id="exercise-dialog-title">${t('訓練方式')}</h2><div class="growth-choices">

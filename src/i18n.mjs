@@ -3,10 +3,11 @@ import { appStrings } from './i18n-app.mjs';
 import { planStrings } from './i18n-plan.mjs';
 import { settingsStrings } from './i18n-settings.mjs';
 import { cloudStrings } from './i18n-cloud.mjs';
+import { achievementStrings } from './i18n-achievements.mjs';
 import { figureStrings } from './exercise-figures.mjs';
 
 export const dictionaries = { 'zh-Hant': {}, en: {}, ja: {} };
-for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, figureStrings, exerciseNames]) {
+for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, achievementStrings, figureStrings, exerciseNames]) {
   for (const [key, [english, japanese]] of Object.entries(group)) {
     dictionaries['zh-Hant'][key] = key;
     if (english) dictionaries.en[key] = english;
@@ -16,6 +17,10 @@ for (const group of [appStrings, planStrings, settingsStrings, cloudStrings, fig
 
 // Context-specific labels whose Chinese text also appears in another role.
 for (const [key, [zh, en, ja]] of Object.entries({
+  'nav.training': ['訓練', 'Training', '筋トレ'],
+  'nav.achievements': ['成就', 'Badges', '実績'],
+  'finish.sets': ['組', 'sets', 'セット'],
+  'achievement.pullup': ['引體向上', 'Pull-up', '懸垂'],
   'history.done': ['完成', 'Done', '完了'],
   'session.weight.bodyweight': ['徒手', 'BW', '自重'],
   'growth.push': ['推', '1', '押'],

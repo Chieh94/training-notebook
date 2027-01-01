@@ -84,6 +84,7 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
     assert.match(await text('.session-details .time-table tbody tr'), /4:20\s+\d+ 分$/);
     await click('[data-action=end-session]');
     await waitFor("document.querySelector('#session-summary[open] .time-table')");
+    await click('.finish-details > summary');
     await screenshot('set-times.png');
     await click('[data-action=close-summary]');
     try {

@@ -151,6 +151,7 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     });
     await evaluate('window.confirm = () => true');
     await click('[data-action=end-session]'); await waitFor("document.querySelector('#summary-title')?.closest('dialog').open");
+    await click('.finish-details > summary');
     assert.match(await text('.summary-targets'), /✓ 引體向上 · 輔助 30 kg × 6/);
     await screenshot('summary-target.png');
     await click('[data-action=close-summary]'); await idle();
