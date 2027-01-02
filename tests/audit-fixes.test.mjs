@@ -6,6 +6,7 @@ import * as core from '../src/core.mjs';
 import { achievementModel } from '../src/achievements.mjs';
 import { historyCharts } from '../src/history.mjs';
 import { dictionaries } from '../src/i18n.mjs';
+import { earlierDays } from '../src/plan-versions.mjs';
 import { libraryEquipmentId } from '../src/plan-equipment.mjs';
 import { createStartState } from '../src/plan-templates.mjs';
 import { copyPlan, switchPlan } from '../src/plan-switch.mjs';
@@ -95,6 +96,29 @@ test('換去練另一份課表的同一天序，不會把主項連續達標或�
     assert.deepEqual(result(mixed), result(straight));
     assert.equal(value ? result(mixed).failures : result(mixed).successes, 2);
   }
+});
+
+test('每週天數改少並儲存後再改回：各天取同一份課表最近一版有內容的那一天，可再儲存', () => {
+  const start = createStartState('2026-12-01'), original = core.currentProgram(start).days, date = '2026-12-05';
+  const content = days => days.map(({ items }) => items.map(({ progressionSince, ...item }) => ({ ...item, sets: item.sets.map(set => ({ ...set, rpe: null })) })));
+  const back = (state, count = 4) => { const draft = structuredClone(core.currentProgram(state).days); return [...draft, ...earlierDays(state, draft, count, date)]; };
+  const one = core.reviseProgram(start, original.slice(0, 1), date);
+  assert.deepEqual(content(back(one)), content(original));
+  const saved = core.reviseProgram(one, back(one), date);
+  assert.deepEqual(content(core.currentProgram(saved).days), content(original));
+  validateState(structuredClone(saved));
+  // 分次改少，也曾存成空白：各天仍取最近一版有內容的。
+  const two = core.reviseProgram(start, original.slice(0, 2), date);
+  const blank = core.reviseProgram(two, [...original.slice(0, 2), { day: 3, items: [] }, { day: 4, items: [] }], date);
+  assert.deepEqual(content(back(core.reviseProgram(blank, original.slice(0, 1), date))), content(original));
+  assert.deepEqual(back(one, 5)[4], { day: 5, items: [] }, '從來沒有的那一天是空白');
+  // 已搬到第一天的卡不重複放回。
+  const moved = core.reviseProgram(start, [{ day: 1, items: [...original[0].items, original[1].items[0]] }], date);
+  assert.deepEqual(back(moved)[1].items.map(item => item.id), original[1].items.slice(1).map(item => item.id));
+  core.reviseProgram(moved, back(moved), date);
+  // 另一份課表的內容不會混進來。
+  const copy = copyPlan(one, '旅行', date);
+  assert.ok(back(copy).slice(1).every(day => !day.items.length));
 });
 
 test('程式裡直接寫在 t() 的中文都有英日文', async () => {

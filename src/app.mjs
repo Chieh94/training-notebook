@@ -41,7 +41,7 @@ import { damagedFile, showRescue } from './rescue.mjs';
 import { isDark, setDark } from './theme.mjs';
 import { createKeepAwake } from './wake-lock.mjs';
 import { planOverview } from './plan-overview.mjs';
-import { planDifferences, planVersions, restoredDays } from './plan-versions.mjs';
+import { earlierDays, planDifferences, planVersions, restoredDays } from './plan-versions.mjs';
 import { archiveBefore } from './retention.mjs';
 import { recentSessions } from './recent-sessions.mjs';
 import { clockText, hasSetTimes, setTimes } from './set-times.mjs';
@@ -571,11 +571,14 @@ function planFingerprint(days, defaults) {
 const weeklyMarkdown = () => withReplyFormat(core.exportWeekly(state, currentReportDate(), localDate()));
 const draftConflict = () => new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
 function requireCurrentDraft() { if (draftOutdated) throw draftConflict(); }
-// 每週天數改少時先收著被拿掉的那幾天，這次編輯中改回來就原樣放回。
+// 每週天數改少時先收著被拿掉的那幾天，這次編輯中改回來就原樣放回；已經儲存過的，從以前的版本找回來。
 const parkedDays = new WeakMap();
 function resizedPlan(days, count) {
   const known = new Set(state.exercises.map(move => move.id)), all = [...days, ...parkedDays.get(days) ?? []];
-  const next = Array.from({ length: count }, (_, i) => days[i] ?? (all[i] ? { ...all[i], items: all[i].items.filter(item => known.has(item.exerciseId)) } : { day: i + 1, items: [] }));
+  const next = all.slice(0, count).map((day, i) => i < days.length ? day : { ...day, items: day.items.filter(item => known.has(item.exerciseId)) });
+  const earlier = earlierDays(state, next, count, localDate());
+  next.push(...earlier);
+  if (earlier.some(day => day.items.length)) notify('已放回以前的訓練內容，按「儲存課表」後生效。');
   parkedDays.set(next, all.slice(count));
   return next;
 }

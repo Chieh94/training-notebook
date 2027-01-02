@@ -48,6 +48,23 @@ export function restoredDays(state, programId, draft, date) {
   return { days, failed };
 }
 
+// 每週天數改少並儲存後又改回來：各天取同一份課表最近一版有內容的那一天。
+// 已經搬到其他天的卡、動作已刪除的卡不放回；找不到就是空白。
+export function earlierDays(state, draft, count, date) {
+  const current = currentProgram(state), plan = planIdOf(current);
+  const versions = state.programs.slice(0, state.programs.indexOf(current) + 1).filter(program => planIdOf(program) === plan).reverse();
+  const used = new Set(draft.flatMap(day => day.items.map(item => item.id))), days = [];
+  for (let index = draft.length; index < count; index++) {
+    const source = versions.find(program => program.days[index]?.items.length);
+    const known = source?.days[index].items.filter(item => !used.has(item.id) && state.exercises.some(move => move.id === item.exerciseId)) ?? [];
+    const day = known.length ? restoredDays({ ...state, programs: state.programs.map(program => program === source
+      ? { ...program, days: program.days.map((entry, place) => place === index ? { ...entry, items: known } : { ...entry, items: [] }) } : program) }, source.id, draft, date).days[index] : { items: [] };
+    for (const item of day.items) used.add(item.id);
+    days.push({ ...day, day: index + 1 });
+  }
+  return days;
+}
+
 // 欄位順序與空值不算差異。
 const sorted = value => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).filter(key => value[key] != null).sort().map(key => [key, sorted(value[key])])) : value;

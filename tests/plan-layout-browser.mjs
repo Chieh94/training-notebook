@@ -543,6 +543,14 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-action=select-plan-day][data-day="4"]');
     assert.equal(await evaluate("document.querySelectorAll('.plan-item').length"), days[3].items.length);
     assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), true);
+    // 儲存後再改回來，也從以前的版本放回。
+    await fill('#day-count', 1); await click('[data-action=save-plan]'); await saved();
+    assert.equal(currentProgram(await readState()).days.length, 1);
+    await fill('#day-count', 4);
+    assert.match(await evaluate("document.querySelector('#flash').textContent"), /已放回以前的訓練內容/);
+    await click('[data-action=save-plan]'); await saved();
+    assert.deepEqual(currentProgram(await readState()).days.map(day => day.items.map(item => item.id)), days.map(day => day.items.map(item => item.id)));
+    await load(fixture); await click('[data-tab=plan]');
     await fill('#day-count', 5);
     const opened = await readState();
     await click('[data-action=select-plan-day][data-day="5"]');
