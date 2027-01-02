@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACHIEVEMENT_VOLUME_VERSION, addDays, createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
-import { ACTIONS, FAMILIES, ONCE, TOTAL, TROPHIES, achievementModel, actionsInState, completion, earnedBy, nearest, sessionGains } from '../src/achievements.mjs';
+import { ACTIONS, FAMILIES, ONCE, TOTAL, TROPHIES, achievementModel, achievementOrder, actionsInState, completion, earnedBy, nearest, sessionGains } from '../src/achievements.mjs';
 import { achievementStrings } from '../src/i18n-achievements.mjs';
 import { medal } from '../src/achievement-icons.mjs';
 import { createClaims } from '../src/achievements-ui.mjs';
@@ -149,6 +149,17 @@ test('獎盃：全部拿到才給，日期是最後一個的日期；存起來�
   assert.deepEqual([trophy(achievementModel(state, addDays(START, 9), dates), 'explorer').date], [null]);
   assert.equal(trophy(achievementModel(state, addDays(START, 9), { ...dates, explorer: addDays(START, 3) }), 'explorer').date, addDays(START, 3));
   assert.equal(trophy(all, 'body').total, 18 * 5 + 7);
+});
+
+test('排序：全部完成、拿到一部分、還沒拿到；獎盃沒拿到在最後，拿到後置頂', () => {
+  const state = liftState(days([0])), order = (dates, group) => achievementOrder(achievementModel(state, addDays(START, 9), dates), group).map(({ id }) => id);
+  const app = ONCE.filter(({ group }) => group === 'app').map(({ id }) => id);
+  assert.deepEqual(order({ backup: START, dark: START }, 'app').slice(0, 3), ['dark', 'backup', 'guide']);
+  assert.equal(order({ backup: START }, 'app').at(-1), 'explorer');
+  assert.deepEqual(order(Object.fromEntries(app.map(id => [id, START])), 'app'), ['explorer', ...app]);
+  const training = achievementOrder(model(state), 'training'), rank = training.slice(0, -1).map(entry => entry.tiers ? entry.next === null ? 0 : entry.level ? 1 : 2 : entry.date ? 0 : 2);
+  assert.deepEqual(rank, [...rank].sort());
+  assert.deepEqual([training[0].id, training.at(-1).id, training.length], ['start', 'body', 26]);
 });
 
 test('一次性成就：2 月 14 日、元旦、RPE 與 80% 門檻；取消的早起、夜練、久違不再給', () => {

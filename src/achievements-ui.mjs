@@ -1,6 +1,6 @@
 // 成就頁、五級明細、結算畫面與操作類成就的提示（討論紀錄_278）。長度用 SVG 屬性畫，不寫 style。
 import { medal } from './achievement-icons.mjs';
-import { ONCE, TOTAL, TROPHIES, actionsInState, nearest } from './achievements.mjs';
+import { ONCE, TOTAL, TROPHIES, achievementOrder, actionsInState, nearest } from './achievements.mjs';
 import { formatRow, localDate } from './core.mjs';
 import { bar } from './home-growth.mjs';
 import { esc, formatDate, t } from './i18n.mjs';
@@ -14,14 +14,12 @@ const amountText = row => [row.ratio ? Math.floor(row.value * row.scale * 100 + 
 
 export const achievementTitle = model => `${t('nav.achievements')} ${model.count}／${TOTAL}`;
 export function achievementsPage(model) {
-  const rows = model.rows.map(row => `<li><button type="button" data-action="achievement" data-id="${row.id}" aria-haspopup="dialog">${medal(row.id, row.level)}
-    <span class="achievement-name"><strong>${t(row.name)}</strong>${bar(row.part)}</span><span class="achievement-side">${amountText(row)}</span></button></li>`).join('');
+  const tiered = row => `<li><button type="button" data-action="achievement" data-id="${row.id}" aria-haspopup="dialog">${medal(row.id, row.level)}
+    <span class="achievement-name"><strong>${t(row.name)}</strong>${bar(row.part)}</span><span class="achievement-side">${amountText(row)}</span></button></li>`;
   // 做一次就完成的與獎盃：還沒拿到也寫出條件。
-  const single = (entry, side = '') => `<li data-once="${entry.id}"><div>${medal(entry.id, entry.date ? 'once' : 0)}<span class="achievement-name"><strong>${t(entry.name)}</strong><small>${t(entry.rule)}</small></span><span class="achievement-side">${entry.date ? esc(formatDate(entry.date, { short: true })) : side}</span></div></li>`;
-  const list = group => model.once.filter(entry => entry.group === group).map(entry => single(entry)).join('')
-    + model.trophies.filter(entry => entry.group === group).map(entry => single(entry, `${entry.done}／${entry.total}`)).join('');
-  return `<section class="achievements"><h2>${t('訓練成就')}</h2><ul class="achievement-list">${rows}${list('training')}</ul>
-    <h2>${t('探索成就')}</h2><ul class="achievement-list">${list('app')}</ul></section>`;
+  const single = entry => `<li data-once="${entry.id}"><div>${medal(entry.id, entry.date ? 'once' : 0)}<span class="achievement-name"><strong>${t(entry.name)}</strong><small>${t(entry.rule)}</small></span><span class="achievement-side">${entry.date ? esc(formatDate(entry.date, { short: true })) : entry.total ? `${entry.done}／${entry.total}` : ''}</span></div></li>`;
+  const list = group => `<ul class="achievement-list">${achievementOrder(model, group).map(entry => entry.tiers ? tiered(entry) : single(entry)).join('')}</ul>`;
+  return `<section class="achievements"><h2>${t('訓練成就')}</h2>${list('training')}<h2>${t('探索成就')}</h2>${list('app')}</section>`;
 }
 export function achievementDialog(model, id) {
   const row = model.rows.find(entry => entry.id === id);

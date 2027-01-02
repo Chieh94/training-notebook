@@ -78,6 +78,8 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     assert.doesNotMatch(shown, /隱藏|App 功能|月下獨舉|早起的鳥兒|詭祕/);
     for (const expected of [/開工大吉/, /肌肉才是真愛\s*2 月 14 日完成訓練/, /煉體大成\s*解鎖訓練成就的全部階段\s*\d+／97/, /全知者\s*解鎖全部探索成就\s*\d+／20/]) assert.match(shown, expected);
     // 五級成就不放灰字，點開才看條件；做一次就完成的保留說明。
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.lastElementChild.dataset.once)"), ['body', 'explorer'], '獎盃沒拿到時在最後');
+    assert.equal(await evaluate("document.querySelector('.achievement-list li').dataset.once"), 'start', '已完成的在前面');
     assert.equal(await count('[data-action=achievement] small'), 0);
     assert.equal(await count('[data-once] small'), 29);
     assert.match(await text('[data-action=achievement][data-id=bench]'), /吉力急推之力\s*0\.\d+／1$/);
@@ -147,6 +149,7 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     state.profile.achievements = Object.fromEntries([...ACTION_IDS].map(id => [id, date])); state.schemaVersion = 32;
     await load(state); await tab('achievements');
     assert.deepEqual(await evaluate("['body', 'explorer'].map(id => document.querySelector(`[data-once=${id}] img`).getAttribute('src').split('/').at(-1))"), ['trophy-body.webp', 'trophy-explorer.webp']);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.firstElementChild.dataset.once)"), ['body', 'explorer'], '獎盃拿到後置頂');
     await waitFor("[...document.querySelectorAll('.medal img')].every(image => image.complete)");
     await evaluate("document.querySelector('[data-once=body]').scrollIntoView({ block: 'center' })"); await screenshot('trophies.png');
     await evaluate("document.querySelector('[data-once=explorer]').scrollIntoView({ block: 'center' })"); await screenshot('trophies-app.png');

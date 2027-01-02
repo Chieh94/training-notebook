@@ -304,6 +304,14 @@ function build(state, today, extra) {
     count: rows.filter(row => row.level).length + [...singles, ...trophies].filter(entry => entry.date).length };
 }
 
+// 畫面順序：全部完成的在前，接著是拿到一部分的，再來是還沒拿到的，同一類照原本順序。獎盃沒拿到時在最後，拿到後置頂（第 287 輪）。
+export function achievementOrder(model, group) {
+  const rank = entry => entry.tiers ? entry.next === null ? 0 : entry.level ? 1 : 2 : entry.date ? 0 : 2;
+  const list = [...group === 'training' ? model.rows : [], ...model.once.filter(entry => entry.group === group)].sort((a, b) => rank(a) - rank(b));
+  const trophies = model.trophies.filter(entry => entry.group === group);
+  return [...trophies.filter(entry => entry.date), ...list, ...trophies.filter(entry => !entry.date)];
+}
+
 let kept = null;
 // extra 是這台裝置剛做到、還沒跟著訓練一起存進資料的操作類成就。
 export function achievementModel(state, today = localDate(), extra = {}) {
