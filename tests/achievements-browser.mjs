@@ -51,9 +51,10 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     await click('[data-action=close-summary]'); await waitFor("document.querySelector('.home-hero')");
   }));
 
-  await check('第一次訓練就能看結算畫面：還沒有成長卡，也拿得到徽章', () => fresh(async () => {
+  await check('第一次訓練就能看結算畫面：有成長進度，也拿得到徽章', () => fresh(async () => {
     await load(await inProgress(60, [])); await openToday(); await finish();
-    assert.equal(await count('.finish-growth'), 0);
+    assert.equal(await count('.finish-growth'), 1);
+    await screenshot('finish-first.png');
     assert.match(await text('.finish'), /新徽章/);
   }));
 

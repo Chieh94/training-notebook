@@ -28,7 +28,6 @@ for (const [key, [zh, en, ja]] of Object.entries({
   'growth.pull': ['拉', '2', '引'],
   'growth.squat': ['蹲', '3', '脚'],
   'growth.deadlift': ['硬舉', 'Deadlift', 'デッドリフト'],
-  'growth.sessions': ['次', 'total', '回'],
   'session.weight.reference': ['體重 kg', 'BW kg', '体重 kg'],
 })) {
   dictionaries['zh-Hant'][key] = zh;

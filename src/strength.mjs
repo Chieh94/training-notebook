@@ -1,6 +1,6 @@
 // 首頁的力量成長（P484–P490）：只由訓練紀錄計算，不另外存進度，所以改紀錄、換裝置都一致。
 import { interpretedRow, inputWeightUnit } from './card-measures.mjs';
-import { addDays, allRecords, bodyweightPoints, countedByDate } from './core.mjs';
+import { addDays, bodyweightPoints, countedByDate } from './core.mjs';
 import { ESTIMATE_MAX_REPS, estimable } from './estimate.mjs';
 import { archivedCount, expandArchive } from './archive.mjs';
 import { chartGroup } from './history.mjs';
@@ -137,7 +137,7 @@ function liftCurve(state, lines) {
     return { date, value: LIFTS.reduce((sum, lift) => sum + best[lift], 0) };
   });
   // 每一項目前的推估 PR 與算出它的那一組，加起來就是總和。
-  const records = LIFTS.map(lift => ({ lift, ...lines.filter(line => line.weightBasis === 'barbell' && liftById.get(line.exerciseId) === lift)
+  const records = LIFTS.map(lift => ({ lift, days: byLift[lift], ...lines.filter(line => line.weightBasis === 'barbell' && liftById.get(line.exerciseId) === lift)
     .map(line => line.best).reduce((top, best) => best.value > top.value ? best : top) }));
   return { done, missing, curve, records };
 }
@@ -218,16 +218,13 @@ export function strengthModel(state) {
   return model;
 }
 function buildModel(state) {
-  const sessions = countedByDate(state.sessions), records = allRecords(state);
-  const trained = sessions.map(session => ({ date: session.date, isPR: (records.get(session.id)?.size ?? 0) > 0 }));
+  const sessions = countedByDate(state.sessions);
   const count = archivedCount(state.archive) + sessions.length;
-  // 練滿兩次才有東西可以比，之前首頁維持原樣。
-  if (count < 2) return { visible: false };
   const weights = weightHistory(state), lines = strengthLines(sessions, state.archive, weights);
   const lifts = liftCurve(state, lines), mode = state.profile.growthMode ?? null;
   const view = mode === 'machine' ? 'own' : !lifts.missing.length ? 'total' : mode === 'barbell' || lifts.done.length ? 'partial' : 'quests';
   const curve = view === 'total' ? lifts.curve : growthCurve(growthLines(state, lines));
-  const model = { visible: true, view, mode, count, trained, curve, value: curve.at(-1)?.value ?? 0, lifts, bodyweight: weights.at(-1)?.value ?? null };
+  const model = { visible: true, view, mode, count, curve, value: curve.at(-1)?.value ?? 0, lifts, bodyweight: weights.at(-1)?.value ?? null };
   if (view === 'quests') model.quests = questProgress(state, sessions);
   if (view === 'own') {
     model.level = Math.floor(model.value / LEVEL_PERCENT + 1e-9) + 1;

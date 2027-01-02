@@ -13,10 +13,10 @@ import { liftState } from './strength-fixtures.mjs';
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.05, `${actual} ≠ ${expected}`);
 const today = '2026-12-31';
 
-test('練滿兩次才顯示；成長是各動作和自己第一次比的平均，退步時不往下掉', () => {
-  assert.equal(strengthModel(createState('2026-11-01')).visible, false);
+test('第一次打開就看得到三個解鎖任務；成長是各動作和自己第一次比的平均，退步時不往下掉', () => {
+  const fresh = strengthModel(createState('2026-11-01'));
+  assert.deepEqual([fresh.visible, fresh.view, fresh.quests.map(({ best, passed }) => [best, passed])], [true, 'quests', [[0, false], [0, false], [0, false]]]);
   assert.equal(growthCards({ visible: false }, today), '');
-  assert.equal(strengthModel(liftState([['2026-11-02', { 腿推: [100, 10] }]])).visible, false);
   const model = strengthModel(liftState([
     ['2026-11-02', { 腿推: [100, 10], 滑輪下拉: [30, 10] }],
     ['2026-11-09', { 腿推: [120, 10], 滑輪下拉: [30, 10] }],
@@ -163,8 +163,11 @@ test('段位名稱版本：門檻與進度不變，只換名稱、圖示與小�
   const standard = at(), cultivation = at('cultivation'), body = at('body');
   for (const { rank } of [cultivation, body]) assert.deepEqual({ ...rank, style: 'standard' }, standard.rank);
   assert.match(growthCards(standard, today), /高階[^]*growth-stars/);
-  assert.match(growthCards(cultivation, today), /rank-icon-4[^]*元嬰[^]*第三重．靈動[^]*下一重還差 11 kg[^]*growth-ends[^]*>靈動<[^]*>幻寂</);
+  assert.match(growthCards(cultivation, today), /rank-icon-4[^]*元嬰[^]*第三重．靈動[^]*EXP 22／33[^]*growth-ends[^]*>靈動<[^]*>幻寂</);
   assert.match(growthCards(body, today), /煉神[^]*第三重．凝意/);
+  // 三大項各自的推估 PR；11-09 之後滿 4 週，進步就不再寫「近 4 週」。
+  assert.match(growthCards(standard, '2026-12-01'), /上次 \+5[^]*深蹲<\/span><b>145<small>kg<\/small><\/b><em>近 4 週 \+5<[^]*臥推<\/span><b>90[^]*<em><\/em>/);
+  assert.doesNotMatch(growthCards(standard, '2026-12-20'), /近 4 週/);
   assert.doesNotMatch(growthCards(body, today), /barbell|growth-stars/);
   const state = createState('2026-11-01'), save = rankStyle => parseBackup(JSON.stringify({ ...state, profile: { ...state.profile, rankStyle } }));
   assert.equal(save('body').profile.rankStyle, 'body'); assert.equal(save('body').schemaVersion, state.schemaVersion);
@@ -184,7 +187,7 @@ test('段位表只列已達到的與下一段，更高的收成一行隱藏段�
 });
 
 test('進度條兩端是小境界：第五重右端寫下一個境界，全部練滿寫學無止境；境界可展開五個小境界', () => {
-  const thresholds = rankThresholds('male', 75), at = (rank, star, left = 5) => ({ visible: true, view: 'total', value: 1, count: 2, trained: [], curve: [{ date: today, value: 1 }], rank: { rank, star, part: 1, left, style: 'cultivation', thresholds, sex: 'male', bodyweight: 75, from: thresholds[rank - 1], to: thresholds[rank] } });
+  const thresholds = rankThresholds('male', 75), at = (rank, star, left = 5) => ({ visible: true, view: 'total', value: 1, count: 2, trained: [], curve: [{ date: today, value: 1 }], lifts: { records: [] }, rank: { rank, star, part: 1, left, style: 'cultivation', thresholds, sex: 'male', bodyweight: 75, from: thresholds[rank - 1], to: thresholds[rank] } });
   const ends = (...args) => growthCards(at(...args), today).match(/growth-ends">(.*?)<\/span><\/span>/)[1].replace(/<[^>]*>/g, '|');
   assert.match(ends(4, 5), /^\|純陽\|+化神$/);
   assert.match(ends(8, 4), /不朽\|+永恆$/);

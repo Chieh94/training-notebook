@@ -20,8 +20,8 @@ export const appStrings = {
   "紀錄": ["Records","記録"],
   "換訓練日": ["Change day","日を変更"],
   "{names} 等 {count} 個動作": ["{names} · {count} exercises","{names} ほか全{count}種目"],
-  "程度進度": ["Level progress","レベル進度"],
-  "境界進度": ["Realm progress","境界進度"],
+  "上次 +{gain}": ["Last time +{gain}","前回 +{gain}"],
+  "近 4 週 +{gain}": ["+{gain} in 4 wk","4週で +{gain}"],
   "每週訓練天數": ["Training days per week","週のトレーニング日数"],
   "要編輯的訓練日": ["Training day to edit","編集するトレーニング日"],
   "課表工具": ["Plan tools","ツール"],
@@ -435,10 +435,10 @@ export const appStrings = {
   "月份": ["Month", "月"],
   "訓練日": ["Training day", "トレーニング日"],
   "{count} 次": ["{count} workouts", "{count} 回"],
-  // 首頁的力量成長與累積訓練
+  // 首頁的升級路線與段位
   "力量成長": ["Strength", "筋力の伸び"],
   "三大項總和": ["Big three", "BIG3"],
-  "累積訓練": ["Workouts", "累計"],
+  "升級路線": ["Upgrade path","昇級ルート"],
   "有練": ["Trained", "実施"],
   "破紀錄": ["PR", "自己ベスト"],
   "今天": ["Today", "今日"],
