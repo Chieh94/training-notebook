@@ -1508,7 +1508,7 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 .chart-staged .target-row + .target-row { margin-top: 8px; }
 
 /* 徽章、成就頁與訓練結算畫面（討論紀錄_278）。 */
-.medal { --medal: #c3c9c0; display: block; width: 48px; flex: none; }
+.medal { --medal: #1c2220; display: block; width: 48px; flex: none; }
 .medal :is(.face, .ribbon, .cut) { fill: var(--medal); }
 .medal .ribbon { filter: brightness(.72); }
 .medal .rim { fill: none; stroke: #ffffff88; stroke-width: 1.3; }
@@ -1521,7 +1521,12 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 .medal-5 { --medal: #7a52ab; }
 .medal-hidden { --medal: #26302b; }
 .medal-hidden .rim { stroke: #f0c64a; stroke-width: 2.4; }
-html[data-theme=dark] .medal-0 { --medal: #3a433d; }
+/* 還沒解鎖：黑底、暗色圖案、沒有緞帶。 */
+.medal-0 .rim { stroke: #ffffff2e; }
+.medal-0 .f { fill: #8d9791; }
+.medal-0 .s { stroke: #8d9791; }
+html[data-theme=dark] .medal-0 { --medal: #050706; }
+html[data-theme=dark] .medal-0 .face { stroke: #3d4741; stroke-width: 1; }
 html[data-theme=dark] .medal-hidden { --medal: #37453d; }
 .achievements h2 { margin: 16px 2px 8px; }
 .achievements h2 span { color: var(--muted); font-weight: 600; }
@@ -1536,7 +1541,9 @@ html[data-theme=dark] .medal-hidden { --medal: #37453d; }
 .achievement-list .unknown { color: var(--muted); }
 .achievement-detail { display: grid; justify-items: center; }
 .achievement-detail .medal { width: 92px; }
-.achievement-detail h2 { margin: 6px 0 10px; }
+.achievement-detail h2 { margin: 6px 0 10px; text-align: center; }
+/* 關閉鈕不佔位置，徽章才會在正中間。 */
+dialog:has(> .achievement-detail) > .close { position: absolute; top: 25px; right: 25px; float: none; }
 .achievement-tiers { margin: 0; padding: 0; list-style: none; }
 .achievement-tiers li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 52px; border-top: 1px solid var(--line); }
 .achievement-tiers .medal { width: 34px; }

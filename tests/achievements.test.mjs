@@ -44,7 +44,7 @@ test('九種各五級加二十五個隱藏成就共七十枚，名稱與條件�
   assert.ok(HIDDEN.some(({ id, name }) => id === 'valentine' && name === '肌肉才是真愛'));
   assert.ok(ACTIONS.every(id => HIDDEN.some(entry => entry.id === id)));
   for (const { name, rule } of HIDDEN) assert.ok(achievementStrings[name] && achievementStrings[rule], name);
-  for (const { name, goal } of FAMILIES) for (const key of [name, goal]) assert.ok(dictionaries.en[key] && dictionaries.ja[key], key);
+  for (const { name, goal, rule } of FAMILIES) for (const key of [name, goal, rule]) assert.ok(dictionaries.en[key] && dictionaries.ja[key], key);
 });
 
 test('訓練次數的徽章寫達成那天的日期；沒有紀錄時是 0 枚，下一枚從訓練次數開始', () => {
@@ -85,7 +85,7 @@ test('P531 一樣難或更難的變體算三大項，六角槓與高腳杯不算
   const light = liftState(days([0], { 低背槓深蹲: [70, 1] }));
   assert.equal(row(model(body(light, 100)), 'squat').level, 0);
   const woman = row(model(body(light, 100, 'female')), 'squat');
-  assert.deepEqual([woman.level, woman.left], [1, 18]);
+  assert.deepEqual([woman.level, woman.left, woman.scale], [1, 18, .7]);
   const unknown = model(light);
   assert.deepEqual([row(unknown, 'squat').value, unknown.needsWeight], [0, true]);
 });

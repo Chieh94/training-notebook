@@ -11,17 +11,18 @@ import { dumbbellDisplayWeight } from './plates.mjs';
 import { strengthOf, weightHistory, weightOn } from './strength.mjs';
 import { groupMembership, isMainRow, isReplaced, isSwapped } from './training-groups.mjs';
 
-// 每種五級。倍數是推估 PR ÷ 當天體重；女性的倍數乘 0.7。
+// 每種五級。倍數是推估 PR ÷ 當天體重；女性的倍數乘 0.7（畫面用 scale 換回實際倍數）。
+// rule 是解鎖方法。
 export const FAMILIES = [
-  { id: 'streak', name: '連續達標', goal: '{count} 週', tiers: [4, 8, 12, 26, 52] },
-  { id: 'count', name: '訓練次數', goal: '{count} 次', tiers: [10, 50, 100, 200, 400] },
-  { id: 'pr', name: '破紀錄', goal: '{count} 次', tiers: [1, 10, 25, 50, 100] },
-  { id: 'full', name: '整份做完', goal: '{count} 次', tiers: [1, 10, 25, 50, 100] },
-  { id: 'squat', name: '深蹲', goal: '體重 {count} 倍', tiers: [1, 1.25, 1.5, 1.75, 2], ratio: true },
-  { id: 'bench', name: '臥推', goal: '體重 {count} 倍', tiers: [.5, .75, 1, 1.25, 1.5], ratio: true },
-  { id: 'deadlift', name: 'growth.deadlift', goal: '體重 {count} 倍', tiers: [1.25, 1.5, 1.75, 2, 2.5], ratio: true },
-  { id: 'pullup', name: 'achievement.pullup', goal: '單組 {count} 下', tiers: [1, 5, 10, 15, 20] },
-  { id: 'target', name: '達成目標', goal: '{count} 個', tiers: [1, 3, 5, 10, 20] },
+  { id: 'streak', name: '連續達標', goal: '{count} 週', rule: '每週練滿課表的天數，做到 {count} 週', tiers: [4, 8, 12, 26, 52] },
+  { id: 'count', name: '訓練次數', goal: '{count} 次', rule: '完成 {count} 次訓練', tiers: [10, 50, 100, 200, 400] },
+  { id: 'pr', name: '破紀錄', goal: '{count} 次', rule: '在 {count} 次訓練中破紀錄', tiers: [1, 10, 25, 50, 100] },
+  { id: 'full', name: '整份做完', goal: '{count} 次', rule: '整份課表每組做完 {count} 次', tiers: [1, 10, 25, 50, 100] },
+  { id: 'squat', name: '深蹲', goal: '體重 {count} 倍', rule: '推估 PR 達到體重 {count} 倍', tiers: [1, 1.25, 1.5, 1.75, 2], ratio: true },
+  { id: 'bench', name: '臥推', goal: '體重 {count} 倍', rule: '推估 PR 達到體重 {count} 倍', tiers: [.5, .75, 1, 1.25, 1.5], ratio: true },
+  { id: 'deadlift', name: 'growth.deadlift', goal: '體重 {count} 倍', rule: '推估 PR 達到體重 {count} 倍', tiers: [1.25, 1.5, 1.75, 2, 2.5], ratio: true },
+  { id: 'pullup', name: 'achievement.pullup', goal: '單組 {count} 下', rule: '不用輔助，單組做到 {count} 下', tiers: [1, 5, 10, 15, 20] },
+  { id: 'target', name: '達成目標', goal: '{count} 個', rule: '達成 {count} 個自己設的動作目標', tiers: [1, 3, 5, 10, 20] },
 ];
 export const HIDDEN = [
   ['superset', '一次搞定兩件事', '第一次完成超級組'],
@@ -233,7 +234,7 @@ function build(state, today, extra) {
   const rows = FAMILIES.map(family => {
     const dates = family.tiers.map((_, index) => earned.get(tierId(family.id, index + 1)) ?? null);
     const level = dates.findLastIndex(Boolean) + 1, goal = family.tiers[level] ?? null, amount = value[family.id];
-    return { ...family, dates, level, next: goal, value: amount, part: goal === null ? 1 : Math.min(1, amount / goal),
+    return { ...family, scale: family.ratio ? factor : 1, dates, level, next: goal, value: amount, part: goal === null ? 1 : Math.min(1, amount / goal),
       left: family.ratio && goal !== null && weight && amount ? Math.max(1, Math.ceil((goal - amount) * factor * weight)) : null };
   });
   const hidden = HIDDEN.filter(({ id }) => earned.has(id)).map(entry => ({ ...entry, date: earned.get(entry.id) })).sort((a, b) => b.date.localeCompare(a.date));

@@ -49,13 +49,15 @@ const ICONS = {
 const EDGE = Array.from({ length: 48 }, (_, index) => { const angle = index * Math.PI / 24, radius = index % 2 ? 28.2 : 31.3; return `${(32 + radius * Math.sin(angle)).toFixed(1)} ${(32 - radius * Math.cos(angle)).toFixed(1)}`; }).join('L');
 // tier 1–5 是銅銀金綠紫，hidden 是隱藏成就，0 是還沒拿到。
 const medal = (icon, tier) => `<svg class="medal medal-${tier}" viewBox="0 0 64 74" aria-hidden="true">${tier ? '<path class="ribbon" d="M20 50l-5 22 9-4 6 5 2-15 2 15 6-5 9 4-5-22z"/>' : ''}<path class="face" d="M${EDGE}Z"/><circle class="rim" cx="32" cy="32" r="24.5"/><g transform="translate(5.8 5.8) scale(.82)">${ICONS[icon]}</g></svg>`;
-const goalText = (row, tier) => t(row.goal, { count: tier });
-const amountText = row => row.ratio ? String(Math.floor(row.value * 100 + 1e-6) / 100) : row.next === null ? String(row.value) : `${row.value}／${row.next}`;
+const tierCount = (row, tier) => Math.round(tier * row.scale * 1000) / 1000;
+const goalText = (row, tier) => t(row.goal, { count: tierCount(row, tier) });
+const ruleText = (row, tier) => t(row.rule, { count: tierCount(row, tier) });
+const amountText = row => row.ratio ? String(Math.floor(row.value * row.scale * 100 + 1e-6) / 100) : row.next === null ? String(row.value) : `${row.value}／${row.next}`;
 
 export const achievementTitle = model => `${t('nav.achievements')} ${model.count}／${TOTAL}`;
 export function achievementsPage(model) {
   const rows = model.rows.map(row => `<li><button type="button" data-action="achievement" data-id="${row.id}" aria-haspopup="dialog">${medal(row.id, row.level)}
-    <span class="achievement-name"><strong>${t(row.name)}</strong><small>${row.next === null ? t('五級都拿到了') : t('下一枚 {goal}', { goal: goalText(row, row.next) })}</small>${bar(row.part)}</span><span class="achievement-side">${amountText(row)}</span></button></li>`).join('');
+    <span class="achievement-name"><strong>${t(row.name)}</strong><small>${row.next === null ? t('五級都拿到了') : row.level ? t('下一枚：{rule}', { rule: ruleText(row, row.next) }) : ruleText(row, row.next)}</small>${bar(row.part)}</span><span class="achievement-side">${amountText(row)}</span></button></li>`).join('');
   const found = model.hidden.map(entry => `<li><div>${medal(entry.id, 'hidden')}<span class="achievement-name"><strong>${t(entry.name)}</strong><small>${t(entry.rule)}</small></span><span class="achievement-side">${esc(formatDate(entry.date, { short: true }))}</span></div></li>`).join('');
   const left = HIDDEN.length - model.hidden.length;
   return `<section class="achievements"><ul class="achievement-list">${rows}</ul>
