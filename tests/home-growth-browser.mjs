@@ -278,7 +278,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-ranks .current summary'); assert.equal(await count('.growth-ranks details[open]'), 0);
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
-    assert.match(await text('.growth-rank'), /^氣血煉體[\s\S]*EXP 9／32 kg[\s\S]*通明\s*盛神$/);
+    assert.match(await text('.growth-rank'), /^淬骨鍛肌[\s\S]*EXP 9／32 kg[\s\S]*通明\s*盛神$/);
     await screenshot('style-body-home.png');
     await page.reload(); await waitFor("document.querySelector('.growth-path .rank-icon-4')"); await idle();
     // 升一重：在卡片上播，結束後文字是新的一重。
@@ -289,7 +289,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-open'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));
-    assert.match(await text('.growth-rank'), /玄元煉氣[^]*EXP MAX[^]*學無止境$/); await screenshot('style-full.png');
+    assert.match(await text('.growth-rank'), /苦修不輟[^]*EXP MAX[^]*學無止境$/); await screenshot('style-full.png');
     await click('.growth-open'); assert.equal((await text('.growth-ranks')).match(/圓滿大成/g).length, 8, '全部練滿'); await screenshot('style-full-table.png'); await click('[data-action=close-dialog]'); await closed();
     for (const style of ['cultivation', 'body']) {
       const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
@@ -300,7 +300,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
       await narrow(async lang => {
         await pageFits(`${style} ${lang}`); assert.deepEqual(await clipped('.home-growth'), [], `${style} ${lang}`);
         assert.deepEqual(await pathOverlaps(), [], `${style} ${lang}`);
-        assert.match(await text('.growth-rank'), style === 'body' ? /氣血煉體[^]*叩闕\s*抱樸$/ : /玄元煉氣[^]*玉璞\s*渡劫$/, `${lang} 名稱維持中文`);
+        assert.match(await text('.growth-rank'), style === 'body' ? /淬骨鍛肌[^]*叩闕\s*抱樸$/ : /苦修不輟[^]*玉璞\s*渡劫$/, `${lang} 名稱維持中文`);
         await screenshot(`style-${style}-home-${lang}.png`);
         await click('.growth-open'); await click('.growth-ranks .current summary'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
         assert.ok(await evaluate("[...document.querySelectorAll('.growth-ranks details[open] b, .growth-ranks .current small')].every(node => node.getBoundingClientRect().right <= (node.closest('strong') ?? node).nextElementSibling.getBoundingClientRect().left)"), `小境界不蓋到重量 ${style} ${lang}`);
