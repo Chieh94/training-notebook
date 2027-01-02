@@ -1245,21 +1245,26 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-pill::after { content: ''; position: absolute; inset: -8px 0; }
 .home-growth text { font-size: 12px; fill: var(--muted); }
 .barbell { display: block; width: 100%; }
-.growth-part { display: flex; flex: .34 0 auto; flex-direction: column; justify-content: space-between; gap: var(--home-gap); margin-top: 8px; border-top: 1px solid var(--line); padding-top: var(--home-gap); }
-/* 升級路線：--node 是一般節點的直徑，目前位置再大一些；線畫在節點下面。 */
-.growth-path { --node: clamp(34px, calc(18 * var(--vw) - 21px), 54px); isolation: isolate; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; padding: 7px 0 0; list-style: none; text-align: center; }
-.growth-path li { position: relative; display: grid; grid-template-rows: calc(var(--node) * 1.3) auto; gap: 11px; place-items: center; align-content: start; color: var(--muted); font-size: .84rem; line-height: 1.2; }
-.growth-path li + li::before { content: ''; position: absolute; z-index: -1; top: calc(var(--node) * .65 - 2px); left: -50%; width: 100%; height: 4px; background: var(--line); }
-.growth-path .passed + :is(.passed, .now)::before { background: var(--gold); }
-.growth-path i { display: grid; place-items: center; width: var(--node); height: var(--node); border-radius: 50%; background: var(--card); font-style: normal; }
-.growth-path .now i { width: calc(var(--node) * 1.3); height: calc(var(--node) * 1.3); box-shadow: 0 0 0 3px var(--card), 0 0 0 6px var(--gold); }
-.growth-path .now { color: var(--ink); font-weight: 800; }
-.growth-path .next .rank-icon { opacity: .45; }
+.growth-part { display: flex; flex: .5 0 auto; flex-direction: column; justify-content: space-between; gap: var(--home-gap); margin-bottom: var(--home-gap); }
+/* 升級路線：--node 是目前位置的直徑，其他節點較小；連線畫在節點下面。 */
+.growth-path { --node: clamp(40px, calc(13 * var(--vw)), 56px); --done: #4f8a5d; isolation: isolate; display: flex; margin: 0; padding: 0; list-style: none; text-align: center; }
+.growth-path li { position: relative; display: grid; flex: 1 1 0; grid-template-rows: var(--node) auto auto; row-gap: 3px; place-items: center; align-content: start; min-width: 0; color: var(--muted); font-size: .84rem; line-height: 1.25; }
+.growth-path .now + .next { flex-grow: 1.6; }
+.growth-path .now { flex-grow: 1.6; color: var(--ink); font-weight: 800; }
+.growth-path li:not(:first-child)::before, .growth-path li:not(.now):not(:last-child)::after { content: ''; position: absolute; z-index: -2; top: calc(var(--node) / 2 - 3px); left: 0; width: 50%; height: 6px; background: var(--line); }
+.growth-path li:not(.now):not(:last-child)::after { left: 50%; }
+.growth-path li.passed:not(:first-child)::before, .growth-path li.passed:not(:last-child)::after, .growth-path li.now:not(:first-child)::before { background: var(--done); }
+/* 到下一段的連線：從目前位置的中心到下一格的中心。 */
+.growth-path .growth-bar { position: absolute; z-index: -1; top: calc(var(--node) / 2 - 3px); left: 50%; width: 100%; height: 6px; border-radius: 0; background: var(--line); }
+.growth-path .growth-bar rect { fill: var(--done); }
+.growth-path i { display: grid; place-items: center; width: 28px; height: 28px; border: 3px solid var(--done); border-radius: 50%; background: var(--card); }
+.growth-path .passed i { background: var(--done); }
+.growth-path .now i { width: var(--node); height: var(--node); border-width: 5px; background: #fff; }
 .growth-path .locked i { border: 2px dashed #b3beb5; }
-.growth-path .rank-lock { width: 20px; }
-.growth-path i b { display: grid; place-items: center; width: 100%; height: 100%; border: 2px solid var(--line); border-radius: 50%; font-size: 1.1rem; }
-.growth-path :is(.passed, .now) b { border-color: var(--gold); background: var(--gold); color: #2b2208; }
-/* 英文名稱較長，走過的段位只留圖示，字才不會疊在一起。 */
+.growth-path .rank-lock { width: 13px; }
+.growth-path small { color: #8a5f00; font-size: .76rem; font-weight: 750; white-space: nowrap; }
+.path-check { width: 18px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+/* 英文名稱較長，走過的段位只留打勾，字才不會疊在一起。 */
 :lang(en) .growth-path .passed span { display: none; }
 :lang(en) .growth-path li { font-size: min(.72rem, calc(3 * var(--vw))); }
 .growth-note { margin: 0; color: var(--muted); font-size: .88rem; }
@@ -1340,9 +1345,9 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-ranks i { color: #d9a520; font-style: normal; }
 #rank-up { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: radial-gradient(circle at 50% 38%, #3b7a5f, #173a2c 65%); color: #fff; }
 .growth-stage { font-size: .92rem; font-weight: 600; white-space: nowrap; }
-.growth-rank.no-art { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-.growth-rank.no-art .growth-rank-name strong { font-size: 1.8rem; letter-spacing: .06em; }
-.growth-rank.no-art .growth-stage { font-size: 1rem; }
+.growth-rank.with-icon { grid-template-columns: clamp(52px, calc(17 * var(--vw)), 72px) minmax(0, 1fr); }
+.growth-rank.with-icon .growth-rank-name strong { letter-spacing: .06em; }
+.growth-rank.with-icon .growth-stage { font-size: 1rem; }
 /* 小境界放在名稱與箭頭之間的正中間。 */
 .growth-ranks.with-icon > li { display: block; padding: 0; }
 .growth-ranks summary { display: grid; grid-template-columns: 36px minmax(0, 1fr) max-content 16px 12px; gap: 7px; align-items: center; min-height: 54px; padding: 5px 10px; border-radius: 12px; cursor: pointer; list-style: none; }
@@ -1458,7 +1463,7 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 :where(html[data-theme=dark]) .chart-target.reached text {fill:#9fd6aa}
 :where(html[data-theme=dark]) .chart-past-target line {stroke:#55785d}
 :where(html[data-theme=dark]) .chart-past-target text {fill:#8fb898}
-:where(html[data-theme=dark]) :is(.growth-row, .growth-stats) em {color:#e0b53f}
+:where(html[data-theme=dark]) :is(.growth-row em, .growth-stats em, .growth-path small) {color:#e0b53f}
 :where(html[data-theme=dark]) .chart-right .chart-point:hover .chart-dot, :where(html[data-theme=dark]) .chart-right .chart-point:focus-visible .chart-dot {fill:#e0a876}
 :where(html[data-theme=dark]) .google-button, :where(html[data-theme=dark]) .google-button:hover {background:#131314;border-color:#8e918f;color:#e3e3e3}
 

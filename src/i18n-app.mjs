@@ -438,6 +438,7 @@ export const appStrings = {
   // 首頁的升級路線與段位
   "力量成長": ["Strength", "筋力の伸び"],
   "三大項總和": ["Big three", "BIG3"],
+  "還差 {weight} kg": ["{weight} kg to go","あと {weight} kg"],
   "升級路線": ["Upgrade path","昇級ルート"],
   "有練": ["Trained", "実施"],
   "破紀錄": ["PR", "自己ベスト"],

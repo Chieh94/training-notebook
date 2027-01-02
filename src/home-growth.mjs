@@ -1,4 +1,4 @@
-// 首頁下方的成長面板（上面升級路線，下面是段位、經驗條與三大項數值），以及訓練方式、性別與體重、段位表與升級動畫。
+// 首頁下方的成長面板（段位、經驗條與三大項數值，最下面是升級路線），以及訓練方式、性別與體重、段位表與升級動畫。
 // 正式版的內容安全政策不收 style 屬性，長度一律用 SVG 屬性畫。
 import { addDays } from './core.mjs';
 import { esc, getLanguage, t } from './i18n.mjs';
@@ -83,24 +83,27 @@ function rankPart(model, today) {
   const { rank, curve } = model, button = pill(sexLabel(model), 'growth-body');
   if (!rank) return `${partHead('程度', button)}${liftStats(model, today)}`;
   const { style, from, to, left } = rank, standard = style === 'standard', total = curve.at(-1).value, last = curve.at(-2)?.value ?? total, gain = Math.round(total - last);
-  return `<div class="growth-rank${standard ? '' : ' no-art'}"><button type="button" class="growth-open" data-action="growth-ranks" aria-label="${worded(style, '程度', '境界')} ${esc(named(style, rank.rank))}"></button>
-      ${standard ? barbell(rank.rank) : ''}<div class="growth-rank-name"><strong${chinese(style)}>${named(style, rank.rank)}</strong>${button}</div>${progress(style, rank.rank, rank.star)}
+  return `<div class="growth-rank${standard ? '' : ' with-icon'}"><button type="button" class="growth-open" data-action="growth-ranks" aria-label="${worded(style, '程度', '境界')} ${esc(named(style, rank.rank))}"></button>
+      ${rankArt(style, rank.rank)}<div class="growth-rank-name"><strong${chinese(style)}>${named(style, rank.rank)}</strong>${button}</div>${progress(style, rank.rank, rank.star)}
       <div class="growth-next rank-${rank.rank}"><div class="growth-row"><b class="growth-exp">${expText(rank)}</b><em>${gain > 0 ? t('上次 +{gain}', { gain }) : ''}</em></div>
         ${bar(rank.part, '', left === null ? 1 : Math.min(rank.part, Math.max(0, (last - from) / (to - from))))}${standard ? '' : `<span class="growth-ends">${starEnds(rank.rank, rank.star, style)}</span>`}</div></div>
     ${liftStats(model, today)}`;
 }
 
 const LOCK = '<svg class="rank-lock" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 9V6.5a4 4 0 0 1 8 0V9" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="9" width="12" height="8.5" rx="2" fill="currentColor"/></svg>';
-// 標準版的路線節點是一片槓片，顏色和段位相同。
-const plate = rank => `<svg class="rank-icon rank-icon-${rank}" viewBox="0 0 64 64" aria-hidden="true"><circle class="disc" cx="32" cy="32" r="30.5"/><circle class="s" cx="32" cy="32" r="20" stroke-width="2.6"/><circle class="f" cx="32" cy="32" r="6.5"/></svg>`;
-// 升級路線：目前位置前後各兩格。段位只看得到下一段，更後面的上鎖（P505）；還沒進三大項時第一格就是下一段。
-function upgradePath({ view, rank, level }) {
+const CHECK = '<svg class="path-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.5 4.5 8.5-9.5"/></svg>';
+// 升級路線：走過的綠色打勾，目前位置是比較大的白色節點，前後各兩格。
+// 段位只看得到下一段，更後面的上鎖（P505）；還沒進三大項時第一格就是下一段。
+function upgradePath({ view, rank, level, levelPart, value }) {
   const own = view === 'own', now = own ? level : rank?.rank ?? 0, style = rank?.style ?? 'standard';
   const first = Math.max(1, own ? now - 2 : Math.min(now - 2, TOP_RANK - 4));
+  const [start, goal] = rank ? rank.thresholds.slice(now - 1, now + 1) : [], part = own ? levelPart : (value - start) / (goal - start);
   const nodes = Array.from({ length: 5 }, (_, index) => first + index).map(place => {
-    const locked = !own && place > now + 1, art = locked ? LOCK : own ? `<b>${place}</b>` : style === 'standard' ? plate(place) : rankIcon(style, place);
-    const name = locked ? '？？？' : own ? `Lv.${place}` : named(style, place);
-    return `<li class="${place === now ? 'now' : place < now ? 'passed' : locked ? 'locked' : 'next'}"${place === now ? ' aria-current="step"' : ''}><i>${art}</i><span${locked || own ? '' : chinese(style)}>${name}</span></li>`;
+    const locked = !own && place > now + 1, state = place === now ? 'now' : place < now ? 'passed' : locked ? 'locked' : 'next';
+    const name = locked ? '？？？' : own ? `Lv.${place}` : named(style, place), gap = state === 'next' && goal ? `<small>${t('還差 {weight} kg', { weight: Math.ceil(goal - value) })}</small>` : '';
+    // 到下一段的連線頭尾被節點蓋住，進度只畫在看得到的中間那一段。
+    const line = state === 'now' && (own || goal) ? bar(.33 + .47 * Math.min(1, Math.max(0, part))) : '';
+    return `<li class="${state}"${state === 'now' ? ' aria-current="step"' : ''}>${line}<i>${locked ? LOCK : state === 'passed' ? CHECK : ''}</i><span${locked || own ? '' : chinese(style)}>${name}</span>${gap}</li>`;
   }).join('');
   return `<ol class="growth-path" aria-label="${t('升級路線')}">${nodes}</ol>`;
 }
@@ -110,7 +113,7 @@ export function growthCards(model, today) {
   // 還沒有能推估的動作（例如只做徒手）又選了維持器械訓練時，沒有進度可看。
   if (!model.visible || model.view === 'own' && !model.curve.length) return '';
   const part = { quests: questList, own: ownLevel, partial: liftList, total: rankPart }[model.view](model, today);
-  return `<div class="home-growth"><section class="card growth-card">${upgradePath(model)}<div class="growth-part">${part}</div></section></div>`;
+  return `<div class="home-growth"><section class="card growth-card"><div class="growth-part">${part}</div>${upgradePath(model)}</section></div>`;
 }
 
 // 結算畫面用的一格：這次訓練讓段位、級數或解鎖進度前進多少。
