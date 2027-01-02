@@ -52,12 +52,12 @@ const medal = (icon, tier) => `<svg class="medal medal-${tier}" viewBox="0 0 64 
 const tierCount = (row, tier) => Math.round(tier * row.scale * 1000) / 1000;
 const goalText = (row, tier) => t(row.goal, { count: tierCount(row, tier) });
 const ruleText = (row, tier) => t(row.rule, { count: tierCount(row, tier) });
-const amountText = row => row.ratio ? String(Math.floor(row.value * row.scale * 100 + 1e-6) / 100) : row.next === null ? String(row.value) : `${row.value}／${row.next}`;
+const amountText = row => [row.ratio ? Math.floor(row.value * row.scale * 100 + 1e-6) / 100 : row.value, ...row.next === null ? [] : [tierCount(row, row.next)]].join('／');
 
 export const achievementTitle = model => `${t('nav.achievements')} ${model.count}／${TOTAL}`;
 export function achievementsPage(model) {
   const rows = model.rows.map(row => `<li><button type="button" data-action="achievement" data-id="${row.id}" aria-haspopup="dialog">${medal(row.id, row.level)}
-    <span class="achievement-name"><strong>${t(row.name)}</strong><small>${row.next === null ? t('五級都拿到了') : row.level ? t('下一枚：{rule}', { rule: ruleText(row, row.next) }) : ruleText(row, row.next)}</small>${bar(row.part)}</span><span class="achievement-side">${amountText(row)}</span></button></li>`).join('');
+    <span class="achievement-name"><strong>${t(row.name)}</strong>${bar(row.part)}</span><span class="achievement-side">${amountText(row)}</span></button></li>`).join('');
   const found = model.hidden.map(entry => `<li><div>${medal(entry.id, 'hidden')}<span class="achievement-name"><strong>${t(entry.name)}</strong><small>${t(entry.rule)}</small></span><span class="achievement-side">${esc(formatDate(entry.date, { short: true }))}</span></div></li>`).join('');
   const left = HIDDEN.length - model.hidden.length;
   return `<section class="achievements"><ul class="achievement-list">${rows}</ul>
@@ -67,7 +67,7 @@ export function achievementDialog(model, id) {
   const row = model.rows.find(entry => entry.id === id);
   const left = row.left ? t('還差 {weight} kg', { weight: row.left }) : row.ratio && model.needsWeight ? t('先填體重') : row.ratio ? '' : amountText(row);
   return `<div class="achievement-detail">${medal(id, row.level)}<h2 id="exercise-dialog-title">${t(row.name)}</h2></div><ol class="achievement-tiers">${row.tiers.map((tier, index) =>
-    `<li class="${row.dates[index] ? '' : 'ahead'}">${medal(id, row.dates[index] ? index + 1 : 0)}<b>${goalText(row, tier)}</b><span>${row.dates[index] ? esc(formatDate(row.dates[index])) : index === row.level ? left : ''}</span></li>`).join('')}</ol>`;
+    `<li class="${row.dates[index] ? '' : 'ahead'}">${medal(id, row.dates[index] ? index + 1 : 0)}<b>${ruleText(row, tier)}</b><span>${row.dates[index] ? esc(formatDate(row.dates[index])) : index === row.level ? left : ''}</span></li>`).join('')}</ol>`;
 }
 
 const DOTS = 7;

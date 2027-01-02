@@ -69,7 +69,7 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
 
   await check('成就頁：標題寫已拿到幾枚，每一列一樣高，點開看五級日期；隱藏成就只列拿到的', () => fresh(async () => {
     await load(await inProgress(62.5)); await tab('achievements');
-    assert.match(await text('#page-title'), /^成就 \d+／70$/);
+    assert.match(await text('#page-title'), /^成就 \d+／34$/);
     assert.equal(await count('.achievement-list:first-child li'), 9);
     const heights = await evaluate("[...document.querySelectorAll('.achievement-list li > *')].map(row => Math.round(row.getBoundingClientRect().height))");
     assert.equal(new Set(heights).size, 1, String(heights));
@@ -77,14 +77,15 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     assert.match(await text('.unknown'), new RegExp(`還有 ${25 - found} 個隱藏成就\\s*拿到才會揭曉`));
     assert.match(await text('.achievements'), /開工大吉/);
     assert.doesNotMatch(await text('.achievements'), /肌肉才是真愛/);
-    // 第 280 輪：還沒拿到的也看得到解鎖方法，徽章是黑底。
-    assert.match(await text('.achievements'), /單組做到 1 下[\s\S]*達成 1 個自己設的動作目標/);
-    assert.match(await text('[data-action=achievement][data-id=bench]'), /下一枚：推估 PR 達到體重 1 倍/);
+    // 第 281 輪：一般成就不放灰字，點開才看條件；隱藏成就保留說明。徽章是黑底。
+    assert.equal(await count('.achievement-list:first-child small'), 0);
+    assert.equal(await count('.achievement-list:last-child small'), found + 1);
+    assert.match(await text('[data-action=achievement][data-id=bench]'), /臥推\s*0\.\d+／1$/);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-id=target] .medal-0 .face')).fill"), 'rgb(28, 34, 32)');
     await screenshot('achievements.png');
     await click('[data-action=achievement][data-id=bench]');
     assert.equal(await count('.achievement-tiers li'), 5);
-    assert.match(await text('.achievement-tiers'), /體重 0\.5 倍\s*\d{4}-\d\d-\d\d[\s\S]*體重 1 倍\s*還差 \d+ kg/);
+    assert.match(await text('.achievement-tiers'), /推估 PR 體重 0\.5 倍\s*\d{4}-\d\d-\d\d[\s\S]*體重 1 倍\s*還差 \d+ kg/);
     assert.equal(await evaluate("(box => [...document.querySelectorAll('.achievement-detail > *')].every(node => { const part = node.getBoundingClientRect(); return Math.abs(part.left + part.right - box.left - box.right) < 2; }))(document.querySelector('#exercise-dialog').getBoundingClientRect())"), true, '徽章與名稱置中');
     assert.equal(await count('#exercise-dialog .hint'), 0);
     await screenshot('achievement-detail.png');

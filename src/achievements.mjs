@@ -14,15 +14,15 @@ import { groupMembership, isMainRow, isReplaced, isSwapped } from './training-gr
 // 每種五級。倍數是推估 PR ÷ 當天體重；女性的倍數乘 0.7（畫面用 scale 換回實際倍數）。
 // rule 是解鎖方法。
 export const FAMILIES = [
-  { id: 'streak', name: '連續達標', goal: '{count} 週', rule: '每週練滿課表的天數，做到 {count} 週', tiers: [4, 8, 12, 26, 52] },
+  { id: 'streak', name: '連續達標', goal: '{count} 週', rule: '練滿課表天數 {count} 週', tiers: [4, 8, 12, 26, 52] },
   { id: 'count', name: '訓練次數', goal: '{count} 次', rule: '完成 {count} 次訓練', tiers: [10, 50, 100, 200, 400] },
-  { id: 'pr', name: '破紀錄', goal: '{count} 次', rule: '在 {count} 次訓練中破紀錄', tiers: [1, 10, 25, 50, 100] },
-  { id: 'full', name: '整份做完', goal: '{count} 次', rule: '整份課表每組做完 {count} 次', tiers: [1, 10, 25, 50, 100] },
-  { id: 'squat', name: '深蹲', goal: '體重 {count} 倍', rule: '推估 PR 達到體重 {count} 倍', tiers: [1, 1.25, 1.5, 1.75, 2], ratio: true },
-  { id: 'bench', name: '臥推', goal: '體重 {count} 倍', rule: '推估 PR 達到體重 {count} 倍', tiers: [.5, .75, 1, 1.25, 1.5], ratio: true },
-  { id: 'deadlift', name: 'growth.deadlift', goal: '體重 {count} 倍', rule: '推估 PR 達到體重 {count} 倍', tiers: [1.25, 1.5, 1.75, 2, 2.5], ratio: true },
-  { id: 'pullup', name: 'achievement.pullup', goal: '單組 {count} 下', rule: '不用輔助，單組做到 {count} 下', tiers: [1, 5, 10, 15, 20] },
-  { id: 'target', name: '達成目標', goal: '{count} 個', rule: '達成 {count} 個自己設的動作目標', tiers: [1, 3, 5, 10, 20] },
+  { id: 'pr', name: '破紀錄', goal: '{count} 次', rule: '{count} 次訓練破紀錄', tiers: [1, 10, 25, 50, 100] },
+  { id: 'full', name: '整份做完', goal: '{count} 次', rule: '每組都做完 {count} 次', tiers: [1, 10, 25, 50, 100] },
+  { id: 'squat', name: '深蹲', goal: '體重 {count} 倍', rule: '推估 PR 體重 {count} 倍', tiers: [1, 1.25, 1.5, 1.75, 2], ratio: true },
+  { id: 'bench', name: '臥推', goal: '體重 {count} 倍', rule: '推估 PR 體重 {count} 倍', tiers: [.5, .75, 1, 1.25, 1.5], ratio: true },
+  { id: 'deadlift', name: 'growth.deadlift', goal: '體重 {count} 倍', rule: '推估 PR 體重 {count} 倍', tiers: [1.25, 1.5, 1.75, 2, 2.5], ratio: true },
+  { id: 'pullup', name: 'achievement.pullup', goal: '單組 {count} 下', rule: '無輔助單組 {count} 下', tiers: [1, 5, 10, 15, 20] },
+  { id: 'target', name: '達成目標', goal: '{count} 個', rule: '達成 {count} 個動作目標', tiers: [1, 3, 5, 10, 20] },
 ];
 export const HIDDEN = [
   ['superset', '一次搞定兩件事', '第一次完成超級組'],
@@ -53,7 +53,8 @@ export const HIDDEN = [
 ].map(([id, name, rule]) => ({ id, name, rule }));
 export const ACTIONS = ['editor', 'plans', 'flag', 'ranks', 'undo', 'plates', 'ai', 'backup', 'dark'];
 const TIERS = 5;
-export const TOTAL = FAMILIES.length * TIERS + HIDDEN.length;
+// 一種算一個，不管有幾級（討論紀錄_281）。
+export const TOTAL = FAMILIES.length + HIDDEN.length;
 const tierId = (id, tier) => `${id}-${tier}`;
 const IDS = new Set([...FAMILIES.flatMap(({ id }) => Array.from({ length: TIERS }, (_, index) => tierId(id, index + 1))), ...HIDDEN.map(({ id }) => id)]);
 export const validDates = (dates, ids = IDS) => Object.entries(dates).every(([id, date]) => ids.has(id) && typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date));
@@ -238,7 +239,7 @@ function build(state, today, extra) {
       left: family.ratio && goal !== null && weight && amount ? Math.max(1, Math.ceil((goal - amount) * factor * weight)) : null };
   });
   const hidden = HIDDEN.filter(({ id }) => earned.has(id)).map(entry => ({ ...entry, date: earned.get(entry.id) })).sort((a, b) => b.date.localeCompare(a.date));
-  return { earned, rows, hidden, weeks: streak.weeks, count: [...earned.keys()].filter(id => IDS.has(id)).length, totals: { pr, full }, needsWeight: !weight };
+  return { earned, rows, hidden, weeks: streak.weeks, count: rows.filter(row => row.level).length + hidden.length, totals: { pr, full }, needsWeight: !weight };
 }
 
 let kept = null;

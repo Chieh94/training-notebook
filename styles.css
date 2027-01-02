@@ -1548,6 +1548,7 @@ dialog:has(> .achievement-detail) > .close { position: absolute; top: 25px; righ
 .achievement-tiers li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 52px; border-top: 1px solid var(--line); }
 .achievement-tiers .medal { width: 34px; }
 .achievement-tiers span { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.achievement-tiers b { font-size: .95rem; }
 .achievement-tiers .ahead b { color: var(--muted); font-weight: 600; }
 #flash.badge-flash { padding: 14px 22px 14px 16px; border: 1px solid #f0c64a88; background: #183b2c; color: #fff; }
 .badge-flash > .medal { --medal: #0e1512; display: inline-block; width: 46px; margin-inline-end: 14px; vertical-align: middle; }

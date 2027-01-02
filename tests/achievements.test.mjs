@@ -37,8 +37,8 @@ function train(state, date, change = {}, time = '12:00') {
   return saveSession(state, { ...session, ...change.session, ended: true });
 }
 
-test('九種各五級加二十五個隱藏成就共七十枚，名稱與條件都有英日文', () => {
-  assert.equal(TOTAL, 70);
+test('九種一般成就（各五級）加二十五個隱藏成就共三十四個，名稱與條件都有英日文', () => {
+  assert.equal(TOTAL, 34);
   assert.deepEqual(FAMILIES.map(({ tiers }) => tiers.length), Array(9).fill(5));
   assert.equal(HIDDEN.length, 25);
   assert.ok(HIDDEN.some(({ id, name }) => id === 'valentine' && name === '肌肉才是真愛'));
@@ -47,9 +47,12 @@ test('九種各五級加二十五個隱藏成就共七十枚，名稱與條件�
   for (const { name, goal, rule } of FAMILIES) for (const key of [name, goal, rule]) assert.ok(dictionaries.en[key] && dictionaries.ja[key], key);
 });
 
-test('訓練次數的徽章寫達成那天的日期；沒有紀錄時是 0 枚，下一枚從訓練次數開始', () => {
+test('訓練次數的徽章寫達成那天的日期；沒有紀錄時是 0 個；一種不管拿到幾級都算一個，下一枚從訓練次數開始', () => {
   const empty = model(createState(START));
   assert.deepEqual([empty.count, empty.hidden.length, empty.needsWeight], [0, 0, true]);
+  const many = model(body(liftState(days([0, 2, 4], { 硬舉: [180, 1] })), 75));
+  assert.ok(many.rows.some(({ level }) => level > 1));
+  assert.equal(many.count, many.rows.filter(({ level }) => level).length + many.hidden.length);
   const counted = row(model(liftState(days(Array.from({ length: 11 }, (_, index) => index * 2)))), 'count');
   assert.deepEqual([counted.level, counted.next, counted.value, counted.dates[0], counted.dates[1]], [1, 50, 11, addDays(START, 18), null]);
   assert.equal(nearest(model(liftState(days([0])))).next !== null, true);
