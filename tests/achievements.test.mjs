@@ -41,14 +41,14 @@ function train(state, date, change = {}, time = '12:00') {
 test('十八種五級成就、二十七個做一次就完成的、兩座獎盃共四十七個，名稱與條件都有英日文', () => {
   assert.equal(TOTAL, 47);
   assert.deepEqual(FAMILIES.map(({ tiers }) => tiers.length), Array(18).fill(5));
-  assert.deepEqual(['training', 'app'].map(group => ONCE.filter(entry => entry.group === group).length), [7, 20]);
+  assert.equal(ONCE.length, 27);
   assert.deepEqual(TROPHIES.map(({ name }) => name), ['煉體大成', '全知者']);
   const names = [...FAMILIES, ...ONCE, ...TROPHIES].map(({ name }) => name);
   assert.equal(new Set(names).size, TOTAL);
   for (const gone of ['早起的鳥兒有鐵吃', '月下獨舉', '好久不見，槓鈴', '不服地心引力', '詭祕之主']) assert.ok(!names.includes(gone), gone);
   for (const name of ['嚴守紀律', '一步一腳印', '突破自我', '按表操課', '動作之王', '吉力急推之力', 'The last man standing', '地心引力抓不住我', '頂天立地', '遇見羅馬尼亞', '帶你上月球', '有夠能撐', '太划了吧', '來去保加利亞', '均衡之道', '專精訓練', '日積月累']) assert.ok(names.includes(name), name);
   assert.equal(ONCE.find(({ id }) => id === 'valentine').rule, '2 月 14 日完成訓練');
-  assert.ok(ACTIONS.every(id => ONCE.some(entry => entry.id === id && entry.group === 'app')));
+  assert.ok(ACTIONS.every(id => ONCE.some(entry => entry.id === id)));
   for (const { name, rule } of [...ONCE, ...TROPHIES]) assert.ok(achievementStrings[name] && achievementStrings[rule], name);
   for (const { name, goal, rule, lift } of FAMILIES) for (const key of [name, goal, rule, lift].filter(Boolean)) assert.ok(dictionaries.en[key] && dictionaries.ja[key], key);
   for (const { id } of [...FAMILIES, ...ONCE]) assert.match(medal(id, 1), /<svg[\s\S]*(path|circle|rect)/, id);
@@ -141,25 +141,25 @@ test('單側動作左右兩邊算一組', () => {
 
 test('獎盃：全部拿到才給，日期是最後一個的日期；存起來後，就算以後多了新成就也不收回', () => {
   const state = liftState(days([0])), trophy = (result, id) => result.trophies.find(entry => entry.id === id);
-  const keys = ONCE.filter(({ group }) => group === 'app').map(({ id }) => id), dates = Object.fromEntries(keys.map(id => [id, START]));
+  const keys = ONCE.map(({ id }) => id), dates = Object.fromEntries(keys.map(id => [id, START]));
   dates.backup = addDays(START, 3);
   const all = achievementModel(state, addDays(START, 9), dates);
-  assert.deepEqual([trophy(all, 'explorer').date, trophy(all, 'explorer').done, trophy(all, 'body').date], [addDays(START, 3), 20, null]);
+  assert.deepEqual([trophy(all, 'explorer').date, trophy(all, 'explorer').done, trophy(all, 'body').date], [addDays(START, 3), 27, null]);
   delete dates.dark;
   assert.deepEqual([trophy(achievementModel(state, addDays(START, 9), dates), 'explorer').date], [null]);
   assert.equal(trophy(achievementModel(state, addDays(START, 9), { ...dates, explorer: addDays(START, 3) }), 'explorer').date, addDays(START, 3));
-  assert.equal(trophy(all, 'body').total, 18 * 5 + 7);
+  assert.equal(trophy(all, 'body').total, 18 * 5);
 });
 
 test('排序：全部完成、拿到一部分、還沒拿到；獎盃沒拿到在最後，拿到後置頂', () => {
   const state = liftState(days([0])), order = (dates, group) => achievementOrder(achievementModel(state, addDays(START, 9), dates), group).map(({ id }) => id);
-  const app = ONCE.filter(({ group }) => group === 'app').map(({ id }) => id);
-  assert.deepEqual(order({ backup: START, dark: START }, 'app').slice(0, 3), ['dark', 'backup', 'guide']);
-  assert.equal(order({ backup: START }, 'app').at(-1), 'explorer');
-  assert.deepEqual(order(Object.fromEntries(app.map(id => [id, START])), 'app'), ['explorer', ...app]);
+  const app = ONCE.map(({ id }) => id);
+  assert.deepEqual(order({ backup: START, dark: START }, 'explore').slice(0, 3), ['start', 'dark', 'backup']);
+  assert.equal(order({ backup: START }, 'explore').at(-1), 'explorer');
+  assert.deepEqual(order(Object.fromEntries(app.map(id => [id, START])), 'explore'), ['explorer', ...app]);
   const training = achievementOrder(model(state), 'training'), rank = training.slice(0, -1).map(entry => entry.tiers ? entry.next === null ? 0 : entry.level ? 1 : 2 : entry.date ? 0 : 2);
   assert.deepEqual(rank, [...rank].sort());
-  assert.deepEqual([training[0].id, training.at(-1).id, training.length], ['start', 'body', 26]);
+  assert.deepEqual([training[0].level > 0, training.at(-1).id, training.length], [true, 'body', 19]);
 });
 
 test('一次性成就：2 月 14 日、元旦、RPE 與 80% 門檻；取消的早起、夜練、久違不再給', () => {

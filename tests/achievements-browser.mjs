@@ -71,15 +71,15 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
   await check('成就頁：標題寫已拿到幾枚，分成訓練與探索兩段，每一列一樣高；一次性成就與獎盃寫出條件', () => fresh(async () => {
     await load(await inProgress(62.5)); await tab('achievements');
     assert.match(await text('#page-title'), /^成就 \d+／47$/);
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.children.length)"), [26, 21]);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.children.length)"), [19, 28]);
     const heights = await evaluate("[...document.querySelectorAll('.achievement-list li > *')].map(row => Math.round(row.getBoundingClientRect().height))");
     assert.equal(new Set(heights).size, 1, String(heights));
     const shown = await text('.achievements');
     assert.doesNotMatch(shown, /隱藏|App 功能|月下獨舉|早起的鳥兒|詭祕/);
-    for (const expected of [/開工大吉/, /肌肉才是真愛\s*2 月 14 日完成訓練/, /煉體大成\s*解鎖訓練成就的全部階段\s*\d+／97/, /全知者\s*解鎖全部探索成就\s*\d+／20/]) assert.match(shown, expected);
+    for (const expected of [/開工大吉/, /肌肉才是真愛\s*2 月 14 日完成訓練/, /煉體大成\s*解鎖訓練成就的全部階段\s*\d+／90/, /全知者\s*解鎖全部探索成就\s*\d+／27/]) assert.match(shown, expected);
     // 五級成就不放灰字，點開才看條件；做一次就完成的保留說明。
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.lastElementChild.dataset.once)"), ['body', 'explorer'], '獎盃沒拿到時在最後');
-    assert.equal(await evaluate("document.querySelector('.achievement-list li').dataset.once"), 'start', '已完成的在前面');
+    assert.equal(await evaluate("document.querySelector('.achievement-list:last-child li').dataset.once"), 'start', '已完成的在前面');
     assert.equal(await count('[data-action=achievement] small'), 0);
     assert.equal(await count('[data-once] small'), 29);
     assert.match(await text('[data-action=achievement][data-id=bench]'), /吉力急推之力\s*0\.\d+／1$/);

@@ -34,9 +34,8 @@ export const FAMILIES = [
   { id: 'months', name: '日積月累', goal: '訓練 {count} 個月', rule: '有訓練的月份累積 {count} 個月', tiers: [1, 3, 6, 12, 24] },
   { id: 'target', name: '達成目標', goal: '達成 {count} 個目標', rule: '達成 {count} 個動作目標', tiers: [1, 3, 5, 10, 20] },
 ];
-const once = (group, list) => list.map(([id, name, rule]) => ({ id, name, rule, group }));
-// 做一次就完成的成就：訓練類與 探索類。
-export const ONCE = [...once('training', [
+// 做一次就完成的成就（黑金徽章），都屬於探索成就（第 288 輪）。
+export const ONCE = [
   ['start', '開工大吉', '第一次完成 80% 以上的訓練'],
   ['graduate', '輔助畢業典禮', '從輔助練到徒手，或從徒手練到加重'],
   ['farmer', '農夫的一天', '第一次完成農夫走路'],
@@ -44,7 +43,6 @@ export const ONCE = [...once('training', [
   ['triple', '一石三鳥', '一次訓練有 3 個動作破紀錄'],
   ['newyear', '別人跨年我跨槓', '1 月 1 日完成訓練'],
   ['valentine', '肌肉才是真愛', '2 月 14 日完成訓練'],
-]), ...once('app', [
   ['guide', '看完說明書', '看完首頁的使用導覽'],
   ['cloud', '雲端分身', '登入並同步到雲端'],
   ['weigh', '先上秤', '第一次填體重'],
@@ -65,11 +63,11 @@ export const ONCE = [...once('training', [
   ['ranks', '踏入修行之路', '程度換成修真或煉體版'],
   ['dark', '關燈練功', '第一次切成黑色背景'],
   ['backup', '有備無患', '第一次匯出備份'],
-])];
+].map(([id, name, rule]) => ({ id, name, rule }));
 // 獎盃：拿到的日期也存進資料，以後新增成就不會收回（P538）。
 export const TROPHIES = [
   { id: 'body', name: '煉體大成', rule: '解鎖訓練成就的全部階段', group: 'training' },
-  { id: 'explorer', name: '全知者', rule: '解鎖全部探索成就', group: 'app' },
+  { id: 'explorer', name: '全知者', rule: '解鎖全部探索成就', group: 'explore' },
 ];
 const OLD_ACTIONS = ['editor', 'plans', 'flag', 'ranks', 'undo', 'plates', 'ai', 'backup', 'dark'];
 export const ACTIONS = [...OLD_ACTIONS, 'guide', 'cloud', 'weigh', 'advice', 'reply', 'review'];
@@ -296,8 +294,8 @@ function build(state, today, extra) {
   const dated = entry => ({ ...entry, date: earned.get(entry.id) ?? null });
   const singles = ONCE.map(dated);
   const trophies = TROPHIES.map(trophy => {
-    const dates = [...trophy.group === 'training' ? rows.flatMap(row => row.dates) : [], ...singles.filter(entry => entry.group === trophy.group).map(entry => entry.date)];
-    if (dates.every(Boolean)) give(trophy.id, dates.sort().at(-1));
+    const dates = trophy.group === 'training' ? rows.flatMap(row => row.dates) : singles.map(entry => entry.date);
+    if (dates.every(Boolean)) give(trophy.id, [...dates].sort().at(-1));
     return { ...dated(trophy), done: dates.filter(Boolean).length, total: dates.length };
   });
   return { earned, rows, once: singles, trophies, weeks: streak.weeks, totals: { pr, full }, needsWeight: !weight,
@@ -307,7 +305,7 @@ function build(state, today, extra) {
 // 畫面順序：全部完成的在前，接著是拿到一部分的，再來是還沒拿到的，同一類照原本順序。獎盃沒拿到時在最後，拿到後置頂（第 287 輪）。
 export function achievementOrder(model, group) {
   const rank = entry => entry.tiers ? entry.next === null ? 0 : entry.level ? 1 : 2 : entry.date ? 0 : 2;
-  const list = [...group === 'training' ? model.rows : [], ...model.once.filter(entry => entry.group === group)].sort((a, b) => rank(a) - rank(b));
+  const list = [...group === 'training' ? model.rows : model.once].sort((a, b) => rank(a) - rank(b));
   const trophies = model.trophies.filter(entry => entry.group === group);
   return [...trophies.filter(entry => entry.date), ...list, ...trophies.filter(entry => !entry.date)];
 }

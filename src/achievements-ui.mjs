@@ -19,7 +19,7 @@ export function achievementsPage(model) {
   // 做一次就完成的與獎盃：還沒拿到也寫出條件。
   const single = entry => `<li data-once="${entry.id}"><div>${medal(entry.id, entry.date ? 'once' : 0)}<span class="achievement-name"><strong>${t(entry.name)}</strong><small>${t(entry.rule)}</small></span><span class="achievement-side">${entry.date ? esc(formatDate(entry.date, { short: true })) : entry.total ? `${entry.done}／${entry.total}` : ''}</span></div></li>`;
   const list = group => `<ul class="achievement-list">${achievementOrder(model, group).map(entry => entry.tiers ? tiered(entry) : single(entry)).join('')}</ul>`;
-  return `<section class="achievements"><h2>${t('訓練成就')}</h2>${list('training')}<h2>${t('探索成就')}</h2>${list('app')}</section>`;
+  return `<section class="achievements"><h2>${t('訓練成就')}</h2>${list('training')}<h2>${t('探索成就')}</h2>${list('explore')}</section>`;
 }
 export function achievementDialog(model, id) {
   const row = model.rows.find(entry => entry.id === id);
