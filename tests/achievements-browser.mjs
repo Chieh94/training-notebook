@@ -68,15 +68,15 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     assert.equal(await count('.finish-records'), 0);
   }));
 
-  await check('成就頁：標題寫已拿到幾枚，分成訓練與 App 功能兩段，每一列一樣高；一次性成就與獎盃寫出條件', () => fresh(async () => {
+  await check('成就頁：標題寫已拿到幾枚，分成訓練與探索兩段，每一列一樣高；一次性成就與獎盃寫出條件', () => fresh(async () => {
     await load(await inProgress(62.5)); await tab('achievements');
     assert.match(await text('#page-title'), /^成就 \d+／47$/);
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.children.length)"), [26, 21]);
     const heights = await evaluate("[...document.querySelectorAll('.achievement-list li > *')].map(row => Math.round(row.getBoundingClientRect().height))");
     assert.equal(new Set(heights).size, 1, String(heights));
     const shown = await text('.achievements');
-    assert.doesNotMatch(shown, /隱藏|月下獨舉|早起的鳥兒|詭祕/);
-    for (const expected of [/開工大吉/, /肌肉才是真愛\s*2 月 14 日完成訓練/, /煉體大成\s*解鎖訓練成就的全部階段\s*\d+／97/, /探索者\s*解鎖全部 App 功能成就\s*\d+／20/]) assert.match(shown, expected);
+    assert.doesNotMatch(shown, /隱藏|App 功能|月下獨舉|早起的鳥兒|詭祕/);
+    for (const expected of [/開工大吉/, /肌肉才是真愛\s*2 月 14 日完成訓練/, /煉體大成\s*解鎖訓練成就的全部階段\s*\d+／97/, /全知者\s*解鎖全部探索成就\s*\d+／20/]) assert.match(shown, expected);
     // 五級成就不放灰字，點開才看條件；做一次就完成的保留說明。
     assert.equal(await count('[data-action=achievement] small'), 0);
     assert.equal(await count('[data-once] small'), 29);
@@ -149,7 +149,7 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     assert.deepEqual(await evaluate("['body', 'explorer'].map(id => document.querySelector(`[data-once=${id}] img`).getAttribute('src').split('/').at(-1))"), ['trophy-body.webp', 'trophy-explorer.webp']);
     await waitFor("[...document.querySelectorAll('.medal img')].every(image => image.complete)");
     await evaluate("document.querySelector('[data-once=body]').scrollIntoView({ block: 'center' })"); await screenshot('trophies.png');
-    await evaluate("document.querySelector('[data-once=explorer]').scrollIntoView({ block: 'end' })"); await screenshot('trophies-app.png');
+    await evaluate("document.querySelector('[data-once=explorer]').scrollIntoView({ block: 'center' })"); await screenshot('trophies-app.png');
   }));
 
   await check('320 寬三語：底部五格、成就頁、五級明細與結算畫面不溢出、不截字；黑色背景讀得清楚', () => fresh(async () => {

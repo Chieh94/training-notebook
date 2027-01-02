@@ -21,7 +21,7 @@ export function achievementsPage(model) {
   const list = group => model.once.filter(entry => entry.group === group).map(entry => single(entry)).join('')
     + model.trophies.filter(entry => entry.group === group).map(entry => single(entry, `${entry.done}／${entry.total}`)).join('');
   return `<section class="achievements"><h2>${t('訓練成就')}</h2><ul class="achievement-list">${rows}${list('training')}</ul>
-    <h2>${t('App 功能成就')}</h2><ul class="achievement-list">${list('app')}</ul></section>`;
+    <h2>${t('探索成就')}</h2><ul class="achievement-list">${list('app')}</ul></section>`;
 }
 export function achievementDialog(model, id) {
   const row = model.rows.find(entry => entry.id === id);

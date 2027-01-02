@@ -42,7 +42,7 @@ test('十八種五級成就、二十七個做一次就完成的、兩座獎盃�
   assert.equal(TOTAL, 47);
   assert.deepEqual(FAMILIES.map(({ tiers }) => tiers.length), Array(18).fill(5));
   assert.deepEqual(['training', 'app'].map(group => ONCE.filter(entry => entry.group === group).length), [7, 20]);
-  assert.deepEqual(TROPHIES.map(({ name }) => name), ['煉體大成', '探索者']);
+  assert.deepEqual(TROPHIES.map(({ name }) => name), ['煉體大成', '全知者']);
   const names = [...FAMILIES, ...ONCE, ...TROPHIES].map(({ name }) => name);
   assert.equal(new Set(names).size, TOTAL);
   for (const gone of ['早起的鳥兒有鐵吃', '月下獨舉', '好久不見，槓鈴', '不服地心引力', '詭祕之主']) assert.ok(!names.includes(gone), gone);
@@ -247,10 +247,10 @@ test('操作類成就先記在裝置上，跟著下次存檔寫入；換帳號�
   assert.deepEqual(claims.pending({}), {});
 });
 
-test('做到最後一項 App 功能時，同時提示獎盃並記下來', () => {
+test('做到最後一項 探索成就時，同時提示獎盃並記下來', () => {
   const data = new Map(), storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }, shown = [];
   const claims = createClaims({ owner: () => null, storage, show: html => shown.push(html), trophies: () => ['explorer'] });
   claims.claim('dark', {});
-  assert.deepEqual(shown.map(html => html.match(/<strong>(.*)<\/strong>/)[1]), ['關燈練功', '探索者']);
+  assert.deepEqual(shown.map(html => html.match(/<strong>(.*)<\/strong>/)[1]), ['關燈練功', '全知者']);
   assert.deepEqual(Object.keys(claims.pending({})).sort(), ['dark', 'explorer']);
 });

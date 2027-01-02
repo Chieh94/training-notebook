@@ -35,7 +35,7 @@ export const FAMILIES = [
   { id: 'target', name: '達成目標', goal: '達成 {count} 個目標', rule: '達成 {count} 個動作目標', tiers: [1, 3, 5, 10, 20] },
 ];
 const once = (group, list) => list.map(([id, name, rule]) => ({ id, name, rule, group }));
-// 做一次就完成的成就：訓練類與 App 功能類。
+// 做一次就完成的成就：訓練類與 探索類。
 export const ONCE = [...once('training', [
   ['start', '開工大吉', '第一次完成 80% 以上的訓練'],
   ['graduate', '輔助畢業典禮', '從輔助練到徒手，或從徒手練到加重'],
@@ -69,7 +69,7 @@ export const ONCE = [...once('training', [
 // 獎盃：拿到的日期也存進資料，以後新增成就不會收回（P538）。
 export const TROPHIES = [
   { id: 'body', name: '煉體大成', rule: '解鎖訓練成就的全部階段', group: 'training' },
-  { id: 'explorer', name: '探索者', rule: '解鎖全部 App 功能成就', group: 'app' },
+  { id: 'explorer', name: '全知者', rule: '解鎖全部探索成就', group: 'app' },
 ];
 const OLD_ACTIONS = ['editor', 'plans', 'flag', 'ranks', 'undo', 'plates', 'ai', 'backup', 'dark'];
 export const ACTIONS = [...OLD_ACTIONS, 'guide', 'cloud', 'weigh', 'advice', 'reply', 'review'];

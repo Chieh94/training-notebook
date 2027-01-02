@@ -57,7 +57,7 @@ export const achievementStrings = {
   '關燈練功': ['Lights out', '消灯トレーニング'],
   '第一次切成黑色背景': ['Switch to the dark background', '初めて黒い背景に切り替え'],
   '訓練成就': ['Training', 'トレーニング'],
-  'App 功能成就': ['App features', 'アプリ機能'],
+  '探索成就': ['Exploration', '探索'],
   '獎盃': ['Trophy', 'トロフィー'],
   '新成就': ['New achievement', '新しい実績'],
   '嚴守紀律': ['Iron discipline', '鉄の規律'],
@@ -118,6 +118,6 @@ export const achievementStrings = {
   '第一次匯出長期訓練紀錄': ['Export your long-term training history', '初めて長期記録を書き出す'],
   '煉體大成': ['Body perfected', '肉体の完成'],
   '解鎖訓練成就的全部階段': ['Earn every level of every training achievement', 'トレーニング実績の全段階を達成'],
-  '探索者': ['Explorer', '探検家'],
-  '解鎖全部 App 功能成就': ['Earn every app feature achievement', 'アプリ機能の実績をすべて達成'],
+  '全知者': ['All-knowing', '全知者'],
+  '解鎖全部探索成就': ['Earn every exploration achievement', '探索の実績をすべて達成'],
 };
