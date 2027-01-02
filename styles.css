@@ -1321,6 +1321,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-stars i { color: var(--line); font-style: normal; }
 .growth-stars i.lit { color: var(--gold, #d9a520); }
 .growth-next { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 10px; }
+.growth-exp[lang] { font-size: min(1rem, calc(4 * var(--vw))); white-space: nowrap; }
 .growth-row em, .growth-stats em { color: #8a5f00; font-style: normal; font-weight: 750; }
 .growth-next .growth-bar { height: 16px; border-radius: 9px; }
 .growth-next rect { fill: var(--step); }
