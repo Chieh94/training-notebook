@@ -1,6 +1,6 @@
 // 成就（討論紀錄_278）：由訓練紀錄算出，換裝置一致，刪掉訓練會跟著收回。
 // 操作類成就沒有留在紀錄裡，第一次做到的日期存在 profile.achievements = { 代號: 日期 }。
-// 一年前的訓練封存時，已拿到的日期與累積數存在 archive.achievements（格式 31）。
+// 一年前的訓練封存時，已拿到的日期與累積數存在 archive.achievements（格式 31；第 285 輪的累積數 volume 是格式 32）。
 import { archivedCount, expandArchive } from './archive.mjs';
 import { interpretedRow, inputWeightUnit } from './card-measures.mjs';
 import { addDays, allRecords, bestResults, countedByDate, currentProgram, localDate, performanceGroup, rowStatus, sessionSummary, weekProgram, weekStart, weightInterpretation } from './core.mjs';
@@ -11,64 +11,100 @@ import { dumbbellDisplayWeight } from './plates.mjs';
 import { strengthOf, weightHistory, weightOn } from './strength.mjs';
 import { groupMembership, isMainRow, isReplaced, isSwapped } from './training-groups.mjs';
 
-// 每種五級。倍數是推估 PR ÷ 當天體重；女性的倍數乘 0.7（畫面用 scale 換回實際倍數）。
-// rule 是解鎖方法。
+// 訓練類：每種五級。倍數是推估 PR ÷ 當天體重；女性的倍數乘 0.7（畫面用 scale 換回實際倍數）。
+// name 是成就名稱；goal 是達成的內容，rule 是解鎖方法，{lift} 代入 lift 的動作名稱。
+const RATIO = { goal: '{lift}體重 {count} 倍', rule: '{lift} PR 體重 {count} 倍', ratio: true };
 export const FAMILIES = [
-  { id: 'streak', name: '連續達標', goal: '{count} 週', rule: '練滿課表天數 {count} 週', tiers: [4, 8, 12, 26, 52] },
-  { id: 'count', name: '訓練次數', goal: '{count} 次', rule: '完成 {count} 次訓練', tiers: [10, 50, 100, 200, 400] },
-  { id: 'pr', name: '破紀錄', goal: '{count} 次', rule: '{count} 次訓練破紀錄', tiers: [1, 10, 25, 50, 100] },
-  { id: 'full', name: '整份做完', goal: '{count} 次', rule: '每組都做完 {count} 次', tiers: [1, 10, 25, 50, 100] },
-  { id: 'squat', name: '深蹲', goal: '體重 {count} 倍', rule: '推估 PR 體重 {count} 倍', tiers: [1, 1.25, 1.5, 1.75, 2], ratio: true },
-  { id: 'bench', name: '臥推', goal: '體重 {count} 倍', rule: '推估 PR 體重 {count} 倍', tiers: [.5, .75, 1, 1.25, 1.5], ratio: true },
-  { id: 'deadlift', name: 'growth.deadlift', goal: '體重 {count} 倍', rule: '推估 PR 體重 {count} 倍', tiers: [1.25, 1.5, 1.75, 2, 2.5], ratio: true },
-  { id: 'pullup', name: 'achievement.pullup', goal: '單組 {count} 下', rule: '無輔助單組 {count} 下', tiers: [1, 5, 10, 15, 20] },
-  { id: 'target', name: '達成目標', goal: '{count} 個', rule: '達成 {count} 個動作目標', tiers: [1, 3, 5, 10, 20] },
+  { id: 'streak', name: '嚴守紀律', goal: '連續達標 {count} 週', rule: '練滿課表天數 {count} 週', tiers: [4, 8, 12, 26, 52] },
+  { id: 'count', name: '一步一腳印', goal: '訓練 {count} 次', rule: '完成 {count} 次訓練', tiers: [10, 50, 100, 200, 400] },
+  { id: 'pr', name: '突破自我', goal: '破紀錄 {count} 次', rule: '{count} 次訓練破紀錄', tiers: [1, 10, 25, 50, 100] },
+  { id: 'full', name: '按表操課', goal: '整份做完 {count} 次', rule: '每組都做完 {count} 次', tiers: [1, 10, 25, 50, 100] },
+  { id: 'squat', name: '動作之王', lift: '深蹲', tiers: [1, 1.25, 1.5, 1.75, 2], ...RATIO },
+  { id: 'bench', name: '吉力急推之力', lift: '臥推', tiers: [.5, .75, 1, 1.25, 1.5], ...RATIO },
+  { id: 'deadlift', name: 'The last man standing', lift: 'growth.deadlift', tiers: [1.25, 1.5, 1.75, 2, 2.5], ...RATIO },
+  { id: 'press', name: '頂天立地', lift: '槓鈴站姿肩推', tiers: [.3, .45, .6, .75, .9], ...RATIO },
+  { id: 'rdl', name: '遇見羅馬尼亞', lift: '羅馬尼亞硬舉', tiers: [.75, 1, 1.25, 1.5, 1.75], ...RATIO },
+  { id: 'pullup', name: '地心引力抓不住我', lift: 'achievement.pullup', goal: '{lift} {count} 下', rule: '{lift}無輔助單組 {count} 下', tiers: [1, 5, 10, 15, 20] },
+  { id: 'loaded', name: '帶你上月球', goal: '負重引體加體重 {count}%', rule: '引體向上加重體重的 {count}%', tiers: [10, 20, 30, 40, 50], percent: true },
+  { id: 'dip', name: '有夠能撐', lift: '雙槓撐體', goal: '{lift} {count} 下', rule: '{lift}無輔助單組 {count} 下', tiers: [1, 5, 10, 15, 20] },
+  { id: 'pull', name: '太划了吧', goal: '划船與下拉 {count} 組', rule: '划船或下拉累積 {count} 組', tiers: [50, 150, 400, 800, 1500] },
+  { id: 'single', name: '來去保加利亞', goal: '單腿蹲類 {count} 組', rule: '分腿蹲、弓箭步或登階累積 {count} 組', tiers: [30, 100, 250, 500, 1000] },
+  { id: 'balance', name: '均衡之道', goal: '全身均衡 {count} 週', rule: '一週內蹲、髖伸、推、拉都練到，共 {count} 週', tiers: [1, 4, 12, 26, 52] },
+  { id: 'special', name: '專精訓練', goal: '同一動作 {count} 次', rule: '同一個多關節動作練 {count} 次', tiers: [10, 25, 50, 100, 200] },
+  { id: 'months', name: '日積月累', goal: '訓練 {count} 個月', rule: '有訓練的月份累積 {count} 個月', tiers: [1, 3, 6, 12, 24] },
+  { id: 'target', name: '達成目標', goal: '達成 {count} 個目標', rule: '達成 {count} 個動作目標', tiers: [1, 3, 5, 10, 20] },
 ];
-export const HIDDEN = [
+const once = (group, list) => list.map(([id, name, rule]) => ({ id, name, rule, group }));
+// 做一次就完成的成就：訓練類與 App 功能類。
+export const ONCE = [...once('training', [
+  ['start', '開工大吉', '第一次完成 80% 以上的訓練'],
+  ['graduate', '輔助畢業典禮', '從輔助練到徒手，或從徒手練到加重'],
+  ['farmer', '農夫的一天', '第一次完成農夫走路'],
+  ['deload', '退一步海闊天空', '減重後，下一次全部做到'],
+  ['triple', '一石三鳥', '一次訓練有 3 個動作破紀錄'],
+  ['newyear', '別人跨年我跨槓', '1 月 1 日完成訓練'],
+  ['valentine', '肌肉才是真愛', '2 月 14 日完成訓練'],
+]), ...once('app', [
+  ['guide', '看完說明書', '看完首頁的使用導覽'],
+  ['cloud', '雲端分身', '登入並同步到雲端'],
+  ['weigh', '先上秤', '第一次填體重'],
+  ['plates', '槓片數學家', '第一次打開槓片計算'],
+  ['honest', '誠實納稅人', '一次訓練每組都填 RPE'],
+  ['advice', '聽勸', '第一次採用加重建議'],
+  ['swap', '計畫趕不上變化', '中途換動作，還是練完'],
   ['superset', '一次搞定兩件事', '第一次完成超級組'],
   ['triset', '三頭六臂', '第一次完成三連組'],
   ['drop', '減重不減志', '第一次完成遞減組'],
-  ['start', '開工大吉', '第一次完成 80% 以上的訓練'],
-  ['early', '早起的鳥兒有鐵吃', '早上 7 點前開始訓練'],
-  ['moon', '月下獨舉', '晚上 10 點後練完'],
-  ['comeback', '好久不見，槓鈴', '隔 14 天以上回來訓練'],
-  ['deload', '退一步海闊天空', '減重後，下一次全部做到'],
-  ['farmer', '農夫的一天', '第一次完成農夫走路'],
-  ['graduate', '輔助畢業典禮', '同一動作從輔助練到徒手'],
-  ['gravity', '不服地心引力', '第一次完成負重引體向上'],
-  ['swap', '計畫趕不上變化', '中途換動作，還是練完'],
-  ['triple', '一石三鳥', '一次訓練有 3 個動作破紀錄'],
-  ['newyear', '別人跨年我跨槓', '1 月 1 日完成訓練'],
-  ['valentine', '肌肉才是真愛', '西洋情人節完成訓練'],
-  ['honest', '誠實納稅人', '一次訓練每組都填 RPE'],
   ['editor', '我是編劇', '第一次自己改課表'],
   ['plans', '狡兔三窟', '同時有 3 份課表'],
-  ['flag', '立下 Flag', '第一次設動作目標'],
-  ['ranks', '踏入修行之路', '程度換成修真或煉體版'],
   ['undo', '後悔藥', '還原以前的課表版本'],
-  ['plates', '槓片數學家', '第一次打開槓片計算'],
-  ['ai', '請 AI 指教', '第一次複製訓練資訊'],
-  ['backup', '有備無患', '第一次匯出備份'],
+  ['flag', '立下 Flag', '第一次設動作目標'],
+  ['ai', '請 AI 指教', '第一次匯出訓練報告給 AI'],
+  ['reply', '教練回信了', '第一次匯入 AI 回覆的課表修改'],
+  ['review', '回頭看看', '第一次匯出長期訓練紀錄'],
+  ['ranks', '踏入修行之路', '程度換成修真或煉體版'],
   ['dark', '關燈練功', '第一次切成黑色背景'],
-].map(([id, name, rule]) => ({ id, name, rule }));
-export const ACTIONS = ['editor', 'plans', 'flag', 'ranks', 'undo', 'plates', 'ai', 'backup', 'dark'];
+  ['backup', '有備無患', '第一次匯出備份'],
+])];
+// 獎盃：拿到的日期也存進資料，以後新增成就不會收回（P538）。
+export const TROPHIES = [
+  { id: 'body', name: '煉體大成', rule: '解鎖訓練成就的全部階段', group: 'training' },
+  { id: 'explorer', name: '探索者', rule: '解鎖全部 App 功能成就', group: 'app' },
+];
+const OLD_ACTIONS = ['editor', 'plans', 'flag', 'ranks', 'undo', 'plates', 'ai', 'backup', 'dark'];
+export const ACTIONS = [...OLD_ACTIONS, 'guide', 'cloud', 'weigh', 'advice', 'reply', 'review'];
+// 取消的成就：以前封存的資料裡可能還有。
+const RETIRED = ['early', 'moon', 'comeback', 'gravity'];
 const TIERS = 5;
 // 一種算一個，不管有幾級（討論紀錄_281）。
-export const TOTAL = FAMILIES.length + HIDDEN.length;
+export const TOTAL = FAMILIES.length + ONCE.length + TROPHIES.length;
 const tierId = (id, tier) => `${id}-${tier}`;
-const IDS = new Set([...FAMILIES.flatMap(({ id }) => Array.from({ length: TIERS }, (_, index) => tierId(id, index + 1))), ...HIDDEN.map(({ id }) => id)]);
+const IDS = new Set([...FAMILIES.flatMap(({ id }) => Array.from({ length: TIERS }, (_, index) => tierId(id, index + 1))), ...ONCE.map(({ id }) => id), ...RETIRED]);
 export const validDates = (dates, ids = IDS) => Object.entries(dates).every(([id, date]) => ids.has(id) && typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date));
-export const ACTION_IDS = new Set(ACTIONS);
+export const ACTION_IDS = new Set([...ACTIONS, ...TROPHIES.map(({ id }) => id)]);
+// 第 285 輪新增的代號要格式 32 才認得。
+export const needsNewFormat = dates => Object.keys(dates ?? {}).some(id => !OLD_ACTIONS.includes(id));
 
 // 一樣難或更難的變體也算（P531）；比較輕鬆、行程較短或架高可調的不算。
 const LIFT_OF = new Map([
   ...['quads-01', 'quads-02', 'quads-03', 'quads-04', 'quads-06', 'quads-07'].map(id => [id, 'squat']),
   ...['chest-01', 'chest-02', 'chest-03', 'triceps-01'].map(id => [id, 'bench']),
   ...['glutes-01', 'glutes-02', 'glutes-03', 'glutes-04'].map(id => [id, 'deadlift']),
+  ['shoulders-01', 'press'], ['hamstrings-01', 'rdl'], ['hamstrings-02', 'rdl'],
 ].map(([id, lift]) => [`library-${id}`, lift]));
-const PULLUPS = new Set(['library-back-01', 'library-back-02']);
+const library = (part, ...numbers) => numbers.map(number => `library-${part}-${String(number).padStart(2, '0')}`);
+const PULLUPS = new Set(library('back', 1, 2)), DIPS = new Set(['library-chest-09', 'library-triceps-08']);
+const PULLS = new Set(library('back', 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14));
+const SINGLE = new Set([...library('quads', 9, 10), ...library('glutes', 8, 9)]);
+// 多關節動作練到的方向，用來看一週有沒有練到全身。
+const PATTERN = new Map([
+  ['squat', [...library('quads', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14), ...library('glutes', 8, 9)]],
+  ['hinge', [...library('hamstrings', 1, 2, 3, 4, 5, 6, 7), ...library('glutes', 1, 2, 3, 4, 5, 6, 7, 10, 11, 14), ...library('back', 7)]],
+  ['push', [...library('chest', 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12), ...library('shoulders', 1, 2, 4, 5, 6, 7, 11), ...library('triceps', 1, 8, 9)]],
+  ['pull', [...PULLUPS, ...PULLS]],
+].flatMap(([pattern, list]) => list.map(id => [id, pattern])));
 const FARMERS = new Set(['library-forearms-01', 'library-forearms-02', 'library-calves-13']);
-const FEMALE = .7, RETURN_DAYS = 14;
+const FEMALE = .7;
 
 const done = row => isMainRow(row) && !row.warmup && !row.plannedWarmup && rowStatus(row).done;
 // 輔助、徒手、額外負重三個階段。舊資料以正負號記在同一欄，先轉成現在的口徑。
@@ -78,15 +114,6 @@ export const completion = session => {
   return { done: planned ? planned - incomplete : actual, total: planned || actual, part: planned ? (planned - incomplete) / planned : actual ? 1 : 0, planned };
 };
 
-// 補記舊訓練時，確認時刻是補記當下，不能拿來判斷早起或夜練。
-function clockHours(session) {
-  const next = addDays(session.date, 1);
-  const times = session.rows.filter(row => row.confirmed && row.confirmedAt).map(row => new Date(row.confirmedAt)).sort((a, b) => a - b);
-  if (!times.length) return null;
-  const first = times[0], last = times.at(-1);
-  return { early: localDate(first) === session.date && first.getHours() >= 4 && first.getHours() < 7,
-    late: localDate(last) === session.date && last.getHours() >= 22 || localDate(last) === next && last.getHours() < 4 };
-}
 function groupSizes(session) {
   const finished = new Set(session.rows.filter(done).map(row => row.itemId)), sizes = new Set();
   for (const { members } of groupMembership(session.plannedItems ?? []).values()) if (members.every(item => finished.has(item.id))) sizes.add(members.length);
@@ -153,7 +180,30 @@ export const actionsInState = (state, known = {}) => [
   !known.editor && editedPlan(state) && 'editor', planList(state).length >= 3 && 'plans',
   Object.values(state.profile.liftTargets ?? {}).some(list => list.length) && 'flag',
   (state.profile.rankStyle ?? 'standard') !== 'standard' && 'ranks',
+  (state.bodyweights.length || state.sessions.some(session => session.bodyweight > 0)) && 'weigh',
+  currentProgram(state)?.days.some(day => day.items.some(item => item.autoProgressionSession)) && 'advice',
 ].filter(id => id && !Object.hasOwn(known, id));
+
+// 累積數：封存時把舊訓練的部分留在 archive.achievements.volume，之後接著加。
+const emptyVolume = () => ({ pull: 0, single: 0, balance: 0, months: 0, month: '', moves: {} });
+function createVolume(saved) {
+  const volume = saved ? { ...saved, moves: { ...saved.moves } } : emptyVolume();
+  let week = null, trained = new Set();
+  return { volume, add(session, clean, originOf) {
+    const sets = new Map(clean.map(row => [`${row.itemId}|${row.setId}`, originOf(row)]));
+    for (const origin of sets.values()) { if (PULLS.has(origin)) volume.pull++; if (SINGLE.has(origin)) volume.single++; }
+    const now = weekStart(session.date), origins = [...new Set(sets.values())].filter(origin => PATTERN.has(origin));
+    if (now !== week) { week = now; trained = new Set(); }
+    const before = trained.size;
+    for (const origin of origins) { trained.add(PATTERN.get(origin)); volume.moves[origin] = (volume.moves[origin] ?? 0) + 1; }
+    if (before < 4 && trained.size === 4) volume.balance++;
+    const month = session.date.slice(0, 7);
+    if (month !== volume.month) { volume.month = month; volume.months++; }
+    return volume;
+  } };
+}
+const libraryIds = state => new Map(state.exercises.map(move => [move.id, libraryEquipmentId(move, state)]));
+const cleanRows = session => session.rows.filter(done);
 
 function build(state, today, extra) {
   const frozen = state.archive?.achievements, earned = new Map(Object.entries(frozen?.dates ?? {}));
@@ -161,33 +211,42 @@ function build(state, today, extra) {
   for (const dates of [state.profile.achievements ?? {}, extra]) for (const [id, date] of Object.entries(dates)) give(id, date);
 
   const sessions = countedByDate(state.sessions), records = allRecords(state);
-  const origins = new Map(state.exercises.map(move => [move.id, libraryEquipmentId(move, state)]));
+  const origins = libraryIds(state), originOf = row => origins.get(row.exercise.id);
   const weights = weightHistory(state), factor = state.profile.sex === 'female' ? FEMALE : 1;
   const families = Object.fromEntries(FAMILIES.map(family => [family.id, family])), value = Object.fromEntries(FAMILIES.map(({ id }) => [id, 0]));
   const reach = (id, amount, date) => {
     value[id] = Math.max(value[id], amount);
     families[id].tiers.forEach((tier, index) => { if (amount + 1e-9 >= tier) give(tierId(id, index + 1), date); });
   };
-  const assisted = new Set();
+  // 各動作做過最輕鬆的階段：0 輔助、1 徒手、2 加重。
+  const stages = new Map();
   const measure = (row, date) => {
-    const origin = origins.get(row.exercise.id), lift = LIFT_OF.get(origin), stage = stageOf(row);
+    const origin = originOf(row), lift = LIFT_OF.get(origin), stage = stageOf(row);
     if (lift && row.exercise.weightBasis === 'barbell') {
       const strength = strengthOf(row, null), weight = weightOn(weights, date);
       if (strength && weight) reach(lift, strength / weight / factor, date);
     }
     if (!stage || row.exercise.mode !== 'reps' || !(row.actual.value > 0)) return;
-    if (stage === 'assisted') { assisted.add(row.exercise.id); return; }
-    if (assisted.has(row.exercise.id)) give('graduate', date);
-    if (PULLUPS.has(origin)) {
-      reach('pullup', row.actual.value, date);
-      if (stage === 'weighted' && row.actual.weight > 0) give('gravity', date);
-    }
+    const loaded = stage === 'weighted' && row.actual.weight > 0, rank = stage === 'assisted' ? 0 : loaded ? 2 : 1, lowest = stages.get(row.exercise.id) ?? rank;
+    if (rank > lowest) give('graduate', date);
+    stages.set(row.exercise.id, Math.min(rank, lowest));
+    if (!rank) return;
+    if (DIPS.has(origin)) reach('dip', row.actual.value, date);
+    if (!PULLUPS.has(origin)) return;
+    reach('pullup', row.actual.value, date);
+    const weight = weightOn(weights, date);
+    if (loaded && weight) reach('loaded', row.actual.weight / weight * 100, date);
   };
   for (const { point } of expandArchive(state.archive).points) measure(point.row, point.date);
 
-  let count = archivedCount(state.archive), pr = frozen?.pr ?? 0, full = frozen?.full ?? 0, previous = null;
-  const loads = new Map();
+  let count = archivedCount(state.archive), pr = frozen?.pr ?? 0, full = frozen?.full ?? 0;
+  const loads = new Map(), tally = createVolume(frozen?.volume);
+  const addVolume = ({ pull, single, balance, months, moves }, date) => {
+    for (const [id, amount] of Object.entries({ pull, single, balance, months, special: Math.max(0, ...Object.values(moves)) })) reach(id, amount, date);
+  };
   value.count = count;
+  // 還沒有新訓練時，封存的累積數也要顯示；日期已經留在 dates 裡。
+  if (frozen?.volume) addVolume(frozen.volume, '9999-12-31');
   for (const session of sessions) {
     const { date } = session, { part, planned } = completion(session), finished = part >= .8;
     reach('count', ++count, date);
@@ -195,21 +254,17 @@ function build(state, today, extra) {
     if (broken.size) reach('pr', ++pr, date);
     if (broken.size >= 3) give('triple', date);
     if (planned && part === 1) reach('full', ++full, date);
-    const clean = session.rows.filter(done);
+    const clean = cleanRows(session);
+    addVolume(tally.add(session, clean, originOf), date);
     for (const raw of clean) {
       const row = interpretedRow(raw);
       measure(row, date);
-      if (FARMERS.has(origins.get(row.exercise.id))) give('farmer', date);
+      if (FARMERS.has(originOf(row))) give('farmer', date);
     }
     const sizes = groupSizes(session);
     if (sizes.has(2)) give('superset', date);
     if (sizes.has(3)) give('triset', date);
     if (session.rows.some(row => !isMainRow(row) && row.confirmed && row.actual.value > 0)) give('drop', date);
-    const hours = clockHours(session);
-    if (hours?.early) give('early', date);
-    if (hours?.late) give('moon', date);
-    if (previous && addDays(previous, RETURN_DAYS) <= date) give('comeback', date);
-    previous = date;
     if (finished) {
       give('start', date);
       if (session.rows.some(isSwapped)) give('swap', date);
@@ -236,10 +291,17 @@ function build(state, today, extra) {
     const dates = family.tiers.map((_, index) => earned.get(tierId(family.id, index + 1)) ?? null);
     const level = dates.findLastIndex(Boolean) + 1, goal = family.tiers[level] ?? null, amount = value[family.id];
     return { ...family, scale: family.ratio ? factor : 1, dates, level, next: goal, value: amount, part: goal === null ? 1 : Math.min(1, amount / goal),
-      left: family.ratio && goal !== null && weight && amount ? Math.max(1, Math.ceil((goal - amount) * factor * weight)) : null };
+      left: (family.ratio || family.percent) && goal !== null && weight && amount ? Math.max(1, Math.ceil((goal - amount) * (family.ratio ? factor : .01) * weight)) : null };
   });
-  const hidden = HIDDEN.filter(({ id }) => earned.has(id)).map(entry => ({ ...entry, date: earned.get(entry.id) })).sort((a, b) => b.date.localeCompare(a.date));
-  return { earned, rows, hidden, weeks: streak.weeks, count: rows.filter(row => row.level).length + hidden.length, totals: { pr, full }, needsWeight: !weight };
+  const dated = entry => ({ ...entry, date: earned.get(entry.id) ?? null });
+  const singles = ONCE.map(dated);
+  const trophies = TROPHIES.map(trophy => {
+    const dates = [...trophy.group === 'training' ? rows.flatMap(row => row.dates) : [], ...singles.filter(entry => entry.group === trophy.group).map(entry => entry.date)];
+    if (dates.every(Boolean)) give(trophy.id, dates.sort().at(-1));
+    return { ...dated(trophy), done: dates.filter(Boolean).length, total: dates.length };
+  });
+  return { earned, rows, once: singles, trophies, weeks: streak.weeks, totals: { pr, full }, needsWeight: !weight,
+    count: rows.filter(row => row.level).length + [...singles, ...trophies].filter(entry => entry.date).length };
 }
 
 let kept = null;
@@ -255,12 +317,14 @@ export function achievementModel(state, today = localDate(), extra = {}) {
 export function frozenAchievements(state, removedIds, before, today) {
   const { earned } = build(state, today, {}), previous = state.archive?.achievements, records = allRecords(state);
   const removed = state.sessions.filter(session => removedIds.has(session.id));
+  const origins = libraryIds(state), tally = createVolume(previous?.volume);
+  for (const session of countedByDate(removed)) tally.add(session, cleanRows(session), row => origins.get(row.exercise.id));
   const { count, gap } = walkWeeks(state, countedByDate(state.sessions), today, previous?.streak, before);
   return {
     dates: Object.fromEntries([...earned].filter(([id, date]) => !ACTION_IDS.has(id) && date < before).sort(([a], [b]) => a.localeCompare(b))),
     pr: (previous?.pr ?? 0) + removed.filter(session => records.get(session.id)?.size).length,
     full: (previous?.full ?? 0) + removed.filter(session => { const { planned, part } = completion(session); return planned && part === 1; }).length,
-    streak: { week: before, count, gap },
+    streak: { week: before, count, gap }, volume: tally.volume,
   };
 }
 
@@ -296,7 +360,7 @@ export function earnedBy(state, session, today, extra = {}) {
   const fresh = id => now.earned.has(id) && !before.earned.has(id);
   return [
     ...now.rows.flatMap(row => { const tier = row.tiers.findLastIndex((_, index) => fresh(tierId(row.id, index + 1))) + 1; return tier ? [{ ...row, tier }] : []; }),
-    ...now.hidden.filter(({ id }) => fresh(id)),
+    ...[...now.trophies, ...now.once].filter(({ id }) => fresh(id)),
   ];
 }
 // 最接近的下一枚；都還沒開始時是訓練次數。

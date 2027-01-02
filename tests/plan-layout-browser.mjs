@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { addExercise, createPlanItem, createState, currentProgram, reviseProgram, rowStatus, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
@@ -206,7 +206,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     for (const [i,id] of ids.entries()) await fill(bar(id), (i+1)*10);
     await click('#profile-form [type=submit]'); await saved();
     const withBars = await readState();
-    assert.equal(withBars.schemaVersion,19);
+    assert.equal(featureFormat(withBars, 19), 19);
     assert.deepEqual(withBars.profile.specialBarWeights,Object.fromEntries(ids.map((id,i)=>[id,(i+1)*10])));
     await click('[data-tab=training]');
     await fill('#start-form [name=day]',1);
@@ -724,7 +724,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await evaluate('window.confirm = () => true');
     await click('#exercise-form [type=submit]'); await waitFor("!document.querySelector('#exercise-dialog').open");
     const configured = await readState();
-    assert.equal(configured.schemaVersion, 21);
+    assert.equal(featureFormat(configured, 21), 21);
     assert.equal(currentProgram(configured).progressionDefaults.main.increment, 2.5);
     assert.equal(configured.exercises.find(move => move.id === item.exerciseId).machineStep, 5);
     assert.equal(await evaluate(`document.querySelector('${card} .plan-grid-head').lastElementChild.textContent`), '器械重量 lb ⌄');

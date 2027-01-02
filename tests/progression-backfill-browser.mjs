@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { uninitializedPlan, WEEK } from './fixtures.mjs';
+import { featureFormat } from './browser-helpers.mjs';
 
 // Serialized by the browser harness. All devices use real IndexedDB and one in-memory server.
 export async function backfillDevices(old) {
@@ -109,7 +110,7 @@ export async function checkBackfill({ check, evaluate, send, waitFor, click, fil
       const old = benchWorkout(benchWorkout(uninitializedPlan(), WEEK, 7), '2026-11-24', 7);
       await load(old);
       const data = await readState(), plan = currentProgram(data);
-      assert.equal(data.schemaVersion, 19);
+      assert.equal(featureFormat(data, 19), 19);
       assert.equal(data.profile.progressionRolesInitialized, true);
       assert.equal(data.programs.length, old.programs.length + 1);
       assert.deepEqual(data.programs.slice(0, -1), old.programs);

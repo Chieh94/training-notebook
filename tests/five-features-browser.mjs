@@ -1,6 +1,6 @@
 // 五項新功能驗收：訓練中螢幕不關、各部位週訓練量總覽、這次改做別的動作、貼回課表修改、長期回顧。
 import assert from 'node:assert/strict';
-import { pageHelpers, reportHelpers } from './browser-helpers.mjs';
+import { pageHelpers, reportHelpers, featureFormat } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
@@ -101,7 +101,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await waitFor("document.querySelector('.session-row.done') && !document.querySelector('[data-action=revert-swap]')");
     await idle();
     const saved = await readState();
-    assert.equal(saved.schemaVersion, 25);
+    assert.equal(featureFormat(saved, 25), 25);
     await reload();
     assert.match(await text('.resume-description'), /腿推/);
     assert.ok(!(await text('.resume-description')).includes(original[0]));

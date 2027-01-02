@@ -1,7 +1,7 @@
 // P312／P316：逐組紀錄保留最近 52 週（加上本週），更早且已結束的訓練壓成每週摘要。
 // 本機與雲端是同一份資料，所以裁切後兩邊一致；完整舊資料請用「下載備份檔」自行保存。
 // P325：封存時一併清理沒有任何現存資料會用到的舊課表版本。
-import { ACHIEVEMENTS_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
+import { ACHIEVEMENT_VOLUME_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
 import { hasPlans, livePrograms, planIdOf, sessionPlans } from './plans.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { groupFields } from './training-groups.mjs';
@@ -111,7 +111,7 @@ export function archiveOldSessions(state, today) {
     count: archivedCount(state.archive) + old.length,
   });
   archive.achievements = frozenAchievements(state, archived, boundary, today);
-  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ACHIEVEMENTS_VERSION),
+  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ACHIEVEMENT_VOLUME_VERSION),
     sessions: state.sessions.filter(session => !archived.has(session.id)), archive, profile: freezeReached(state, archived) };
   return { ...next, programs: prunePrograms(next, before) };
 }

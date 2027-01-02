@@ -5,14 +5,14 @@ import path from 'node:path';
 import { contentPolicy } from './content-policy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const types = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json; charset=utf-8' };
+const types = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 const assetPolicy = contentPolicy();
 export function createServer({ transform } = {}) {
   return http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
       const name = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
-      if (!/^(index\.html|styles\.css|sw\.js|manifest\.webmanifest|src\/[a-z0-9-]+\.mjs|icons\/[a-z0-9-]+\.(svg|png)|figures\/[a-z0-9-]+-(1|2|3)\.svg)$/.test(name)) {
+      if (!/^(index\.html|styles\.css|sw\.js|manifest\.webmanifest|src\/[a-z0-9-]+\.mjs|icons\/[a-z0-9-]+\.(svg|png)|icons\/badges\/[a-z0-9-]+\.webp|figures\/[a-z0-9-]+-(1|2|3)\.svg)$/.test(name)) {
         response.writeHead(404).end('Not found'); return;
       }
       let data = await readFile(path.join(root, name));

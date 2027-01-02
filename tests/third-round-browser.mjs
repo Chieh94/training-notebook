@@ -1,7 +1,7 @@
 // 第三輪功能驗收：訓練中的目標與當天備註、圖表最近一次與 RPE、過去的訓練篩選。
 import assert from 'node:assert/strict';
 import { addDays, addExtraRows, createState, localDate, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, featureFormat } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkThirdRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
@@ -124,7 +124,7 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     await click('#target-form [type=submit]'); await closed(); await idle();
     assert.match(await text('.target-row'), /目標 輔助 30 kg × 6/);
     assert.equal(await count('.chart-target:not(.reached)'), 1);
-    assert.equal((await readState()).schemaVersion, 27);
+    assert.equal(featureFormat(await readState(), 27), 27);
 
     const day = state.sessions.find(session => session.rows.some(row => row.exercise.id === pull.id)).day;
     await tab('training');

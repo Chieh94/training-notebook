@@ -1,6 +1,6 @@
 // 第二輪功能驗收：備用課表、目標重量。
 import assert from 'node:assert/strict';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, featureFormat } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkPlansAndTargets({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
@@ -25,7 +25,7 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     await click('[data-action=save-plan]'); await idle();
     let saved = await readState();
     assert.equal(plan(saved).days.length, 1);
-    assert.equal(saved.schemaVersion, 26);
+    assert.equal(featureFormat(saved, 26), 26);
     await tab('training');
     assert.match(await text('.plan-name'), /出差/);
     await tab('plan'); await click('[data-action=choose-plan]');

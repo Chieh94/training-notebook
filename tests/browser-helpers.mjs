@@ -1,5 +1,9 @@
 // 瀏覽器驗收共用的操作；每份驗收只取用到的。
 import assert from 'node:assert/strict';
+import { ACHIEVEMENT_VOLUME_VERSION } from '../src/core.mjs';
+import { needsNewFormat } from '../src/achievements.mjs';
+// 操作過程會順便拿到第 285 輪的成就而升到格式 32；這時只確認是這個原因，其餘仍比對該功能自己的格式。
+export const featureFormat = (state, own) => state.schemaVersion === ACHIEVEMENT_VOLUME_VERSION && needsNewFormat(state.profile.achievements) ? own : state.schemaVersion;
 
 export function pageHelpers({ evaluate, send, click, waitFor }) {
   const reload = async () => { await send('Page.reload'); await waitFor("document.querySelector('.bottom-nav button.active')"); };

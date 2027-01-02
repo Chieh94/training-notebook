@@ -1508,28 +1508,17 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 .chart-staged .target-row + .target-row { margin-top: 8px; }
 
 /* 徽章、成就頁與訓練結算畫面（討論紀錄_278）。 */
-.medal { --medal: #1c2220; display: block; width: 48px; flex: none; }
-.medal :is(.face, .ribbon, .cut) { fill: var(--medal); }
-.medal .ribbon { filter: brightness(.72); }
-.medal .rim { fill: none; stroke: #ffffff88; stroke-width: 1.3; }
-.medal .f { fill: #fff; }
-.medal .s { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
-.medal-1 { --medal: #b57a4c; }
-.medal-2 { --medal: #8e9aa1; }
-.medal-3 { --medal: #d1a122; }
-.medal-4 { --medal: #2f8f7a; }
-.medal-5 { --medal: #7a52ab; }
-.medal-hidden { --medal: #26302b; }
-.medal-hidden .rim { stroke: #f0c64a; stroke-width: 2.4; }
-/* 還沒解鎖：黑底、暗色圖案、沒有緞帶。 */
-.medal-0 .rim { stroke: #ffffff2e; }
-.medal-0 .f { fill: #8d9791; }
-.medal-0 .s { stroke: #8d9791; }
-html[data-theme=dark] .medal-0 { --medal: #050706; }
-html[data-theme=dark] .medal-0 .face { stroke: #3d4741; stroke-width: 1; }
-html[data-theme=dark] .medal-hidden { --medal: #37453d; }
+.medal { position: relative; display: block; width: 48px; flex: none; color: #fff; }
+.medal img { display: block; width: 100%; height: auto; }
+.medal svg { position: absolute; left: 21%; top: 16.4%; width: 58%; }
+.medal .f { fill: currentColor; }
+.medal .s { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.medal-0 { color: #8f9994; }
+.medal-5 { color: #26324f; }
+.medal-once { color: #f3cf6b; }
+/* 黑底徽章在黑色背景上加一點亮度，外緣才看得出來。 */
+html[data-theme=dark] .medal-0 img { filter: brightness(1.5); }
 .achievements h2 { margin: 16px 2px 8px; }
-.achievements h2 span { color: var(--muted); font-weight: 600; }
 .achievement-list { margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card); list-style: none; }
 .achievement-list li + li { border-top: 1px solid var(--line); }
 .achievement-list li > * { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 76px; padding: 7px 0; border: 0; border-radius: 0; background: transparent; text-align: start; font-weight: 400; }
@@ -1538,7 +1527,6 @@ html[data-theme=dark] .medal-hidden { --medal: #37453d; }
 .achievement-name small { color: var(--muted); font-size: .82rem; }
 .achievement-name .growth-bar { height: 6px; margin-top: 5px; }
 .achievement-side { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.achievement-list .unknown { color: var(--muted); }
 .achievement-detail { display: grid; justify-items: center; }
 .achievement-detail .medal { width: 92px; }
 .achievement-detail h2 { margin: 6px 0 10px; text-align: center; }
@@ -1551,7 +1539,7 @@ dialog:has(> .achievement-detail) > .close { position: absolute; top: 25px; righ
 .achievement-tiers b { font-size: .95rem; }
 .achievement-tiers .ahead b { color: var(--muted); font-weight: 600; }
 #flash.badge-flash { padding: 14px 22px 14px 16px; border: 1px solid #f0c64a88; background: #183b2c; color: #fff; }
-.badge-flash > .medal { --medal: #0e1512; display: inline-block; width: 46px; margin-inline-end: 14px; vertical-align: middle; }
+.badge-flash > .medal { display: inline-block; width: 46px; margin-inline-end: 14px; vertical-align: middle; }
 .badge-flash > span { display: inline-block; vertical-align: middle; text-align: start; }
 .badge-flash :is(small, strong) { display: block; line-height: 1.35; }
 .badge-flash small { color: #f2cf63; font-weight: 700; }

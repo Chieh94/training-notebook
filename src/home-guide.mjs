@@ -124,7 +124,7 @@ const cards = [
 // 從桌面圖示打開的人已經放好了，那裡也沒有網址列可以照著做。
 const openedFromIcon = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
-export function createHomeGuide(dialog) {
+export function createHomeGuide(dialog, onFinish = () => {}) {
   let completed = false;
   try { completed = localStorage.getItem(completionKey) === '1'; } catch { /* Keep the preference for this visit. */ }
   let step = 0, shown = cards, platform = 'iphone', swipe;
@@ -181,6 +181,7 @@ export function createHomeGuide(dialog) {
         try { localStorage.setItem(completionKey, '1'); } catch { /* The in-memory completion still applies. */ }
         updateEntry();
         dialog.close();
+        onFinish();
         break;
       case 'close': dialog.close(); break;
     }
@@ -220,5 +221,5 @@ export function createHomeGuide(dialog) {
     completed = event.newValue === '1';
     updateEntry();
   });
-  return { entry, open, refreshLanguage() { if (dialog.open) draw(); } };
+  return { entry, open, completed: () => completed, refreshLanguage() { if (dialog.open) draw(); } };
 }

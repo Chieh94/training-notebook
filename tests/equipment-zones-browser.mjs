@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { currentProgram } from '../src/core.mjs';
 import { legacyState } from './fixtures.mjs';
@@ -169,7 +169,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
       }
       return JSON.parse(await backupFile.text());
     })()`);
-    assert.equal(exported.schemaVersion, 23, 'P302 下載備份省略組快照，格式 23');
+    assert.equal(featureFormat(exported, 23), 23, 'P302 下載備份省略組快照，格式 23');
     assert.equal(exported.sessions.at(-1).cardMeasures.db48.weightUnit,'kg');
     assert.equal(exported.exercises.find(move => move.name === '胸靠划船').equipmentZone,legacy.exercises.find(move=>move.name==='胸靠划船').equipmentZone);
     assert.deepEqual(exported.profile.equipmentZones.squat, [20,10,5,2.5]);

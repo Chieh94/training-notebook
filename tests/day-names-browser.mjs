@@ -1,6 +1,6 @@
 // 訓練日改名與中間提示驗收：草稿、儲存、首頁、訓練中、紀錄，以及 320 寬三種語言。
 import assert from 'node:assert/strict';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, featureFormat } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkDayNames({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
@@ -46,7 +46,7 @@ export async function checkDayNames({ check, fresh, evaluate, send, click, fill,
     await click('.day-tabs [data-day="1"]'); await rename('腿');
     await click('[data-action=save-plan]'); await idle();
     let state = await readState();
-    assert.equal(state.schemaVersion, 28);
+    assert.equal(featureFormat(state, 28), 28);
     assert.deepEqual(state.programs.at(-1).days.map(day => day.name), ['腿', undefined, undefined, '胸']);
 
     await tab('training');

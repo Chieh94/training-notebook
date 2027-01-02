@@ -45,7 +45,9 @@ export const DAY_NAMES_VERSION = 28;
 export const ARCHIVE_COUNT_VERSION = 29;
 // 格式 31：封存時一併留下已拿到的成就（archive.achievements）。
 export const ACHIEVEMENTS_VERSION = 31;
-export const SCHEMA_VERSION = ACHIEVEMENTS_VERSION;
+// 格式 32：新增的操作類成就與獎盃日期，以及封存時的累積數（archive.achievements.volume）。
+export const ACHIEVEMENT_VOLUME_VERSION = 32;
+export const SCHEMA_VERSION = ACHIEVEMENT_VOLUME_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;

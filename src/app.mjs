@@ -26,7 +26,7 @@ import { TEMPLATES, addTemplatePlan, availableTemplates, createStartState, needs
 import { PLAN_NAME_LENGTH, copyPlan, planAfterRemoval, removePlan, renamePlan, switchPlan } from './plan-switch.mjs';
 import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarget, targetable, targetLines, targetStatus, targetsVersion, targetText } from './lift-targets.mjs';
 import { strengthModel } from './strength.mjs';
-import { achievementModel, completion, earnedBy, sessionGains } from './achievements.mjs';
+import { achievementModel, completion, earnedBy, needsNewFormat, sessionGains } from './achievements.mjs';
 import { achievementDialog, achievementTitle, achievementsPage, createClaims, finishScreen } from './achievements-ui.mjs';
 import { bodyDialog, createGrowthMoments, finishGrowth, growthCards, liftsDialog, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
@@ -114,10 +114,11 @@ const plateDialog = document.querySelector('#plate-calculator');
 const dumbbellDialog = document.querySelector('#dumbbell-picker');
 const restBar = document.querySelector('#rest-bar');
 const bottomNav = document.querySelector('.bottom-nav');
-const homeGuide = createHomeGuide(document.querySelector('#home-guide'));
+const homeGuide = createHomeGuide(document.querySelector('#home-guide'), () => claims.claim('guide', state.profile));
 const growthMoments = createGrowthMoments(document.querySelector('#rank-up'));
 const flash = createFlash(document.querySelector('#flash'));
-const claims = createClaims({ owner: () => store.accountOf(base), show: html => flash.badge(html) });
+const claims = createClaims({ owner: () => store.accountOf(base), show: html => flash.badge(html), trophies: () => earnedTrophies(achievements()) });
+const earnedTrophies = model => model.trophies.filter(entry => entry.date).map(entry => entry.id);
 const achievements = () => achievementModel(state, localDate(), claims.pending(state.profile));
 const keepAwake = createKeepAwake({ wakeLock: navigator.wakeLock, storage: (() => { try { return window.localStorage; } catch { return null; } })(),
   visible: () => !document.hidden, wanted: () => Boolean(activeSession && !activeSession.ended && tab === 'training') });
@@ -624,6 +625,7 @@ function persist(next, { profilePatch, bodyweights, expectedState } = {}) {
     snapshot.bodyweights = bodyweights ?? state.bodyweights;
     const fresh = claims.noteState(snapshot);
     snapshot.profile = claims.withPending(snapshot.profile);
+    if (needsNewFormat(snapshot.profile.achievements)) snapshot.schemaVersion = Math.max(snapshot.schemaVersion, core.ACHIEVEMENT_VOLUME_VERSION);
     const saved = await saveOverBase(snapshot, expectedState);
     base = saved; saveFailed = false;
     requestPersistence();
@@ -2695,6 +2697,7 @@ async function applyProgressionPreview(form, mute = false) {
       planDraft = null; ensureDraft();
     }
     dialog.close(); render(); notify('已儲存');
+    if (!mute && fresh.result?.action !== 'deload') claims.claim('advice', state.profile);
   } catch (error) {
     if (error.code === 'STALE_DOCUMENT') {
       await refreshConflictedPlan();
@@ -3074,6 +3077,7 @@ function showSessionSummary(summary) {
     week: week === core.weekStart(today) ? model.weeks.find(entry => entry.week === week) : null,
     adjustable: adjustable ? `<button type="button" class="rule-line" data-action="summary-plan">${esc(t('{count} 個動作可調整', { count: adjustable }))} ›</button>` : '',
   });
+  claims.note(earnedTrophies(model), state.profile);
   showDialog(summaryDialog);
 }
 // 手動時長收在「詳細」裡，填錯時要先展開才看得到提示。
@@ -3565,10 +3569,11 @@ function applyPlanReply(form) {
   replyText = '';
   render(); scroller.scrollTo(0, 0);
   notify('已放進課表草稿，按「儲存課表」後生效。');
+  claims.claim('reply', state.profile);
 }
 
-async function copyText(text, message) {
-  try { await navigator.clipboard.writeText(text); notify(message); claims.claim('ai', state.profile); }
+async function copyText(text, message, achievement = 'ai') {
+  try { await navigator.clipboard.writeText(text); notify(message); claims.claim(achievement, state.profile); }
   catch { notify('無法自動複製，請再按一次。', true); }
 }
 async function copyExport(plan) {
@@ -4146,7 +4151,7 @@ document.addEventListener('click', async event => {
       main.querySelector('.history-charts').innerHTML = historyChartCards(); showLatestPoints();
       return;
     }
-    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期訓練紀錄已複製。'); return; }
+    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期訓練紀錄已複製。', 'review'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
     if (action === 'export-json') {
@@ -4701,7 +4706,10 @@ async function onlyOpenTab(locks = navigator.locks) {
 function noteDoneActions() {
   if (!state) return;
   claims.noteState(state);
+  if (homeGuide.completed()) claims.note(['guide'], state.profile);
+  if (store.accountOf(base)) claims.note(['cloud'], state.profile);
   if (isDark()) claims.note(['dark'], state.profile);
+  claims.note(earnedTrophies(achievements()), state.profile);
 }
 async function initialize() {
   let firstLogin;

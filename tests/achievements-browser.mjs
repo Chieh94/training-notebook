@@ -1,6 +1,7 @@
-// 成就頁與訓練結算畫面驗收（討論紀錄_278）：徽章、隱藏成就、操作類成就提示、手動時長、窄螢幕三語與黑色背景。
+// 成就頁與訓練結算畫面驗收（討論紀錄_278）：徽章、獎盃、操作類成就提示、手動時長、窄螢幕三語與黑色背景。
 import assert from 'node:assert/strict';
 import { addDays, createState, startSession, saveSession, updateRow } from '../src/core.mjs';
+import { ACTION_IDS } from '../src/achievements.mjs';
 import { pageHelpers } from './browser-helpers.mjs';
 import { liftState } from './strength-fixtures.mjs';
 import { lowContrastText } from './theme-browser.mjs';
@@ -14,7 +15,7 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
   const finish = async () => { await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary').open"); await quiet(); };
   // 練過 offsets 那幾天，今天正在練；bench 是今天的重量。
   const inProgress = async (bench, before = [9, 7, 5]) => {
-    const real = await today(), now = /-(01-01|02-14)$/.test(real) ? addDays(real, -1) : real; // 避開日期類的隱藏成就
+    const real = await today(), now = /-(01-01|02-14)$/.test(real) ? addDays(real, -1) : real; // 避開日期類的成就
     const moves = { 低背槓深蹲: [100, 5], 槓鈴臥推: [60, 5], 硬舉: [120, 5] }, all = liftState((before.length ? before : [5]).map(days => [addDays(now, -days), moves]));
     const state = before.length ? all : { ...all, sessions: [], progress: createState(now).progress };
     const session = startSession(state, 1, now, 'now');
@@ -62,30 +63,32 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     await load(state); await openToday(); await finish();
     const shown = await text('.finish');
     assert.match(shown, /下一枚徽章/);
-    assert.doesNotMatch(shown, /新徽章|隱藏成就|破紀錄 \d|\+\d/);
+    assert.doesNotMatch(shown, /新徽章|新成就|破紀錄 \d|\+\d/);
     assert.equal(await count('.finish-stats > span'), 2);
     assert.equal(await count('.finish-records'), 0);
   }));
 
-  await check('成就頁：標題寫已拿到幾枚，每一列一樣高，點開看五級日期；隱藏成就只列拿到的', () => fresh(async () => {
+  await check('成就頁：標題寫已拿到幾枚，分成訓練與 App 功能兩段，每一列一樣高；一次性成就與獎盃寫出條件', () => fresh(async () => {
     await load(await inProgress(62.5)); await tab('achievements');
-    assert.match(await text('#page-title'), /^成就 \d+／34$/);
-    assert.equal(await count('.achievement-list:first-child li'), 9);
+    assert.match(await text('#page-title'), /^成就 \d+／47$/);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.achievement-list')].map(list => list.children.length)"), [26, 21]);
     const heights = await evaluate("[...document.querySelectorAll('.achievement-list li > *')].map(row => Math.round(row.getBoundingClientRect().height))");
     assert.equal(new Set(heights).size, 1, String(heights));
-    const found = await count('.achievement-list:last-child li:not(.unknown)');
-    assert.match(await text('.unknown'), new RegExp(`還有 ${25 - found} 個隱藏成就\\s*拿到才會揭曉`));
-    assert.match(await text('.achievements'), /開工大吉/);
-    assert.doesNotMatch(await text('.achievements'), /肌肉才是真愛/);
-    // 第 281 輪：一般成就不放灰字，點開才看條件；隱藏成就保留說明。徽章是黑底。
-    assert.equal(await count('.achievement-list:first-child small'), 0);
-    assert.equal(await count('.achievement-list:last-child small'), found + 1);
-    assert.match(await text('[data-action=achievement][data-id=bench]'), /臥推\s*0\.\d+／1$/);
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-id=target] .medal-0 .face')).fill"), 'rgb(28, 34, 32)');
+    const shown = await text('.achievements');
+    assert.doesNotMatch(shown, /隱藏|月下獨舉|早起的鳥兒|詭祕/);
+    for (const expected of [/開工大吉/, /肌肉才是真愛\s*2 月 14 日完成訓練/, /煉體大成\s*解鎖訓練成就的全部階段\s*\d+／97/, /探索者\s*解鎖全部 App 功能成就\s*\d+／20/]) assert.match(shown, expected);
+    // 五級成就不放灰字，點開才看條件；做一次就完成的保留說明。
+    assert.equal(await count('[data-action=achievement] small'), 0);
+    assert.equal(await count('[data-once] small'), 29);
+    assert.match(await text('[data-action=achievement][data-id=bench]'), /吉力急推之力\s*0\.\d+／1$/);
+    const file = selector => evaluate(`document.querySelector('${selector} .medal img').getAttribute('src').split('/').at(-1)`);
+    assert.deepEqual([await file('[data-id=target]'), await file('[data-once=start]'), await file('[data-once=newyear]'), await file('[data-once=body]')], ['medal-0.webp', 'medal-once.webp', 'medal-0.webp', 'trophy-body-0.webp']);
+    await waitFor("[...document.querySelectorAll('.medal img')].every(image => image.complete)");
+    assert.equal(await evaluate("[...document.querySelectorAll('.medal img')].every(image => image.naturalWidth > 0)"), true, '徽章圖都載得到');
     await screenshot('achievements.png');
     await click('[data-action=achievement][data-id=bench]');
     assert.equal(await count('.achievement-tiers li'), 5);
-    assert.match(await text('.achievement-tiers'), /推估 PR 體重 0\.5 倍\s*\d{4}-\d\d-\d\d[\s\S]*體重 1 倍\s*還差 \d+ kg/);
+    assert.match(await text('.achievement-tiers'), /臥推 PR 體重 0\.5 倍\s*\d{4}-\d\d-\d\d[\s\S]*體重 1 倍\s*還差 \d+ kg/);
     assert.equal(await evaluate("(box => [...document.querySelectorAll('.achievement-detail > *')].every(node => { const part = node.getBoundingClientRect(); return Math.abs(part.left + part.right - box.left - box.right) < 2; }))(document.querySelector('#exercise-dialog').getBoundingClientRect())"), true, '徽章與名稱置中');
     assert.equal(await count('#exercise-dialog .hint'), 0);
     await screenshot('achievement-detail.png');
@@ -98,7 +101,7 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     await load(await inProgress(62.5));
     const { meta } = await readState();
     await click('[data-action=set-theme][data-theme-value=dark]');
-    assert.match(await toast(), /隱藏成就\s*關燈練功/);
+    assert.match(await toast(), /新成就\s*關燈練功/);
     await idle();
     assert.equal((await readState()).meta.updatedAt, meta.updatedAt);
     await openToday(); await click('[data-action=open-plates]');
@@ -108,7 +111,8 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     await click('[data-action=close-plates]');
     await waitFor("!document.querySelector('#flash').matches(':popover-open')");
     await click('[data-action=confirm-row]'); await idle();
-    assert.deepEqual(Object.keys((await readState()).profile.achievements).sort(), ['dark', 'plates']);
+    assert.deepEqual(Object.keys((await readState()).profile.achievements).sort(), ['dark', 'plates', 'weigh']);
+    assert.equal((await readState()).schemaVersion, 32);
     assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('${KEY}')).dates`), {});
     await click('[data-action=open-plates]');
     assert.equal(await toast(), '');
@@ -127,7 +131,25 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     await waitFor(`JSON.parse(localStorage.getItem('${KEY}') ?? '{}').dates?.editor`);
     assert.equal(await toast(), '');
     await tab('achievements');
-    assert.match(await text('.achievements'), /我是編劇/);
+    assert.equal(await evaluate("document.querySelector('[data-once=editor] .medal').classList.contains('medal-once')"), true);
+  }));
+
+  await check('看完使用導覽得到「看完說明書」', () => fresh(async () => {
+    await load(await inProgress(62.5));
+    await click('[data-action=open-home-guide]');
+    while (await count('[data-guide=next]')) await click('[data-guide=next]');
+    await click('[data-guide=finish]');
+    await waitFor(async () => /新成就\s*看完說明書/.test(await toast()));
+  }));
+
+  await check('全部拿到時：兩座獎盃點亮，圖片載得到', () => fresh(async () => {
+    const state = await inProgress(62.5), date = await today();
+    state.profile.achievements = Object.fromEntries([...ACTION_IDS].map(id => [id, date])); state.schemaVersion = 32;
+    await load(state); await tab('achievements');
+    assert.deepEqual(await evaluate("['body', 'explorer'].map(id => document.querySelector(`[data-once=${id}] img`).getAttribute('src').split('/').at(-1))"), ['trophy-body.webp', 'trophy-explorer.webp']);
+    await waitFor("[...document.querySelectorAll('.medal img')].every(image => image.complete)");
+    await evaluate("document.querySelector('[data-once=body]').scrollIntoView({ block: 'center' })"); await screenshot('trophies.png');
+    await evaluate("document.querySelector('[data-once=explorer]').scrollIntoView({ block: 'end' })"); await screenshot('trophies-app.png');
   }));
 
   await check('320 寬三語：底部五格、成就頁、五級明細與結算畫面不溢出、不截字；黑色背景讀得清楚', () => fresh(async () => {

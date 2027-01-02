@@ -6,12 +6,12 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, PLANK_LOAD_VERSION, KETTLEBE
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ACHIEVEMENTS_VERSION, ARCHIVE_COUNT_VERSION, ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ACHIEVEMENTS_VERSION, ACHIEVEMENT_VOLUME_VERSION, ARCHIVE_COUNT_VERSION, ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, checkArchive, verifyArchive } from './retention.mjs';
-import { ACTION_IDS, validDates } from './achievements.mjs';
+import { ACTION_IDS, needsNewFormat, validDates } from './achievements.mjs';
 import { PLANS_VERSION, activePlanId, livePrograms, planIdOf } from './plans.mjs';
 import { targetsVersion, validTargets } from './lift-targets.mjs';
 import { validDayName } from './plan-days.mjs';
@@ -123,6 +123,11 @@ function validateArchive(archive, exerciseIds, version) {
     object(saved, '成就'); object(saved.dates, '成就'); object(saved.streak, '成就');
     if (version < ACHIEVEMENTS_VERSION || !validDates(saved.dates) || ![saved.pr, saved.full, saved.streak.count, saved.streak.gap].every(whole)) fail('成就');
     date(saved.streak.week, '成就');
+    if (Object.hasOwn(saved, 'volume')) {
+      const { volume } = saved;
+      object(volume, '成就'); object(volume.moves, '成就');
+      if (version < ACHIEVEMENT_VOLUME_VERSION || ![volume.pull, volume.single, volume.balance, volume.months, ...Object.values(volume.moves)].every(whole) || !/^(\d{4}-\d{2})?$/.test(volume.month)) fail('成就');
+    }
   }
   for (const key of ARCHIVE_KEYS.slice(1)) array(archive[key], '訓練摘要');
   for (const move of archive.exercises) {
@@ -282,6 +287,7 @@ function validateDocument(state, version) {
   if (Object.hasOwn(state.profile, 'achievements')) {
     object(state.profile.achievements, '成就');
     if (!validDates(state.profile.achievements, ACTION_IDS)) fail('成就');
+    if (version < ACHIEVEMENT_VOLUME_VERSION && needsNewFormat(state.profile.achievements)) fail('不支援的資料格式版本');
   }
   if (Object.hasOwn(state.profile, 'growthMode') && !['machine', 'barbell'].includes(state.profile.growthMode)) fail('個人資料');
   if (Object.hasOwn(state.profile, 'rankStyle') && !['standard', 'cultivation', 'body'].includes(state.profile.rankStyle)) fail('個人資料');

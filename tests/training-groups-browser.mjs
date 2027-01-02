@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat } from './browser-helpers.mjs';
 import { createPlanItem, createState, currentProgram, reviseProgram } from '../src/core.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 import { linkNext } from '../src/training-groups.mjs';
@@ -96,7 +96,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
     assert.match(text, /A2 胸靠划船/); assert.match(text, /左右 30 秒/); assert.match(text, /第 3 組接遞減 2 段/);
     await click('[data-action=save-plan]'); await saved();
     const data = await readState();
-    assert.equal(data.schemaVersion, 19);
+    assert.equal(featureFormat(data, 19), 19);
     assert.deepEqual(currentProgram(data).days[0].items.map(item => item.group || null), ['group-1','group-1',null,null]);
     await screenshot('combo-plan.png');
   });
