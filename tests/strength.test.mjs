@@ -163,7 +163,7 @@ test('段位名稱版本：門檻與進度不變，只換名稱、圖示與小�
   const standard = at(), cultivation = at('cultivation'), body = at('body');
   for (const { rank } of [cultivation, body]) assert.deepEqual({ ...rank, style: 'standard' }, standard.rank);
   assert.match(growthCards(standard, today), /高階[^]*growth-stars/);
-  assert.match(growthCards(cultivation, today), /barbell[^]*玄元煉氣[^]*元嬰第三重．靈動境[^]*EXP 87／162 kg[^]*growth-ends[^]*>元嬰<[^]*>化神<[^]*rank-icon-4/);
+  assert.match(growthCards(cultivation, today), /barbell[^]*玄元煉氣[^]*元嬰第三重．靈動境[^]*EXP 22／33 kg[^]*growth-ends[^]*>靈動<[^]*>幻寂<[^]*rank-icon-4/);
   assert.match(growthCards(body, today), /氣血煉體[^]*煉神第三重．凝意境/);
   // 三大項各自的推估 PR；11-09 之後滿 4 週，進步就不再寫「近 4 週」。
   assert.match(growthCards(standard, '2026-12-01'), /上次 \+5 kg[^]*深蹲<\/span><b>145<small>kg<\/small><\/b><em>近 4 週 \+5<[^]*臥推<\/span><b>90[^]*<em><\/em>/);
@@ -186,15 +186,12 @@ test('段位表只列已達到的與下一段，更高的收成一行隱藏段�
   }
 });
 
-test('經驗條兩端是這個與下一個境界，最高境界寫學無止境；境界可展開五個小境界', () => {
+test('經驗條兩端是小境界：第五重右端寫下一個境界，全部練滿寫學無止境；境界可展開五個小境界', () => {
   const thresholds = rankThresholds('male', 75), at = (rank, star, left = 5) => ({ visible: true, view: 'total', value: 1, count: 2, trained: [], curve: [{ date: today, value: 1 }], lifts: { records: [] }, rank: { rank, star, part: 1, left, style: 'cultivation', thresholds, sex: 'male', bodyweight: 75, from: thresholds[rank - 1], to: thresholds[rank] } });
   const ends = (...args) => growthCards(at(...args), today).match(/growth-ends">(.*?)<\/span><\/span>/)[1].replace(/<[^>]*>/g, '|');
-  assert.match(ends(4, 5), /^\|元嬰\|+化神$/);
-  assert.match(ends(8, 5, null), /超脫\|+學無止境$/);
-  // 分母是到下一個境界總共要的公斤數，分子是已經推進的公斤數，五顆星分成五格。
-  const card = value => growthCards({ ...at(4, 3), value, curve: [{ date: '2026-11-02', value: value - 3 }, { date: today, value }] }, today);
-  assert.match(card(418), /EXP 80／162 kg[^]*上次 \+3 kg/); assert.equal(card(418).match(/class="tick"/g).length, 4);
-  assert.match(card(300), /EXP 0／162 kg/, '體重變重後低於門檻時從 0 算');
+  assert.match(ends(4, 5), /^\|純陽\|+化神$/);
+  assert.match(ends(8, 4), /不朽\|+永恆$/);
+  assert.match(ends(8, 5, null), /永恆\|+學無止境$/);
   assert.match(growthCards(at(8, 5, null), today), /EXP MAX/);
   const table = ranksDialog(at(4, 2));
   assert.equal(table.match(/<details>/g).length, 5);

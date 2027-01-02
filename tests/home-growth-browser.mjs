@@ -79,7 +79,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('#growth-body-form [value=male]'); await click('#growth-body-form [type=submit]'); await closed(); await idle();
     const state = await readState();
     assert.deepEqual([state.profile.sex, state.bodyweights.length, state.bodyweights[0].value, state.bodyweights[0].date], ['male', 1, 75, await today()]);
-    assert.match(await text('.growth-card'), /^高階\s*男・75 kg[\s\S]*EXP 87／162 kg\s*上次 \+5 kg\s*高階\s*菁英[\s\S]*深蹲\s*145\s*kg[\s\S]*初階\s*中階\s*高階\s*菁英\s*還差 \d+ kg\s*？？？$/);
+    assert.match(await text('.growth-card'), /^高階\s*男・75 kg[\s\S]*EXP 22／33 kg\s*上次 \+5 kg[\s\S]*深蹲\s*145\s*kg[\s\S]*初階\s*中階\s*高階\s*菁英\s*還差 \d+ kg\s*？？？$/);
     assert.deepEqual([await count('.growth-rank .barbell'), await count('.growth-path .now .rank-icon-4'), await count('.growth-path .next .rank-icon-5')], [1, 1, 1]);
     await screenshot('growth-rank.png');
     await click('[data-action=growth-body]');
@@ -278,7 +278,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-ranks .current summary'); assert.equal(await count('.growth-ranks details[open]'), 0);
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
-    assert.match(await text('.growth-rank'), /^氣血煉體[\s\S]*煉神第四重．通明境\s*EXP 107／162 kg[\s\S]*煉神\s*凡蛻$/);
+    assert.match(await text('.growth-rank'), /^氣血煉體[\s\S]*煉神第四重．通明境\s*EXP 9／32 kg[\s\S]*通明\s*盛神$/);
     await screenshot('style-body-home.png');
     assert.ok(await evaluate("document.querySelector('.growth-rank-name').getBoundingClientRect().bottom <= document.querySelector('.growth-stage').getBoundingClientRect().top + 3"), '小境界在段位名稱下一列');
     await page.reload(); await waitFor("document.querySelector('.growth-path .rank-icon-4')"); await idle();
@@ -286,7 +286,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
     await waitFor("document.querySelector('.growth-stage.earned')");
     await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
-    assert.equal(await text('.growth-stage'), '煉神第四重．通明境');
+    assert.equal(await text('.growth-stage'), '煉神第四重．通明境'); assert.match(await text('.growth-ends'), /^通明\s*盛神$/);
     await click('.growth-open'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));

@@ -1319,7 +1319,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-next .growth-bar { height: 16px; border-radius: 9px; }
 .growth-next rect { fill: var(--step); }
 .growth-next .gained { fill: var(--gold); }
-.growth-next .tick { fill: var(--card); }
 .growth-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .growth-stats > div { padding: 8px 4px; border-radius: 12px; background: var(--pale); text-align: center; }
 .growth-stats span { display: block; color: var(--muted); font-size: .8rem; }
