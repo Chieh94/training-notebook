@@ -1311,7 +1311,10 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   :lang(en) .growth-rank > .barbell { display: none; }
 }
 .growth-stars { letter-spacing: 1px; white-space: nowrap; }
-.growth-rank .growth-stars { font-size: 1.15rem; letter-spacing: 2px; }
+.growth-rank .growth-stars { display: flex; gap: 4px; }
+.growth-rank .growth-stars i { width: 18px; height: 18px; }
+.growth-rank .growth-stars svg { display: block; fill: currentColor; }
+.growth-rank .slit { fill: none; stroke: var(--card); stroke-width: 2.8; stroke-linecap: round; }
 .growth-stars i { color: var(--line); font-style: normal; }
 .growth-stars i.lit { color: var(--gold, #d9a520); }
 .growth-next { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 10px; }
@@ -1325,7 +1328,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-stats b { font-size: 1.3rem; white-space: nowrap; }
 .growth-stats small { margin-left: 2px; color: var(--muted); font-size: .76rem; font-weight: 600; }
 .growth-stats em { display: block; min-height: 1.4em; font-size: .78rem; white-space: nowrap; }
-.growth-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: .82rem; }
+/* 標準版兩端沒有字也留同樣的高度，換版本時整頁位置不會動。 */
+.growth-ends { display: flex; justify-content: space-between; min-height: 1.5em; line-height: 1.5; color: var(--muted); font-size: .82rem; }
 .barbell .bar { fill: #9aa59d; }
 .barbell .collar { fill: #7f8b83; }
 .barbell .plate { stroke: #00000030; }
@@ -1412,7 +1416,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   .rank-up > :is(.rank-up-label, h2) { animation: rank-in .4s .9s ease-out both; }
   .rank-up > :is(.growth-stars, .growth-stage) { animation: rank-in .3s 1.3s ease-out both; }
   .rank-up > :is(.rank-up-total, .rank-reveal, button) { animation: rank-in .3s 1.5s ease-out both; }
-  .growth-stars i.earned, .growth-stage.earned, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
+  .growth-stars i.earned, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
   .growth-stars i.earned { position: relative; z-index: 1; animation-name: star-earned; }
   @keyframes plate-left { from { transform: translateX(-140px); opacity: 0; } }
   @keyframes plate-right { from { transform: translateX(140px); opacity: 0; } }

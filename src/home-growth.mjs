@@ -2,7 +2,7 @@
 // 正式版的內容安全政策不收 style 屬性，長度一律用 SVG 屬性畫。
 import { addDays } from './core.mjs';
 import { esc, getLanguage, t } from './i18n.mjs';
-import { RANK_STYLES, rankIcon, rankName, stageName } from './rank-styles.mjs';
+import { RANK_STYLES, rankIcon, rankMark, rankName, stageName } from './rank-styles.mjs';
 import { LEVEL_PERCENT, QUEST_REPS, QUEST_SETS, STARS, starRange, TOP_RANK } from './strength.mjs';
 
 const LIFT_NAMES = { squat: '深蹲', bench: '臥推', deadlift: 'growth.deadlift' };
@@ -22,7 +22,7 @@ export function barbell(plates, className = '', fresh = false) {
   }
   return `<svg class="barbell ${className}" viewBox="0 0 200 60" aria-hidden="true">${shapes}</svg>`;
 }
-const stars = count => `<span class="growth-stars" role="img" aria-label="${esc(t('{count} 顆星', { count }))}">${Array.from({ length: STARS }, (_, index) => index + 1).map(index => `<i class="${index <= count ? 'lit' : ''}">★</i>`).join('')}</span>`;
+const stars = (count, mark = '★', label = t('{count} 顆星', { count }), lang = '') => `<span class="growth-stars" role="img" aria-label="${esc(label)}"${lang}>${Array.from({ length: STARS }, (_, index) => index + 1).map(index => `<i class="${index <= count ? 'lit' : ''}">${mark}</i>`).join('')}</span>`;
 const STAGES = ['第一重', '第二重', '第三重', '第四重', '第五重'];
 // 標準版是星星，其他版本是小境界。style 沒帶時（例如舊的呼叫）當標準版。
 // 境界與小境界在英文、日文介面也維持繁體中文，意境才不會跑掉。
@@ -31,8 +31,8 @@ const chinese = style => !style || style === 'standard' ? '' : ' lang="zh-Hant"'
 // 標準版叫「程度」，修真與煉體版叫「境界」。
 const worded = (style, level, realm) => t(!style || style === 'standard' ? level : realm);
 const stageText = (style, rank, star) => `${STAGES[star - 1]}．${stageName(style, rank, star)}`;
-// 修真與煉體版首頁的標題固定，境界整句寫在下一行。
-const homeStage = (style, rank, star) => `${rankName(style, rank)}${stageText(style, rank, star)}境`;
+// 首頁三個版本都是五格圖案；修真與煉體版的小境界名稱留給報讀。
+const homeMarks = (style, rank, star) => style === 'standard' ? stars(star, rankMark(style)) : stars(star, rankMark(style), `${rankName(style, rank)}${stageText(style, rank, star)}`, chinese(style));
 const progress = (style = 'standard', rank, star) => style === 'standard' ? stars(star) : `<span class="growth-stage" lang="zh-Hant">${esc(stageText(style, rank, star))}</span>`;
 const percent = part => Math.min(1, Math.max(0, part)) * 100;
 // before 是這次訓練前的位置，多出來的那一段另外上色。
@@ -85,9 +85,9 @@ function rankPart(model, today) {
   if (!rank) return `${partHead('程度', button)}${liftStats(model, today)}`;
   const { style, from, to, left } = rank, { path } = RANK_STYLES[style], total = curve.at(-1).value, last = curve.at(-2)?.value ?? total, gain = Math.round(total - last);
   return `<div class="growth-rank"><button type="button" class="growth-open" data-action="growth-ranks" aria-label="${worded(style, '程度', '境界')} ${esc(named(style, rank.rank))}"></button>
-      ${barbell(rank.rank)}<div class="growth-rank-name"><strong${chinese(style)}>${path ?? named(style, rank.rank)}</strong>${button}</div>${path ? `<span class="growth-stage" lang="zh-Hant">${homeStage(style, rank.rank, rank.star)}</span>` : stars(rank.star)}
+      ${barbell(rank.rank)}<div class="growth-rank-name"><strong${chinese(style)}>${path ?? named(style, rank.rank)}</strong>${button}</div>${homeMarks(style, rank.rank, rank.star)}
       <div class="growth-next rank-${rank.rank}"><div class="growth-row"><b class="growth-exp">${expText(rank)}</b><em>${gain > 0 ? t('上次 +{gain} kg', { gain }) : ''}</em></div>
-        ${bar(rank.part, '', left === null ? 1 : Math.min(rank.part, Math.max(0, (last - from) / (to - from))))}${path ? `<span class="growth-ends">${starEnds(rank.rank, rank.star, style)}</span>` : ''}</div></div>
+        ${bar(rank.part, '', left === null ? 1 : Math.min(rank.part, Math.max(0, (last - from) / (to - from))))}<span class="growth-ends">${path ? starEnds(rank.rank, rank.star, style) : ''}</span></div></div>
     ${liftStats(model, today)}`;
 }
 
@@ -169,14 +169,13 @@ export function ranksDialog(model) {
 const FILL = 900, POP = 700, REFILL = 600;
 function playStar(card, { rank: { rank, star, thresholds, part, style } }, before) {
   const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const box = card?.querySelector('.growth-rank'), stage = box?.querySelector('.growth-stage'), light = stage ?? box?.querySelectorAll('.growth-stars i')[star - 1];
+  const box = card?.querySelector('.growth-rank'), light = box?.querySelectorAll('.growth-stars i')[star - 1];
   if (!light || reduced) return;
-  const fill = box.querySelector('.growth-next rect'), exp = box.querySelector('.growth-exp'), gain = exp.nextElementSibling, ends = box.querySelector('.growth-ends');
+  const fill = box.querySelector('.growth-next rect'), exp = box.querySelector('.growth-exp'), gain = exp.nextElementSibling, ends = style !== 'standard' && box.querySelector('.growth-ends');
   const old = starRange(thresholds, rank, star - 1), start = Math.min(1, Math.max(0, (before - old.from) / (old.to - old.from)));
-  const total = FILL + POP + REFILL, at = time => time / total, after = exp.textContent, endsAfter = ends?.innerHTML, width = fill.getAttribute('width');
+  const total = FILL + POP + REFILL, at = time => time / total, after = exp.textContent, endsAfter = ends.innerHTML, width = fill.getAttribute('width');
   exp.textContent = `EXP ${points(old)}／${points(old)} kg`;
   if (ends) ends.innerHTML = starEnds(rank, star - 1, style);
-  if (stage) stage.textContent = homeStage(style, rank, star - 1);
   fill.setAttribute('width', '100');
   light.classList.remove('lit');
   gain.animate([{ opacity: 0 }, { opacity: 0, offset: at(FILL + POP) }, { opacity: 1 }], total);
@@ -184,7 +183,7 @@ function playStar(card, { rank: { rank, star, thresholds, part, style } }, befor
     { transform: `scaleX(${start})`, easing: 'ease-out' }, { transform: 'scaleX(1)', offset: at(FILL) },
     { transform: 'scaleX(1)', offset: at(FILL + POP) }, { transform: 'scaleX(0)', offset: at(FILL + POP) }, { transform: `scaleX(${part})` },
   ], total);
-  setTimeout(() => { light.classList.add('lit', 'earned'); if (stage) stage.textContent = homeStage(style, rank, star); }, FILL);
+  setTimeout(() => { light.classList.add('lit', 'earned'); }, FILL);
   setTimeout(() => { exp.textContent = after; if (ends) ends.innerHTML = endsAfter; }, FILL + POP);
   const settle = () => fill.setAttribute('width', width);
   run.finished.then(settle, settle);

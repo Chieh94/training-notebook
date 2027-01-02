@@ -73,3 +73,12 @@ export function rankIcon(style, rank, className = '') {
   const glyph = style === 'standard' ? liftGlyph(LIFTS[rank - 1]) : `<g transform="translate(5.8 5.8) scale(.82)">${ICONS[style][rank - 1]}</g>`;
   return `<svg class="rank-icon rank-icon-${rank} ${className}" viewBox="0 0 64 64" aria-hidden="true"><circle class="disc" cx="32" cy="32" r="30.5"/>${rank === RANK_STYLES[style].ranks.length ? rainbow : ''}${glyph}</svg>`;
 }
+
+// 首頁名稱下一行的五格圖案：標準版星星、修真版太極、煉體版拳頭。
+// 同一個 24×24 的框裡，實心圓比星星顯得大，所以太極畫小一點，看起來才會一樣大。
+const MARKS = {
+  standard: '<path d="M12 .8l3.3 7.4 8 .8-6 5.4 1.7 7.9-7-4.1-7 4.1 1.7-7.9-6-5.4 8-.8z"/>',
+  cultivation: '<g transform="translate(1.1 1.1) scale(.91)"><path fill-rule="evenodd" d="M12 1a11 11 0 1 1 0 22 11 11 0 0 1 0-22zm0 1.9a9.1 9.1 0 0 0 0 18.2 4.55 4.55 0 0 1 0-9.1 4.55 4.55 0 0 0 0-9.1zm0 12.1a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z"/><circle cx="12" cy="7.4" r="1.6"/></g>',
+  body: '<g transform="translate(-6.9 -9) scale(.59)"><path d="M17 24a4 4 0 0 1 7.5-2 4 4 0 0 1 7.5-2 4 4 0 0 1 7.5 1.5A4 4 0 0 1 47 25v12c0 6-3 8-4 10v6H23v-6c-3-3-6-6-6-11z"/><path class="slit" d="M24.5 22v9M32 20v11M39.5 21.5V31M17.5 32.5H36a3.5 3.5 0 0 1 0 7h-8"/></g>',
+};
+export const rankMark = style => `<svg viewBox="0 0 24 24" aria-hidden="true">${MARKS[style]}</svg>`;

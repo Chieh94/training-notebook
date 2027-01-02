@@ -163,12 +163,12 @@ test('段位名稱版本：門檻與進度不變，只換名稱、圖示與小�
   const standard = at(), cultivation = at('cultivation'), body = at('body');
   for (const { rank } of [cultivation, body]) assert.deepEqual({ ...rank, style: 'standard' }, standard.rank);
   assert.match(growthCards(standard, today), /高階[^]*growth-stars/);
-  assert.match(growthCards(cultivation, today), /barbell[^]*玄元煉氣[^]*元嬰第三重．靈動境[^]*EXP 22／33 kg[^]*growth-ends[^]*>靈動<[^]*>幻寂<[^]*rank-icon-4/);
-  assert.match(growthCards(body, today), /氣血煉體[^]*煉神第三重．凝意境/);
+  assert.match(growthCards(cultivation, today), /barbell[^]*玄元煉氣[^]*元嬰第三重．靈動"[^]*EXP 22／33 kg[^]*growth-ends[^]*>靈動<[^]*>幻寂<[^]*rank-icon-4/);
+  assert.match(growthCards(body, today), /氣血煉體[^]*煉神第三重．凝意"/);
   // 三大項各自的推估 PR；11-09 之後滿 4 週，進步就不再寫「近 4 週」。
   assert.match(growthCards(standard, '2026-12-01'), /上次 \+5 kg[^]*深蹲<\/span><b>145<small>kg<\/small><\/b><em>近 4 週 \+5<[^]*臥推<\/span><b>90[^]*<em><\/em>/);
   assert.doesNotMatch(growthCards(standard, '2026-12-20'), /近 4 週/);
-  assert.doesNotMatch(growthCards(body, today), /growth-stars/);
+  for (const model of [standard, cultivation, body]) assert.equal(growthCards(model, today).match(/<i class="lit">/g).length, 3);
   const state = createState('2026-11-01'), save = rankStyle => parseBackup(JSON.stringify({ ...state, profile: { ...state.profile, rankStyle } }));
   assert.equal(save('body').profile.rankStyle, 'body'); assert.equal(save('body').schemaVersion, state.schemaVersion);
   assert.throws(() => save('wuxia'));
