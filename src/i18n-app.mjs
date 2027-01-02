@@ -20,7 +20,7 @@ export const appStrings = {
   "紀錄": ["Records","記録"],
   "換訓練日": ["Change day","日を変更"],
   "{names} 等 {count} 個動作": ["{names} · {count} exercises","{names} ほか全{count}種目"],
-  "上次 +{gain}": ["Last time +{gain}","前回 +{gain}"],
+  "上次 +{gain} kg": ["Last time +{gain} kg","前回 +{gain} kg"],
   "近 4 週 +{gain}": ["+{gain} in 4 wk","4週で +{gain}"],
   "每週訓練天數": ["Training days per week","週のトレーニング日数"],
   "要編輯的訓練日": ["Training day to edit","編集するトレーニング日"],
