@@ -29,13 +29,13 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     return names.filter(([, box], index) => box.left < card.left || box.right > card.right || names.slice(0, index).some(([, other]) => box.left < other.right && other.left < box.right && box.top < other.bottom - 1 && other.top < box.bottom - 1)).map(([name]) => name); })()`);
 
   await check('第一次打開就有升級路線和三個解鎖任務；練了之後任務跟著前進', () => fresh(async () => {
-    assert.match(await text('.growth-card'), /^解鎖三大項[\s\S]*0／40 kg[\s\S]*0／40 kg[\s\S]*0／30 kg\s*入門\s*(？？？\s*){4}$/);
+    assert.match(await text('.growth-card'), /^新手\s*器械訓練[\s\S]*EXP 0／22 kg\s*每項做滿 3 組 × 8 下[\s\S]*0\s*\/40 kg\s*還差 40 kg[\s\S]*0\s*\/30 kg\s*還差 30 kg\s*新手\s*入門\s*還差 110 kg\s*(？？？\s*){3}$/);
     await narrow(async lang => { await pageFits(lang); assert.deepEqual(await clipped('.home-growth'), [], lang); });
     await screenshot('growth-first-open.png');
     await open(await machines(20));
     assert.equal(await count('.growth-card'), 1);
-    assert.match(await text('.growth-card'), /^解鎖三大項[\s\S]*器械訓練[\s\S]*機械坐姿推胸[\s\S]*23／40 kg[\s\S]*滑輪下拉[\s\S]*高腳杯深蹲[\s\S]*68／65 lb\s*入門\s*(？？？\s*){4}$/);
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.growth-quests li')].map(row => row.className)"), ['', '', 'passed']);
+    assert.match(await text('.growth-card'), /^新手[\s\S]*EXP 10／22 kg[\s\S]*機械坐姿推胸\s*23\s*\/40 kg\s*還差 17 kg[\s\S]*滑輪下拉[\s\S]*高腳杯深蹲\s*68\s*\/65 lb\s*✓ 達標\s*新手\s*入門\s*還差 34 kg\s*(？？？\s*){3}$/);
+    assert.deepEqual([await count('.growth-stats .done'), await count('.growth-stars .lit'), await evaluate("document.querySelector('.growth-gain').textContent")], [1, 4, '+2 kg']);
     await screenshot('growth-quests.png');
     assert.match(await text('.home-date'), /^今天 \d+\/\d+ \([日一二三四五六]\)$/);
   }));
@@ -44,18 +44,17 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await open(await machines(20));
     const plan = (await readState()).currentProgramId;
     await click('[data-action=growth-mode]');
-    assert.match(await text('#exercise-dialog'), /訓練方式[\s\S]*維持器械訓練[\s\S]*晉級自由槓鈴訓練/);
+    assert.match(await text('#exercise-dialog'), /訓練方式[\s\S]*繼續器械訓練[\s\S]*換成自由槓鈴/);
     await click('[data-action=growth-machine]'); await closed(); await idle();
     assert.equal((await readState()).profile.growthMode, 'machine');
-    assert.match(await text('.growth-card'), /^Lv\.\d\s*第 \d 級[\s\S]*器械訓練[\s\S]*再進步 \d\.\d% 升級\s*(Lv\.\d\s*){5}$/);
-    assert.equal(await count('.growth-quests'), 0);
+    assert.match(await text('.growth-card'), /^器械 Lv\.\d\s*器械訓練[\s\S]*EXP [\d.]+／5 %[\s\S]*機械坐姿推胸\s*23\s*kg[\s\S]*高腳杯深蹲\s*68\s*lb\s*(Lv\.\d\s*){2,4}(？？？\s*)+$/);
     await screenshot('growth-own.png');
     await click('[data-action=growth-mode]'); await click('[data-action=growth-barbell]');
     await waitFor("document.querySelector('#exercise-dialog[open] [data-action=new-plan]')");
     const saved = await readState();
     assert.deepEqual([saved.profile.growthMode, saved.currentProgramId], ['barbell', plan]);
     await click('[data-action=close-dialog]'); await closed();
-    assert.match(await text('.growth-card'), /三大項 0／3[\s\S]*自由槓鈴訓練[\s\S]*還差深蹲、臥推、硬舉/);
+    assert.match(await text('.growth-card'), /^入門\s*自由槓鈴訓練[\s\S]*三大項 0／3\s*還差深蹲、臥推、硬舉[\s\S]*硬舉\s*—\s*入門\s*初階\s*(？？？\s*){3}$/);
   }));
 
   await check('三關都過時跳一次解鎖三大項；關掉後不再跳，卡片上仍可晉級', () => fresh(async () => {
@@ -65,13 +64,16 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('[data-action=close-dialog]'); await closed();
     await page.reload(); await waitFor("document.querySelector('.home-growth')"); await idle();
     assert.equal(await count('dialog[open]'), 0);
-    assert.equal(await count('.growth-part [data-action=growth-barbell]'), 1);
+    assert.match(await text('.growth-card'), /EXP 22／22 kg[\s\S]*繼續器械訓練\s*換成自由槓鈴[\s\S]*入門\s*可以晉級/);
+    assert.deepEqual([await count('.growth-part [data-action=growth-barbell]'), await count('.growth-part [data-action=growth-machine]'), await count('.growth-stars .lit')], [1, 1, 5]);
+    await screenshot('growth-passed.png');
+    await narrow(async lang => { await pageFits(lang); assert.deepEqual(await clipped('.home-growth'), [], lang); assert.deepEqual(await pathOverlaps(), [], lang); await screenshot(`growth-passed-${lang}.png`); });
   }));
 
   await check('三大項：填性別與體重後出現段位，體重另記一筆；點段位看全部', () => fresh(async () => {
     await open(await barbell(145));
-    assert.match(await text('.growth-card'), /程度[\s\S]*性別與體重[\s\S]*深蹲\s*145\s*kg[\s\S]*臥推\s*90\s*kg[\s\S]*硬舉\s*190\s*kg/);
-    assert.equal(await count('.growth-rank'), 0);
+    assert.match(await text('.growth-card'), /^入門\s*性別與體重[\s\S]*三大項 3／3\s*填性別與體重就能看程度\s*深蹲\s*145\s*kg[\s\S]*臥推\s*90\s*kg[\s\S]*硬舉\s*190\s*kg/);
+    assert.equal(await count('[data-action=growth-ranks]'), 0);
     await click('[data-action=growth-body]');
     await fill('#growth-body-form [name=weight]', '75');
     await click('#growth-body-form [type=submit]');
@@ -79,7 +81,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('#growth-body-form [value=male]'); await click('#growth-body-form [type=submit]'); await closed(); await idle();
     const state = await readState();
     assert.deepEqual([state.profile.sex, state.bodyweights.length, state.bodyweights[0].value, state.bodyweights[0].date], ['male', 1, 75, await today()]);
-    assert.match(await text('.growth-card'), /^高階\s*男・75 kg[\s\S]*EXP 22／33 kg\s*上次 \+5 kg[\s\S]*深蹲\s*145\s*kg[\s\S]*初階\s*中階\s*高階\s*菁英\s*還差 \d+ kg\s*？？？$/);
+    assert.match(await text('.growth-card'), /^高階\s*男・75 kg[\s\S]*EXP 22／33 kg\s*\+5 kg[\s\S]*深蹲\s*145\s*kg[\s\S]*初階\s*中階\s*高階\s*菁英\s*還差 \d+ kg\s*？？？$/);
     assert.deepEqual([await count('.growth-rank .barbell'), await count('.growth-path .now .rank-icon-4'), await count('.growth-path .next .rank-icon-5')], [1, 1, 1]);
     await screenshot('growth-rank.png');
     await click('[data-action=growth-body]');
@@ -88,6 +90,8 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.deepEqual((await readState()).bodyweights.map(entry => entry.value), [76.5], '同一天取代');
     assert.equal(await count('.growth-next .growth-bar'), 1);
     assert.equal(await count('.growth-next .gained'), 1, '上次增加的那一段另外上色');
+    const under = await evaluate("(() => { const box = name => document.querySelector(name).getBoundingClientRect(), gain = box('.growth-gain text'), yellow = box('.growth-next .gained'), middle = at => at.left + at.width / 2; return [Math.abs(middle(gain) - middle(yellow)) < 2, gain.top >= yellow.bottom - 2, ...['.growth-gain text', '.growth-ends span'].map(name => getComputedStyle(document.querySelector(name)).fontSize)]; })()");
+    assert.deepEqual(under.slice(0, 2), [true, true], '增加的公斤數在黃色那一段正下方'); assert.equal(under[2], under[3], '和小境界名稱同字級');
     assert.equal(await count('.growth-stats > div'), 3);
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.growth-path li')].map(node => node.className)"), ['passed', 'passed', 'now', 'next', 'locked']);
     assert.doesNotMatch(await text('.home-growth'), /三大項總和/);
@@ -282,18 +286,18 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-ranks .current summary'); assert.equal(await count('.growth-ranks details[open]'), 0);
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
-    assert.match(await text('.growth-rank'), /^淬骨鍛肌\s*男・75 kg ⌄\s*煉神 修煉進度：9／32 kg\s*上次 \+25 kg[\s\S]*通明\s*盛神$/);
+    assert.match(await text('.growth-rank'), /^淬骨鍛肌\s*男・75 kg ⌄\s*修煉中：9／32 kg\s*通明\s*盛神\s*\+25 kg$/);
     await screenshot('style-body-home.png');
     await page.reload(); await waitFor("document.querySelector('.growth-path .rank-icon-4')"); await idle();
     // 升一重：在卡片上播，結束後文字是新的一重。
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
     await waitFor("document.querySelector('.growth-rank .growth-stars .earned')");
     await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
-    assert.equal(await evaluate("document.querySelector('.growth-rank .growth-stars').getAttribute('aria-label')"), '煉神第四重．通明'); assert.equal(await count('.growth-rank .growth-stars .lit'), 4); assert.equal(await text('.growth-exp'), '煉神 修煉進度：9／32 kg'); assert.match(await text('.growth-ends'), /^通明\s*盛神$/);
+    assert.equal(await evaluate("document.querySelector('.growth-rank .growth-stars').getAttribute('aria-label')"), '煉神第四重．通明'); assert.equal(await count('.growth-rank .growth-stars .lit'), 4); assert.equal(await text('.growth-exp'), '修煉中：9／32 kg'); assert.match(await text('.growth-ends'), /^通明\s*盛神\s*\+25 kg$/);
     await click('.growth-open'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));
-    assert.match(await text('.growth-rank'), /逆天改命[^]*超脫 修煉進度：圓滿大成[^]*學無止境$/); await screenshot('style-full.png');
+    assert.match(await text('.growth-rank'), /逆天改命[^]*圓滿大成[^]*學無止境$/); await screenshot('style-full.png');
     await click('.growth-open'); assert.equal((await text('.growth-ranks')).match(/圓滿大成/g).length, 8, '全部練滿'); await screenshot('style-full-table.png'); await click('[data-action=close-dialog]'); await closed();
     for (const style of ['cultivation', 'body']) {
       const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
@@ -304,7 +308,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
       await narrow(async lang => {
         await pageFits(`${style} ${lang}`); assert.deepEqual(await clipped('.home-growth'), [], `${style} ${lang}`);
         assert.deepEqual(await pathOverlaps(), [], `${style} ${lang}`);
-        assert.match(await text('.growth-rank'), style === 'body' ? /淬骨鍛肌[^]*叩闕\s*抱樸$/ : /逆天改命[^]*玉璞\s*渡劫$/, `${lang} 名稱維持中文`);
+        assert.match(await text('.growth-rank'), style === 'body' ? /淬骨鍛肌[^]*叩闕\s*抱樸(\s*\+\d+ kg)?$/ : /逆天改命[^]*玉璞\s*渡劫(\s*\+\d+ kg)?$/, `${lang} 名稱維持中文`);
         await screenshot(`style-${style}-home-${lang}.png`);
         await click('.growth-open'); await click('.growth-ranks .current summary'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
         assert.ok(await evaluate("[...document.querySelectorAll('.growth-ranks details[open] b, .growth-ranks .current small')].every(node => node.getBoundingClientRect().right <= (node.closest('strong') ?? node).nextElementSibling.getBoundingClientRect().left)"), `小境界不蓋到重量 ${style} ${lang}`);
@@ -343,6 +347,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
         await pageFits(`${name} ${lang}`);
         assert.deepEqual(await clipped('.home-growth'), [], `${name} ${lang}`);
         assert.deepEqual(await pathOverlaps(), [], `${name} ${lang}`);
+        await screenshot(`growth-${name}-${lang}.png`);
         if (name === 'ranked') {
           assert.ok(await evaluate("(() => { const box = document.querySelector('.growth-rank').getBoundingClientRect(), button = document.querySelector('.growth-rank .growth-pill').getBoundingClientRect(), name = document.querySelector('.growth-rank strong').getBoundingClientRect(); return Math.abs(box.right - button.right) < 1 && name.right <= button.left; })()"), `性別與體重固定在右邊 ${lang}`);
           for (const action of ['growth-body', 'growth-ranks']) { await click(`[data-action=${action}]`); assert.deepEqual(await clipped('#exercise-dialog'), [], `${action} ${lang}`); await click('[data-action=close-dialog]'); await closed(); }

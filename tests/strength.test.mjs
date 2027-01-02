@@ -163,11 +163,11 @@ test('段位名稱版本：門檻與進度不變，只換名稱、圖示與小�
   const standard = at(), cultivation = at('cultivation'), body = at('body');
   for (const { rank } of [cultivation, body]) assert.deepEqual({ ...rank, style: 'standard' }, standard.rank);
   assert.match(growthCards(standard, today), /高階[^]*growth-stars/);
-  assert.match(growthCards(cultivation, today), /barbell[^]*逆天改命[^]*元嬰第三重．靈動"[^]*元嬰 修煉進度：22／33 kg<[^]*growth-ends[^]*>靈動<[^]*>幻寂<[^]*rank-icon-4/);
-  assert.match(growthCards(body, today), /淬骨鍛肌[^]*煉神第三重．凝意"[^]*煉神 修煉進度：22／33 kg</);
+  assert.match(growthCards(cultivation, today), /barbell[^]*逆天改命[^]*元嬰第三重．靈動"[^]*>修煉中：22／33 kg<[^]*growth-ends[^]*>靈動<[^]*>幻寂<[^]*rank-icon-4/);
+  assert.match(growthCards(body, today), /淬骨鍛肌[^]*煉神第三重．凝意"[^]*>修煉中：22／33 kg</);
   assert.match(growthCards(standard, today), /EXP 22／33 kg/); for (const model of [cultivation, body]) assert.doesNotMatch(growthCards(model, today), /EXP/);
   // 三大項各自的推估 PR；11-09 之後滿 4 週，進步就不再寫「近 4 週」。
-  assert.match(growthCards(standard, '2026-12-01'), /上次 \+5 kg[^]*深蹲<\/span><b>145<small>kg<\/small><\/b><em>近 4 週 \+5<[^]*臥推<\/span><b>90[^]*<em><\/em>/);
+  assert.match(growthCards(standard, '2026-12-01'), /growth-gain[^]*\+5 kg<[^]*深蹲<\/span><b>145<small>kg<\/small><\/b><em>近 4 週 \+5<[^]*臥推<\/span><b>90[^]*<em><\/em>/);
   assert.doesNotMatch(growthCards(standard, '2026-12-20'), /近 4 週/);
   for (const model of [standard, cultivation, body]) assert.equal(growthCards(model, today).match(/<i class="lit">/g).length, 3);
   const state = createState('2026-11-01'), save = rankStyle => parseBackup(JSON.stringify({ ...state, profile: { ...state.profile, rankStyle } }));
@@ -189,11 +189,11 @@ test('段位表只列已達到的與下一段，更高的收成一行隱藏段�
 
 test('經驗條兩端是小境界：第五重右端寫下一個境界，全部練滿寫學無止境；境界可展開五個小境界', () => {
   const thresholds = rankThresholds('male', 75), at = (rank, star, left = 5) => ({ visible: true, view: 'total', value: 1, count: 2, trained: [], curve: [{ date: today, value: 1 }], lifts: { records: [] }, rank: { rank, star, part: 1, left, style: 'cultivation', thresholds, sex: 'male', bodyweight: 75, from: thresholds[rank - 1], to: thresholds[rank] } });
-  const ends = (...args) => growthCards(at(...args), today).match(/growth-ends">(.*?)<\/span><\/span>/)[1].replace(/<[^>]*>/g, '|');
+  const ends = (...args) => growthCards(at(...args), today).match(/growth-ends">(.*?)<\/span>(?:<svg[^]*?<\/svg>)?<\/div>/)[1].replace(/<[^>]*>/g, '|');
   assert.match(ends(4, 5), /^\|純陽\|+化神$/);
   assert.match(ends(8, 4), /不朽\|+永恆$/);
   assert.match(ends(8, 5, null), /永恆\|+學無止境$/);
-  assert.match(growthCards(at(8, 5, null), today), /超脫 修煉進度：圓滿大成</);
+  assert.match(growthCards(at(8, 5, null), today), />圓滿大成</);
   const full = at(8, 5, null); assert.match(growthCards({ ...full, rank: { ...full.rank, style: 'standard' } }, today), /EXP MAX/);
   const table = ranksDialog(at(4, 2));
   assert.equal(table.match(/<details>/g).length, 5);
@@ -203,4 +203,14 @@ test('經驗條兩端是小境界：第五重右端寫下一個境界，全部�
   assert.equal(notes(8, 5)[0].startsWith('第五重'), true);
   assert.deepEqual(notes(8, 5, null), Array(8).fill('圓滿大成'));
   assert.equal(ranksDialog({ ...at(4, 2), rank: { ...at(4, 2).rank, style: 'standard' } }).includes('<details>'), false);
+});
+
+test('300 新手的經驗是三關推進的公斤數，磅照比例換算；繼續器械時三格是用過的重量', () => {
+  const days = [['2026-11-02', { 機械坐姿推胸: [20, 8], 高腳杯深蹲: [65, 8, 'lb'] }], ['2026-11-09', { 機械坐姿推胸: [30, 8] }], ['2026-11-10', { 腿推: [80, 8] }]];
+  const model = strengthModel(liftState(days));
+  assert.deepEqual([model.points, model.pointsBefore], [60, 50], '沒練到三關的那天不影響上次增加多少');
+  assert.match(growthCards(model, today), /新手<[^]*EXP 16／22 kg[^]*\+10 kg<[^]*還差 10 kg[^]*✓ 達標[^]*還差 50 kg/);
+  const own = strengthModel(lifter(days, { growthMode: 'machine' }));
+  assert.deepEqual(own.machines.map(({ unit, loads }) => [unit, Math.max(0, ...loads.map(entry => entry.load))]), [['kg', 30], ['kg', 0], ['lb', 65]]);
+  assert.match(growthCards(own, today), /器械 Lv\.\d[^]*滑輪下拉<\/span><b>—</);
 });

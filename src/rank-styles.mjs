@@ -70,7 +70,8 @@ const rainbow = Array.from({ length: ARCS }, (_, index) => {
   return `<path fill="none" stroke="rgb(${from.map((value, part) => Math.round(value + (to[part] - value) * (at % 1)))})" stroke-width="3.6" d="M${point(index)}A29.9 29.9 0 0 1 ${point(index + 1.25)}"/>`;
 }).join('');
 export function rankIcon(style, rank, className = '') {
-  const glyph = style === 'standard' ? liftGlyph(LIFTS[rank - 1]) : `<g transform="translate(5.8 5.8) scale(.82)">${ICONS[style][rank - 1]}</g>`;
+  // 0 是還沒進第一階的新手，只有一支空槓。
+  const glyph = style === 'standard' ? liftGlyph(LIFTS[rank - 1] ?? { plates: [], width: 8, angle: 0, inner: 22, scale: .82 }) : `<g transform="translate(5.8 5.8) scale(.82)">${ICONS[style][rank - 1]}</g>`;
   return `<svg class="rank-icon rank-icon-${rank} ${className}" viewBox="0 0 64 64" aria-hidden="true"><circle class="disc" cx="32" cy="32" r="30.5"/>${rank === RANK_STYLES[style].ranks.length ? rainbow : ''}${glyph}</svg>`;
 }
 

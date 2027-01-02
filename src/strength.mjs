@@ -24,12 +24,17 @@ export const LEVEL_PERCENT = 5;
 // 超過這麼多天沒練的動作不再拉低平均，換課表後成長仍會繼續累積。
 const ACTIVE_DAYS = 56;
 
+// 這一組看得到的重量與單位。
+function loadOf({ exercise, actual }) {
+  const unit = inputWeightUnit(exercise, actual);
+  return { unit, load: unit === 'lb' ? dumbbellDisplayWeight(actual.weight, 'lb', actual.weightLb) : actual.weight };
+}
 // 一組換算成單次最大重量。新手常做超過 12 下，這裡以 12 下計，寧可少算也不讓他沒有進度。
 export function strengthOf(row, bodyweight) {
   const { exercise, actual } = row;
   if (!isMainRow(row) || !row.confirmed || row.warmup || row.plannedWarmup || !estimable(exercise)) return null;
   if (!(actual.value > 0) || !(actual.weight > 0)) return null;
-  const load = inputWeightUnit(exercise, actual) === 'lb' ? dumbbellDisplayWeight(actual.weight, 'lb', actual.weightLb) / LB_PER_KG : actual.weight;
+  const { load: shown, unit } = loadOf(row), load = unit === 'lb' ? shown / LB_PER_KG : shown;
   const body = exercise.weightBasis === 'weighted' ? bodyweight : 0;
   if (body === null) return null;
   const reps = Math.min(ESTIMATE_MAX_REPS, actual.value + 10 - (actual.rpe ?? 10));
@@ -53,9 +58,10 @@ function strengthLines(sessions, archive, weights) {
   const add = (row, key, date) => {
     const value = strengthOf(row, weightOn(weights, date));
     if (!value) return;
-    if (!lines.has(key)) lines.set(key, { exerciseId: row.exercise.id, weightBasis: row.exercise.weightBasis, days: new Map(), best: null });
+    if (!lines.has(key)) lines.set(key, { exerciseId: row.exercise.id, weightBasis: row.exercise.weightBasis, days: new Map(), loads: [], best: null });
     const line = lines.get(key), { days } = line;
     days.set(date, Math.max(value, days.get(date) ?? 0));
+    line.loads.push({ date, ...loadOf(row) });
     if (value > (line.best?.value ?? 0)) line.best = { value, date, row };
   };
   const archived = expandArchive(archive);
@@ -128,7 +134,10 @@ function liftCurve(state, lines) {
     if (lift) for (const [date, value] of line.days) byLift[lift].set(date, Math.max(value, byLift[lift].get(date) ?? 0));
   }
   const done = LIFTS.filter(lift => byLift[lift].size), missing = LIFTS.filter(lift => !byLift[lift].size);
-  if (missing.length) return { done, missing, curve: [] };
+  // 每一項目前的推估 PR 與算出它的那一組，加起來就是總和。
+  const records = done.map(lift => ({ lift, days: byLift[lift], ...lines.filter(line => line.weightBasis === 'barbell' && liftById.get(line.exerciseId) === lift)
+    .map(line => line.best).reduce((top, best) => best.value > top.value ? best : top) }));
+  if (missing.length) return { done, missing, curve: [], records };
   const dates = [...new Set(LIFTS.flatMap(lift => [...byLift[lift].keys()]))].sort();
   // 還沒做過的那一項先用它的第一次，三項都有紀錄後曲線才不會突然跳一大段。
   const best = Object.fromEntries(LIFTS.map(lift => [lift, byLift[lift].get([...byLift[lift].keys()].sort()[0])]));
@@ -136,9 +145,6 @@ function liftCurve(state, lines) {
     for (const lift of LIFTS) best[lift] = Math.max(best[lift], byLift[lift].get(date) ?? 0);
     return { date, value: LIFTS.reduce((sum, lift) => sum + best[lift], 0) };
   });
-  // 每一項目前的推估 PR 與算出它的那一組，加起來就是總和。
-  const records = LIFTS.map(lift => ({ lift, days: byLift[lift], ...lines.filter(line => line.weightBasis === 'barbell' && liftById.get(line.exerciseId) === lift)
-    .map(line => line.best).reduce((top, best) => best.value > top.value ? best : top) }));
   return { done, missing, curve, records };
 }
 
@@ -166,6 +172,25 @@ function questProgress(state, sessions) {
       }
     }
     return { ...quest, unit, goal: quest[unit], best: best[unit], sets: Math.min(sets, QUEST_SETS), passed };
+  });
+}
+
+// 新手的經驗：三關各自推進多少公斤的總和（磅的器械照比例換成公斤），滿分是三關過關重量相加。
+export const QUEST_TOTAL = QUESTS.reduce((sum, quest) => sum + quest.kg, 0);
+const questPoints = quests => quests.reduce((sum, { passed, best, goal, kg }) => sum + (passed ? 1 : Math.min(1, best / goal)) * kg, 0);
+function questModel(state, sessions) {
+  const ids = new Map(state.exercises.map(move => [move.id, libraryEquipmentId(move, state)])), goals = new Set(QUESTS.map(quest => quest.libraryId));
+  const last = sessions.findLastIndex(session => session.rows.some(row => row.confirmed && goals.has(ids.get(row.exercise.id))));
+  const quests = questProgress(state, sessions);
+  return { quests, points: questPoints(quests), pointsBefore: last < 0 ? 0 : questPoints(questProgress(state, sessions.slice(0, last))) };
+}
+// 繼續用器械時，三項器械各自用過的重量；中途換過單位時只看目前的單位。
+function machineLoads(state, lines) {
+  const ids = new Map(state.exercises.map(move => [move.id, libraryEquipmentId(move, state)]));
+  return QUESTS.map(({ libraryId, name }) => {
+    const loads = lines.filter(line => ids.get(line.exerciseId) === libraryId).flatMap(line => line.loads).sort((a, b) => a.date.localeCompare(b.date));
+    const unit = loads.at(-1)?.unit ?? 'kg';
+    return { name, unit, loads: loads.filter(entry => entry.unit === unit) };
   });
 }
 
@@ -225,8 +250,9 @@ function buildModel(state) {
   const view = mode === 'machine' ? 'own' : !lifts.missing.length ? 'total' : mode === 'barbell' || lifts.done.length ? 'partial' : 'quests';
   const curve = view === 'total' ? lifts.curve : growthCurve(growthLines(state, lines));
   const model = { visible: true, view, mode, count, curve, value: curve.at(-1)?.value ?? 0, lifts, bodyweight: weights.at(-1)?.value ?? null };
-  if (view === 'quests') model.quests = questProgress(state, sessions);
+  if (view === 'quests') Object.assign(model, questModel(state, sessions));
   if (view === 'own') {
+    model.machines = machineLoads(state, lines);
     model.level = Math.floor(model.value / LEVEL_PERCENT + 1e-9) + 1;
     model.levelPart = Math.max(0, model.value / LEVEL_PERCENT - (model.level - 1));
   }

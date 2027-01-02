@@ -938,7 +938,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .home-date { flex:none; color:#dfebde; font-size:var(--secondary-size); }
 /* 日文最長，窄螢幕縮小字級與按鈕左右留白，仍維持一列。 */
 @media (max-width: 359px) {
-  #main .growth-head h2 { font-size: 1rem; }
   :lang(ja) #main .home-choices h2 { font-size: 1.1rem; }
   :lang(ja) .home-go button { padding-inline: 8px; font-size: .82rem; white-space: nowrap; }
 }
@@ -1238,12 +1237,10 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 /* 成長面板撐滿到導覽列，多出來的高度平均分在各段之間；螢幕矮時留白自動縮小。 */
 .home-growth { --gold: #d9a520; --step: #9aa59d; display: flex; flex: 2 0 auto; margin: var(--home-gap) 0 0; }
 #main .home-growth > .card { display: flex; flex: 1; flex-direction: column; justify-content: space-between; min-width: 0; margin: 0; padding: var(--home-gap) 18px; }
-.growth-head, .growth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.growth-head h2 { margin: 0; font-size: 1.15rem; white-space: nowrap; }
+.growth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .growth-pill { position: relative; min-width: 0; min-height: 30px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--green); font-size: .82rem; font-weight: 650; white-space: nowrap; }
 /* 看得到的高度 30，點擊範圍 44。 */
 .growth-pill::after { content: ''; position: absolute; inset: -8px 0; }
-.home-growth text { font-size: 12px; fill: var(--muted); }
 .barbell { display: block; width: 100%; }
 .growth-part { display: flex; flex: .5 0 auto; flex-direction: column; justify-content: space-between; gap: var(--home-gap); margin-bottom: var(--home-gap); }
 /* 點擊範圍往外多一點，貼到卡片左右兩側。 */
@@ -1274,29 +1271,11 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 /* 英文名稱較長，走過的段位只留打勾，字才不會疊在一起。 */
 :lang(en) .growth-path .passed span { display: none; }
 :lang(en) .growth-path li { font-size: min(.72rem, calc(3 * var(--vw))); }
-.growth-note { margin: 0; color: var(--muted); font-size: .88rem; }
 .growth-row { justify-content: space-between; align-items: baseline; }
-.growth-row > span { color: var(--muted); font-size: .88rem; }
+.growth-row small { color: var(--muted); font-size: .82rem; }
 .growth-bar { display: block; width: 100%; height: 8px; border-radius: 5px; overflow: hidden; background: var(--pale); }
 .growth-bar rect { fill: var(--green); }
-.growth-bar.gold { height: 12px; border-radius: 7px; margin-top: 6px; }
-.growth-bar.gold rect, .growth-quests .passed rect { fill: var(--gold); }
-.growth-part:has(.growth-quests) { flex-grow: 1; }
-.growth-tasks { display: flex; flex: 1; flex-direction: column; }
-.growth-quests { display: flex; flex: 1; flex-direction: column; justify-content: space-evenly; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
-.growth-quests li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
-.growth-quests i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--pale); color: var(--green); font-style: normal; font-weight: 800; }
-.growth-quests .passed i { background: var(--gold); color: #2b2208; }
-.growth-quests strong { display: block; margin-bottom: 6px; font-size: .95rem; font-weight: 600; line-height: 1.2; }
-.growth-quests span { color: var(--muted); font-size: .86rem; white-space: nowrap; }
-.growth-quests b { color: var(--ink); }
-.growth-part .wide-button { width: 100%; margin-top: 12px; }
-.growth-own { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
-.growth-badge { display: grid; place-items: center; min-width: 50px; height: 50px; padding: 0 6px; border-radius: 25px; background: var(--gold); color: #2b2208; box-shadow: inset 0 0 0 4px #ffffff55; }
-.growth-lifts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
-.growth-lifts span { color: var(--muted); font-size: .8rem; text-align: center; }
-.growth-lifts .done { color: var(--ink); font-weight: 700; }
-.growth-lifts .growth-bar { margin-bottom: 4px; }
+
 .growth-rank { position: relative; display: grid; grid-template-columns: clamp(56px, calc(43 * var(--vw) - 76px), 112px) minmax(0, 1fr); gap: 2px 10px; align-items: center; }
 .growth-rank > svg { grid-row: 1 / 3; }
 /* 段位整塊都點得開，性別與體重的按鈕疊在上面。 */
@@ -1322,18 +1301,24 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-stars i.lit { color: var(--gold, #d9a520); }
 .growth-next { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 10px; }
 .growth-exp[lang] { font-size: min(1rem, calc(4 * var(--vw))); white-space: nowrap; }
-.growth-row em, .growth-stats em { color: #8a5f00; font-style: normal; font-weight: 750; }
+.growth-stats em { color: #8a5f00; font-style: normal; font-weight: 750; }
+.growth-stats .done { color: var(--green); }
 .growth-next .growth-bar { height: 16px; border-radius: 9px; }
 .growth-next rect { fill: var(--step); }
 .growth-next .gained { fill: var(--gold); }
 .growth-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .growth-stats > div { padding: 8px 4px; border-radius: 12px; background: var(--pale); text-align: center; }
 .growth-stats span { display: block; color: var(--muted); font-size: .8rem; }
-.growth-stats b { font-size: 1.3rem; white-space: nowrap; }
-.growth-stats small { margin-left: 2px; color: var(--muted); font-size: .76rem; font-weight: 600; }
+.growth-stats b { font-size: min(1.3rem, calc(5.2 * var(--vw))); white-space: nowrap; }
+.growth-stats small { margin-left: 1px; color: var(--muted); font-size: .76rem; font-weight: 600; }
 .growth-stats em { display: block; min-height: 1.4em; font-size: .78rem; white-space: nowrap; }
 /* 標準版兩端沒有字也留同樣的高度，換版本時整頁位置不會動。 */
-.growth-ends { display: flex; justify-content: space-between; min-height: 1.5em; line-height: 1.5; color: var(--muted); font-size: .82rem; }
+.growth-ends { display: flex; justify-content: space-between; position: relative; min-height: 1.5em; line-height: 1.5; color: var(--muted); font-size: .82rem; }
+/* 這次增加多少：寫在黃色那一段的正下方，和兩端的小境界名稱同字級。 */
+.growth-gain { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.growth-gain text { font-size: 1em; font-weight: 750; fill: #8a5f00; }
+.growth-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.growth-pick button { min-height: 44px; padding: 6px 4px; font-size: .92rem; }
 .barbell .bar { fill: #9aa59d; }
 .barbell .collar { fill: #7f8b83; }
 .barbell .plate { stroke: #00000030; }
@@ -1385,6 +1370,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .rank-icon .s { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
 .rank-icon :is(.disc, .cut) { fill: var(--disc); }
 .rank-icon .cutline { fill: none; stroke: var(--disc); stroke-width: 2.4; stroke-linecap: round; }
+.rank-icon-0 { --disc: #a9afa6; }
 .rank-icon-2 { --disc: #4f8a5d; }
 .rank-icon-3 { --disc: #b98d1c; }
 .rank-icon-4 { --disc: #3f78a8; }
@@ -1420,7 +1406,7 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
   .rank-up > :is(.rank-up-label, h2) { animation: rank-in .4s .9s ease-out both; }
   .rank-up > :is(.growth-stars, .growth-stage) { animation: rank-in .3s 1.3s ease-out both; }
   .rank-up > :is(.rank-up-total, .rank-reveal, button) { animation: rank-in .3s 1.5s ease-out both; }
-  .growth-stars i.earned, .growth-badge.earned { display: inline-grid; animation: earned .7s ease-out; }
+  .growth-stars i.earned { display: inline-grid; animation: earned .7s ease-out; }
   .growth-stars i.earned { position: relative; z-index: 1; animation-name: star-earned; }
   @keyframes plate-left { from { transform: translateX(-140px); opacity: 0; } }
   @keyframes plate-right { from { transform: translateX(140px); opacity: 0; } }
@@ -1479,7 +1465,8 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 :where(html[data-theme=dark]) .chart-target.reached text {fill:#9fd6aa}
 :where(html[data-theme=dark]) .chart-past-target line {stroke:#55785d}
 :where(html[data-theme=dark]) .chart-past-target text {fill:#8fb898}
-:where(html[data-theme=dark]) :is(.growth-row em, .growth-stats em, .growth-path small) {color:#e0b53f}
+:where(html[data-theme=dark]) :is(.growth-stats em:not(.done), .growth-path small) {color:#e0b53f}
+:where(html[data-theme=dark]) .growth-gain text {fill:#e0b53f}
 :where(html[data-theme=dark]) .chart-right .chart-point:hover .chart-dot, :where(html[data-theme=dark]) .chart-right .chart-point:focus-visible .chart-dot {fill:#e0a876}
 :where(html[data-theme=dark]) .google-button, :where(html[data-theme=dark]) .google-button:hover {background:#131314;border-color:#8e918f;color:#e3e3e3}
 
