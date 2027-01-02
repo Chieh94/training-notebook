@@ -538,6 +538,11 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await fill('#day-count', 2); await click('[data-tab=history]');
     assert.equal(currentProgram(await readState()).days.length, 4);
     await load(fixture); await click('[data-tab=plan]');
+    // 改少再改回，被拿掉的那幾天原樣回來，也不算有修改（P547）。
+    await fill('#day-count', 2); await fill('#day-count', 1); await fill('#day-count', 4);
+    await click('[data-action=select-plan-day][data-day="4"]');
+    assert.equal(await evaluate("document.querySelectorAll('.plan-item').length"), days[3].items.length);
+    assert.equal(await evaluate("document.querySelector('.plan-save').hidden"), true);
     await fill('#day-count', 5);
     const opened = await readState();
     await click('[data-action=select-plan-day][data-day="5"]');

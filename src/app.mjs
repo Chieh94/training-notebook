@@ -571,6 +571,14 @@ function planFingerprint(days, defaults) {
 const weeklyMarkdown = () => withReplyFormat(core.exportWeekly(state, currentReportDate(), localDate()));
 const draftConflict = () => new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
 function requireCurrentDraft() { if (draftOutdated) throw draftConflict(); }
+// 每週天數改少時先收著被拿掉的那幾天，這次編輯中改回來就原樣放回。
+const parkedDays = new WeakMap();
+function resizedPlan(days, count) {
+  const known = new Set(state.exercises.map(move => move.id)), all = [...days, ...parkedDays.get(days) ?? []];
+  const next = Array.from({ length: count }, (_, i) => days[i] ?? (all[i] ? { ...all[i], items: all[i].items.filter(item => known.has(item.exerciseId)) } : { day: i + 1, items: [] }));
+  parkedDays.set(next, all.slice(count));
+  return next;
+}
 function dropPlanDraft() { planDraft = null; progressionDraft = undefined; savedPlan = null; machineDraft.clear(); }
 function visiblePlanMarkdown() {
   const invalid = main.querySelectorAll('[data-plan-field]:invalid');
@@ -4644,8 +4652,7 @@ document.addEventListener('change', async event => {
     if (input.id === 'day-count') {
       const count = Number(input.value);
       if (!Number.isInteger(count) || count < 1 || count > 7) return;
-      const existing = planDraft;
-      planDraft = Array.from({ length: count }, (_, i) => existing[i] || { day: i + 1, items: [] });
+      planDraft = resizedPlan(planDraft, count);
       selectedPlanDay = Math.min(selectedPlanDay, count); render();
     }
     if (input.form?.id === 'start-form') {

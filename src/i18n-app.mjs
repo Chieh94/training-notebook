@@ -92,6 +92,7 @@ export const appStrings = {
   "課表已找不到這張卡": ["This card is no longer in the plan.","このカードはメニューにありません。"],
   "課表成員已移動或不再相鄰": ["Plan members have moved or are no longer adjacent.","メニューの種目は移動したか、隣り合っていません。"],
   "本次訓練為輕量日，不計入升降重。": ["Light workout. Exclude from progression.","今回は軽めの日。重量調整の対象外です。"],
+  "知道了": ["Got it","わかりました"],
   "什麼是 RPE？": ["What is RPE?","RPEとは？"],
   "已無法再做": ["No more reps","もう1回もできない"],
   "還能做 {count} 次": ["{count} reps in reserve","あと{count}回できる"],

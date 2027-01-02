@@ -243,6 +243,7 @@ export { same as sameProgressionConfig };
 const official = item => item.sets.filter(set => !set.warmup);
 const uniform = values => values.length && values[0] != null && values.every(v => v === values[0]) ? values[0] : null;
 import { isWalk, rowMode } from './card-measures.mjs';
+import { sessionPlans } from './plans.mjs';
 export const hasProgressionRecord = session => session.counted && session.rows.some(row => isMainRow(row) && hasConfirmedResult(row));
 
 // P181 A：同課表日後續已計次即可證明前場結束；同日期依首次計次順序，不寫回場次。
@@ -1140,10 +1141,13 @@ export function evaluateProgression(sessions, session, itemId, translate = sourc
   let machine = original && (original.machineUnit || original.machineStep != null)
     ? { unit: snapshotWeightUnit(original), step: original.machineStep } : null;
   let externalUnit = null;
+  const planOf = catalog?.programs ? sessionPlans(catalog) : null;
   for (const entry of [...chronological, session]) {
     if (entry.day !== session.day) continue;
     const item = entry === session ? current : snapshot(entry);
     if (!item?.progression || item.exercise.id !== current.exercise.id) {
+      // 別份課表的同一天序沒有這張卡，不計入也不歸零，和輕量日一樣（P547）。
+      if (catalog?.programs && planOf(entry) !== planOf(session)) continue;
       priorIdentity = null; priorActual = null; successes = 0; failures = 0;
       regressionCount = 0; priorRegressionLoad = null;
       priorLoad = null; raisedFrom = null; failedRaise = null; strained = null;

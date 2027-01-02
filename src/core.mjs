@@ -47,7 +47,9 @@ export const ARCHIVE_COUNT_VERSION = 29;
 export const ACHIEVEMENTS_VERSION = 31;
 // 格式 32：新增的操作類成就與獎盃日期，以及封存時的累積數（archive.achievements.volume）。
 export const ACHIEVEMENT_VOLUME_VERSION = 32;
-export const SCHEMA_VERSION = ACHIEVEMENT_VOLUME_VERSION;
+// 格式 33（P547）：封存時另留推估力量創新高的組（archive.strength）與各動作成就的最高值（archive.achievements.best）。
+export const ARCHIVE_STRENGTH_VERSION = 33;
+export const SCHEMA_VERSION = ARCHIVE_STRENGTH_VERSION;
 export const BASE_SCHEMA_VERSION = 5;
 export const EMPTY_BODY_PROFILE = Object.freeze({ height: null, sex: null, birthYear: null, bodyFat: null });
 export const DEFAULT_REST_SECONDS = 180;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { addDays, addExtraRows, createState, historyChartIds, localDate, nextDay, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { ARCHIVE_STRENGTH_VERSION, addDays, addExtraRows, createState, historyChartIds, localDate, nextDay, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { archiveBefore } from '../src/retention.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
@@ -249,7 +249,7 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     await waitFor("document.querySelector('#save-status').textContent === '本機已存'");
     let state;
     await waitFor(async () => (state = await readState()).archive);
-    assert.equal(state.schemaVersion, 32);
+    assert.equal(state.schemaVersion, ARCHIVE_STRENGTH_VERSION);
     assert.equal(state.archive.before, before);
     assert.ok(state.sessions.every(session => session.date >= before || session.id === state.progress.lastSessionId));
     assert.ok(state.sessions.length < 121 && state.archive.points.length > 0);

@@ -6,12 +6,12 @@ import { BAR_AND_ORIGIN_VERSION, EQUIPMENT_VERSION, PLANK_LOAD_VERSION, KETTLEBE
 import { activeProgressionProgram, effectiveProgression, validateProgressionDefaults, validateItemProgression, validateProgressionSnapshot } from './progression.mjs';
 import { validStockList, matchesDumbbellKg, needsExactPlanPounds, supportsMachineUnit, zoneLabels } from './plates.mjs';
 import { REST_SOUND_IDS } from './rest-bell.mjs';
-import { ACHIEVEMENTS_VERSION, ACHIEVEMENT_VOLUME_VERSION, ARCHIVE_COUNT_VERSION, ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
+import { ACHIEVEMENTS_VERSION, ACHIEVEMENT_VOLUME_VERSION, ARCHIVE_COUNT_VERSION, ARCHIVE_STRENGTH_VERSION, ARCHIVE_VERSION, DAY_NAMES_VERSION, MOVE_NOTES_VERSION, SWAP_VERSION, COMPACT_ROWS_VERSION, ASSISTED_CARD_VERSION, BODYWEIGHT_PROGRESSION_VERSION, CONFIRMED_ASSISTANCE_VERSION, PROGRESSION_ROLES_VERSION, AUTO_PROGRESSION_VERSION, initializeActivePlan, localDate } from './core.mjs';
 import { cardBodyweightPolicy, storedBodyweightOptions, usesBodyweightFormat, validateBodyweightCard } from './bodyweight.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { CARD_MEASURES_VERSION, isWalk, isWeightUnit, physicalStock, selectableWeight } from './card-measures.mjs';
 import { AUTO_ARCHIVE_LIMIT, archivableSessions, archiveOldSessions, checkArchive, verifyArchive } from './retention.mjs';
-import { ACTION_IDS, needsNewFormat, validDates } from './achievements.mjs';
+import { ACTION_IDS, needsNewFormat, validBest, validDates } from './achievements.mjs';
 import { PLANS_VERSION, activePlanId, livePrograms, planIdOf } from './plans.mjs';
 import { targetsVersion, validTargets } from './lift-targets.mjs';
 import { validDayName } from './plan-days.mjs';
@@ -115,7 +115,7 @@ const LINE_KEYS = ['exerciseId', 'name', 'key', 'mode', 'weightBasis', 'side', '
 function validateArchive(archive, exerciseIds, version) {
   if (version < ARCHIVE_VERSION) fail('不支援的資料格式版本');
   object(archive, '訓練摘要');
-  if (Object.keys(archive).some(key => !['count', 'achievements'].includes(key) && !ARCHIVE_KEYS.includes(key)) || ARCHIVE_KEYS.some(key => !Object.hasOwn(archive, key))) fail('訓練摘要');
+  if (Object.keys(archive).some(key => !['count', 'achievements', 'strength'].includes(key) && !ARCHIVE_KEYS.includes(key)) || ARCHIVE_KEYS.some(key => !Object.hasOwn(archive, key))) fail('訓練摘要');
   if (Object.hasOwn(archive, 'count') && (version < ARCHIVE_COUNT_VERSION || !Number.isSafeInteger(archive.count) || archive.count < 0)) fail('訓練摘要');
   date(archive.before, '訓練摘要');
   if (Object.hasOwn(archive, 'achievements')) {
@@ -128,6 +128,7 @@ function validateArchive(archive, exerciseIds, version) {
       object(volume, '成就'); object(volume.moves, '成就');
       if (version < ACHIEVEMENT_VOLUME_VERSION || ![volume.pull, volume.single, volume.balance, volume.months, ...Object.values(volume.moves)].every(whole) || !/^(\d{4}-\d{2})?$/.test(volume.month)) fail('成就');
     }
+    if (Object.hasOwn(saved, 'best') && (version < ARCHIVE_STRENGTH_VERSION || !validBest(saved.best))) fail('成就');
   }
   for (const key of ARCHIVE_KEYS.slice(1)) array(archive[key], '訓練摘要');
   for (const move of archive.exercises) {
@@ -169,6 +170,18 @@ function validateArchive(archive, exerciseIds, version) {
     if (archive.exercises[point.row.x].id !== archive.lines[point.l].exerciseId) fail('訓練摘要');
   }
   archive.records.forEach(row);
+  if (Object.hasOwn(archive, 'strength')) {
+    array(archive.strength, '訓練摘要');
+    if (version < ARCHIVE_STRENGTH_VERSION) fail('訓練摘要');
+    for (const entry of archive.strength) {
+      object(entry, '訓練摘要');
+      if (Object.keys(entry).length !== 3 || !index(entry.l, archive.lines)) fail('訓練摘要');
+      date(entry.date, '訓練摘要');
+      if (entry.date >= archive.before) fail('訓練摘要');
+      row(entry.row);
+      if (archive.exercises[entry.row.x].id !== archive.lines[entry.l].exerciseId) fail('訓練摘要');
+    }
+  }
   for (const entry of archive.bodyweights) {
     object(entry, '訓練摘要');
     if (Object.keys(entry).length !== 2) fail('訓練摘要');

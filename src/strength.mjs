@@ -58,13 +58,34 @@ function strengthLines(sessions, archive, weights) {
     days.set(date, Math.max(value, days.get(date) ?? 0));
     if (value > (line.best?.value ?? 0)) line.best = { value, date, row };
   };
-  for (const { line, point } of expandArchive(archive).points) if (line.volume) add(point.row, line.key, point.date);
+  const archived = expandArchive(archive);
+  const kept = [...archived.strength, ...archived.points.filter(({ line }) => line.volume).map(({ line, point }) => ({ line, date: point.date, row: point.row }))];
+  for (const { line, date, row } of kept.sort((a, b) => a.date.localeCompare(b.date))) add(row, line.key, date);
   for (const session of sessions) for (const raw of session.rows) {
     if (!raw.confirmed || raw.warmup || raw.plannedWarmup) continue;
     const row = interpretedRow(raw);
     if (estimable(row.exercise)) add(row, chartGroup(row), session.date);
   }
   return [...lines.values()].map(line => ({ ...line, days: [...line.days].sort((a, b) => a[0].localeCompare(b[0])) }));
+}
+
+// 封存時留下各折線推估力量創新高的組（第一次也算），其餘由每週摘要代表。weights 是封存前的體重紀錄。
+export function strengthPeaks(entries, weights) {
+  const lines = new Map();
+  for (const entry of entries) {
+    const value = strengthOf(entry.row, weightOn(weights, entry.date));
+    if (!value) continue;
+    const key = JSON.stringify([entry.exerciseId, entry.line.key]);
+    if (!lines.has(key)) lines.set(key, new Map());
+    const days = lines.get(key);
+    if (value > (days.get(entry.date)?.value ?? 0)) days.set(entry.date, { ...entry, value });
+  }
+  const kept = [];
+  for (const days of lines.values()) {
+    let best = 0;
+    for (const { value, ...entry } of [...days.values()].sort((a, b) => a.date.localeCompare(b.date))) if (value > best) { best = value; kept.push(entry); }
+  }
+  return kept.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 // 只採計紀錄頁自己選的動作；沒有選過，或選的都不能推估時，採計全部。
@@ -166,7 +187,14 @@ function rankProgress(curve, sex, weights) {
   const thresholds = rankThresholds(sex, bodyweight);
   // 只升不降：體重變重後門檻提高，仍保留當時達到的段位。
   let held = { rank: 1, star: 1 };
-  for (const { date, value } of curve) {
+  // 量體重的日子也要看：首頁當天就是用那時的總和與體重算段位，封存後才會一致。
+  const marks = [...curve];
+  let at = 0;
+  for (const { date } of weights) {
+    while (at + 1 < curve.length && curve[at + 1].date <= date) at++;
+    if (curve[at].date <= date) marks.push({ date, value: curve[at].value });
+  }
+  for (const { date, value } of marks) {
     const reached = rankOf(value, rankThresholds(sex, weightOn(weights, date)));
     if (reached.rank * STARS + reached.star > held.rank * STARS + held.star) held = reached;
   }

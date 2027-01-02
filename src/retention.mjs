@@ -1,12 +1,13 @@
 // P312／P316：逐組紀錄保留最近 52 週（加上本週），更早且已結束的訓練壓成每週摘要。
 // 本機與雲端是同一份資料，所以裁切後兩邊一致；完整舊資料請用「下載備份檔」自行保存。
 // P325：封存時一併清理沒有任何現存資料會用到的舊課表版本。
-import { ACHIEVEMENT_VOLUME_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
+import { ARCHIVE_STRENGTH_VERSION, addDays, clearedProgram, currentProgression, currentProgram, exportWeekly, programAt, recordRows, personalRecords, weekStart } from './core.mjs';
 import { hasPlans, livePrograms, planIdOf, sessionPlans } from './plans.mjs';
 import { sameProgressionConfig } from './progression.mjs';
 import { groupFields } from './training-groups.mjs';
 import { freezeReached } from './lift-targets.mjs';
 import { sessionChartPoints } from './history.mjs';
+import { strengthModel, strengthPeaks, weightHistory } from './strength.mjs';
 import { frozenAchievements } from './achievements.mjs';
 import { archivedCount, expandArchive, packArchive } from './archive.mjs';
 
@@ -92,26 +93,30 @@ export function archiveOldSessions(state, today) {
   const previous = expandArchive(state.archive);
   const records = personalRecords(old, previous.records);
   const weekly = new Map();
-  for (const entry of [...previous.points, ...sessionChartPoints(old, records)]) {
+  const added = sessionChartPoints(old, records);
+  for (const entry of [...previous.points, ...added]) {
     const key = JSON.stringify([entry.exerciseId, entry.line.key, weekStart(entry.point.date)]);
     if (better(entry, weekly.get(key), entry.line)) weekly.set(key, entry);
   }
   const points = [...weekly.values()].sort((a, b) => a.point.date.localeCompare(b.point.date));
-  const bodyweights = new Map(previous.bodyweights.map(entry => [weekStart(entry.date), entry]));
+  const peaks = strengthPeaks([...previous.strength,
+    ...previous.points.filter(({ line }) => line.volume).map(({ point, ...entry }) => ({ ...entry, date: point.date, row: point.row })),
+    ...added.filter(({ line }) => line.volume).flatMap(({ point, ...entry }) => point.rows.map(row => ({ ...entry, date: point.date, row })))], weightHistory(state));
+  // 體重每天都留：段位與倍數要用當天的體重算，資料量很小。
+  const bodyweights = new Map(previous.bodyweights.map(entry => [entry.date, entry]));
   for (const session of [...old].sort((a, b) => a.date.localeCompare(b.date))) {
     if (!(session.bodyweight > 0)) continue;
-    const week = weekStart(session.date);
-    if (!bodyweights.has(week) || bodyweights.get(week).date <= session.date) bodyweights.set(week, { date: session.date, value: session.bodyweight });
+    bodyweights.set(session.date, { date: session.date, value: session.bodyweight });
   }
   const archived = new Set(old.map(session => session.id));
   const boundary = state.archive && state.archive.before > before ? state.archive.before : before;
   const archive = packArchive(boundary, {
     points, records: recordRows(old, previous.records),
     bodyweights: [...bodyweights.values()].sort((a, b) => a.date.localeCompare(b.date)),
-    count: archivedCount(state.archive) + old.length,
+    count: archivedCount(state.archive) + old.length, strength: peaks,
   });
   archive.achievements = frozenAchievements(state, archived, boundary, today);
-  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ACHIEVEMENT_VOLUME_VERSION),
+  const next = { ...state, schemaVersion: Math.max(state.schemaVersion, ARCHIVE_STRENGTH_VERSION),
     sessions: state.sessions.filter(session => !archived.has(session.id)), archive, profile: freezeReached(state, archived) };
   return { ...next, programs: prunePrograms(next, before) };
 }
@@ -165,10 +170,15 @@ export function verifyArchive(previous, next, today) {
     checkArchive(kept && (same(kept.point.value, entry.point.value) || better(kept, entry, entry.line)), 'weekly summary');
   }
   checkArchive(summaries.size === new Set(sources.map(weekKey)).size, 'summary count');
+  // 徒手動作記下的體重不影響比較；同樣次數時留下哪一天的都算相符。
   const best = state => recordRows(state.sessions, expandArchive(state.archive).records).map(({ exercise, side, actual }) =>
-    JSON.stringify([exercise.id, exercise.mode, exercise.weightBasis, side ?? null, actual.weight, actual.weightLb ?? null, actual.value])).sort();
+    JSON.stringify([exercise.id, exercise.mode, exercise.weightBasis, side ?? null,
+      ...exercise.weightBasis === 'bodyweight' ? [] : [actual.weight, actual.weightLb ?? null], actual.value])).sort();
   checkArchive(same(best(previous), best(next)), 'personal records');
-  const weights = new Set(after.bodyweights.map(entry => weekStart(entry.date)));
+  const weights = new Set(after.bodyweights.map(entry => entry.date));
   const weighed = [...before.bodyweights, ...removed.filter(session => session.bodyweight > 0)];
-  checkArchive(weighed.every(entry => weights.has(weekStart(entry.date))), 'bodyweights');
+  checkArchive(weighed.every(entry => weights.has(entry.date)), 'bodyweights');
+  // P547：三大項推估 PR 總和不可因封存下降。
+  const total = state => strengthModel(state).lifts?.curve.at(-1)?.value ?? 0;
+  checkArchive(total(next) >= total(previous) - 1e-6, 'strength total');
 }

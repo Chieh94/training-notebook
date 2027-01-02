@@ -1,4 +1,4 @@
-import { bestResults, bodyweightPoints, countedByDate, historyChartIds, performanceGroup, personalRecords, UNITS } from './core.mjs';
+import { bestResults, bodyweightPoints, countedByDate, historyChartIds, performanceGroup, personalRecords, UNITS, weekStart } from './core.mjs';
 
 import { convertedStep, inputWeightUnit, interpretedRow, isWalk } from './card-measures.mjs';
 import { dumbbellDisplayWeight } from './plates.mjs';
@@ -84,14 +84,19 @@ export function historyCharts(sessions, archive = null, weights = null) {
   }
   const bodyweightAt = bodyweightLookup(weights ?? bodyweights);
   const records = personalRecords(sessions, archived.records);
+  const peakKey = (exerciseId, line, date) => JSON.stringify([exerciseId, line.key, weekStart(date)]), peaks = new Map();
+  for (const { exerciseId, line, date, row } of archived.strength) {
+    const key = peakKey(exerciseId, line, date);
+    peaks.set(key, [...peaks.get(key) ?? [], row]);
+  }
   for (const { exerciseId, name, line: meta, point } of [...archived.points, ...sessionChartPoints(sessions, records)]) {
     let chart = charts.get(exerciseId);
     if (!chart) { chart = { exerciseId, name, series: new Map() }; charts.set(exerciseId,chart); }
     let line = chart.series.get(meta.key);
     if (!line) { line = { ...structuredClone(meta), points: [] }; chart.series.set(meta.key,line); }
     if (!meta.volume) { line.points.push(point); continue; }
-    // 封存的摘要只留一組，用那一組推估。
-    const best = bestEstimate(point.rows.length ? point.rows : [point.row], bodyweightAt(point.date));
+    // 封存的摘要留一組，加上同一週推估創新高的組。
+    const best = bestEstimate(point.rows.length ? point.rows : [point.row, ...peaks.get(peakKey(exerciseId, meta, point.date)) ?? []], bodyweightAt(point.date));
     line.points.push({ ...point, estimate: best?.value ?? null, estimateRow: best?.row ?? null });
   }
   const result = [...charts.values()].map(chart => ({ ...chart, series: [...chart.series.values()].map(line =>

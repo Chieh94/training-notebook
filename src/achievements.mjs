@@ -1,6 +1,6 @@
 // 成就（討論紀錄_278）：由訓練紀錄算出，換裝置一致，刪掉訓練會跟著收回。
 // 操作類成就沒有留在紀錄裡，第一次做到的日期存在 profile.achievements = { 代號: 日期 }。
-// 一年前的訓練封存時，已拿到的日期與累積數存在 archive.achievements（格式 31；第 285 輪的累積數 volume 是格式 32）。
+// 一年前的訓練封存時，已拿到的日期與累積數存在 archive.achievements（格式 31；第 285 輪的累積數 volume 是格式 32；各動作的最高值 best 是格式 33）。
 import { archivedCount, expandArchive } from './archive.mjs';
 import { interpretedRow, inputWeightUnit } from './card-measures.mjs';
 import { addDays, allRecords, bestResults, countedByDate, currentProgram, localDate, performanceGroup, rowStatus, sessionSummary, weekProgram, weekStart, weightInterpretation } from './core.mjs';
@@ -187,13 +187,15 @@ const emptyVolume = () => ({ pull: 0, single: 0, balance: 0, months: 0, month: '
 function createVolume(saved) {
   const volume = saved ? { ...saved, moves: { ...saved.moves } } : emptyVolume();
   let week = null, trained = new Set();
-  return { volume, add(session, clean, originOf) {
+  // 組數與動作次數跟著訓練走；週與月在封存時已連同沒封存的舊訓練一起算過，calendar 為 false 就不再算。
+  return { volume, add(session, clean, originOf, { amounts = true, calendar = true } = {}) {
     const sets = new Map(clean.map(row => [`${row.itemId}|${row.setId}`, originOf(row)]));
-    for (const origin of sets.values()) { if (PULLS.has(origin)) volume.pull++; if (SINGLE.has(origin)) volume.single++; }
+    if (amounts) for (const origin of sets.values()) { if (PULLS.has(origin)) volume.pull++; if (SINGLE.has(origin)) volume.single++; }
     const now = weekStart(session.date), origins = [...new Set(sets.values())].filter(origin => PATTERN.has(origin));
     if (now !== week) { week = now; trained = new Set(); }
     const before = trained.size;
-    for (const origin of origins) { trained.add(PATTERN.get(origin)); volume.moves[origin] = (volume.moves[origin] ?? 0) + 1; }
+    for (const origin of origins) { trained.add(PATTERN.get(origin)); if (amounts) volume.moves[origin] = (volume.moves[origin] ?? 0) + 1; }
+    if (!calendar) return volume;
     if (before < 4 && trained.size === 4) volume.balance++;
     const month = session.date.slice(0, 7);
     if (month !== volume.month) { volume.month = month; volume.months++; }
@@ -202,6 +204,29 @@ function createVolume(saved) {
 }
 const libraryIds = state => new Map(state.exercises.map(move => [move.id, libraryEquipmentId(move, state)]));
 const cleanRows = session => session.rows.filter(done);
+
+// 一組在各動作成就的數值；倍數先不乘性別係數。
+function measures(row, origin, weight) {
+  const lift = LIFT_OF.get(origin), stage = stageOf(row), result = [];
+  if (lift && row.exercise.weightBasis === 'barbell') {
+    const strength = strengthOf(row, null);
+    if (strength && weight) result.push([lift, strength / weight]);
+  }
+  if (!stage || stage === 'assisted' || row.exercise.mode !== 'reps' || !(row.actual.value > 0)) return result;
+  if (DIPS.has(origin)) result.push(['dip', row.actual.value]);
+  if (!PULLUPS.has(origin)) return result;
+  result.push(['pullup', row.actual.value]);
+  if (stage === 'weighted' && row.actual.weight > 0 && weight) result.push(['loaded', row.actual.weight / weight * 100]);
+  return result;
+}
+const MEASURED = new Set([...LIFT_OF.values(), 'dip', 'pullup', 'loaded']);
+export const validBest = best => Boolean(best) && typeof best === 'object' && !Array.isArray(best)
+  && Object.entries(best).every(([id, amount]) => MEASURED.has(id) && Number.isFinite(amount) && amount > 0);
+// 封存留下的組：每週摘要與推估創新高的組。
+const archivedRows = archive => {
+  const { points, strength } = expandArchive(archive);
+  return [...points.map(({ point }) => ({ date: point.date, row: point.row })), ...strength.map(({ date, row }) => ({ date, row }))];
+};
 
 function build(state, today, extra) {
   const frozen = state.archive?.achievements, earned = new Map(Object.entries(frozen?.dates ?? {}));
@@ -212,6 +237,7 @@ function build(state, today, extra) {
   const origins = libraryIds(state), originOf = row => origins.get(row.exercise.id);
   const weights = weightHistory(state), factor = state.profile.sex === 'female' ? FEMALE : 1;
   const families = Object.fromEntries(FAMILIES.map(family => [family.id, family])), value = Object.fromEntries(FAMILIES.map(({ id }) => [id, 0]));
+  const scaled = (id, amount) => families[id].ratio ? amount / factor : amount;
   const reach = (id, amount, date) => {
     value[id] = Math.max(value[id], amount);
     families[id].tiers.forEach((tier, index) => { if (amount + 1e-9 >= tier) give(tierId(id, index + 1), date); });
@@ -219,23 +245,17 @@ function build(state, today, extra) {
   // 各動作做過最輕鬆的階段：0 輔助、1 徒手、2 加重。
   const stages = new Map();
   const measure = (row, date) => {
-    const origin = originOf(row), lift = LIFT_OF.get(origin), stage = stageOf(row);
-    if (lift && row.exercise.weightBasis === 'barbell') {
-      const strength = strengthOf(row, null), weight = weightOn(weights, date);
-      if (strength && weight) reach(lift, strength / weight / factor, date);
-    }
+    const stage = stageOf(row);
+    for (const [id, amount] of measures(row, originOf(row), weightOn(weights, date))) reach(id, scaled(id, amount), date);
     if (!stage || row.exercise.mode !== 'reps' || !(row.actual.value > 0)) return;
     const loaded = stage === 'weighted' && row.actual.weight > 0, rank = stage === 'assisted' ? 0 : loaded ? 2 : 1, lowest = stages.get(row.exercise.id) ?? rank;
     if (rank > lowest) give('graduate', date);
     stages.set(row.exercise.id, Math.min(rank, lowest));
-    if (!rank) return;
-    if (DIPS.has(origin)) reach('dip', row.actual.value, date);
-    if (!PULLUPS.has(origin)) return;
-    reach('pullup', row.actual.value, date);
-    const weight = weightOn(weights, date);
-    if (loaded && weight) reach('loaded', row.actual.weight / weight * 100, date);
   };
-  for (const { point } of expandArchive(state.archive).points) measure(point.row, point.date);
+  const measured = archivedRows(state.archive);
+  // 忘了按「結束」的舊訓練不會封存，日期比封存界線早。累積數已經包含封存的部分，
+  // 所以這些訓練一律當成界線前一天，才不會把成就日期提前（P547）。
+  const before = state.archive?.before ?? '', lastArchived = before && addDays(before, -1);
 
   let count = archivedCount(state.archive), pr = frozen?.pr ?? 0, full = frozen?.full ?? 0;
   const loads = new Map(), tally = createVolume(frozen?.volume);
@@ -245,18 +265,20 @@ function build(state, today, extra) {
   value.count = count;
   // 還沒有新訓練時，封存的累積數也要顯示；日期已經留在 dates 裡。
   if (frozen?.volume) addVolume(frozen.volume, '9999-12-31');
+  for (const [id, amount] of Object.entries(frozen?.best ?? {})) reach(id, scaled(id, amount), lastArchived);
   for (const session of sessions) {
     const { date } = session, { part, planned } = completion(session), finished = part >= .8;
-    reach('count', ++count, date);
+    const late = date < before, tallied = late ? lastArchived : date;
+    reach('count', ++count, tallied);
     const broken = new Set(session.rows.filter(row => records.get(session.id)?.has(row.id)).map(row => row.exercise.id));
-    if (broken.size) reach('pr', ++pr, date);
+    if (broken.size && !(late && frozen)) reach('pr', ++pr, tallied);
     if (broken.size >= 3) give('triple', date);
-    if (planned && part === 1) reach('full', ++full, date);
+    if (planned && part === 1) reach('full', ++full, tallied);
     const clean = cleanRows(session);
-    addVolume(tally.add(session, clean, originOf), date);
+    addVolume(tally.add(session, clean, originOf, { calendar: !(late && frozen?.volume) }), tallied);
     for (const raw of clean) {
       const row = interpretedRow(raw);
-      measure(row, date);
+      measured.push({ date, row });
       if (FARMERS.has(originOf(row))) give('farmer', date);
     }
     const sizes = groupSizes(session);
@@ -270,12 +292,13 @@ function build(state, today, extra) {
       if (date.endsWith('-02-14')) give('valentine', date);
       if (clean.every(row => row.actual.rpe != null)) give('honest', date);
     }
-    for (const [itemId, card] of plannedLoads(session)) {
-      const before = loads.get(itemId);
-      if (before?.exerciseId === card.exerciseId && !before.met && card.load > 0 && card.load < before.load && card.met) give('deload', date);
+    if (!late) for (const [itemId, card] of plannedLoads(session)) {
+      const last = loads.get(itemId);
+      if (last?.exerciseId === card.exerciseId && !last.met && card.load > 0 && card.load < last.load && card.met) give('deload', date);
       loads.set(itemId, card);
     }
   }
+  for (const { date, row } of measured.sort((a, b) => a.date.localeCompare(b.date))) measure(row, date);
   const streak = walkWeeks(state, sessions, today, frozen?.streak);
   for (const { count: reached, date } of streak.reached) reach('streak', reached, date);
   value.streak = streak.count;
@@ -324,13 +347,20 @@ export function frozenAchievements(state, removedIds, before, today) {
   const { earned } = build(state, today, {}), previous = state.archive?.achievements, records = allRecords(state);
   const removed = state.sessions.filter(session => removedIds.has(session.id));
   const origins = libraryIds(state), tally = createVolume(previous?.volume);
-  for (const session of countedByDate(removed)) tally.add(session, cleanRows(session), row => origins.get(row.exercise.id));
+  // 破紀錄、週與月把界線前的訓練一次算完，包含忘了按結束而留下的；上次封存已算過的不重複。
+  const weights = weightHistory(state), best = { ...previous?.best }, originOf = row => origins.get(row.exercise.id);
+  const fresh = session => session.date < before && !(previous && session.date < state.archive.before);
+  for (const session of countedByDate(state.sessions).filter(({ date }) => date < before)) {
+    tally.add(session, cleanRows(session), originOf, { amounts: removedIds.has(session.id), calendar: fresh(session) });
+  }
+  const kept = [...archivedRows(state.archive), ...removed.flatMap(session => cleanRows(session).map(row => ({ date: session.date, row: interpretedRow(row) })))];
+  for (const { date, row } of kept) for (const [id, amount] of measures(row, originOf(row), weightOn(weights, date))) best[id] = Math.max(best[id] ?? 0, amount);
   const { count, gap } = walkWeeks(state, countedByDate(state.sessions), today, previous?.streak, before);
   return {
     dates: Object.fromEntries([...earned].filter(([id, date]) => !ACTION_IDS.has(id) && date < before).sort(([a], [b]) => a.localeCompare(b))),
-    pr: (previous?.pr ?? 0) + removed.filter(session => records.get(session.id)?.size).length,
+    pr: (previous?.pr ?? 0) + countedByDate(state.sessions).filter(session => fresh(session) && records.get(session.id)?.size).length,
     full: (previous?.full ?? 0) + removed.filter(session => { const { planned, part } = completion(session); return planned && part === 1; }).length,
-    streak: { week: before, count, gap }, volume: tally.volume,
+    streak: { week: before, count, gap }, volume: tally.volume, best,
   };
 }
 

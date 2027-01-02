@@ -1,7 +1,7 @@
 // 成就（討論紀錄_278）：各級日期、連續暫停與歸零、變體、女性係數、一次性成就、獎盃、封存與合併。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACHIEVEMENT_VOLUME_VERSION, addDays, createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
+import { ACHIEVEMENT_VOLUME_VERSION, ARCHIVE_STRENGTH_VERSION, addDays, createState, currentProgram, reviseProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { ACTIONS, FAMILIES, ONCE, TOTAL, TROPHIES, achievementModel, achievementOrder, actionsInState, completion, earnedBy, nearest, sessionGains } from '../src/achievements.mjs';
 import { achievementStrings } from '../src/i18n-achievements.mjs';
 import { medal } from '../src/achievement-icons.mjs';
@@ -210,7 +210,7 @@ test('封存一年前的訓練後，徽章、日期與累積數都不變；之�
   const today = addDays(START, 7 * 150), before = achievementModel(state, today), view = result => [[...result.earned].sort(), result.rows.map(({ id, value, dates }) => [id, value, dates])];
   const archived = archiveOldSessions(state, today);
   assert.ok(archived.sessions.length < state.sessions.length);
-  assert.equal(archived.schemaVersion, ACHIEVEMENT_VOLUME_VERSION);
+  assert.equal(archived.schemaVersion, ARCHIVE_STRENGTH_VERSION);
   assert.deepEqual(view(achievementModel(archived, today)), view(before));
   const early = addDays(START, 7 * 100), part = { ...state, sessions: state.sessions.filter(({ date }) => date < early) };
   const twice = archiveOldSessions({ ...archiveOldSessions(part, early), sessions: [...archiveOldSessions(part, early).sessions, ...state.sessions.filter(({ date }) => date >= early)] }, today);
@@ -220,7 +220,7 @@ test('封存一年前的訓練後，徽章、日期與累積數都不變；之�
   assert.throws(() => validateState({ ...structuredClone(archived), schemaVersion: 31 }));
   // 上一版封存的資料：沒有累積數，也可能有已取消的成就。
   const old = structuredClone(archived);
-  delete old.archive.achievements.volume; old.archive.achievements.dates.early = START; old.schemaVersion = 31;
+  delete old.archive.achievements.volume; delete old.archive.achievements.best; delete old.archive.strength; old.archive.achievements.dates.early = START; old.schemaVersion = 31;
   assert.equal(validateState(old).archive.achievements.dates.early, START);
   assert.ok(achievementModel(old, today).count > 0);
 });
