@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { reportHelpers, extraAdder } from './browser-helpers.mjs';
+import { reportHelpers, extraAdder, historyOpener } from './browser-helpers.mjs';
 import { createState, currentProgram, saveSession, setRackPosition, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const stored = await readState();
   const load = async data => {
@@ -84,9 +85,6 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     assert.match(markdown, /輔助 10 kg × 6 下/);
     assert.equal(markdown.match(/架位 8/g)?.length, 1);
     assert.equal(markdown.match(/架位 7/g)?.length, 1);
-    const historyText = await evaluate("document.querySelector('#history-list .history-button').textContent");
-    assert.equal(historyText.match(/架位 8/g)?.length, 1);
-    assert.equal(historyText.match(/架位 7/g)?.length, 1);
     await load(stored);
   });
   await check('反向划船徒手與額外負重可逐組設定孔位，訓練修改或清除後可重開並查閱歷史', async () => {
@@ -143,12 +141,7 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     assert.equal(session.rows[2].actual.weight, 5);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     await click('[data-tab=history]');
-    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-    const historyButton = `#history-list [data-action=open-session][data-id="${session.id}"]`;
-    const history = await evaluate(`document.querySelector('${historyButton}').innerText`);
-    assert.match(history, /各組槓位 4 \/ —/);
-    assert.match(history, /各組槓位 7 \/ 5/);
-    await click(historyButton);
+    await openPast(session.id);
     assert.deepEqual(await labels(), recorded);
     await load(stored);
   });

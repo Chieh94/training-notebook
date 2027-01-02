@@ -171,7 +171,7 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
     future.rows[0] = updateRow(future.rows[0], { value: 5, weight: 60 }, true, `${today}T10:00:00.000Z`);
     state = saveSession(state, future);
     await load(state);
-    await historyOpener({ click, waitFor })('future');
+    await historyOpener({ evaluate, click, waitFor })('future');
     await fill('[data-session-field=notes]', '未來日期');
     await saved();
     assert.equal((await readState()).sessions.at(-1).notes, '未來日期');
@@ -188,13 +188,7 @@ export async function checkTabSafety({ check, fresh, secondWindow, evaluate, sen
   const today = localDate();
   const notes = '[data-session-field=notes]';
   const asking = "document.querySelector('#tab-conflict').open";
-  const open = async id => {
-    await click('[data-tab=history]');
-    await evaluate("document.querySelector('#history-list')?.setAttribute('open','')");
-    await waitFor(`document.querySelector('[data-action=open-session][data-id="${id}"]')`);
-    await click(`[data-action=open-session][data-id="${id}"]`);
-    await waitFor("document.querySelector('.session-toolbar')");
-  };
+  const open = historyOpener({ evaluate, click, waitFor });
   // 每打一個字就會存檔；游標還在欄位裡時不換畫面，所以 hold 之後對方的更新還沒進到這一頁。
   const hold = () => evaluate(`document.querySelector('${notes}').focus()`);
   const type = value => evaluate(`(()=>{const el=document.querySelector('${notes}');el.focus();el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
@@ -223,7 +217,7 @@ export async function checkTabSafety({ check, fresh, secondWindow, evaluate, sen
       await confirm(0); await confirm(1);
     });
     const { id } = (await readState()).sessions.at(-1);
-    await waitFor(async () => { await click('[data-tab=history]'); return evaluate(`Boolean(document.querySelector('[data-action=open-session][data-id="${id}"]'))`); });
+    await waitFor(async () => { await click('[data-tab=training]'); return evaluate(`Boolean(document.querySelector('[data-action=open-session][data-id="${id}"]'))`); });
     await open(id);
     assert.equal(await evaluate(done), 2);
     await confirm(2);

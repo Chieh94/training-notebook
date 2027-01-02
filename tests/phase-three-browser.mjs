@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers } from './browser-helpers.mjs';
+import { reportHelpers, historyOpener } from './browser-helpers.mjs';
 
 import { fixtureState, WEEK } from './fixtures.mjs';
 import { addExtraRows, currentProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
@@ -12,6 +12,7 @@ async function writeState(evaluate, state) {
 }
 
 export async function checkTrainingTable({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   await check('器械腿推 100 kg × 10 有重量欄、無槓片，確認後達標並寫入週報', async () => {
     const state = fixtureState();
@@ -56,8 +57,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     const oldReport = await exportReport(WEEK);
     await click('[data-tab=history]');
     assert.ok(oldReport.includes('| 100 kg × 5 下＠9 | 100 kg × 5 下＠7.5 |'));
-    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-    await click(`#history-list [data-action=open-session][data-id="${old.id}"]`);
+    await openPast(old.id);
     assert.equal(await evaluate("document.querySelector('[data-actual=rpe]').value"), '7.5');
     await click('[data-action=leave-session]');
     await click('[data-tab=training]');
@@ -202,9 +202,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     const [first, second] = state.sessions;
     const open = async id => {
-      await click('[data-tab=history]');
-      await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-      await click(`[data-action=open-session][data-id="${id}"]`);
+      await openPast(id);
       await waitFor("document.querySelector('[data-row]')");
     };
     const badgeCount = "document.querySelectorAll('[data-row] .pr-badge').length";

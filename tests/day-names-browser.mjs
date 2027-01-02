@@ -13,7 +13,7 @@ export async function checkDayNames({ check, fresh, evaluate, send, click, fill,
     await load(trainedState(0, 3));
     await tab('plan'); await click('.day-tabs [data-day="1"]');
     assert.deepEqual((await evaluate("[...document.querySelectorAll('.plan-tools > div button')].map(button => button.textContent)")).filter(name => name !== '歷史紀錄'),
-      ['變更訓練日名稱', '全域升降重規則', '匯出與匯入 ›', '放棄未儲存的修改']);
+      ['變更訓練日名稱', '全域升降重規則', '匯出與匯入 ›']);
     await openEditor();
     assert.equal(await count('dialog[open]'), 0);
     assert.equal(await evaluate("document.activeElement.matches('#day-name-form input')"), true);
@@ -32,7 +32,7 @@ export async function checkDayNames({ check, fresh, evaluate, send, click, fill,
     await openEditor(); await fill('#day-name-form input', '推'); await click('.day-tabs [data-day="4"]');
     assert.equal(await count('#day-name-form'), 0);
     assert.deepEqual(await tabs(), ['訓練一 推', '訓練二', '訓練三', '訓練四']);
-    await click('.plan-tools summary'); await evaluate('window.confirm = () => true'); await click('[data-action=discard-plan]');
+    await evaluate('window.confirm = () => true'); await click('[data-action=discard-plan]');
     assert.equal(await text('#flash'), '已放棄未儲存的修改');
     assert.equal(await evaluate("document.querySelector('#notice').hidden"), true);
     const box = await evaluate("(({ left, right, top, bottom }) => [left + right - innerWidth, top + bottom - innerHeight].map(Math.round))(document.querySelector('#flash').getBoundingClientRect())");
@@ -60,12 +60,6 @@ export async function checkDayNames({ check, fresh, evaluate, send, click, fill,
     await click('[data-action=confirm-row]'); await idle();
     await click('[data-action=leave-session]'); await waitFor("!document.querySelector('.session-card')");
     assert.match(await text('.home-hero h2'), /訓練四 · 胸$/);
-    await tab('history');
-    const titles = await evaluate("[...document.querySelectorAll('.history-button strong')].map(entry => entry.textContent)");
-    assert.equal(titles.filter(title => /訓練四 · 胸$/.test(title)).length, 1);
-    assert.equal(titles.filter(title => /訓練一$/.test(title)).length, 1, '取名前的訓練不變');
-    await evaluate("document.querySelector('.history-button').scrollIntoView({ block: 'center' })");
-    await screenshot('day-history.png');
   }));
 
   await check('訓練日名稱：320 寬三種語言，20 字名稱不撐開畫面', () => fresh(async () => {

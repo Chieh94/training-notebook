@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers, featureFormat } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat, historyOpener } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { currentProgram } from '../src/core.mjs';
 import { legacyState } from './fixtures.mjs';
@@ -23,6 +23,7 @@ async function importFile(evaluate, waitFor, openSetting, backup) {
 }
 
 export async function checkEquipmentWorkout({check, evaluate, send, waitFor, click, fill, saved, readState, openSetting}) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const controls=cardControls({click,fill,waitFor,evaluate});
   const initial = await readState();
@@ -141,8 +142,7 @@ export async function checkEquipmentWorkout({check, evaluate, send, waitFor, cli
     assert.match(report, /胸靠划船[^\n]*12 kg/);
     assert.match(report, /上斜啞鈴臥推[^\n]*20 lb/);
     assert.match(report, /上斜啞鈴臥推[^\n]*25 lb/);
-    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-    await click('#history-list [data-action=open-session]');
+    await openPast();
     assert.equal(await content(db + ' .set-columns .col-weight'), '啞鈴 kg ⌄');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${db} [data-action=open-dumbbell]'), e => e.textContent.trim())`), ['25 lb ⌄', '12 kg ⌄']);
     assert.equal(await content(incline + ' .set-columns .col-weight'), '啞鈴 lb ⌄');

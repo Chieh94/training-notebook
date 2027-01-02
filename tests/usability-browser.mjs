@@ -1,5 +1,6 @@
 // 第四階段驗收：鍵盤焦點（R11）、可點範圍與對比（R12）、整個動作帶入上次（S1）、舊週報（R10）。
 import assert from 'node:assert/strict';
+import { historyOpener } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 // 從控制項中心往四邊找，算出實際點得到的寬高；外擴的可點範圍也算在內。
@@ -224,9 +225,7 @@ export async function checkUsability({ check, fresh, evaluate, send, click, fill
     await evaluate('window.confirm = () => true');
     await click('[data-action=end-session]'); await waitFor("document.querySelector('#session-summary').open");
     await click('[data-action=close-summary]'); await waitFor("document.querySelector('#start-form')");
-    await click('[data-tab=history]');
-    await evaluate("[...document.querySelectorAll('details:not([open]) > summary')].forEach(item => item.click())");
-    await click(`[data-action=open-session][data-id="${(await readState()).sessions.at(-1).id}"]`);
+    await historyOpener({ evaluate, click, waitFor })((await readState()).sessions.at(-1).id);
     await waitFor(`document.querySelector('${button}')`);
     await pause();
     await click(button); await waitFor(`!document.querySelector('[data-row="${id}"]').classList.contains('done')`); await idle();

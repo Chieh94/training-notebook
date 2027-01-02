@@ -1,11 +1,13 @@
 // 第二階段驗收：壞資料救援（R5）、同步重試（R8）、刪除復原（S2）、本機草稿（R6）。
 import assert from 'node:assert/strict';
+import { historyOpener } from './browser-helpers.mjs';
 import { exportJSON } from '../src/storage.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 const RETRY_URL = '/rest/v1/training_documents';
 
 export async function checkRescue({ check, fresh, secondWindow, origin, evaluate, send, click, waitFor, readState, screenshot, fixture }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const store = body => evaluate(`(async()=>{const s=await (await import('./src/storage.mjs')).openStore();try{${body}}finally{s.close()}})()`);
   // 直接改 IndexedDB 裡的原始內容，模擬一筆讀不進來的資料。
   const corrupt = body => evaluate(`new Promise((resolve,reject)=>{const open=indexedDB.open('personal-strength');open.onsuccess=()=>{const db=open.result,tx=db.transaction('documents','readwrite'),docs=tx.objectStore('documents');docs.get('current').onsuccess=event=>{const record=event.target.result;(${body})(record);docs.put(record)};tx.oncomplete=()=>{db.close();resolve(true)};tx.onabort=()=>reject(tx.error)}})`);
@@ -119,9 +121,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await reload('#start-form');
     const before = await readState(), last = before.sessions.at(-1);
     assert.equal(last.notes, '膝蓋有點緊');
-    await click('[data-tab=history]');
-    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-    await click(`#history-list [data-id="${last.id}"]`);
+    await openPast(last.id);
     await waitFor("document.querySelector('[data-action=delete-session]')");
     await click('[data-action=delete-session]');
     await waitFor("document.querySelector('#start-form')");
@@ -378,7 +378,7 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     await click('[data-tab=plan]');
     assert.equal(await evaluate(`document.querySelector('${field}').value`), '9');
     await click('[data-action=save-plan]');
-    await waitFor("document.querySelector('#notice').textContent.includes('從「課表工具」放棄修改')");
+    await waitFor("document.querySelector('#notice').textContent.includes('再按「放棄修改」')");
     assert.equal((await readState()).programs.at(-1).days[0].items[0].sets[0].value, 7);
     await click('[data-action=discard-plan]');
     assert.equal(await evaluate(`document.querySelector('${field}').value`), '7');

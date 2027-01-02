@@ -29,7 +29,7 @@ export async function checkSaveSpeed({ check, fresh, evaluate, send, click, wait
     await idle(); await pause(200);
   };
   // 備註在結束後的訓練裡填。
-  const openPast = () => historyOpener({ click, waitFor })('past-1');
+  const openPast = () => historyOpener({ evaluate, click, waitFor })('past-1');
   // 只送 input 事件，等同還在欄位裡打字。
   const type = text => evaluate(`(()=>{const input=document.querySelector('${notes}');input.value=${JSON.stringify(text)};input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   const savedNote = async () => (await readState()).sessions.at(-1).notes;
@@ -97,7 +97,7 @@ export async function checkSaveSpeed({ check, fresh, evaluate, send, click, wait
       await waitFor("document.querySelector('[data-action=restore-backup]')");
     };
     await openList();
-    assert.deepEqual(await list(), ['3 次訓練 · 1 個課表版本', '1 次訓練 · 1 個課表版本']);
+    assert.deepEqual(await list(), ['3 次訓練', '1 次訓練']);
     const reads = await evaluate('window.backupReads');
     await click('[data-tab=training]');
     await openList();

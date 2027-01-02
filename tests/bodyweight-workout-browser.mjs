@@ -3,6 +3,7 @@ import { extraAdder, historyOpener } from './browser-helpers.mjs';
 import { createState, currentProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const original = await readState();
   const fixture = createState('2026-11-20');
   const pull = fixture.exercises.find(move => move.name === '引體向上');
@@ -129,7 +130,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('bodyweight-auto.png');
     const pastId = (await latest()).id;
-    await finish(); await historyOpener({ click, waitFor })(pastId);
+    await finish(); await openPast(pastId);
     await fill('[data-session-field=bodyweight]', ''); await saved();
     await reference(bodyCard, 73.5, 3);
     await reference(extraCard, 73.5, 1);
@@ -258,8 +259,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     legacy.rows[0] = updateRow(legacy.rows[0], { value:8, weight:15 }, true);
     legacy.ended = true;
     await load(saveSession(fixture, legacy));
-    await click('[data-tab=history]'); await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-    await click('#history-list [data-action=open-session]');
+    await openPast();
     assert.equal(await evaluate(`document.querySelector('${bodyCard} [data-bodyweight-reference]')`), null);
     assert.equal(await evaluate(`document.querySelector('${bodyCard} [data-actual=weight]')`), null);
     const previous = (await latest()).rows[0];

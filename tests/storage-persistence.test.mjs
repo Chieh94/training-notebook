@@ -28,4 +28,4 @@ test('P300 不支援或出錯的瀏覽器不顯示狀態', async () => {
   assert.equal(await storagePersistence(fakeStorage({ fail: true }), { request: true }), 'unsupported');
 });
 
-test('P301 自動備份上限與雲端歷史相同', () => { assert.equal(MAX_BACKUPS, 20); });
+test('自動備份只留最近 5 份', () => { assert.equal(MAX_BACKUPS, 5); });

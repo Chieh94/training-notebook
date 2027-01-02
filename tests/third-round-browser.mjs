@@ -237,28 +237,22 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.deepEqual((await readState()).sessions, original.sessions);
   }));
 
-  await check('過去的訓練：依月份、訓練日、動作篩選，進出訓練後仍保留，可一鍵清除', () => fresh(async () => {
-    const state = trainedState(0, 45);
+  await check('紀錄頁只有圖表；從圖表的點打開那場訓練，可改可刪；三語與 320 寬不溢出', () => fresh(async () => {
+    const state = trainedState(0, 12);
     await load(state);
     await tab('history');
-    await evaluate("document.querySelector('#history-list').open = true");
-    const listed = () => count('#history-results .history-button');
-    assert.equal(await listed(), 45);
-    const month = state.sessions.at(-1).date.slice(0, 7), move = state.sessions[0].rows[0].exercise.id;
-    await pick('[data-history-filter=month]', month);
-    const inMonth = state.sessions.filter(session => session.date.startsWith(month));
-    assert.equal(await listed(), inMonth.length);
-    await pick('[data-history-filter=day]', await evaluate("document.querySelector('[data-history-filter=day]').options[1].value"));
-    const first = inMonth.filter(session => session.day === 1);
-    assert.equal(await listed(), first.length);
-    await show('#history-list', 'history-filter.png');
-    await narrow(pageFits);
-    await click('#history-results .history-button'); await waitFor("document.querySelector('.session-card')");
-    await click('[data-action=leave-session]'); await tab('history');
-    assert.equal(await listed(), first.length);
-    await click('[data-action=clear-history-filter]');
-    assert.equal(await listed(), 45);
-    await pick('[data-history-filter=move]', move);
-    assert.equal(await listed(), state.sessions.filter(session => session.rows.some(row => row.exercise.id === move)).length);
+    assert.equal(await evaluate("document.querySelector('main details, main [data-action=open-session]')"), null, '沒有過去的訓練清單');
+    const point = "document.querySelector('.history-chart .chart-point')", date = await evaluate(`${point}.getAttribute('aria-label')`);
+    const openPoint = async () => { await evaluate(`${point}.dispatchEvent(new MouseEvent('click', { bubbles: true }))`); await waitFor("document.querySelector('#chart-point-dialog').open"); };
+    await narrow(async lang => { await pageFits(lang); await openPoint(); assert.equal(await fits('#chart-point-dialog'), true, lang); await click('#chart-point-dialog [data-action=close-chart]'); });
+    await openPoint();
+    await screenshot('chart-point-open.png');
+    const id = await evaluate("document.querySelector('[data-action=open-point-session]').dataset.id");
+    assert.ok(date && state.sessions.some(session => session.id === id));
+    await click('[data-action=open-point-session]');
+    await waitFor("document.querySelector('.session-toolbar')");
+    assert.equal(await count('#chart-point-dialog[open]'), 0);
+    assert.equal(await count('[data-action=delete-session]'), 1);
+    await click('[data-action=leave-session]');
   }));
 }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { historyOpener } from './browser-helpers.mjs';
 import { createState, saveSession, startSession, updateRow } from '../src/core.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const remove = '[data-action=delete-session]:not([hidden])', cancel = '[data-action=cancel-training]';
   const original = await readState();
   const date = '2026-12-02';
@@ -116,9 +118,6 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     assert.deepEqual(remaining.sessions, baseline.sessions);
     assert.deepEqual(remaining.progress, baseline.progress);
     await screenshot('mobile-deleted-home.png');
-    await click('[data-tab=history]');
-    assert.equal(await evaluate("document.querySelector('#history-list summary').textContent"), '過去的訓練 · 1 次');
-    assert.equal(await evaluate(`document.querySelector('#history-list ${resume}')`), null);
   });
   await check('歷史可刪舊的已結束訓練，保留另一場的排程與倒數，再刪唯一一場回到訓練一', async () => {
     await click('[data-tab=training]');
@@ -128,11 +127,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     const endsAt = await timerEnd();
     await click('[data-action=leave-session]');
     await reload();
-    await click('[data-tab=history]');
-    await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-    const old = `#history-list [data-action=open-session][data-id="${finished.id}"]`;
-    assert.match(await evaluate(`document.querySelector('${old}').textContent`), /已結束/);
-    await click(old);
+    await openPast(finished.id);
     await confirmDeletion();
     assert.match(await hero(), /12\/2 · 訓練三$/);
     assert.equal(await timerEnd(), endsAt);
@@ -158,9 +153,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     ]) {
       await load(baseline);
       await changeLanguage(lang);
-      await click('[data-tab=history]');
-      await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-      await click(`#history-list [data-id="${finished.id}"]`);
+      await openPast(finished.id);
       assert.equal(await evaluate(`document.querySelector('${remove}').textContent.trim()`), buttonText);
       await answerNextPrompt(true);
       await click(remove);

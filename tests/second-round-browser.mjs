@@ -1,9 +1,10 @@
 // 第二輪功能驗收：最近紀錄、還原以前的課表、組間時間。
 import assert from 'node:assert/strict';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, historyOpener } from './browser-helpers.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkSecondRound({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const page = pageHelpers({ evaluate, send, click, waitFor });
   const { load, tab, idle, text, width, moved, language } = page;
   const dialogFits = () => evaluate("(() => { const box = document.querySelector('dialog[open]'); return box.scrollWidth <= box.clientWidth; })()");
@@ -63,7 +64,7 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
     await waitFor("document.querySelector('.plan-save:not([hidden])')");
     assert.deepEqual(plan(await readState()), plan(next));
     await evaluate('window.confirm = () => true');
-    await click('.plan-tools summary'); await click('[data-action=discard-plan]');
+    await click('[data-action=discard-plan]');
     await waitFor("document.querySelector('.plan-save').hidden");
     await open(); await click('[data-action=restore-plan-version]');
     await click('[data-action=save-plan]');
@@ -78,8 +79,7 @@ export async function checkSecondRound({ check, fresh, evaluate, send, click, fi
     const state = await history([200, 260]);
     await load(state);
     await tab('history');
-    await click('#history-list summary');
-    await click('#history-list [data-action=open-session]');
+    await openPast();
     await waitFor("document.querySelector('.session-details .time-table')");
     assert.match(await text('.session-details .time-table tbody tr'), /4:20\s+\d+ 分$/);
     await click('[data-action=end-session]');

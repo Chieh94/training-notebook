@@ -41,7 +41,7 @@ import { checkUsageFixes } from '../tests/usage-fixes-browser.mjs';
 import { checkUnitFix } from '../tests/unit-fix-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
-import { extraAdder, reportHelpers } from '../tests/browser-helpers.mjs';
+import { extraAdder, historyOpener, reportHelpers } from '../tests/browser-helpers.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
 import { checkBackfill } from '../tests/progression-backfill-browser.mjs';
@@ -258,6 +258,7 @@ try {
     await click(row);
     await waitFor("document.querySelector('#settings-back').hidden === false");
   };
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const { openExports, closeExports, exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const finishCountedSession = async () => {
     await click('[data-action=end-session]'); await saved();
@@ -555,9 +556,7 @@ try {
   await check('重新載入後歷史與排程保留，舊訓練修改不再計次', async () => {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     assert.equal(await evaluate("document.querySelector('#start-form [name=day]').value"), '2');
-    await click('[data-tab="history"]');
-    await openDetails('#history-list');
-    await click('#history-list [data-action="open-session"]');
+    await openPast();
     await fill('[data-actual="weight"]', '105'); await saved();
     const state = await readState();
     assert.equal(state.sessions.length, 1); assert.equal(state.progress.lastDay, 1);
@@ -581,7 +580,7 @@ try {
   await check('透過畫面 JSON 匯入、錯誤拒絕與找回備份', async () => {
     await openSetting('backups');
     await assertSimplifiedPage();
-    assert.equal(await evaluate("document.querySelector('#backup-restore details').open"), false);
+    assert.equal(await evaluate("document.querySelector('#backup-restore details')"), null);
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '備份與還原');
     await evaluate("(async()=>{const store=await (await import('./src/storage.mjs')).openStore();window.acceptanceOriginal=await store.load();store.close();})()");
     const importFile = async expression => {
@@ -708,7 +707,7 @@ try {
     await waitFor("!document.querySelector('#exercise-dialog').open"); await saved();
     assert.equal(await evaluate("document.querySelector('#page-title').textContent"), '更名深蹲');
     assert.equal(await evaluate("document.querySelector('.exercise-frames')"), null);
-    await click('[data-tab="history"]'); await openDetails('#history-list'); await click('#history-list [data-action="open-session"]');
+    await openPast();
     assert.match(await evaluate("document.querySelector('.session-heading').textContent"), /低背槓深蹲/);
     assert.doesNotMatch(await evaluate("document.querySelector('.session-heading').textContent"), /更名深蹲/);
     await click('[data-action="leave-session"]');
@@ -746,7 +745,7 @@ try {
     await screenshot('desktop-recording.png');
     await finishCountedSession();
     await click('[data-tab="history"]');
-    assert.equal(await evaluate("document.querySelectorAll('#history-list [data-action=\"open-session\"]').length"), 3);
+    assert.equal(await evaluate("document.querySelectorAll('article.history-chart').length > 0"), true);
     await click('[data-tab="training"]');
   });
   await check('個人槓重、槓片庫存與捷徑設定可儲存並重讀', async () => {
@@ -874,14 +873,6 @@ try {
     oneSeries('槓鈴臥推', 1, [80], 'kg');
     assert.deepEqual(chart('槓鈴臥推').series[0].incomplete, ['資料不完整']);
     charts.flatMap(entry => entry.series).flatMap(series => series.points).forEach(point => assert.deepEqual(point, { role:'button', tabindex:'0' }));
-    // P310：上次展開或收合會被記住，重新繪製後維持。
-    for (const open of [false, true]) {
-      await evaluate(`document.querySelector('#history-list').open = ${open}`);
-      await waitFor(`localStorage.getItem('training-notebook-history-list-open') === '${open ? 1 : 0}'`);
-      await click('[data-tab="plan"]'); await click('[data-tab="history"]');
-      assert.equal(await evaluate("document.querySelector('#history-list').open"), open);
-    }
-    assert.equal(await evaluate("Boolean(document.querySelector('article.history-chart').compareDocumentPosition(document.querySelector('#history-list')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true);
     const selectSquatPoint = `Array.from(document.querySelectorAll('article.history-chart')).find(chart=>chart.querySelector('h2').textContent.trim()==='低背槓深蹲').querySelectorAll('[data-action="chart-point"]')[1]`;
     await evaluate(`(() => { const point=${selectSquatPoint}; point.scrollIntoView({block:'center'}); point.dispatchEvent(new MouseEvent('click',{bubbles:true})); })()`);
     await waitFor("document.querySelector('#chart-point-dialog')?.open");
@@ -909,9 +900,8 @@ try {
     assert.doesNotMatch(markdown, /熱身|999\s*kg/, '使用者裁定：Markdown 不顯示舊熱身組');
     assert.match(markdown, /訓練一/);
     await click('[data-tab="history"]');
-    await openDetails('#history-list');
-    assert.equal(await evaluate("document.querySelectorAll('#history-list [data-action=\"open-session\"]').length"), 3);
-    await click('#history-list [data-action="open-session"]');
+    assert.equal(await evaluate("document.querySelectorAll('article.history-chart').length > 0"), true);
+    await openPast();
     assert.equal(await evaluate("document.querySelectorAll('[data-row-warmup]').length"), 0);
     await assertSimplifiedPage();
   });
@@ -959,8 +949,7 @@ try {
     assert.ok(left[0] < left[1] && right[0] < right[1], '左右各自依同日訓練順序向右');
     assert.equal(left[1], right[1], 's3 左右共用相同日期位置');
     assert.ok(left[0] < right[0] && right[0] < left[1], '同日仍維持 s1、s2、s3 原記錄順序');
-    await openDetails('#history-list');
-    await click(`#history-list [data-action="open-session"][data-id="${original.legacySessionId}"]`);
+    await openPast(original.legacySessionId);
     assert.equal(await evaluate("document.querySelectorAll('[data-action=confirm-row]').length"), 1, '舊熱身歷史只有唯讀數值');
     assert.equal(await evaluate("document.querySelectorAll('[data-row-warmup]').length"), 0);
     assert.match(await evaluate("document.querySelector('#main').textContent"), /60\s*kg/);

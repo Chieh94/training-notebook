@@ -853,7 +853,7 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
       assert.equal(await evaluate(`document.querySelector('${mark}')`),null);
       await evaluate('window.confirm=()=>true');
       await click(trigger('end-session')); await waitFor("document.querySelector('#session-summary').open"); await click(trigger('close-summary'));
-      const openPast=historyOpener({click,waitFor}), {id}=(await readState()).sessions[0];
+      const openPast=historyOpener({evaluate,click,waitFor}), {id}=(await readState()).sessions[0];
       await openPast(id); await click(mark); await saved();
       const [stored]=(await readState()).sessions;
       assert.ok(stored.lightDay);

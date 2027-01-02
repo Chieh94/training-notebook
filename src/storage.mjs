@@ -774,7 +774,7 @@ function adoptBundle(bundle, date) {
   return { state, sync };
 }
 
-export const MAX_BACKUPS = 20;
+export const MAX_BACKUPS = 5;
 
 // P300：請瀏覽器把本機資料列為永久保存，空間不足時不自動清除。request 為 false 時只查狀態。
 export async function storagePersistence(storage = globalThis.navigator?.storage, { request = false } = {}) {
@@ -885,7 +885,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
           if (!next) return;
           result = { state: check(next.state), sync: validSync(structuredClone(next.sync)) };
           if (backup && previous) {
-            // 取代前的自動備份只留最近 MAX_BACKUPS 份，與雲端歷史相同。
+            // 取代前的自動備份只留最近 MAX_BACKUPS 份。
             const backups = transaction.objectStore('backups');
             backups.add({ createdAt: new Date().toISOString(), state: previous.state }).onsuccess = () => trimBackups(backups);
           }
@@ -1090,7 +1090,7 @@ export async function openStore(name = DB_NAME, today = localDate) {
         request.onerror = () => reject(request.error);
       }));
       const items = [];
-      for (const id of ids.sort((a, b) => b - a)) {
+      for (const id of ids.sort((a, b) => b - a).slice(0, MAX_BACKUPS)) {
         const backup = known.get(id) ?? await read('backups', id);
         if (backup) items.push(known.get(id) ?? { id, createdAt: backup.createdAt, sessions: backup.state.sessions.length, plans: backup.state.programs.length });
       }

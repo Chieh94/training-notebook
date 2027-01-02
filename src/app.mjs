@@ -30,7 +30,7 @@ import { achievementModel, completion, earnedBy, needsNewFormat, sessionGains } 
 import { achievementDialog, achievementTitle, achievementsPage, createClaims, finishScreen } from './achievements-ui.mjs';
 import { bodyDialog, createGrowthMoments, finishGrowth, growthCards, liftsDialog, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
-import { openStore, exportJSON, storagePersistence } from './storage.mjs';
+import { openStore, exportJSON, storagePersistence, MAX_BACKUPS } from './storage.mjs';
 import { sameData } from './merge.mjs';
 import { ATTEMPT_KEY, SESSION_KEY, createSupabaseClient, hasGoogleCallback } from './supabase.mjs';
 import { createSyncController } from './sync.mjs';
@@ -569,7 +569,7 @@ function planFingerprint(days, defaults) {
   return JSON.stringify([days, defaults ?? null]);
 }
 const weeklyMarkdown = () => withReplyFormat(core.exportWeekly(state, currentReportDate(), localDate()));
-const draftConflict = () => new Error(t('資料已變更，草稿仍保留。請先複製草稿，再從「課表工具」放棄修改，載入最新版課表。'));
+const draftConflict = () => new Error(t('資料已變更，草稿仍保留。請先複製草稿，再按「放棄修改」，載入最新版課表。'));
 function requireCurrentDraft() { if (draftOutdated) throw draftConflict(); }
 // 每週天數改少時先收著被拿掉的那幾天，這次編輯中改回來就原樣放回；已經儲存過的，從以前的版本找回來。
 const parkedDays = new WeakMap();
@@ -1479,11 +1479,11 @@ function renderPlan() {
       <details class="plan-tools"><summary><span><svg aria-hidden="true"><use href="#icon-wrench"/></svg>${t('課表工具')}</span></summary><div><button type="button" data-action="edit-day">${t('變更訓練日名稱')}</button>
       ${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('plan.history')}</button>` : ''}
       <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button>
-      <button type="button" data-action="exports" aria-haspopup="dialog">${t('匯出與匯入')} ›</button>
-      <button type="button" data-action="discard-plan">${t('放棄未儲存的修改')}</button></div></details></div>
+      <button type="button" data-action="exports" aria-haspopup="dialog">${t('匯出與匯入')} ›</button></div></details></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
     ${renderPlanOverview()}
     <div class="plan-save" hidden><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
+      <button type="button" data-action="discard-plan">${t('放棄修改')}</button>
       <button type="button" class="primary" data-action="save-plan"><span aria-hidden="true">✓ </span>${t('儲存課表')}</button></div></div>`;
 }
 function renderPlanMenu(item, index, items) {
@@ -1687,56 +1687,12 @@ async function saveHistoryChartIds(historyChartIds) {
   }
   main.querySelector('.history-charts').innerHTML = historyChartCards();
 }
-// 過去的訓練可依月份、訓練日與動作篩選；換頁再回來仍保留。
-const historyFilter = { month: '', day: '', move: '' };
-const historyDayKey = session => JSON.stringify([sessionPlans(state)(session), session.day]);
-const trainedMoves = session => new Map(session.rows.filter(row => core.rowStatus(row).done).map(row => [row.exercise.id, row.exercise]));
-const matchesHistory = (session, { month, day, move }) => (!month || session.date.startsWith(month)) && (!day || historyDayKey(session) === day) && (!move || trainedMoves(session).has(move));
 const historyOrder = () => [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || state.sessions.indexOf(b) - state.sessions.indexOf(a));
-function historyChoices(sessions) {
-  const months = new Map(), days = new Map(), moves = new Map();
-  for (const session of sessions) {
-    const month = session.date.slice(0, 7);
-    months.set(month, new Intl.DateTimeFormat(getLanguage(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`)));
-    days.set(historyDayKey(session), sessionPlanLabel(session) + dayTitle(session.day, dayNameIn(planProgram(state, sessionPlans(state)(session)), session.day)));
-    for (const [id, move] of trainedMoves(session)) if (!moves.has(id)) moves.set(id, displayExerciseName(exercise(id) ?? move));
-  }
-  const byName = (a, b) => a[1].localeCompare(b[1], getLanguage(), { numeric: true });
-  return { month: [...months], day: [...days].sort((a, b) => (([planA, dayA], [planB, dayB]) => planA.localeCompare(planB, 'en', { numeric: true }) || dayA - dayB)(JSON.parse(a[0]), JSON.parse(b[0]))), move: [...moves].sort(byName) };
-}
-function renderHistoryFilter(sessions) {
-  const choices = historyChoices(sessions);
-  // 選過的項目已經沒有訓練時不再篩選。
-  for (const key of Object.keys(historyFilter)) if (!choices[key].some(([value]) => value === historyFilter[key])) historyFilter[key] = '';
-  const select = (key, label, all) => `<select data-history-filter="${key}" aria-label="${t(label)}"><option value="">${t(all)}</option>${choices[key].map(([value, text]) => `<option value="${esc(value)}"${value === historyFilter[key] ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
-  return `<div class="history-filter">${select('month', '月份', '所有月份')}${select('day', '訓練日', '所有訓練日')}${select('move', '動作', '所有動作')}</div>`;
-}
-function renderHistoryResults(sessions) {
-  const active = Object.values(historyFilter).some(Boolean), found = active ? sessions.filter(session => matchesHistory(session, historyFilter)) : sessions;
-  return `${active ? `<div class="history-found"><span>${t('{count} 次', { count: found.length })}</span><button type="button" class="small" data-action="clear-history-filter">${t('清除篩選')}</button></div>` : ''}${found.map(renderHistoryRow).join('') || `<p class="empty">${t(active ? '沒有符合的訓練' : '還沒有記錄')}</p>`}`;
-}
-function updateHistoryResults() { main.querySelector('#history-results').innerHTML = renderHistoryResults(historyOrder()); }
-function renderHistoryRow(session) {
-  const sets = core.sessionSummary(session).actual;
-  const names = [...sessionExercises(session)].map(([itemId, move]) => {
-    if (core.supportsSetRack(move, state)) {
-      const rows = session.rows.filter(row => isMainRow(row) && row.itemId === itemId && !row.warmup);
-      if (rows.some(row => Object.hasOwn(row.target, 'rackPosition') || Object.hasOwn(row.actual, 'rackPosition'))) {
-        const positions = rows.map(row => core.rowRackPosition(session, row) ?? '—').join(' / ');
-        return `${displayExerciseName(move)}（${t('各組槓位 {positions}', { positions })}）`;
-      }
-    }
-    const value = core.rackPosition(session, itemId);
-    return value == null ? displayExerciseName(move) : `${displayExerciseName(move)}（${t('架位 {value}', {value})}）`;
-  });
-  return `<button type="button" class="history-button" data-action="open-session" data-id="${esc(session.id)}"><span><strong>${esc(formatDate(session.date))} · ${esc(sessionPlanLabel(session) + sessionDayTitle(session))}</strong><small>${t('{count} 組',{count:sets})} · ${session.ended ? t('已結束') : t('進行中')}${!session.bodyweight ? '' : ` · ${t('體重 {value} kg',{value:session.bodyweight})}`}</small><small>${esc(names.join('、'))}</small></span><span aria-hidden="true">›</span></button>`;
-}
 function renderHistory() {
-  const sessions = historyOrder();
   chartCandidates = historyChartCandidates(state, displayExerciseName);
   const counted = state.sessions.some(session => session.counted);
   return `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2>${counted ? selectPill(t('圖表期間'), weekChoices(), reviewWeeks, 'id="review-weeks"') : ''}<button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
-    <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"${historyListOpen() ? ' open' : ''}><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.length ? renderHistoryFilter(sessions) : ''}<div id="history-results">${renderHistoryResults(sessions)}</div></div></details>`;
+    <div class="history-charts">${historyChartCards()}</div>`;
 }
 
 function equipmentZoneField(move) {
@@ -2078,7 +2034,7 @@ function showChartPoint(element) {
   }
   if (!series.volume && point.rows?.length > 1) metrics = pointRows(point);
   for (const other of others) metrics += `<p class="hint">${esc(t(weightBasisLabel(other.row.exercise)))}</p>${pointRows({ ...other, rows: other.rows?.length ? other.rows : [other.row] })}`;
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}<div class="actions between">${point.archived ? '<span></span>' : `<button type="button" class="danger" data-action="ask-delete-point">${t('刪除這筆紀錄')}</button>`}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}${state.sessions.some(session => session.id === point.sessionId) ? `<button type="button" class="open-point-session" data-action="open-point-session" data-id="${esc(point.sessionId)}">${t('打開這場訓練')}</button>` : ''}<div class="actions between">${point.archived ? '<span></span>' : `<button type="button" class="danger" data-action="ask-delete-point">${t('刪除這筆紀錄')}</button>`}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
   chartPoint = point.archived ? null : { sessionId: point.sessionId, rowIds: [point, ...others].flatMap(entry => entry.rows?.length ? entry.rows : [entry.row]).map(row => row.id), date: point.date, name: displayExerciseName(point.row.exercise) };
   showDialog(popup);
 }
@@ -2197,7 +2153,10 @@ function renderProfile() {
   return renderSettingForm(settingsPage, savedProfile, extra);
 }
 function renderBackupPage() {
-  return `<section id="backup-restore" class="card"><details class="inline-help backup-help"><summary aria-label="${t('備份說明')}">?</summary><p>${t('完整保存課表版本、排程進度與歷史。Markdown 週報不等於資料備份。')}</p></details><button type="button" data-action="export-json">${t('匯出整份 JSON')}</button>${renderPersistence()}<div class="soft-divider"></div><form id="import-form"><label class="field"><span>${t('選擇 JSON 備份檔')}</span><input class="file-input" type="file" name="backup" accept="application/json,.json" required></label><p class="hint">${t('匯入會整份取代目前資料；取代前自動備份目前資料，可在下方找回。格式錯誤不會改動現有資料。')}</p><div class="actions"><button type="submit">${t('匯入並取代（先自動備份）')}</button></div></form><div class="soft-divider"></div><div class="row between"><h3 class="no-margin">${t('找回被取代的資料')}</h3><button type="button" class="small" data-action="refresh-backups">${t('重新整理')}</button></div><div id="backup-list">${renderBackups()}</div></section>`;
+  return `<div id="backup-restore"><section class="card backup-files"><h2>${t('備份檔')}</h2>
+      <button type="button" data-action="export-json">${t('下載備份檔')}</button>
+      <form id="import-form"><label class="file-button"><span>${t('從備份檔還原')}</span><input type="file" name="backup" accept="application/json,.json" required></label></form>${renderPersistence()}</section>
+    <section class="card"><h2>${t('自動備份')}</h2><p class="hint">${t('還原前會先備份目前資料，只留最近 {count} 份。', { count: MAX_BACKUPS })}</p><div id="backup-list">${renderBackups()}</div></section></div>`;
 }
 // 第一次存檔後才請求永久保存，部分瀏覽器會詢問使用者。
 function requestPersistence() {
@@ -2211,9 +2170,8 @@ function updatePersistence(status) {
   if (slot) slot.outerHTML = renderPersistence();
 }
 function renderPersistence() {
-  const text = { persisted: '這台裝置已允許永久保存，瀏覽器不會因空間不足自動清除資料。',
-    'not-persisted': '這個瀏覽器可能在空間不足時清除本機資料。建議登入雲端同步，或定期匯出 JSON。' }[persistence];
-  return `<p id="persistence-status" class="hint"${text ? '' : ' hidden'}>${text ? t(text) : ''}</p>`;
+  const atRisk = persistence === 'not-persisted';
+  return `<p id="persistence-status" class="hint"${atRisk ? '' : ' hidden'}>${atRisk ? t('瀏覽器空間不足時可能清除這台的資料，建議登入雲端同步或定期下載備份檔。') : ''}</p>`;
 }
 async function loadBackups() { [backups, damagedCopy] = await Promise.all([store.backupSummaries(), store.damagedCopy()]); }
 function renderDamagedCopy() {
@@ -2222,12 +2180,12 @@ function renderDamagedCopy() {
     <button type="button" class="small" data-action="export-damaged">${t('下載')}</button></div>`;
 }
 function renderBackups() {
-  if (!backups.length) return `${renderDamagedCopy()}<p class="hint">${t('目前沒有取代前的自動備份。')}</p>`;
+  if (!backups.length) return `${renderDamagedCopy()}<p class="hint">${t('還沒有自動備份。')}</p>`;
   return renderDamagedCopy() + backups.map(backup => {
-    const created = new Date(backup.createdAt).toLocaleString(getLanguage());
-    const summary = t('{sessions} 次訓練 · {plans} 個課表版本', { sessions: backup.sessions, plans: backup.plans });
+    const created = new Date(backup.createdAt).toLocaleString(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' });
+    const summary = t('{count} 次訓練', { count: backup.sessions });
     return `<div class="backup-item"><div><p>${esc(created)}</p><small>${esc(summary)}</small></div>
-      <button type="button" class="small" data-action="restore-backup" data-id="${esc(backup.id)}">${t('還原這份')}</button></div>`;
+      <button type="button" class="small" data-action="restore-backup" data-id="${esc(backup.id)}">${t('還原')}</button></div>`;
   }).join('');
 }
 function weightBasisOptions(mode, selected, move) {
@@ -3345,8 +3303,7 @@ document.addEventListener('pointerdown', event => {
     discardExpiredSound();
   }
 }, { capture: true, passive: true });
-// P310：記住「過去的訓練」上次是展開或收合。
-function historyListOpen() { try { return timerSourceStorage?.getItem('training-notebook-history-list-open') === '1'; } catch { return false; } }
+
 // 選單整張留在看得到的範圍，不捲動也不撐長頁面：先往下、再往上，都放不下就疊在卡片上；比畫面還高時在選單內捲動。
 function placeMenu(menu) {
   const list = menu.querySelector('div'), viewport = window.visualViewport;
@@ -3398,7 +3355,7 @@ document.addEventListener('keydown', event => {
 main.addEventListener('toggle', event => {
   if (event.target.matches(FLOATING_MENUS_OPEN)) openMenu(event.target);
   if (event.target.id === 'plan-overview') planOverviewOpen = event.target.open;
-  if (event.target.id === 'history-list') { try { timerSourceStorage?.setItem('training-notebook-history-list-open', event.target.open ? '1' : '0'); } catch {} }
+
 }, true);
 
 // 貼回 AI 的課表修改：先列出每一項的前後差異，勾選後只改課表草稿，按「儲存課表」才生效。
@@ -3489,8 +3446,10 @@ function versionSummary(id, nextId) {
   return `<small class="version-change">${esc(others.length ? t('後來改了 {change}，共 {count} 項', { change, count: others.length + 1 }) : t('後來改了 {change}', { change }))}</small>`;
 }
 // 以前的課表：選一版，看和目前草稿差在哪，再整份放進草稿；按「儲存課表」才生效。
+// 清單只列最近幾版；更舊的課表仍留在資料裡，過去的訓練要對照它。
+const SHOWN_VERSIONS = 5;
 function showPlanVersions() {
-  const versions = planVersions(state, archiveBefore(localDate())), active = program();
+  const versions = planVersions(state, archiveBefore(localDate())).slice(0, SHOWN_VERSIONS), active = program();
   const line = ({ date, days, sets, id, nextId }) => `<span><b>${esc(formatDate(date))}</b><small>${esc([dayCount(days), t('{count} 組', { count: sets })].join(' · '))}</small>${nextId ? versionSummary(id, nextId) : ''}</span>`;
   modalContext = { type: 'plan-versions' };
   dialog.innerHTML = `${closeButton()}
@@ -4077,6 +4036,7 @@ document.addEventListener('click', async event => {
       dialog.querySelector('[name=rack]').select();
     }
     if (action === 'close-dialog' && !dialogBusy()) dialog.close();
+    if (action === 'open-point-session') { document.querySelector('#chart-point-dialog').close(); openSavedSession(id); return; }
     if (action === 'open-session') openSavedSession(id);
     if (action === 'use-previous-all') {
       if (!valid(main, invalidSessionFields)) return;
@@ -4165,10 +4125,6 @@ document.addEventListener('click', async event => {
     }
     if (action === 'plan-versions') { showPlanVersions(); return; }
     if (action === 'show-plan-version') { showPlanVersion(id); return; }
-    if (action === 'clear-history-filter') {
-      for (const select of main.querySelectorAll('[data-history-filter]')) { select.value = ''; historyFilter[select.dataset.historyFilter] = ''; }
-      updateHistoryResults(); main.querySelector('[data-history-filter]').focus({ preventScroll: true }); return;
-    }
     if (action === 'edit-day') { startDayRename(); return; }
     if (action === 'restore-plan-version') { restorePlanVersion(); return; }
     if (action === 'exports') { showExports(); return; }
@@ -4186,7 +4142,6 @@ document.addEventListener('click', async event => {
     }
     if (action === 'export-damaged') download(damagedFile(damagedCopy), 'training-notebook-original.json', 'application/json');
     if (action === 'export-login-log') download(JSON.stringify(loginDiagnostics(localStorage), null, 2), 'login-diagnostics.json', 'application/json');
-    if (action === 'refresh-backups') { await loadBackups(); document.querySelector('#backup-list').innerHTML = renderBackups(); }
     if (action === 'restore-backup') { await saveQueue; const next = await store.restoreBackup(Number(id)); resetViewAfterImport(next); syncSaved(); await loadBackups(); notify('已還原這份資料；還原前的資料也已自動備份。'); render(); }
   } catch (error) { notify(error.message, true); }
 });
@@ -4651,10 +4606,6 @@ document.addEventListener('change', async event => {
       spacer.setAttribute('aria-hidden', 'true');
       input.closest('label').replaceWith(spacer);
     }
-    if (input.dataset.historyFilter) {
-      historyFilter[input.dataset.historyFilter] = input.value;
-      updateHistoryResults(); return;
-    }
     if (input.id === 'review-weeks') {
       reviewWeeks = Number(input.value);
       input.closest('.picker-pill').querySelector('.pill-caption').textContent = input.selectedOptions[0].textContent;
@@ -4689,6 +4640,11 @@ document.addEventListener('change', async event => {
         const newTraining = input.closest('.new-training');
         if (newTraining) newTraining.querySelector('summary').textContent = t('改開新的訓練（{day}）',{day:dayTitle(day, data.name)});
       }
+    }
+    if (input.form?.id === 'import-form' && input.files.length) {
+      if (confirm(t('用「{name}」取代目前的資料？目前的資料會先自動備份。', { name: input.files[0].name }))) input.form.requestSubmit();
+      else input.form.reset();
+      return;
     }
     if (input.id === 'export-weeks') {
       exportWeeks = Number(input.value);

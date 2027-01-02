@@ -405,7 +405,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const pages = [
       ['training', ['.home-hero', '.home-edit']],
       ['plan', ['.plan-page', '.plan-item']],
-      ['history', ['.history-chart-tools', '.history-charts', '#history-list']],
+      ['history', ['.history-chart-tools', '.history-charts']],
       ['achievements', ['.achievements', '.achievement-list']],
       ['profile', ['.settings-list', '.settings-group']],
     ];
@@ -450,7 +450,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
       }
     };
     await click('[data-tab=history]');
-    await checkPage('歷史', ['#history-list']);
+    await checkPage('歷史', ['.history-chart']);
     await click('[data-tab=plan]');
     await waitFor("document.querySelector('.plan-tools')");
     await checkPage('課表', ['.plan-top', '.plan-edit-actions', '#plan-overview']);

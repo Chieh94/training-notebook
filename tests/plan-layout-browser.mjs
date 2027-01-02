@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers, featureFormat, extraAdder } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat, extraAdder, historyOpener } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { addExercise, createPlanItem, createState, currentProgram, reviseProgram, rowStatus, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
@@ -8,6 +8,7 @@ import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const { copyPlan, exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const controls=cardControls({click,fill,waitFor,evaluate});
   const stored = await readState();
@@ -435,7 +436,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     const height = await evaluate('scroller.scrollHeight');
     assert.ok(height <= 3337 / 2, `完整頁面高 ${height}px；v7.2 在同一份預設課表為 3337px`);
     assert.equal(await evaluate("Math.abs(document.querySelector('.plan-save').getBoundingClientRect().bottom - document.querySelector('.bottom-nav').getBoundingClientRect().top) < 2"), true);
-    assert.equal(await evaluate("document.querySelector('.plan-save button').offsetWidth === document.querySelector('.plan-item').offsetWidth"), true);
+    assert.equal(await evaluate("document.querySelector('.plan-save').offsetWidth === document.querySelector('.plan-item').offsetWidth && document.querySelector('.plan-save .primary').offsetWidth > document.querySelector('.plan-save [data-action=discard-plan]').offsetWidth * 2"), true);
     await screenshot('mobile-redesigned-plan.png');
     await expandCards();
     for (const width of [320,390]) {
@@ -797,7 +798,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await send('Page.reload'); await waitFor("document.querySelector('#start-form')");
     const report = await exportReport();
     assert.match(report, /27\.01 lb/); assert.match(report, /27\.005 lb/);
-    await click('[data-tab=history]'); await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))"); await click('#history-list [data-action=open-session]');
+    await openPast();
     await controls.manual(second,27.014); await saved();
     await click('[data-action=leave-session]'); await start();
     const [, next] = await rows();

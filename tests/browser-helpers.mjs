@@ -87,10 +87,16 @@ export const extraAdder = ({ click, fill, waitFor }) => async (name, id) => {
   await click(`#exercise-dialog [data-action=add-extra]${id ? `[data-id="${id}"]` : ''}`);
   await waitFor("!document.querySelector('#exercise-dialog').open");
 };
-// 從紀錄頁打開一場訓練。
-export const historyOpener = ({ click, waitFor }) => async id => {
+// 打開一場舊訓練，不指定就是最新的。沒有進圖表的動作也要能測，所以直接送出「打開」，不從圖表點。
+export const historyOpener = ({ evaluate, click, waitFor }) => async id => {
   await click('[data-tab=history]');
-  await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
-  await click(`#history-list [data-action=open-session][data-id="${id}"]`);
+  await waitFor("document.querySelector('.history-charts')");
+  await evaluate(`(async () => {
+    const store = await (await import('./src/storage.mjs')).openStore(), { sessions } = await store.load(); store.close();
+    const latest = sessions.map((session, order) => ({ ...session, order })).sort((a, b) => b.date.localeCompare(a.date) || b.order - a.order)[0];
+    const button = Object.assign(document.createElement('button'), { type: 'button' });
+    Object.assign(button.dataset, { action: 'open-session', id: ${JSON.stringify(id ?? null)} ?? latest.id });
+    document.querySelector('#main').append(button); button.click();
+  })()`);
   await waitFor("document.querySelector('.session-toolbar')");
 };

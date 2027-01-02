@@ -96,7 +96,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await clipboard();
     await click('[data-tab=plan]');
     assert.equal(await evaluate("document.querySelector('main [data-action^=copy-]')"), null, '課表頁不再有訓練報告卡片');
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-tools > div button')].map(button => button.textContent)"), ['變更訓練日名稱', '全域升降重規則', '匯出與匯入 ›', '放棄未儲存的修改']);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-tools > div button')].map(button => button.textContent)"), ['變更訓練日名稱', '全域升降重規則', '匯出與匯入 ›']);
     await openExports();
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.export-section button')].map(button => button.textContent)"), ['匯出訓練報告', '複製本週課表', '匯入課表修改'], '還沒有訓練時不列長期紀錄');
     await fill('#report-date', lastWeek);

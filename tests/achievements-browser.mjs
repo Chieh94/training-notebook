@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { addDays, createState, startSession, saveSession, updateRow } from '../src/core.mjs';
 import { ACTION_IDS } from '../src/achievements.mjs';
-import { pageHelpers } from './browser-helpers.mjs';
+import { pageHelpers, historyOpener } from './browser-helpers.mjs';
 import { liftState } from './strength-fixtures.mjs';
 import { lowContrastText } from './theme-browser.mjs';
 
 const KEY = 'training-notebook-achievements';
 export async function checkAchievements({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
+  const openPast = historyOpener({ evaluate, click, waitFor });
   const { load, idle, text, count, closed, tab, fits, pageFits, narrow, today, language } = pageHelpers({ evaluate, send, click, waitFor });
   const quiet = () => evaluate("Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))).then(() => true)");
   const toast = () => evaluate("(box => box.matches(':popover-open') ? box.innerText : '')(document.querySelector('#flash'))");
@@ -23,10 +24,9 @@ export async function checkAchievements({ check, fresh, evaluate, send, click, f
     const next = saveSession(state, { ...session, bodyweight: 75 });
     return { ...next, profile: { ...next.profile, sex: 'male' } };
   };
-  // 結束過的訓練不在首頁，一律從紀錄頁開。
+  // 結束過的訓練不在首頁，從圖表的點開。
   const openToday = async () => {
-    await tab('history'); await evaluate("document.querySelector('#history-list').open = true");
-    await click('#history-list [data-action=open-session][data-id=now]'); await waitFor("document.querySelector('[data-row]')");
+    await openPast('now'); await waitFor("document.querySelector('[data-row]')");
   };
 
   await check('結算畫面：完成組數、進步與破紀錄、新徽章、段位進度與本週次數一頁看完，文字收在詳細', () => fresh(async () => {
