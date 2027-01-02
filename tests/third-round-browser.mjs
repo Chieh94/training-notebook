@@ -76,8 +76,8 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.match(await text('.target-row'), /目標 外加 10 kg × 5/);
     await show('.history-chart', 'chart-staged.png');
     await evaluate("document.documentElement.dataset.theme = 'dark'"); await show('.history-chart', 'chart-staged-dark.png'); await evaluate("document.documentElement.dataset.theme = 'light'");
-    for (const metric of ['estimate', 'volume']) { await click(`[data-metric=${metric}]`); assert.equal((await heights())[0].length, 8, metric); await show('.history-chart', `chart-staged-${metric}.png`); }
-    await click('[data-metric=highest]');
+    for (const metric of ['estimate', 'volume']) { await pick('[data-chart-metric]', metric); assert.equal((await heights())[0].length, 8, metric); await show('.history-chart', `chart-staged-${metric}.png`); }
+    await pick('[data-chart-metric]', 'highest');
     await narrow(async lang => { await pageFits(lang); await show('.history-chart', `chart-staged-${lang}-320.png`); });
     const before = (await readState()).sessions.at(-1).rows.filter(row => row.exercise.id === pull.id && row.confirmed).length;
     await evaluate("[...document.querySelectorAll('.chart-point')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true }))");
@@ -159,19 +159,21 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.deepEqual(saved.moveNotes, { [target]: '左肩有點緊，改窄握' });
   }));
 
-  await check('動作圖表：打開就在最近一次，點下方列 RPE，點開每一組都有 RPE', () => fresh(async () => {
+  await check('動作圖表：52 週整段塞進畫面，日期下方列 RPE，點開每一組都有 RPE', () => fresh(async () => {
     const state = trainedState(0, 40), bench = state.exercises.find(move => move.name === '槓鈴臥推'), pull = state.exercises.find(move => move.name === '引體向上');
     for (const session of state.sessions) for (const [i, row] of session.rows.entries()) row.actual.rpe = 7 + i % 3 / 2;
     state.profile.historyChartIds = [bench.id, pull.id];
     await load(state);
     await tab('history');
-    await click('[data-action=review-weeks][data-weeks="0"]');
-    const latest = () => evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth > box.clientWidth && box.scrollLeft + box.clientWidth >= box.scrollWidth - 1)");
-    assert.equal(await latest(), true);
-    await click('[data-action=chart-metric][data-metric=volume]');
-    assert.equal(await latest(), true);
-    await click('[data-action=chart-metric][data-metric=highest]');
-    assert.equal(await evaluate("[...document.querySelectorAll('.history-chart')].every(chart => chart.querySelectorAll('.chart-rpe').length === chart.querySelectorAll('.chart-point').length)"), true);
+    const fitted = () => evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth <= box.clientWidth)");
+    await pick('#review-weeks', '52');
+    assert.equal(await fitted(), true);
+    await pick('[data-chart-metric]', 'volume');
+    assert.equal(await text('.history-chart .pill-caption'), '總訓練量');
+    await pick('[data-chart-metric]', 'highest');
+    await show('.history-chart', 'chart-year.png');
+    await pick('#review-weeks', '4');
+    assert.equal(await evaluate("[...document.querySelectorAll('.history-chart')].every(chart => chart.querySelectorAll('.chart-rpe').length > 0 && chart.querySelectorAll('.chart-rpe').length === chart.querySelectorAll('.chart-date').length)"), true);
     // 文字彼此不重疊。
     assert.deepEqual(await evaluate(`(() => { const hits = []; for (const chart of document.querySelectorAll('.chart-scroll svg')) {
       const boxes = [...chart.querySelectorAll('text')].map(node => [node.textContent, node.getBoundingClientRect()]);
@@ -184,7 +186,7 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
       await screenshot(`chart-point-${chart}.png`);
       await click('[data-action=close-chart]');
     }
-    await narrow(async lang => { await pageFits(lang); assert.equal(await latest(), true, lang); });
+    await narrow(async lang => { await pageFits(lang); assert.equal(await fitted(), true, lang); });
   }));
 
   await check('點資料點刪除：只刪那個動作並重算，10 秒內可復原；只剩這個動作時整場刪除；推估 PR 圖', () => fresh(async () => {
@@ -196,11 +198,11 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     await load(state);
     await tab('history');
     const points = () => count('.history-chart .chart-point'), before = await points();
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.chart-metric button')].map(button => button.innerText)"), ['訓練重量', '推估 PR', '總訓練量']);
-    await click('[data-metric=estimate]');
+    assert.deepEqual(await evaluate("[...document.querySelector('[data-chart-metric]').options].map(option => option.textContent)"), ['訓練重量', '推估 PR', '總訓練量']);
+    await pick('[data-chart-metric]', 'estimate');
     assert.equal(await points(), before);
     assert.equal(await count('.history-chart .pr-star'), 0, '推估圖不標實際 PR');
-    await click('[data-metric=highest]');
+    await pick('[data-chart-metric]', 'highest');
     const open = async last => {
       await evaluate(`[...document.querySelectorAll('.chart-point')].at(${last ? -1 : 0}).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
       await waitFor("document.querySelector('#chart-point-dialog').open");

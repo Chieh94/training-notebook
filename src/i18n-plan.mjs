@@ -430,7 +430,7 @@ export const planStrings = {
   '上次時長（分）': ['Last (min)', '前回（分）'],
   '{count} 週': ['{count} wk', '{count} 週'],
   '{count} 個動作': ['{count} exercises', '{count} 種目'],
-  '全部': ['All', 'すべて'],
+  '{name}圖表內容': ['{name} chart data', '{name}のグラフ内容'],
   '圖表期間': ['Chart period', 'グラフの期間'],
   '匯出長期訓練紀錄': ['Export long-term log', '長期記録を書き出す'],
   '長期訓練紀錄已複製。': ['Long-term log copied.', '長期記録をコピーしました。'],

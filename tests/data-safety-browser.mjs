@@ -1,5 +1,6 @@
 // 第一階段資料安全驗收：封存（P318）。
 import assert from 'node:assert/strict';
+import { historyOpener } from './browser-helpers.mjs';
 import { addDays, createState, currentProgram, localDate, reviseProgram, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
 import { exportJSON, parseBackup } from '../src/storage.mjs';
 
@@ -166,10 +167,11 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
   await check('P318 既有的未來日期訓練仍可開啟、編輯與刪除，且不觸發封存', () => fresh(async () => {
     let state = trainedState(5, 8);
     const future = startSession(state, 1, addDays(today, 400), 'future');
+    future.ended = true;
     future.rows[0] = updateRow(future.rows[0], { value: 5, weight: 60 }, true, `${today}T10:00:00.000Z`);
     state = saveSession(state, future);
     await load(state);
-    await click('[data-action=open-session][data-id=future]');
+    await historyOpener({ click, waitFor })('future');
     await fill('[data-session-field=notes]', '未來日期');
     await saved();
     assert.equal((await readState()).sessions.at(-1).notes, '未來日期');

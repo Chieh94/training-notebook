@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers } from './browser-helpers.mjs';
+import { reportHelpers, extraAdder } from './browser-helpers.mjs';
 import { createState, currentProgram, saveSession, setRackPosition, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkRackWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
@@ -71,8 +71,7 @@ export async function checkRackWorkout({ check, evaluate, send, waitFor, click, 
     if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
     await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('v74-training.png');
-    await fill('#extra-form [name=exerciseName]', row.name);
-    await evaluate("document.querySelector('#extra-form').requestSubmit()");
+    await extraAdder({ click, fill, waitFor })(row.name, row.id);
     await waitFor("document.querySelectorAll('[data-action=edit-rack]').length === 2");
     const extra = await evaluate("Array.from(document.querySelectorAll('[data-action=edit-rack]')).at(-1).dataset.id");
     await setRack(extra, 7); await setRack(rowId, ''); await saved();

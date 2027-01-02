@@ -52,3 +52,18 @@ export function reportHelpers({ evaluate, click, fill, waitFor }) {
   };
   return { exportReport, pasteReply };
 }
+
+// 訓練頁「＋ 新增動作」：搜尋後點選；名稱不只對到一個動作時傳 id。
+export const extraAdder = ({ click, fill, waitFor }) => async (name, id) => {
+  await click('[data-action=choose-extra-exercise]');
+  await fill('#exercise-search', name);
+  await click(`#exercise-dialog [data-action=add-extra]${id ? `[data-id="${id}"]` : ''}`);
+  await waitFor("!document.querySelector('#exercise-dialog').open");
+};
+// 從紀錄頁打開一場訓練。
+export const historyOpener = ({ click, waitFor }) => async id => {
+  await click('[data-tab=history]');
+  await waitFor("(d => d && (d.open = true))(document.querySelector('#history-list'))");
+  await click(`#history-list [data-action=open-session][data-id="${id}"]`);
+  await waitFor("document.querySelector('.session-toolbar')");
+};

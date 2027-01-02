@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { extraAdder, historyOpener } from './browser-helpers.mjs';
 import { createState, currentProgram, saveSession, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
@@ -103,7 +104,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
 
     await logWeight('2026-11-23', 73.5); await start('2026-11-24');
     await reference(bodyCard, 73.5, 2);
-    await fill('[data-session-field=bodyweight]', 74);
+    await fill(bodyCard + ' [data-bodyweight-reference]', 74);
     await reference(bodyCard, 74, 2);
     await click(bodyCard + ' [data-action=use-previous]');
     await waitFor(`document.querySelector('${bodyCard} [data-actual=value]').value === '9'`);
@@ -114,8 +115,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await click(bodyCard + ' [data-action=add-session-set]');
     await waitFor(`document.querySelectorAll('${bodyCard} .session-row').length === 3`);
     await reference(bodyCard, 74, 3);
-    await fill('#extra-form [name=exerciseName]', pull.name);
-    await click('#extra-form [type=submit]');
+    await extraAdder({ click, fill, waitFor })(pull.name, pull.id);
     await waitFor("document.querySelectorAll('.session-heading').length === 5");
     const extraCard = '.session-heading:nth-of-type(5)';
     await reference(extraCard, 74, 1);
@@ -128,6 +128,8 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     if (await evaluate("!document.querySelector('#rest-bar').hidden")) await click('[data-action=skip-rest]');
     await evaluate('scroller.scrollTo(0, 0)');
     await screenshot('bodyweight-auto.png');
+    const pastId = (await latest()).id;
+    await finish(); await historyOpener({ click, waitFor })(pastId);
     await fill('[data-session-field=bodyweight]', ''); await saved();
     await reference(bodyCard, 73.5, 3);
     await reference(extraCard, 73.5, 1);
@@ -146,7 +148,6 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     assert.equal((await latest()).bodyweight, null);
     await fill(cell, 84.5); await saved();
     await reference(bodyCard, 84.5, 2);
-    assert.equal(await evaluate("document.querySelector('[data-session-field=bodyweight]').value"), '84.5');
     let current = await latest();
     assert.equal(current.bodyweight, 84.5);
     assert.deepEqual(current.rows[0].actual, { weight:84.5, value:9, rpe:null });
@@ -170,7 +171,7 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
   });
   await check('P361 體重和上次相差超過 20% 先詢問，不接受就回到修改前，接受後不再問', async () => {
     await load(fixture); await logWeight('2026-11-21', 87); await start('2026-11-22');
-    const cell = bodyCard + ' [data-bodyweight-reference]', total = '[data-session-field=bodyweight]';
+    const cell = bodyCard + ' [data-bodyweight-reference]';
     const answer = value => evaluate(`window.asked = []; window.confirm = message => { window.asked.push(message); return ${value}; }`);
     const asked = () => evaluate('window.asked');
     await answer(false);
@@ -178,13 +179,12 @@ export async function checkBodyweightWorkout({ check, evaluate, send, waitFor, c
     await fill(cell, 84); await reference(bodyCard, 84, 2);
     assert.deepEqual(await asked(), []);
     await evaluate("document.activeElement.blur()");
-    for (const target of [cell, total]) {
+    for (const target of [cell]) {
       await answer(false);
       await evaluate(`document.querySelector('${target}').focus()`);
       await fill(target, 840);
       assert.deepEqual(await asked(), ['體重 840 kg 和上次的 87 kg 相差超過 20%，確定沒打錯嗎？']);
       await reference(bodyCard, 84, 2);
-      assert.equal(await evaluate(`document.querySelector('${total}').value`), '84');
       await evaluate("document.activeElement.blur()");
     }
     await answer(true);

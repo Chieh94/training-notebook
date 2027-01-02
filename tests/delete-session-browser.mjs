@@ -3,7 +3,7 @@ import { createState, saveSession, startSession, updateRow } from '../src/core.m
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkDeleteSession({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot }) {
-  const remove = '[data-action=delete-session]:not([hidden])';
+  const remove = '[data-action=delete-session]:not([hidden])', cancel = '[data-action=cancel-training]';
   const original = await readState();
   const date = '2026-12-02';
   const initial = createState('2026-11-23');
@@ -32,25 +32,40 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
   const timerEnd = () => evaluate("document.querySelector('#rest-bar:not([hidden])')?.dataset.endsAt ?? null");
   const confirmRow = async () => {
     await click('[data-action=confirm-row]');
-    await waitFor(`document.querySelector('${remove}') && !document.querySelector('#rest-bar').hidden`);
+    await waitFor(`document.querySelector('${cancel}') && !document.querySelector('#rest-bar').hidden`);
     await saved();
   };
-  const confirmDeletion = async () => {
-    await click(remove);
-    await waitFor("document.querySelector('#start-form') && !document.querySelector('#flash').hidden && document.querySelector('#flash').textContent === '已刪除這次訓練'");
+  const confirmDeletion = async (button = remove, notice = '已刪除這次訓練') => {
+    await click(button);
+    await waitFor("document.querySelector('#start-form') && !document.querySelector('#flash').hidden && document.querySelector('#flash').textContent === '" + notice + "'");
   };
   const answerNextPrompt = answer => evaluate(`(() => {
     const nativeConfirm = window.confirm;
     window.confirm = message => { window.confirm = nativeConfirm; window.deletePrompt = message; return ${answer}; };
   })()`);
   let mistaken;
-  await check('訓練三未確認可直接返回，確認一組後可在備註下刪除，取消保留紀錄與倒數', async () => {
+  await check('訓練三未確認可直接取消，填過未確認先詢問；確認一組後按「－ 取消訓練」，不同意就保留紀錄與倒數', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await load(baseline);
     assert.equal(await hero(), '訓練三');
     await start();
     assert.equal(await evaluate(`Boolean(document.querySelector('${remove}'))`), false);
-    await click('[data-action=leave-session]');
+    assert.equal(await evaluate("document.querySelector('.session-details')"), null);
+    await evaluate('window.deletePrompt = null; window.realConfirm = window.confirm; true');
+    await answerNextPrompt(false); // 沒填過時不詢問，直接回首頁。
+    await click(cancel);
+    await waitFor("document.querySelector('#start-form')");
+    assert.equal(await evaluate('window.deletePrompt'), null);
+    await evaluate('window.confirm = window.realConfirm; true');
+    assert.deepEqual((await readState()).sessions, baseline.sessions);
+    await start();
+    await fill('.session-row [data-actual=value]', 7);
+    await answerNextPrompt(false); await click(cancel);
+    await waitFor('Boolean(window.deletePrompt)');
+    assert.equal(await evaluate('window.deletePrompt'), '取消這次訓練？填過的內容不會保留。');
+    assert.equal(await evaluate("document.querySelector('.session-row [data-actual=value]').value"), '7');
+    await answerNextPrompt(true); await click(cancel);
+    await waitFor("document.querySelector('#start-form')");
     assert.deepEqual((await readState()).sessions, baseline.sessions);
     await start();
     await confirmRow();
@@ -59,26 +74,27 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     assert.equal(beforeCancel.progress.lastDay, 3);
     const endsAt = await timerEnd();
     const layout = await evaluate(`(async () => {
-      const button = document.querySelector('${remove}');
+      const button = document.querySelector('${cancel}'), add = document.querySelector('[data-action=choose-extra-exercise]');
       button.scrollIntoView({ block: 'center' });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = button.getBoundingClientRect();
-      const notes = document.querySelector('[data-session-field=notes]').getBoundingClientRect();
-      return { title: button.textContent.trim(), afterNotes: rect.top >= notes.bottom,
+      const style = getComputedStyle(button), other = add.getBoundingClientRect();
+      return { title: button.textContent.trim(), add: add.textContent, beside: rect.top === other.top && rect.left >= other.right, red: style.color === style.borderTopColor && style.color !== getComputedStyle(add).color,
         visible: rect.top >= 0 && rect.bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top };
     })()`);
-    assert.deepEqual(layout, { title: '刪除這次訓練', afterNotes: true, visible: true });
+    assert.deepEqual(layout, { title: '－ 取消訓練', add: '＋ 新增動作', beside: true, red: true, visible: true });
     await screenshot('mobile-delete-session.png');
+    await evaluate('window.deletePrompt = null');
     await answerNextPrompt(false);
-    await click(remove);
+    await click(cancel);
     await waitFor('Boolean(window.deletePrompt)');
     const message = await evaluate('window.deletePrompt');
-    assert.match(message, /刪除 (?:2026\/)?12\/2 · 訓練三（已記 1 組）？刪除後 10 秒內可以復原。/);
+    assert.match(message, /取消 (?:2026\/)?12\/2 · 訓練三（已記 1 組）？這次訓練會刪除，10 秒內可以復原。/);
     assert.deepEqual(await readState(), beforeCancel);
     assert.equal(await timerEnd(), endsAt);
     assert.equal(await evaluate("document.querySelector('.session-progress h1').textContent"), '訓練三');
   });
-  await check('從首頁續練後刪除，停止該場倒數，恢復訓練三並扣除歷史與本週次數', async () => {
+  await check('從首頁續練後取消，停止該場倒數，恢復訓練三並扣除歷史與本週次數', async () => {
     await click('[data-action=leave-session]');
     assert.match(await hero(), /12\/2 · 訓練三$/);
     assert.equal(await evaluate("document.querySelector('.new-training summary').textContent"), '改開新的訓練（訓練四）');
@@ -87,12 +103,12 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     const before = await readState();
     const endsAt = await timerEnd();
     await abortNextDocumentWrite(evaluate);
-    await click(remove);
+    await click(cancel);
     await waitFor("document.querySelector('#save-status').textContent === '保存失敗'");
     assert.deepEqual(await readState(), before);
     assert.equal(await timerEnd(), endsAt);
-    assert.equal(await evaluate(`document.querySelector('${remove}').closest('[inert]')`), null);
-    await confirmDeletion();
+    assert.equal(await evaluate(`document.querySelector('${cancel}').closest('[inert]')`), null);
+    await confirmDeletion(cancel, '已取消這次訓練');
     assert.equal(await hero(), '訓練三');
     assert.equal(await timerEnd(), null);
     assert.equal(await evaluate("document.querySelector('.unfinished-sessions')"), null);
@@ -122,7 +138,7 @@ export async function checkDeleteSession({ check, evaluate, send, waitFor, click
     assert.equal(await timerEnd(), endsAt);
     assert.deepEqual((await readState()).sessions, [newest]);
     await click(`.home-hero [data-action=open-session][data-id="${newest.id}"]`);
-    await confirmDeletion();
+    await confirmDeletion(cancel, '已取消這次訓練');
     assert.equal(await hero(), '訓練一');
     assert.equal(await timerEnd(), null);
     await reload();

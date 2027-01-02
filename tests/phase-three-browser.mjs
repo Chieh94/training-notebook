@@ -542,7 +542,14 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     };
     await assertRestPanel();
     await evaluate("scroller.scrollTo(0,0)");
-    await focus('[data-session-field=manualDuration]');
+    for (let added = 0; added < 6; added++) {
+      const rows = await evaluate("document.querySelectorAll('.session-row').length");
+      await evaluate("[...document.querySelectorAll('[data-action=add-session-set]')].at(-1).click()");
+      await waitFor(`document.querySelectorAll('.session-row').length > ${rows}`);
+    }
+    await saved(); await evaluate('scroller.scrollTo(0,0)');
+    await evaluate("[...document.querySelectorAll('.session-row')].at(-1).id = 'last-row'");
+    await focus('#last-row [data-actual=value]');
     assert.equal(await navVisible(), true);
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom > 465'));
     await keyboard(true);
@@ -553,12 +560,12 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
       const rect = input.getBoundingClientRect();
       const bar = document.querySelector('#rest-bar').getBoundingClientRect();
       const toolbar = document.querySelector('.session-toolbar').getBoundingClientRect();
-      const covered = [rect.left+8, rect.right-8].some(x => [rect.top+8,rect.bottom-8].some(y => document.elementFromPoint(x,y) !== input));
+      const covered = [rect.left+8, rect.right-8].some(x => [rect.top+8,rect.bottom-8].some(y => !input.closest('label').contains(document.elementFromPoint(x,y))));
       return { topBar:Math.abs(toolbar.bottom - bar.top) <= 1, inputVisible:!covered && rect.top >= bar.bottom
         && rect.bottom <= visualViewport.offsetTop + visualViewport.height, input:input.name,
         width:document.documentElement.clientWidth, height:document.documentElement.clientHeight };
     })()`);
-    assert.deepEqual(await geometry(), {topBar:true,inputVisible:true,input:'manualDuration',width:390,height:844},
+    assert.deepEqual(await geometry(), {topBar:true,inputVisible:true,input:'value',width:390,height:844},
       await evaluate(`JSON.stringify({input:document.activeElement.getBoundingClientRect(), rest:document.querySelector('#rest-bar').getBoundingClientRect(),
         visibleTop:visualViewport.offsetTop, visibleHeight:visualViewport.height, scrollY:scroller.scrollTop})`));
     const deadline = () => evaluate("Number(document.querySelector('#rest-bar').dataset.endsAt)");
@@ -602,9 +609,9 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await pan(deepScroll, 72, 450);
     assert.equal(await evaluate('document.activeElement.name'), 'value');
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().bottom < visualViewport.offsetTop'));
-    await focus('[data-session-field=notes]');
+    await focus('#last-row [data-actual=rpe]');
     await pan(0, 18, 465);
-    assert.equal(await evaluate('document.activeElement.name'), 'notes');
+    assert.equal(await evaluate('document.activeElement.name'), 'rpe');
     assert.ok(await evaluate('document.activeElement.getBoundingClientRect().top > visualViewport.offsetTop + visualViewport.height'));
     assert.equal(await deadline(), started);
     const tap = async selector => {
@@ -615,7 +622,7 @@ export async function checkTrainingTable({ check, evaluate, send, waitFor, click
     await tap('[data-action=extend-rest]');
     assert.equal(await deadline(), started + 30000);
     assert.equal(await navVisible(), false);
-    assert.equal(await evaluate('document.activeElement.name'), 'notes');
+    assert.equal(await evaluate('document.activeElement.name'), 'rpe');
     await screenshot('review48-keyboard-rest.png');
     await keyboard(false);
     assert.equal(await navVisible(), true);

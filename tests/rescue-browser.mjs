@@ -300,11 +300,11 @@ export async function checkRescue({ check, fresh, secondWindow, origin, evaluate
     assert.equal(await evaluate("document.querySelector('.session-toolbar')"), null, '只開啟、沒有輸入的訓練不會接回');
     await start();
     await type('.session-row [data-actual=weight]', 82.5);
-    await type('[data-session-field=notes]', '右肩緊');
+    await type('.session-row [data-actual=rpe]', 8);
     await reloadSynced('.session-toolbar');
     assert.match(await notice(), /已接回上次還沒確認的訓練/);
     assert.equal(await evaluate("document.querySelector('.session-row [data-actual=weight]').value"), '82.5');
-    assert.equal(await evaluate("document.querySelector('[data-session-field=notes]').value"), '右肩緊');
+    assert.equal(await evaluate("document.querySelector('.session-row [data-actual=rpe]').value"), '8');
     assert.equal((await readState()).sessions.length, 2);
     assert.equal(await evaluate("document.querySelector('.session-row.done')"), null);
     assert.equal(fixture.uploads.length, uploads);

@@ -1147,12 +1147,8 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .version-row b, .version-row small { display: block; }
 .version-row small { color: var(--muted); font-weight: 450; }
 .reply-change.plain { grid-template-columns: minmax(0, 1fr); }
-.review-weeks { grid-template-columns: repeat(4, 1fr); margin: 0 0 8px; }
-.review-weeks button { padding-inline: 4px; }
 .copy-review { width: 100%; margin-bottom: 14px; }
-.chart-metric { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.chart-metric button { padding-inline: 4px; font-size: .9rem; }
-.chart-scroll.fitted svg { display: block; width: 100%; height: auto; }
+.chart-scroll svg { display: block; width: 100%; height: auto; }
 #chart-point-dialog .actions { justify-content: space-between; }
 .swap-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin: 6px 0; padding: 0 4px 0 12px; border-radius: 10px; background: var(--pale); font-size: .9rem; }
 .swap-note button { border: 0; background: none; color: var(--green); }
@@ -1504,7 +1500,6 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 .chart-zone.zone-weighted { fill-opacity: .17; }
 .chart-stage-name { fill: var(--muted); font-size: 12px; font-weight: 650; }
 .chart-stage :is(.chart-stage-name, .chart-extreme) { stroke: var(--card); stroke-width: 3; paint-order: stroke; stroke-linejoin: round; }
-.chart-metric + .chart-staged { margin-top: 12px; }
 .chart-staged .target-row + .target-row { margin-top: 8px; }
 
 /* 徽章、成就頁與訓練結算畫面（討論紀錄_278）。 */
@@ -1618,3 +1613,13 @@ dialog:has(> .achievement-detail) > .close { position: absolute; top: 25px; righ
   .finish-growth .gained { animation: rank-in .4s .7s ease-out both; }
   @keyframes ring-in { from { stroke-dasharray: 0 400; } }
 }
+#exercise-dialog .exercise-search { margin-top: 10px; }
+.session-end-actions { display: flex; gap: 8px; margin-bottom: 14px; }
+.session-end-actions button { flex: 1 1 0; min-width: 0; padding-inline: 6px; }
+.cancel-training { border-color: var(--danger); }
+.history-chart-tools h2 { margin-inline-end: 8px; }
+.history-chart-tools > button { margin-inline-start: auto; }
+.history-chart > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.history-chart > header h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.history-chart .picker-pill { flex: none; }
+.history-chart-tools .pill-caption { white-space: nowrap; }

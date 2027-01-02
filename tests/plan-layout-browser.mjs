@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers, featureFormat } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat, extraAdder } from './browser-helpers.mjs';
 import {cardControls} from './beginner-controls-browser.mjs';
 import { addExercise, createPlanItem, createState, currentProgram, reviseProgram, rowStatus, saveSession, startSession, updateExercise, updateRow } from '../src/core.mjs';
 import { nativeWeightFields } from '../src/plates.mjs';
@@ -51,44 +51,32 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     await click('[data-action=confirm-row]'); await saved();
     const rows = async () => (await readState()).sessions.at(-1).rows;
     const original = await rows();
-    const addByName = async name => {
-      await fill('#extra-form [name=exerciseName]', name);
-      await click('#extra-form [type=submit]');
-    };
-    const picker = '#exercise-match-form';
-    const labels = () => evaluate(`Array.from(document.querySelectorAll('${picker} [name=exerciseId]'), radio => [radio.value, radio.labels[0].textContent.trim()])`);
-    const choose = async id => {
-      await click(picker + ` [value="${id}"]`);
-      await click(picker + ' [type=submit]');
-      await waitFor("!document.querySelector('#exercise-dialog').open");
-    };
-    await addByName(alias);
-    assert.equal(await evaluate(`document.querySelector('${picker}').checkValidity()`), false);
-    const zh = Object.fromEntries(await labels());
-    assert.match(zh[bench.id], /槓鈴臥推.*內建名稱/);
-    assert.match(zh[personal.id], /Barbell bench press.*自訂名稱/);
-    await click(picker + ' [data-action=close-dialog]');
+    const add = extraAdder({ click, fill, waitFor });
+    await click('[data-action=choose-extra-exercise]');
+    await fill('#exercise-search', alias);
+    const found = await evaluate("Array.from(document.querySelectorAll('#exercise-dialog [data-action=add-extra]'), button => button.dataset.id)");
+    assert.ok(found.includes(bench.id) && found.includes(personal.id), '同名的自訂與內建動作都列出');
+    await click('#exercise-dialog [data-action=close-dialog]');
     assert.deepEqual(await rows(), original);
-    await addByName(alias);
-    await choose(personal.id);
+    await add(alias, personal.id);
     assert.deepEqual((await rows()).map(row => row.exercise.id), [bench.id, personal.id]);
 
     await openSetting('language');
     await click('[data-action=set-language][data-lang=en]');
     await click('[data-tab=training]');
-    await addByName(alias);
-    const en = Object.fromEntries(await labels());
-    assert.match(en[bench.id], /Barbell bench press.*Built-in name/);
-    assert.match(en[personal.id], /Barbell bench press.*Custom name/);
-    await choose(bench.id);
-    await addByName('バーベルベンチプレス');
-    await waitFor(async () => (await rows()).length === 4);
+    await add(alias, bench.id);
+    await add('バーベルベンチプレス', bench.id);
     const added = await rows();
     assert.deepEqual(added.map(row => row.exercise.id), [bench.id, personal.id, bench.id, bench.id]);
     assert.deepEqual(added[0], original[0]);
-    await addByName('My new exercise');
+    await click('[data-action=choose-extra-exercise]');
+    await fill('#exercise-search', 'My new exercise');
+    await click('[data-action=create-extra-exercise]');
     assert.equal(await evaluate("document.querySelector('#exercise-form [name=name]').value"), 'My new exercise');
-    await click('#exercise-form [data-action=close-dialog]');
+    await click('#exercise-form [type=submit]');
+    await waitFor(async () => (await rows()).length === 5);
+    assert.equal((await rows()).at(-1).exercise.name, 'My new exercise');
+    assert.deepEqual((await readState()).programs.at(-1).days[0].items.length, 1, '只加進這次訓練');
     await openSetting('language');
     await click('[data-action=set-language][data-lang=zh-Hant]');
   });
@@ -121,8 +109,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
       assert.equal(storedRow.confirmedAt, initial.confirmedAt);
       assert.deepEqual(rowStatus(storedRow), { done: true, status: result });
     }
-    await fill('#extra-form [name=exerciseName]', swing.name);
-    await click('#extra-form [type=submit]');
+    await extraAdder({ click, fill, waitFor })(swing.name, swing.id);
     const extra = '[data-item-id^=extra-item] [data-action=open-dumbbell]';
     await waitFor(`document.querySelector('${extra}')`);
     await click(extra);

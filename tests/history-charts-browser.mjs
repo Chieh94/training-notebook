@@ -76,7 +76,7 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
       assert.deepEqual(await chartNames(), ['槓鈴臥推', '硬舉']);
       const before = await editSeq();
       assert.equal(await evaluate(`document.querySelector('.history-chart-tools').contains(document.querySelector('${edit}'))
-        && document.querySelector('.review-weeks').nextElementSibling.nextElementSibling.matches('.history-charts')`), true);
+        && document.querySelector('.history-chart-tools').contains(document.querySelector('#review-weeks'))`), true);
       await click(edit);
       assert.deepEqual(await order(), [bench, dead]);
       assert.deepEqual(await order('available'), [romanian, incline, row]);
@@ -254,15 +254,7 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     assert.ok(state.sessions.every(session => session.date >= before || session.id === state.progress.lastSessionId));
     assert.ok(state.sessions.length < 121 && state.archive.points.length > 0);
     await history();
-    await click('[data-action=review-weeks][data-weeks="0"]');
-    const point = await evaluate("(() => { const el = Array.from(document.querySelectorAll('.history-chart .chart-point')).find(p => /2025/.test(p.getAttribute('aria-label'))); return Boolean(el); })()");
-    assert.equal(point, true, '圖表有一年前的摘要點');
-    await evaluate("Array.from(document.querySelectorAll('.history-chart .chart-point')).find(p => /2025/.test(p.getAttribute('aria-label'))).dispatchEvent(new MouseEvent('click', { bubbles: true }))");
-    await waitFor("document.querySelector('#chart-point-dialog').open");
-    const text = await evaluate("document.querySelector('#chart-point-dialog').textContent");
-    assert.match(text, /一年前的紀錄只保留每週摘要|2025/);
-    assert.equal(await evaluate("document.querySelector('[data-action=ask-delete-point]')"), null, '每週摘要不提供刪除');
-    await screenshot('p312-archive-point.png');
-    await click('[data-action=close-chart]');
+    await evaluate("(() => { const select = document.querySelector('#review-weeks'); select.value = '52'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.history-chart .chart-point')).some(point => /2025/.test(point.getAttribute('aria-label')))"), false, '52 週內不含已封存的每週摘要');
   }));
 }

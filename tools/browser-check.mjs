@@ -41,7 +41,7 @@ import { checkUsageFixes } from '../tests/usage-fixes-browser.mjs';
 import { checkUnitFix } from '../tests/unit-fix-browser.mjs';
 import { checkRescue } from '../tests/rescue-browser.mjs';
 import { createCloudFixture } from '../tests/browser-cloud-fixture.mjs';
-import { reportHelpers } from '../tests/browser-helpers.mjs';
+import { extraAdder, reportHelpers } from '../tests/browser-helpers.mjs';
 import { checkAiExport } from '../tests/ai-export-browser.mjs';
 import { checkProgression } from '../tests/progression-browser.mjs';
 import { checkBackfill } from '../tests/progression-backfill-browser.mjs';
@@ -526,8 +526,7 @@ try {
     await fill('[data-actual="value"]', '5'); await saved();
   });
   await check('單側加做左右分開確認、只做一側折算 0.5 組', async () => {
-    await fill('#extra-form [name="exerciseName"]', '單側農夫走路');
-    await evaluate("document.querySelector('#extra-form').requestSubmit()");
+    await extraAdder({ click, fill, waitFor })('單側農夫走路');
     await waitFor("document.querySelectorAll('[data-row]').length === 3");
     // 以第三個動作群之外的精確 row ID 對應左右，不依畫面字串解讀數字。
     const state = await readState();
@@ -825,22 +824,23 @@ try {
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="history"]');
     assert.equal(await evaluate("document.querySelector('#week-export')"), null);
-    await click('[data-action=review-weeks][data-weeks="0"]');
-    const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-metric=highest]'), button => [button.dataset.id, button.ariaPressed])");
+    const choose = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = '${value}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await choose('#review-weeks', 52);
+    const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-chart-metric]'), select => [select.dataset.chartMetric, select.value, Array.from(select.options, option => option.value)])");
     assert.ok(weightedCharts.length);
-    for (const [id, pressed] of weightedCharts) {
-      assert.equal(pressed, 'true', '負重計次圖預設訓練重量');
-      const selector = `[data-action=chart-metric][data-id="${id}"]`;
-      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${selector}'), b=>b.dataset.metric)`), ['highest','estimate','volume']);
+    for (const [id, selected, metrics] of weightedCharts) {
+      assert.equal(selected, 'highest', '負重計次圖預設訓練重量');
+      assert.deepEqual(metrics, ['highest','estimate','volume']);
+      const selector = `[data-chart-metric="${id}"]`, chart = `document.querySelector('${selector}').closest('article')`;
       if (id === weightedCharts[0][0]) {
-        await evaluate(`document.querySelector('${selector}').closest('article').scrollIntoView({block:'center',behavior:'instant'})`);
+        await evaluate(`${chart}.scrollIntoView({block:'center',behavior:'instant'})`);
         await screenshot('194-history-highest.png');
       }
-      await click(selector+'[data-metric=volume]');
-      assert.equal(await evaluate(`document.querySelector('${selector}').closest('article').querySelector('.chart-unit')`), null);
-      assert.doesNotMatch(await evaluate(`document.querySelector('${selector}').closest('article').innerText`), /每組.*重量.*次數|重量.*[××].*次數/);
+      await choose(selector, 'volume');
+      assert.equal(await evaluate(`${chart}.querySelector('.chart-unit')`), null);
+      assert.doesNotMatch(await evaluate(`${chart}.querySelector('.chart-panel').innerText`), /每組.*重量.*次數|重量.*[××].*次數/);
       if (id === weightedCharts[0][0]) await screenshot('194-history-volume.png');
-      await click(`[data-action=chart-metric][data-id="${id}"][data-metric=highest]`);
+      await choose(selector, 'highest');
     }
     const charts = await evaluate(String.raw`Array.from(document.querySelectorAll('article.history-chart'), chart => ({
       name: chart.querySelector('h2').textContent.trim(),
@@ -863,10 +863,10 @@ try {
       assert.equal(series.unit, unit, name);
       return series;
     };
-    const squat = oneSeries('低背槓深蹲', 3, [100, 105], 'kg');
+    const squat = oneSeries('低背槓深蹲', 3, [100, 102.5, 105], 'kg');
     assert.ok(squat.line[1][1] < squat.line[2][1] && squat.line[2][1] < squat.line[0][1], '深蹲三點高度 100、105、102.5');
     assert.ok(squat.line[0][0] < squat.line[1][0] && squat.line[1][0] < squat.line[2][0], '日期依序向右');
-    oneSeries('引體向上', 3, [8, 10], '下');
+    oneSeries('引體向上', 3, [8, 9, 10], '下');
     const deadlift = oneSeries('硬舉', 3, [140], 'kg');
     assert.equal(new Set(deadlift.line.map(point => point[1])).size, 1, '硬舉平線');
     oneSeries('槓鈴站姿肩推', 1, [50], 'kg');
@@ -894,23 +894,7 @@ try {
       await evaluate("document.querySelector('#chart-point-dialog').close()");
     }
     await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
-    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
-    const chartBox = await evaluate(`(() => {
-      const chart = document.querySelector('.chart-scroll');
-      chart.scrollIntoView({ block: 'center', behavior: 'instant' });
-      const rect = chart.getBoundingClientRect();
-      return { x: rect.right - 30, y: rect.top + rect.height / 2, overflow: chart.scrollWidth - chart.clientWidth };
-    })()`);
-    assert.ok(chartBox.overflow >= 15, '窄螢幕可橫滑圖表');
-    const chartFinger = offset => [{ x: chartBox.x - offset, y: chartBox.y }];
-    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: chartFinger(0) });
-    for (const offset of [15, 35, 70, 110]) {
-      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: chartFinger(offset) });
-    }
-    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await waitFor("document.querySelector('.chart-scroll').scrollLeft >= 10");
-    assert.equal(await evaluate('visualViewport.scale'), 1);
-    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    assert.equal(await evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth <= box.clientWidth)"), true, '窄螢幕也整段塞進畫面');
     for (const [width, height, mobile] of [[390, 844, true], [1365, 950, false]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile });
       await evaluate('scroller.scrollTo(0,0)');

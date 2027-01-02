@@ -1,4 +1,4 @@
-import { displayExerciseName, hasCatalogueName, matchesExerciseName } from './library.mjs';
+import { displayExerciseName, matchesExerciseName } from './library.mjs';
 import { compareSessions, differenceList, sideDetails } from './differences.mjs';
 import { esc, t, messageKey, getLanguage, setLanguage, dayName, dayTitle, formatDate } from './i18n.mjs';
 import { DAY_NAME_LENGTH, dayNameIn, renamedDay, sessionDayName } from './plan-days.mjs';
@@ -824,7 +824,7 @@ function render() {
   updatePlanSaveNote();
   scheduleDrafts();
   void keepAwake.sync();
-  showLatestPoints();
+ 
   returnFocus(focused);
   showGrowthMoment();
 }
@@ -894,6 +894,10 @@ function shortDate(date) {
 function datePill(label, caption, date, attributes) {
   return `<label class="picker-pill"><span class="pill-face" aria-hidden="true"><span class="pill-caption">${esc(caption)}</span></span>
     <input type="date" aria-label="${esc(label)}" value="${esc(date)}" ${attributes} required></label>`;
+}
+function selectPill(label, choices, selected, attributes) {
+  return `<label class="picker-pill"><span class="pill-face" aria-hidden="true"><span class="pill-caption">${esc(choices.find(([value]) => value === selected)[1])}</span></span>
+    <select aria-label="${esc(label)}" ${attributes}>${choices.map(([value, text]) => `<option value="${value}"${value === selected ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
 }
 function trainingDateCaption(date) {
   if (!date) return t('選擇日期');
@@ -1248,15 +1252,19 @@ function renderSession() {
       <div id="session-totals">${renderSessionTotals()}</div>${sessionDayName(state, activeSession) ? `<small class="session-plan">${esc(sessionDayName(state, activeSession))}</small>` : ''}${activeSession.date === localDate() ? '' : `<time datetime="${esc(activeSession.date)}">${esc(shortDate(activeSession.date))}</time>`}</div>
     <button type="button" class="primary" data-action="end-session">${t('結束')}</button>
   </header><div class="session-card">${content || `<p class="empty">${t('這天還沒有計畫組。')}</p>`}
-    <section class="card session-details"><h2>${t('本次訓練')}</h2><h3>${t('臨時加做')}</h3><form id="extra-form" class="row"><label class="field grow"><span>${t('動作名稱')}</span><input name="exerciseName" list="exercise-names" placeholder="${t('輸入或選擇動作')}" required autocomplete="off"></label><button type="submit">${t('加一組')}</button></form>
-    <datalist id="exercise-names">${[...new Set(state.exercises.map(move => displayExerciseName(move)))].map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>
-    <div class="soft-divider"></div>
+    <div class="session-end-actions"><button type="button" class="new-plan-item" data-action="choose-extra-exercise" aria-haspopup="dialog">${t('＋ 新增動作')}</button>
+      ${activeSession.ended ? '' : `<button type="button" class="danger cancel-training" data-action="cancel-training">${t('－ 取消訓練')}</button>`}</div>
+    ${activeSession.ended ? renderSessionDetails() : ''}</div>`;
+}
+// 訓練中只留「＋ 新增動作」與「－ 取消訓練」；體重、時長、輕量日、備註與刪除在結束後從紀錄頁打開才顯示。
+function renderSessionDetails() {
+  return `<section class="card session-details"><h2>${t('本次訓練')}</h2>
     <div class="form-grid">${numeric(t('本次體重（kg）'), 'bodyweight', activeSession.bodyweight, 'data-session-field="bodyweight"')}
       ${numeric(t('手動時長（分）'), 'manualDuration', activeSession.manualDuration, `data-session-field="manualDuration" placeholder="${t('自動計算')}"`)}
       ${activeSession.plannedItems.some(item => item.progression) ? `<label class="check wide"><input type="checkbox" data-session-field="lightDay" ${activeSession.lightDay ? 'checked' : ''}>${t('本次訓練為輕量日，不計入升降重。')}</label>` : ''}
       <label class="field wide"><span>${t('本次備註')}</span><textarea name="notes" data-session-field="notes" placeholder="${t('記下今天的感受')}">${esc(activeSession.notes)}</textarea></label></div>
-    ${activeSession.ended ? setTimeTable(activeSession) : ''}
-    <button type="button" class="danger quiet" data-action="delete-session"${activeSession.counted ? '' : ' hidden'}>${t('刪除這次訓練')}</button></section></div>`;
+    ${setTimeTable(activeSession)}
+    <button type="button" class="danger quiet" data-action="delete-session"${activeSession.counted ? '' : ' hidden'}>${t('刪除這次訓練')}</button></section>`;
 }
 function renderSessionTotals() {
   const summary = core.sessionSummary(activeSession);
@@ -1593,36 +1601,43 @@ function renderPlanSet(item, move, set, position, needsWeight, weightUnit, previ
     ${!rack ? weightCell : ''}<button type="button" data-action="remove-set" data-item-id="${esc(item.id)}" data-id="${esc(set.id)}" aria-label="${esc(t('移除{set}',{set:label}))}">✕</button>${rack && hasWeight ? weightCell : ''}</div>`;
 }
 
-function exerciseListButton(move) {
+function exerciseListButton(move, action) {
   const figure = exerciseFigure(move.name);
   const thumb = figure
     ? `<img class="exercise-thumb" loading="lazy" src="${thumbSrc(figure)}" alt="${esc(t('{name} 第 {frame} 格', { name: displayExerciseName(move), frame: figure.thumbFrame }))}" width="44" height="54">`
     : `<span class="exercise-thumb" aria-hidden="true">${esc(t(move.muscle)[0])}</span>`;
-  return `<button type="button" class="exercise-button" data-action="${exerciseList.selecting ? 'pick-exercise' : 'exercise-detail'}" data-id="${esc(move.id)}">
+  return `<button type="button" class="exercise-button" data-action="${action}" data-id="${esc(move.id)}">
     ${thumb}<span><strong>${esc(displayExerciseName(move))}</strong><small>${move.mode === 'reps' ? '' : `${esc(t(MODES[move.mode]))} · `}${esc(t(BASES[move.weightBasis]))}${move.unilateral ? ` · ${t('單側')}` : ''}</small></span>
     <span aria-hidden="true">›</span></button>`;
 }
-function exerciseGroups() {
+// action 是點動作後要做的事：看詳情、加進課表，或加進這次訓練。
+function exerciseGroups(action = exerciseList.selecting ? 'pick-exercise' : 'exercise-detail') {
   const query = exerciseSearch.trim().toLowerCase();
   const groups = MUSCLES.map(muscle => {
     const moves = state.exercises.filter(move => move.muscle === muscle && matchesExerciseName(move, query));
     if (!moves.length) return '';
-    const buttons = moves.map(exerciseListButton).join('');
+    const buttons = moves.map(move => exerciseListButton(move, action)).join('');
     return `<details class="exercise-group" data-muscle="${esc(muscle)}" ${query || openMuscles.has(muscle) ? 'open' : ''}>
       <summary>${esc(t(muscle))} <small>${moves.length === 1 ? t('1 個動作') : t('{count} 個動作', { count: moves.length })}</small></summary>${buttons}</details>`;
   }).join('');
   const name = exerciseSearch.trim();
-  const create = exerciseList.selecting && name && !state.exercises.some(move => matchesExerciseName(move, name, true))
-    ? `<button type="button" class="exercise-button" data-action="create-plan-exercise">${esc(t('＋ 新增「{name}」', { name }))}</button>` : '';
+  const create = action !== 'exercise-detail' && name && !state.exercises.some(move => matchesExerciseName(move, name, true))
+    ? `<button type="button" class="exercise-button" data-action="${action === 'add-extra' ? 'create-extra-exercise' : 'create-plan-exercise'}">${esc(t('＋ 新增「{name}」', { name }))}</button>` : '';
   return (groups + create) || `<p class="empty">${t(query ? '找不到符合的動作。' : '動作清單目前是空的。')}</p>`;
 }
+function clearExerciseSearch() { exerciseSearch = ''; openMuscles.clear(); }
 function startExerciseList(selecting = false) {
   exerciseList = { selecting, detailId: null };
-  exerciseSearch = '';
-  openMuscles.clear();
+  clearExerciseSearch();
 }
-function renderExercises() {
-  return `<label class="field exercise-search"><span>${t('搜尋動作')}</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="${t('輸入動作名稱')}" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups()}</div>`;
+function renderExercises(action) {
+  return `<label class="field exercise-search"><span>${t('搜尋動作')}</span><input id="exercise-search" type="search" value="${esc(exerciseSearch)}" placeholder="${t('輸入動作名稱')}" autocomplete="off"></label><div id="exercise-groups">${exerciseGroups(action)}</div>`;
+}
+function showExtraExercises() {
+  clearExerciseSearch();
+  modalContext = { type: 'extra' };
+  dialog.innerHTML = `${closeButton()}<h2 id="exercise-dialog-title">${t('選擇動作')}</h2>${renderExercises('add-extra')}`;
+  showDialog(dialog);
 }
 function renderExerciseDetail(move) {
   const figure = exerciseFigure(move.name);
@@ -1654,10 +1669,6 @@ function historyChartCards() {
   displayedCharts = featuredHistoryCharts(state, chartCandidates).map(chart => chartSince(chart, start));
   return displayedCharts.map(renderHistoryChart).join('') || `<p class="card empty">${t(chartCandidates.size ? '按「編輯圖表」選擇要看的動作。' : '記下第一組後，這裡就有動作紀錄。')}</p>`;
 }
-// 圖表比畫面寬時，從最近一次看起。
-function showLatestPoints() {
-  for (const box of main.querySelectorAll('.chart-scroll')) box.scrollLeft = box.scrollWidth;
-}
 async function saveHistoryChartIds(historyChartIds) {
   try {
     await persist(state, { profilePatch: { historyChartIds }, expectedState: state });
@@ -1669,7 +1680,7 @@ async function saveHistoryChartIds(historyChartIds) {
     notify('資料已更新，請重新編輯紀錄圖表。', true);
     return;
   }
-  main.querySelector('.history-charts').innerHTML = historyChartCards(); showLatestPoints();
+  main.querySelector('.history-charts').innerHTML = historyChartCards();
 }
 // 過去的訓練可依月份、訓練日與動作篩選；換頁再回來仍保留。
 const historyFilter = { month: '', day: '', move: '' };
@@ -1718,9 +1729,9 @@ function renderHistoryRow(session) {
 function renderHistory() {
   const sessions = historyOrder();
   chartCandidates = historyChartCandidates(state, displayExerciseName);
-  return `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2><button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
-    ${state.sessions.some(session => session.counted) ? `<div class="unit-choices review-weeks" role="group" aria-label="${t('圖表期間')}">${REVIEW_WEEKS.map(weeks => `<button type="button" data-action="review-weeks" data-weeks="${weeks}" aria-pressed="${weeks === reviewWeeks}">${weeks ? t('{count} 週', { count: weeks }) : t('全部')}</button>`).join('')}</div>
-    <button type="button" class="copy-review" data-action="copy-review">${t('匯出長期訓練紀錄')}</button>` : ''}
+  const counted = state.sessions.some(session => session.counted);
+  return `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2>${counted ? selectPill(t('圖表期間'), REVIEW_WEEKS.map(weeks => [weeks, t('{count} 週', { count: weeks })]), reviewWeeks, 'id="review-weeks"') : ''}<button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
+    ${counted ? `<button type="button" class="copy-review" data-action="copy-review">${t('匯出長期訓練紀錄')}</button>` : ''}
     <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"${historyListOpen() ? ' open' : ''}><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.length ? renderHistoryFilter(sessions) : ''}<div id="history-results">${renderHistoryResults(sessions)}</div></div></details>`;
 }
 
@@ -1880,21 +1891,23 @@ function edgeLabels(points, extrema, x) {
   }
   return labels;
 }
-// 一張圖的日期與寬度。選了週數就整段塞進畫面，日期與 RPE 隔幾個才標；「全部」維持固定間距，可以左右滑。
+// 一張圖的日期與寬度。整段期間塞進畫面，日期與 RPE 隔幾個才標。
 function chartFrame(points) {
   const sessions = new Map(points.map(point => [point.sessionId, point.date]));
   const dates = [...sessions].sort((a, b) => a[1].localeCompare(b[1]) || state.sessions.findIndex(session => session.id === a[0]) - state.sessions.findIndex(session => session.id === b[0]));
-  const fit = reviewWeeks > 0, width = fit ? fittedChartWidth() : Math.max(300, dates.length * 72);
-  const step = (width - 80) / Math.max(1, dates.length - 1), every = fit ? Math.max(1, Math.ceil(50 / step)) : 1;
+  const width = fittedChartWidth();
+  const step = (width - 80) / Math.max(1, dates.length - 1), every = Math.max(1, Math.ceil(50 / step));
   const labelled = new Set(dates.filter((_, i) => (dates.length - 1 - i) % every === 0).map(([id]) => id));
   const order = new Map(dates.map(([id], index) => [id, index]));
-  return { dates, fit, width, step, labelled, x: id => dates.length === 1 ? width / 2 : 40 + order.get(id) / (dates.length - 1) * (width - 80) };
+  return { dates, width, step, labelled, x: id => dates.length === 1 ? width / 2 : 40 + order.get(id) / (dates.length - 1) * (width - 80) };
 }
+// 點很密時縮小記號，折線才看得清楚。
 function chartMark(point, value, metric, cx, cy, step, top, height) {
+  const scale = Math.min(1, Math.max(.45, step / 12));
   const marker = value == null ? `<text x="${cx}" y="${cy}" text-anchor="middle">${step < 80 ? '–' : t('資料不完整')}</text>`
     : point.isPR && metric !== 'estimate'
-      ? `<path class="pr-star" transform="translate(${cx} ${cy})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
-      : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="5"/>`;
+      ? `<path class="pr-star" transform="translate(${cx} ${cy}) scale(${scale})" d="M0 -9 2.6 -3 9 -2.8 4 1.6 5.6 8 0 4.5 -5.6 8 -4 1.6 -9 -2.8 -2.6 -3Z"/>`
+      : `<circle class="chart-dot" cx="${cx}" cy="${cy}" r="${5 * scale}"/>`;
   return (step < 36 ? `<rect class="chart-hit" x="${cx - step / 2}" y="${top}" width="${step}" height="${height}"/>` : `<circle class="chart-hit" cx="${cx}" cy="${cy}" r="18"/>`) + marker;
 }
 const chartFooter = (points, dates, labelled, x, axis) => points.filter(point => pointRpe(point) && labelled.has(point.sessionId)).map(point => `<text class="chart-rpe" x="${x(point.sessionId)}" y="${axis + 37}" text-anchor="middle">RPE ${pointRpe(point)}</text>`).join('')
@@ -1902,7 +1915,7 @@ const chartFooter = (points, dates, labelled, x, axis) => points.filter(point =>
 // 輔助、徒手、額外負重疊成一張：每段一條色帶、各用自己的刻度，折線由下往上接起來。
 const ZONE = { height: 106, top: 46, plot: 38 };
 function stagedPanel(chart, chartIndex, lanes, metric) {
-  const { dates, fit, width, step, labelled, x } = chartFrame(lanes.flatMap(lane => lane.points.map(entry => entry.point)));
+  const { dates, width, step, labelled, x } = chartFrame(lanes.flatMap(lane => lane.points.map(entry => entry.point)));
   const laneHeight = lanes[0].zones.length * ZONE.height + (lanes.some(lane => lane.points.some(({ point }) => pointRpe(point))) ? 48 : 30);
   const all = chart.full.series, shown = shownLines(chart), targets = state.profile.liftTargets?.[chart.exerciseId];
   const goals = targetLines(chart).filter(([line]) => lanes[0].zones.some(zone => chart.series[zone.index].weightBasis === line.weightBasis)).map(([line]) => {
@@ -1928,7 +1941,7 @@ function stagedPanel(chart, chartIndex, lanes, metric) {
       const past = [...new Set((goal?.done ?? []).map(heightOf))].filter(value => value != null && value !== targetValue && value >= min && value <= max).sort((a, b) => b - a);
       if (past.length) margin = PAST_MARGIN;
       const extrema = plotted.length ? [...new Set([zone.max, zone.min])] : [], peak = plotted.find(entry => entry.value === zone.max);
-      const edges = fit ? edgeLabels(plotted, extrema, px) : [];
+      const edges = edgeLabels(plotted, extrema, px);
       const empty = metric === 'estimate' && zone.points.length && !plotted.length;
       return { back: `<rect class="chart-zone zone-${line.weightBasis}" x="0" y="${bandTop}" width="${width}" height="${ZONE.height}"/>`,
         front: `<g class="chart-stage" data-stage="${line.weightBasis}"><text class="chart-stage-name" x="10" y="${bandTop + 16}">${esc(`${sideLabel}${t(weightBasisLabel(line.points[0].row.exercise))} · ${t(zone.unit)}`)}</text>
@@ -1958,7 +1971,7 @@ function stagedPanel(chart, chartIndex, lanes, metric) {
   // 目標列：最高一段一定有，其他段有設過目標才列。
   const rows = goals.filter(goal => sameUnit(goal.line, top) || goal.active || goal.done.length)
     .sort((a, b) => STAGES.indexOf(b.line.weightBasis) - STAGES.indexOf(a.line.weightBasis));
-  return `<section class="chart-panel chart-staged"><div class="chart-scroll${fit ? ' fitted' : ''}" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width + margin} ${lanes.length * laneHeight}" width="${width + margin}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${rows.map(goal => targetRow(chart.exerciseId, goal.index, goal)).join('')}</section>`;
+  return `<section class="chart-panel chart-staged"><div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 0 ${width + margin} ${lanes.length * laneHeight}" width="${width + margin}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${rows.map(goal => targetRow(chart.exerciseId, goal.index, goal)).join('')}</section>`;
 }
 function renderHistoryChart(chart, chartIndex) {
   // 相同方式與口徑共用比例；左右分列，避免重合點遮住另一側。
@@ -1974,7 +1987,7 @@ function renderHistoryChart(chart, chartIndex) {
   });
   const content = (lanes ? stagedPanel(chart, chartIndex, lanes, metric) : '') + [...panels.values()].map(entries => {
     const { series: sample, index } = entries[0];
-    const { dates, fit, width, step, labelled, x } = chartFrame(entries.flatMap(({ series }) => series.points));
+    const { dates, width, step, labelled, x } = chartFrame(entries.flatMap(({ series }) => series.points));
     const hasRpe = entries.some(({ series }) => series.points.some(pointRpe)), laneHeight = hasRpe ? 208 : 190, height = entries.length * laneHeight + 30;
     const lines = targetable(sample) ? entries.map(({ index }) => fullLine(chart, chart.series[index])) : null;
     const goal = lines && targetStatus(state.profile.liftTargets?.[chart.exerciseId], lines, chart.full.series, shownLines(chart));
@@ -2010,7 +2023,7 @@ function renderHistoryChart(chart, chartIndex) {
           const point = series.points.find(point => point.value === value);
           return `<text class="chart-extreme" data-value="${value}" x="${x(point.sessionId)}" y="${y(value) + (value === series.max ? -17 : 24)}" text-anchor="middle">${value}</text>`;
         }).join('')}
-        ${fit ? edgeLabels(plotted, extrema, point => x(point.sessionId)).map(point => `<text class="chart-extreme" data-value="${point.value}" x="${x(point.sessionId)}" y="${y(point.value) - 17}" text-anchor="middle">${point.value}</text>`).join('') : ''}
+        ${edgeLabels(plotted, extrema, point => x(point.sessionId)).map(point => `<text class="chart-extreme" data-value="${point.value}" x="${x(point.sessionId)}" y="${y(point.value) - 17}" text-anchor="middle">${point.value}</text>`).join('')}
         ${series.points.map((point, pointIndex) => {
           if (point.value == null && metric === 'estimate') return '';
           const cx = x(point.sessionId), cy = point.value == null ? top+125 : y(point.value);
@@ -2024,10 +2037,10 @@ function renderHistoryChart(chart, chartIndex) {
     if (metric === 'estimate' && entries.every(({ series }) => series.points.every(point => point.value == null))) {
       return `<section class="chart-panel">${caption}<p class="muted">${esc(t('超過 {count} 下的組不推估', { count: ESTIMATE_MAX_REPS }))}</p></section>`;
     }
-    return `<section class="chart-panel">${caption}<div class="chart-scroll${fit ? ' fitted' : ''}" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 ${target ? -18 : 0} ${width + margin} ${height + (target ? 18 : 0)}" width="${width + margin}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${lines ? targetRow(chart.exerciseId, index, goal) : ''}</section>`;
+    return `<section class="chart-panel">${caption}<div class="chart-scroll" tabindex="0" role="region" aria-label="${esc(t('{name}訓練日期圖表',{name:chart.name}))}"><svg viewBox="0 ${target ? -18 : 0} ${width + margin} ${height + (target ? 18 : 0)}" width="${width + margin}" aria-label="${esc(t('{name}紀錄折線圖',{name:chart.name}))}">${drawn}</svg></div>${lines ? targetRow(chart.exerciseId, index, goal) : ''}</section>`;
   }).join('');
-  const toggle = chart.series.some(line=>line.volume) ? `<div class="unit-choices chart-metric">${[['highest','訓練重量'],['estimate','推估 PR'],['volume','總訓練量']].map(([key,label])=>`<button data-action="chart-metric" data-id="${esc(chart.exerciseId)}" data-metric="${key}" aria-pressed="${key===metric}">${t(label)}</button>`).join('')}</div>` : '';
-  return `<article class="card history-chart"><h2>${esc(chart.name)}</h2>${chart.series.length ? toggle + content : `<p class="muted">${t('這段期間沒有訓練')}</p>`}</article>`;
+  const picker = chart.series.some(line => line.volume) ? selectPill(t('{name}圖表內容', { name: chart.name }), [['highest', t('訓練重量')], ['estimate', t('推估 PR')], ['volume', t('總訓練量')]], metric, `data-chart-metric="${esc(chart.exerciseId)}"`) : '';
+  return `<article class="card history-chart"><header><h2>${esc(chart.name)}</h2>${picker}</header>${content || `<p class="muted">${t('這段期間沒有訓練')}</p>`}</article>`;
 }
 
 function pointRows(point) {
@@ -2910,35 +2923,14 @@ function addPlanItem(move) {
   card.focus({ preventScroll: true });
   card.scrollIntoView({ block: 'center' });
 }
-async function addExtra(move) { await applySessionEdit(core.addExtraRows(activeSession, move, 1, state)); render(); }
-function addExistingExercise(move, context) {
-  return context.type === 'plan' ? addPlanItem(move) : addExtra(move);
+async function addExtra(move) {
+  const next = core.addExtraRows(activeSession, move, 1, state);
+  await applySessionEdit(next);
+  render();
+  main.querySelector(`[data-item-id="${CSS.escape(next.rows.at(-1).itemId)}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' });
 }
-function showExerciseMatches(matches, name, context) {
-  modalContext = context;
-  const labels = matches.map(move => [
-    displayExerciseName(move), hasCatalogueName(move) ? t('內建名稱') : t('自訂名稱'), t(move.muscle), t(BASES[move.weightBasis]),
-  ].join(' · '));
-  const choices = matches.map((move, index) => {
-    const label = labels[index];
-    const unique = labels.indexOf(label) === labels.lastIndexOf(label);
-    return `<label class="check"><input type="radio" name="exerciseId" value="${esc(move.id)}" required>
-      <span>${esc(unique ? label : label + ' · ' + move.id)}</span></label>`;
-  });
-  dialog.innerHTML = `<h2 id="exercise-dialog-title">${t('選擇動作')}</h2>
-    <form id="exercise-match-form"><fieldset><legend>${esc(t('有多個動作符合「{name}」，請選擇要加入的動作。', { name }))}</legend>
-      ${choices.join('')}</fieldset>
-      <p class="notice error" role="alert" data-dialog-error hidden></p>
-      <div class="actions end">${cancelButton()}
-        <button type="submit" class="primary">${context.type === 'extra' ? t('加一組') : t('選擇動作')}</button></div></form>`;
-  showDialog(dialog);
-}
-async function addByName(name, context) {
-  const clean = name.trim(); if (!clean) return;
-  const matches = state.exercises.filter(move => matchesExerciseName(move, clean, true));
-  if (matches.length === 1) return addExistingExercise(matches[0], context);
-  if (matches.length > 1) return showExerciseMatches(matches, clean, context);
-  showExerciseDialog({ name: clean, muscle: '胸', mode: 'reps', weightBasis: 'barbell', unilateral: false }, context);
+function createExercise(type) {
+  showExerciseDialog({ name: exerciseSearch.trim(), muscle: '胸', mode: 'reps', weightBasis: 'barbell', unilateral: false }, { type });
 }
 // R7：備註停止輸入後才寫入，連續輸入時最久 5 秒存一次。離開欄位、按任何按鈕或切到背景時立刻補存。
 // 補存若來不及完成（例如馬上重新整理），unsavedNote 會隨草稿留在這台裝置，下次開啟時補上。
@@ -3002,10 +2994,21 @@ async function archiveHistory(limit) {
     { count: result.count, from: formatDate(result.from), to: formatDate(result.to), today: formatDate(result.today) });
   if (confirm(message)) await archiveHistory(result.count);
 }
-async function deleteActiveSession() {
+// 還沒記任何一組時直接回首頁；已記過的整場刪除，可以復原。
+async function cancelTraining() {
+  const { id } = activeSession;
+  await saveQueue.catch(() => {}); // 剛勾的第一組可能還在存。
+  if (activeSession?.id !== id) return;
+  if (state.sessions.some(entry => entry.id === id)) return deleteActiveSession('取消 {date} · {day}（已記 {actual} 組）？這次訓練會刪除，10 秒內可以復原。', '已取消這次訓練');
+  if (JSON.stringify(activeSession) !== startedAs && !confirm(t('取消這次訓練？填過的內容不會保留。'))) return;
+  activeSession = null;
+  render();
+  scroller.scrollTo({ top: 0 });
+}
+async function deleteActiveSession(question = '刪除 {date} · {day}（已記 {actual} 組）？刪除後 10 秒內可以復原。', done = '已刪除這次訓練') {
   const session = activeSession;
-  if (!session?.counted) return;
-  const message = t('刪除 {date} · {day}（已記 {actual} 組）？刪除後 10 秒內可以復原。', {
+  if (!state.sessions.some(entry => entry.id === session?.id)) return;
+  const message = t(question, {
     date: shortDate(session.date), day: sessionDayTitle(session), actual: core.sessionSummary(session).actual,
   });
   if (!confirm(message)) return;
@@ -3026,8 +3029,8 @@ async function deleteActiveSession() {
     tab = 'training';
     render();
     scroller.scrollTo({ top: 0 });
-    notify('已刪除這次訓練');
-    offerUndo('已刪除這次訓練', async () => {
+    notify(done);
+    offerUndo(done, async () => {
       const current = state, restored = core.restoreSession(current, session, previous);
       if (restored === current) return false;
       await savedOrReverted(persist(restored), current);
@@ -3219,7 +3222,7 @@ function restoreInvalidEdit(input, event) {
   notify('這個數字不能用，已恢復成原本的數字。', true);
   return true;
 }
-// P357：各組體重欄與頁底「本次體重」是同一個值；正在輸入的欄位不改寫。
+// P357：各組體重欄與「本次體重」是同一個值；正在輸入的欄位不改寫。
 function showSessionBodyweight(editing = null) {
   const rows = new Map(activeSession.rows.map(row => [row.id, row]));
   for (const cell of main.querySelectorAll('[data-bodyweight-reference]')) {
@@ -3652,10 +3655,6 @@ document.addEventListener('click', async event => {
       }
       return;
     }
-    if (action === 'chart-metric') {
-      chartMetrics.set(id,button.dataset.metric);main.querySelector('.history-charts').innerHTML=historyChartCards();showLatestPoints();
-      main.querySelector(`[data-action=chart-metric][data-id="${CSS.escape(id)}"][aria-pressed=true]`)?.focus({preventScroll:true});return;
-    }
     if (action === 'card-measure') {
       if (!(button.dataset.scope === 'plan' ? validPlan() : valid(main,invalidSessionFields))) return;
       showMeasure(id,button.dataset.scope,button.dataset.measure); return;
@@ -3816,7 +3815,17 @@ document.addEventListener('click', async event => {
       const previousButton = main.querySelector(`[data-action="exercise-detail"][data-id="${CSS.escape(previousId)}"]`);
       (previousButton ?? main.querySelector('#exercise-search')).focus();
     }
-    if (action === 'create-plan-exercise') await addByName(exerciseSearch, { type: 'plan' });
+    if (action === 'create-plan-exercise' || action === 'create-extra-exercise') createExercise(action === 'create-plan-exercise' ? 'plan' : 'extra');
+    if (action === 'choose-extra-exercise') {
+      if (valid(main, invalidSessionFields)) showExtraExercises();
+      return;
+    }
+    if (action === 'add-extra') {
+      if (dialog.inert) return;
+      dialog.inert = true;
+      try { await addExtra(exercise(id)); dialog.close(); } finally { dialog.inert = false; }
+      return;
+    }
     if (action === 'close-exercises') { exerciseList = null; render(); }
     if (action === 'expand-card') {
       const card = button.closest('[data-item]');
@@ -4120,6 +4129,7 @@ document.addEventListener('click', async event => {
       if (position && activeSession?.id === sessionId && (position.kind !== 'set' || updated.side || !isMainRow(updated))) revealWorkoutRow(position.nextRowId);
     }
     if (action === 'delete-session') await deleteActiveSession();
+    if (action === 'cancel-training' && activeSession) { await cancelTraining(); return; }
     if (action === 'end-session' && activeSession) {
       if (!valid(main, invalidSessionFields) || !acceptUnusualBodyweight()) return;
       if (!activeSession.ended && activeSession.plannedItems.some(item => item.progression) && activeSession.rows.some(row => core.rowStatus(row).done)) {
@@ -4156,12 +4166,6 @@ document.addEventListener('click', async event => {
     if (action === 'edit-day') { startDayRename(); return; }
     if (action === 'restore-plan-version') { restorePlanVersion(); return; }
     if (action === 'import-plan-reply') { if (validPlan()) showReplyInput(); return; }
-    if (action === 'review-weeks') {
-      reviewWeeks = Number(button.dataset.weeks);
-      for (const choice of main.querySelectorAll('[data-action=review-weeks]')) choice.setAttribute('aria-pressed', String(choice === button));
-      main.querySelector('.history-charts').innerHTML = historyChartCards(); showLatestPoints();
-      return;
-    }
     if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期訓練紀錄已複製。', 'review'); return; }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
     if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
@@ -4274,18 +4278,6 @@ document.addEventListener('submit', async event => {
       if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
       if (askPlanChoice()) return;
       weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); activeSession.rows = fillDropsFromPrevious(activeSession); startedAs = JSON.stringify(activeSession); render(); }
-    if (form.id === 'extra-form') await addByName(String(values.get('exerciseName')), { type: 'extra' });
-    if (form.id === 'exercise-match-form') {
-      const submit = form.querySelector('[type=submit]');
-      if (submit.disabled) return;
-      const move = exercise(values.get('exerciseId'));
-      if (!move) throw new Error(t('找不到動作'));
-      submit.disabled = true;
-      try {
-        await addExistingExercise(move, modalContext);
-        dialog.close();
-      } finally { submit.disabled = false; }
-    }
     if (form.id === 'rack-form') {
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
@@ -4450,7 +4442,7 @@ document.addEventListener('submit', async event => {
   }
 });
 
-main.addEventListener('toggle', event => {
+document.addEventListener('toggle', event => {
   const group = event.target;
   if (!group.matches('details.exercise-group') || !group.isConnected || exerciseSearch.trim()) return;
   if (group.open) openMuscles.add(group.dataset.muscle);
@@ -4476,7 +4468,7 @@ document.addEventListener('input', event => {
   if (input.id === 'swap-search') { dialog.querySelector('#swap-choices').innerHTML = swapChoices(modalContext.itemId, input.value); return; }
   if (input.id === 'exercise-search') {
     exerciseSearch = input.value;
-    document.querySelector('#exercise-groups').innerHTML = exerciseGroups();
+    document.querySelector('#exercise-groups').innerHTML = exerciseGroups(dialog.contains(input) ? 'add-extra' : undefined);
     return;
   }
   if (input.name === 'plateTarget') { renderPlateResult(); return; }
@@ -4651,6 +4643,19 @@ document.addEventListener('change', async event => {
     if (input.dataset.historyFilter) {
       historyFilter[input.dataset.historyFilter] = input.value;
       updateHistoryResults(); return;
+    }
+    if (input.id === 'review-weeks') {
+      reviewWeeks = Number(input.value);
+      input.closest('.picker-pill').querySelector('.pill-caption').textContent = input.selectedOptions[0].textContent;
+      main.querySelector('.history-charts').innerHTML = historyChartCards();
+      return;
+    }
+    if (input.dataset.chartMetric) {
+      const id = input.dataset.chartMetric;
+      chartMetrics.set(id, input.value);
+      main.querySelector('.history-charts').innerHTML = historyChartCards();
+      main.querySelector(`[data-chart-metric="${CSS.escape(id)}"]`).focus({ preventScroll: true });
+      return;
     }
     if (input.id === 'day-count') {
       const count = Number(input.value);

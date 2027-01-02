@@ -6,7 +6,7 @@ import { trainedState } from './data-safety-browser.mjs';
 export async function checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
   const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const page = pageHelpers({ evaluate, send, click, waitFor });
-  const { reload, load, tab, idle, text, width, moved } = page;
+  const { reload, load, tab, idle, text, width, moved, pick } = page;
   const start = async () => {
     await evaluate("document.querySelector('#start-form').requestSubmit()");
     await waitFor("document.querySelector('.session-toolbar')");
@@ -150,7 +150,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
 
   await check('圖表期間切換週數、匯出長期訓練紀錄；三語與 320 寬不溢出', () => fresh(async () => {
     await tab('history');
-    assert.equal(await evaluate("document.querySelector('.review-weeks')"), null);
+    assert.equal(await evaluate("document.querySelector('#review-weeks')"), null);
     const state = trainedState(0, 1), source = state.sessions[0];
     const dates = [await moved(-70), await moved(-20), await moved(-1)];
     state.sessions = dates.map((date, index) => ({ ...structuredClone(source), id: `review-${index}`, date, ended: true }));
@@ -158,17 +158,19 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     for (const program of state.programs) program.effectiveDate = dates[0];
     await load(state);
     await tab('history');
-    const pressed = () => evaluate("document.querySelector('.review-weeks [aria-pressed=true]').dataset.weeks");
+    const pressed = () => evaluate("document.querySelector('#review-weeks').value");
     assert.equal(await pressed(), '8');
-    await click('[data-action=review-weeks][data-weeks="12"]');
+    await pick('#review-weeks', '12');
     assert.equal(await pressed(), '12');
-    // 選的週數整段塞進畫面，只畫範圍內的點；「全部」才左右滑。
+    assert.equal(await text('.history-chart-tools .pill-caption'), '12 週');
+    assert.deepEqual(await evaluate("[...document.querySelector('#review-weeks').options].map(option => option.textContent)"), ['4 週', '8 週', '12 週', '24 週', '52 週']);
+    // 選的週數整段塞進畫面，只畫範圍內的點。
     assert.equal(await evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth <= box.clientWidth)"), true);
     const drawn = () => evaluate("document.querySelector('.history-chart').querySelectorAll('.chart-point').length");
     assert.equal(await drawn(), 3);
-    await click('[data-action=review-weeks][data-weeks="8"]');
+    await pick('#review-weeks', '8');
     assert.equal(await drawn(), 2);
-    await click('[data-action=review-weeks][data-weeks="12"]');
+    await pick('#review-weeks', '12');
     await evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedReview = value; } } })");
     assert.equal(await text('[data-action=copy-review]'), '匯出長期訓練紀錄');
     await click('[data-action=copy-review]');

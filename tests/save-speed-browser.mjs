@@ -1,5 +1,6 @@
 // 第三階段驗收（R7）：寫入次數、備註合併寫入、備份清單。
 import assert from 'node:assert/strict';
+import { historyOpener } from './browser-helpers.mjs';
 import { exportJSON } from '../src/storage.mjs';
 import { trainedState } from './data-safety-browser.mjs';
 
@@ -27,6 +28,8 @@ export async function checkSaveSpeed({ check, fresh, evaluate, send, click, wait
     await waitFor("document.querySelector('.session-row.done')");
     await idle(); await pause(200);
   };
+  // 備註在結束後的訓練裡填。
+  const openPast = () => historyOpener({ click, waitFor })('past-1');
   // 只送 input 事件，等同還在欄位裡打字。
   const type = text => evaluate(`(()=>{const input=document.querySelector('${notes}');input.value=${JSON.stringify(text)};input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   const savedNote = async () => (await readState()).sessions.at(-1).notes;
@@ -47,7 +50,7 @@ export async function checkSaveSpeed({ check, fresh, evaluate, send, click, wait
 
   await check('R7 備註連打 12 個字最多寫入兩次；切到背景時立刻存', () => fresh(async () => {
     await open(trainedState(0, 2));
-    await startCounted();
+    await openPast();
     const before = await puts();
     for (let i = 1; i <= 12; i++) { await type('字'.repeat(i)); await pause(80); }
     assert.equal(await evaluate("document.querySelector('#save-status').textContent"), '正在保存…');
@@ -66,7 +69,7 @@ export async function checkSaveSpeed({ check, fresh, evaluate, send, click, wait
 
   await check('R7 打完備註馬上重新整理也不遺失；之後在別處改過就不蓋掉', () => fresh(async () => {
     await open(trainedState(0, 2));
-    await startCounted();
+    await openPast();
     await type('最後一句');
     await reload();
     await idle();

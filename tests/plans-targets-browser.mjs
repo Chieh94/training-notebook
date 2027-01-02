@@ -125,7 +125,7 @@ export async function checkPlansAndTargets({ check, fresh, evaluate, send, click
     await show('target-past.png');
     await narrow(async lang => assert.equal(await evaluate('scroller.scrollWidth <= innerWidth'), true, lang));
     // 推估 PR 與總訓練量的圖不畫目標。
-    await click('[data-metric=estimate]'); assert.equal(await count('.chart-past-target'), 0); await click('[data-metric=highest]');
+    await page.pick('[data-chart-metric]', 'estimate'); assert.equal(await count('.chart-past-target'), 0); await page.pick('[data-chart-metric]', 'highest');
     await click(button);
     assert.match(await text('.target-history'), /85 kg × 3/);
     await screenshot('target-next.png');

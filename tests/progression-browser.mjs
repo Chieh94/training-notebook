@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportHelpers, featureFormat } from './browser-helpers.mjs';
+import { reportHelpers, featureFormat, historyOpener } from './browser-helpers.mjs';
 import { initializeActivePlan, createState, currentProgram, currentProgression, exportWeekly, reviseProgram, saveSession, sessionSummary, startSession, updateRow } from '../src/core.mjs';
 import { bodyweightPlan, legacyState, recordBodyweightSets } from './fixtures.mjs';
 import { dumbbellWeightFields } from '../src/plates.mjs';
@@ -845,17 +845,19 @@ export async function checkProgression({ check, evaluate, send, waitFor, click, 
         assert.deepEqual((await readState()).programs,finished.programs);
       }
     });
-    await check('訓練中可將本場標為輕量日，儲存、續練及取消標記均保留原本實績', async () => {
+    await check('結束後可將該場標為輕量日，重開及取消標記均保留原本實績', async () => {
       await load(configured);
       await click('#start-form [type=submit]');
       const mark='[data-session-field=lightDay]';
-      await click(mark);
-      assert.equal((await readState()).sessions.length,0);
       await click(trigger('confirm-row')); await saved();
+      assert.equal(await evaluate(`document.querySelector('${mark}')`),null);
+      await evaluate('window.confirm=()=>true');
+      await click(trigger('end-session')); await waitFor("document.querySelector('#session-summary').open"); await click(trigger('close-summary'));
+      const openPast=historyOpener({click,waitFor}), {id}=(await readState()).sessions[0];
+      await openPast(id); await click(mark); await saved();
       const [stored]=(await readState()).sessions;
       assert.ok(stored.lightDay);
-      await click(trigger('leave-session'));
-      await click(`.home-hero [data-action=open-session][data-id="${stored.id}"]`);
+      await click(trigger('leave-session')); await openPast(id);
       assert.ok(await evaluate(`document.querySelector('${mark}').checked`));
       await click(mark); await saved();
       const [reopened]=(await readState()).sessions;
