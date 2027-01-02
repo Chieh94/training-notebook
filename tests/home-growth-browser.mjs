@@ -282,18 +282,18 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-ranks .current summary'); assert.equal(await count('.growth-ranks details[open]'), 0);
     assert.match(await text('.growth-ranks .current'), /煉神\s*第四重．通明/);
     await click('[data-action=close-dialog]'); await closed();
-    assert.match(await text('.growth-rank'), /^淬骨鍛肌[\s\S]*EXP 9／32 kg[\s\S]*通明\s*盛神$/);
+    assert.match(await text('.growth-rank'), /^淬骨鍛肌\s*男・75 kg ⌄\s*煉神境 第四重．通明\s*上次 \+25 kg[\s\S]*通明\s*盛神$/);
     await screenshot('style-body-home.png');
     await page.reload(); await waitFor("document.querySelector('.growth-path .rank-icon-4')"); await idle();
     // 升一重：在卡片上播，結束後文字是新的一重。
     await reopen({ owner: null, ladder: { place: 23, sex: 'male', value: 430 } });
     await waitFor("document.querySelector('.growth-rank .growth-stars .earned')");
     await waitFor("!document.querySelector('.growth-next rect').getAnimations().length");
-    assert.equal(await evaluate("document.querySelector('.growth-rank .growth-stars').getAttribute('aria-label')"), '煉神第四重．通明'); assert.equal(await count('.growth-rank .growth-stars .lit'), 4); assert.match(await text('.growth-ends'), /^通明\s*盛神$/);
+    assert.equal(await evaluate("document.querySelector('.growth-rank .growth-stars').getAttribute('aria-label')"), '煉神第四重．通明'); assert.equal(await count('.growth-rank .growth-stars .lit'), 4); assert.equal(await text('.growth-exp'), '煉神境 第四重．通明'); assert.match(await text('.growth-ends'), /^通明\s*盛神$/);
     await click('.growth-open'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));
-    assert.match(await text('.growth-rank'), /逆天改命[^]*EXP MAX[^]*學無止境$/); await screenshot('style-full.png');
+    assert.match(await text('.growth-rank'), /逆天改命[^]*超脫境 第五重．永恆[^]*學無止境$/); await screenshot('style-full.png');
     await click('.growth-open'); assert.equal((await text('.growth-ranks')).match(/圓滿大成/g).length, 8, '全部練滿'); await screenshot('style-full-table.png'); await click('[data-action=close-dialog]'); await closed();
     for (const style of ['cultivation', 'body']) {
       const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };

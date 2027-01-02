@@ -63,6 +63,8 @@ function liftList({ lifts }) {
 // 經驗條：分母是這顆星（小境界）到下一顆總共要多少公斤，分子是已經推進多少；全部練滿就寫 MAX。
 const points = ({ from, to }) => Math.ceil(to) - Math.ceil(from);
 const expText = rank => rank.left === null ? 'EXP MAX' : `EXP ${Math.max(0, points(rank) - rank.left)}／${points(rank)} kg`;
+// 修真與煉體版不寫 EXP，寫目前的境界。
+const realmText = (style, rank, star) => `${rankName(style, rank)}境 ${stageText(style, rank, star)}`;
 // 修真與煉體版另外在兩端寫這一重與下一重的名稱，第五重的右端是下一個境界，全部練滿就沒有下一個。
 function starEnds(rank, star, style) {
   const next = star < STARS ? stageName(style, rank, star + 1) : rank < TOP_RANK ? named(style, rank + 1) : '學無止境';
@@ -86,7 +88,7 @@ function rankPart(model, today) {
   const { style, from, to, left } = rank, { path } = RANK_STYLES[style], total = curve.at(-1).value, last = curve.at(-2)?.value ?? total, gain = Math.round(total - last);
   return `<div class="growth-rank"><button type="button" class="growth-open" data-action="growth-ranks" aria-label="${worded(style, '程度', '境界')} ${esc(named(style, rank.rank))}"></button>
       ${barbell(rank.rank)}<div class="growth-rank-name"><strong${chinese(style)}>${path ?? named(style, rank.rank)}</strong>${button}</div>${homeMarks(style, rank.rank, rank.star)}
-      <div class="growth-next rank-${rank.rank}"><div class="growth-row"><b class="growth-exp">${expText(rank)}</b><em>${gain > 0 ? t('上次 +{gain} kg', { gain }) : ''}</em></div>
+      <div class="growth-next rank-${rank.rank}"><div class="growth-row"><b class="growth-exp"${chinese(style)}>${path ? realmText(style, rank.rank, rank.star) : expText(rank)}</b><em>${gain > 0 ? t('上次 +{gain} kg', { gain }) : ''}</em></div>
         ${bar(rank.part, '', left === null ? 1 : Math.min(rank.part, Math.max(0, (last - from) / (to - from))))}<span class="growth-ends">${path ? starEnds(rank.rank, rank.star, style) : ''}</span></div></div>
     ${liftStats(model, today)}`;
 }
@@ -176,7 +178,7 @@ function playStar(card, { rank: { rank, star, thresholds, part, style } }, befor
   const fill = box.querySelector('.growth-next rect'), exp = box.querySelector('.growth-exp'), gain = exp.nextElementSibling, ends = style !== 'standard' && box.querySelector('.growth-ends');
   const old = starRange(thresholds, rank, star - 1), start = Math.min(1, Math.max(0, (before - old.from) / (old.to - old.from)));
   const total = FILL + POP + REFILL, at = time => time / total, after = exp.textContent, endsAfter = ends.innerHTML, width = fill.getAttribute('width');
-  exp.textContent = `EXP ${points(old)}／${points(old)} kg`;
+  exp.textContent = style === 'standard' ? `EXP ${points(old)}／${points(old)} kg` : realmText(style, rank, star - 1);
   if (ends) ends.innerHTML = starEnds(rank, star - 1, style);
   fill.setAttribute('width', '100');
   light.classList.remove('lit');
