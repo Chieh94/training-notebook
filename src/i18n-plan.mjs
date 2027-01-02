@@ -434,8 +434,6 @@ export const planStrings = {
   '匯出長期訓練紀錄': ['Export long-term log', '長期記録を書き出す'],
   '長期訓練紀錄已複製。': ['Long-term log copied.', '長期記録をコピーしました。'],
   '推估 PR': ['Est. max', '推定 PR'],
-  '依 {record}': ['from {record}', '{record} から推定'],
-  '沒填 RPE，當作做到力竭': ['no RPE, treated as failure', 'RPE 未入力のため限界まで行ったとみなす'],
   '超過 {count} 下的組不推估': ['Sets over {count} reps are not estimated', '{count} 回を超えるセットは推定しません'],
   '刪除這筆紀錄': ['Delete this record', 'この記録を削除'],
   '刪除這筆紀錄？': ['Delete this record?', 'この記録を削除しますか？'],

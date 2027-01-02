@@ -53,7 +53,7 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
         assert.equal(await evaluate("Array.from(document.querySelectorAll('.bottom-nav button'), b=>b.scrollWidth <= b.clientWidth+1).every(Boolean)"), true);
         const sameRow = await evaluate(`(() => {
           const title = document.querySelector('.home-choices h2').getBoundingClientRect();
-          const picker = document.querySelector('.change-training').getBoundingClientRect();
+          const picker = document.querySelector('.home-date').getBoundingClientRect();
           return title.right <= picker.left && Math.abs((title.top + title.bottom - picker.top - picker.bottom) / 2) <= 1;
         })()`);
         assert.ok(sameRow, language + ' ' + width + ' px');

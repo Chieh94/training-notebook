@@ -1,7 +1,7 @@
-// 首頁下方的「力量成長」與「累積訓練」兩張卡，以及訓練方式、性別與體重、段位表與升級動畫。
+// 首頁下方的成長面板（上面累積訓練，下面程度進度），以及訓練方式、性別與體重、段位表與升級動畫。
 // 正式版的內容安全政策不收 style 屬性，長度一律用 SVG 屬性畫。
-import { addDays, formatRow, weekStart } from './core.mjs';
-import { esc, formatDate, getLanguage, t } from './i18n.mjs';
+import { addDays, weekStart } from './core.mjs';
+import { esc, getLanguage, t } from './i18n.mjs';
 import { RANK_STYLES, rankIcon, rankName, stageName } from './rank-styles.mjs';
 import { LEVEL_PERCENT, QUEST_REPS, QUEST_SETS, STARS, starRange, TOP_RANK } from './strength.mjs';
 
@@ -37,22 +37,7 @@ const percent = part => Math.min(1, Math.max(0, part)) * 100;
 // before 是這次訓練前的位置，多出來的那一段另外上色。
 export const bar = (part, className = '', before = part) => `<svg class="growth-bar ${className}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${percent(part).toFixed(1)}" height="10"/>${before < part ? `<rect class="gained" x="${percent(before).toFixed(1)}" width="${(percent(part) - percent(before)).toFixed(1)}" height="10"/>` : ''}</svg>`;
 const pill = (label, action) => `<button type="button" class="growth-pill" data-action="${action}">${esc(label)} <span aria-hidden="true">⌄</span></button>`;
-const head = (title, button, value, unit) => `<div class="growth-head"><h2>${t(title)}</h2>${button}${value === null ? '' : `<span class="growth-value">${value}<small>${unit}</small></span>`}</div>`;
 const number = value => Math.round(value).toLocaleString(getLanguage());
-
-// 只升不降的階梯線：從第一次訓練畫到今天。
-function curveChart(curve, today, total) {
-  const width = 310, height = 70, base = height - 20, day = date => Date.parse(date);
-  const start = day(curve[0].date), span = Math.max(1, day(today) - start);
-  const low = curve[0].value, range = curve.at(-1).value - low || 1;
-  const x = date => (6 + Math.min(1, (day(date) - start) / span) * (width - 14)).toFixed(1);
-  const y = value => (base - 9 - (value - low) / range * (base - 19)).toFixed(1);
-  const line = `M${x(curve[0].date)} ${y(low)}${curve.slice(1).map(point => `H${x(point.date)}V${y(point.value)}`).join('')}H${x(today)}`;
-  return `<button type="button" class="growth-chart" data-action="${total ? 'growth-lifts' : 'growth-history'}" aria-label="${total ? `${t('三大項總和')} ${t('推估 PR')}` : t('看紀錄圖表')}"><svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
-    <path class="growth-area" d="${line}V${base}H${x(curve[0].date)}Z"/><path class="growth-line" d="${line}"/>
-    <line class="growth-axis" x1="0" x2="${width}" y1="${base}" y2="${base}"/><circle class="growth-dot" cx="${x(today)}" cy="${y(curve.at(-1).value)}" r="5"/>
-    <text x="4" y="${height - 4}">${esc(formatDate(curve[0].date, { short: true, year: curve[0].date.slice(0, 4) !== today.slice(0, 4) }))}</text><text x="${width - 4}" y="${height - 4}" text-anchor="end">${t('今天')}</text></svg></button>`;
-}
 
 function questList({ quests }) {
   const rows = quests.map(quest => {
@@ -61,14 +46,14 @@ function questList({ quests }) {
     return `<li class="${passed ? 'passed' : ''}"><i>${passed ? '✓' : t(`growth.${quest.id}`)}</i><div><strong>${t(quest.name)}</strong>${bar(passed ? 1 : Math.max(best / goal, sets / QUEST_SETS))}</div><span>${amount}</span></li>`;
   }).join('');
   const button = quests.every(quest => quest.passed) ? `<button type="button" class="primary wide-button" data-action="growth-barbell">${t('晉級自由槓鈴訓練')}</button>` : '';
-  return `<div class="growth-part"><div class="growth-row"><strong>${t('解鎖三大項')}</strong><span>${t('各做 {sets} 組 × {reps} 下', { sets: QUEST_SETS, reps: QUEST_REPS })}</span></div><ul class="growth-quests">${rows}</ul>${button}</div>`;
+  return `<div><div class="growth-row"><strong>${t('解鎖三大項')}</strong><span>${t('各做 {sets} 組 × {reps} 下', { sets: QUEST_SETS, reps: QUEST_REPS })}</span></div><ul class="growth-quests">${rows}</ul>${button}</div>`;
 }
 function ownLevel({ level, levelPart }) {
-  return `<div class="growth-part growth-own"><b class="growth-badge">Lv.${level}</b><div><div class="growth-row"><strong>${t('第 {level} 級', { level })}</strong><span>${levelGap({ levelPart })}</span></div>${bar(levelPart, 'gold')}</div></div>`;
+  return `<div class="growth-own"><b class="growth-badge">Lv.${level}</b><div><div class="growth-row"><strong>${t('第 {level} 級', { level })}</strong><span>${levelGap({ levelPart })}</span></div>${bar(levelPart, 'gold')}</div></div>`;
 }
 function liftList({ lifts }) {
   const missing = lifts.missing.map(lift => t(LIFT_NAMES[lift])).join(t('、'));
-  return `<div class="growth-part"><div class="growth-row"><strong>${t('三大項 {done}／3', { done: lifts.done.length })}</strong><span>${esc(t('還差{lifts}', { lifts: missing }))}</span></div>
+  return `<div><div class="growth-row"><strong>${t('三大項 {done}／3', { done: lifts.done.length })}</strong><span>${esc(t('還差{lifts}', { lifts: missing }))}</span></div>
     <div class="growth-lifts">${Object.entries(LIFT_NAMES).map(([lift, name]) => { const done = lifts.done.includes(lift); return `<span class="${done ? 'done' : ''}">${bar(done ? 1 : 0)}${t(name)}${done ? ' ✓' : ''}</span>`; }).join('')}</div></div>`;
 }
 // 進度條兩端：標準版是重量與下一顆星；其他版本只寫這一重與下一重的名稱，第五重的右端是下一個境界，全部練滿就沒有下一個。
@@ -84,7 +69,7 @@ const levelGap = ({ levelPart }) => t('再進步 {percent}% 升級', { percent: 
 function rankPart({ rank }) {
   if (!rank) return '';
   const { style } = rank, standard = style === 'standard', gap = gapText(rank);
-  return `<button type="button" class="growth-part growth-rank${standard ? '' : ' with-icon'}" data-action="growth-ranks">${rankArt(style, rank.rank)}<span class="growth-rank-name"><strong${chinese(style)}>${named(style, rank.rank)}</strong>${progress(style, rank.rank, rank.star)}<small>${gap}</small></span><span aria-hidden="true">›</span>
+  return `<button type="button" class="growth-rank${standard ? '' : ' with-icon'}" data-action="growth-ranks">${rankArt(style, rank.rank)}<span class="growth-rank-name"><strong${chinese(style)}>${named(style, rank.rank)}</strong>${progress(style, rank.rank, rank.star)}<small>${gap}</small></span><span aria-hidden="true">›</span>
     <span class="growth-next rank-${rank.rank}">${bar(rank.part)}<span class="growth-ends">${starEnds(rank, rank.rank, rank.star, style)}</span></span></button>`;
 }
 
@@ -112,14 +97,13 @@ function trainingGrid(model, today) {
 const sexLabel = ({ rank }) => rank ? t('{sex}・{weight} kg', { sex: t(SEXES[rank.sex]), weight: rank.bodyweight }) : t('性別與體重');
 export function growthCards(model, today) {
   if (!model.visible) return '';
-  const { view, curve, value } = model, total = view === 'total';
-  const title = total ? head('三大項總和', pill(sexLabel(model), 'growth-body'), number(value), 'kg')
-    : head('力量成長', pill(t(view === 'partial' ? '自由槓鈴訓練' : '器械訓練'), 'growth-mode'), curve.length ? `+${number(value)}` : null, '%');
+  const { view, curve } = model;
+  const button = view === 'total' ? pill(sexLabel(model), 'growth-body') : pill(t(view === 'partial' ? '自由槓鈴訓練' : '器械訓練'), 'growth-mode');
   const part = { quests: questList, own: ownLevel, partial: liftList, total: rankPart }[view](model);
-  // 還沒有能推估的動作（例如只做徒手）又選了維持器械訓練時，沒有東西可以畫。
-  const growth = curve.length || view !== 'own' ? `<section class="card growth-card">${title}${curve.length ? curveChart(curve, today, total) : ''}${part}</section>` : '';
-  return `<div class="home-growth">${growth}<section class="card growth-card">
-    <div class="growth-head"><h2>${t('累積訓練')}</h2><span class="growth-legend"><span><i class="trained"></i>${t('有練')}</span><span><i class="pr"></i>${t('破紀錄')}</span></span><span class="growth-value">${number(model.count)}<small>${t('growth.sessions')}</small></span></div>${trainingGrid(model, today)}</section></div>`;
+  // 還沒有能推估的動作（例如只做徒手）又選了維持器械訓練時，只有累積訓練。
+  return `<div class="home-growth"><section class="card growth-card">
+    <div class="growth-head"><h2>${t('累積訓練')}</h2><span class="growth-legend"><span><i class="trained"></i>${t('有練')}</span><span><i class="pr"></i>${t('破紀錄')}</span></span><span class="growth-value">${number(model.count)}<small>${t('growth.sessions')}</small></span></div>${trainingGrid(model, today)}
+    ${curve.length || view !== 'own' ? `<div class="growth-part"><div class="growth-head"><h2>${worded(model.rank?.style, '程度進度', '境界進度')}</h2>${button}</div>${part}</div>` : ''}</section></div>`;
 }
 
 // 結算畫面用的一格：這次訓練讓段位、級數或解鎖進度前進多少。
@@ -147,14 +131,6 @@ export const bodyDialog = (sex, weight) => `<h2 id="exercise-dialog-title">${t('
   `<label><input type="radio" name="sex" value="${key}" required ${sex === key ? 'checked' : ''}><span>${t(label)}</span></label>`).join('')}</div>
   <label class="field"><span>${t('體重 kg')}</span><input name="weight" type="number" inputmode="decimal" min="20" max="300" step="0.1" required value="${weight ?? ''}"></label>
   <div class="actions end"><button type="submit" class="primary">${t('儲存')}</button></div></form>`;
-// 小數與紀錄頁的推估 PR 圖一致；總和用畫面上這三個數字加，才對得起來。
-export function liftsDialog({ lifts }) {
-  const tenth = value => Math.round(value * 10) / 10, amount = value => `<b>${tenth(value)}<small>kg</small></b>`;
-  const rows = lifts.records.map(({ lift, value, date, row }) => `<li><strong>${t(LIFT_NAMES[lift])}</strong>
-    <small>${esc(formatDate(date, { short: true }))} · ${esc(formatRow(row, false, t, false))}${row.actual.rpe == null ? '' : ` · RPE ${row.actual.rpe}`}</small>${amount(value)}</li>`).join('');
-  return `<h2 id="exercise-dialog-title">${t('推估 PR')}</h2><ul class="growth-lift-records">${rows}
-    <li><strong>${t('三大項總和')}</strong>${amount(lifts.records.reduce((sum, { value }) => sum + tenth(value), 0))}</li></ul>`;
-}
 const LOCK = '<svg class="rank-lock" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 9V6.5a4 4 0 0 1 8 0V9" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="9" width="12" height="8.5" rx="2" fill="currentColor"/></svg>';
 // 只列已經達到的段位與下一段，更高的先鎖起來（P505）。
 export function ranksDialog(model) {

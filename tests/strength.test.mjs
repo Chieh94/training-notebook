@@ -7,7 +7,7 @@ import { archiveOldSessions } from '../src/retention.mjs';
 import { QUESTS, TOP_RANK, rankOf, strengthModel, weightHistory } from '../src/strength.mjs';
 import { RANK_STYLES } from '../src/rank-styles.mjs';
 import { rankThresholds } from '../src/strength-standards.mjs';
-import { createGrowthMoments, growthCards, liftsDialog, ranksDialog } from '../src/home-growth.mjs';
+import { createGrowthMoments, growthCards, ranksDialog } from '../src/home-growth.mjs';
 import { liftState } from './strength-fixtures.mjs';
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.05, `${actual} ≠ ${expected}`);
@@ -96,8 +96,6 @@ test('段位每段五顆星，從入門一顆開始；最高段滿星後不再�
   // 進度條從拿到第三顆星的重量走到第四顆星。
   assert.deepEqual([model.rank.from, model.rank.to, model.rank.part].map(value => Math.round(value * 100) / 100), [219.2, 238.8, .55]);
   assert.deepEqual(model.lifts.records.map(({ lift, value, date }) => [lift, value, date]), [['squat', 80, '2026-11-09'], ['bench', 50, '2026-11-09'], ['deadlift', 100, '2026-11-09']]);
-  const dialog = liftsDialog(model);
-  assert.match(dialog, /深蹲[^]*11\/9[^]*80 kg × 1[^]*臥推[^]*硬舉[^]*三大項總和<\/strong><b>230</);
   const top = strengthModel(lifter([['2026-11-02', lifts(140, 90, 190)], ['2026-11-09', lifts(400, 300, 400)]], { sex: 'male' }));
   assert.deepEqual([top.rank.rank, top.rank.star, top.rank.left, top.rank.part], [TOP_RANK, 5, null, 1]);
 });

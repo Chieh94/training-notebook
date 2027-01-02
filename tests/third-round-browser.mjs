@@ -215,7 +215,7 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.equal(await count('#chart-point-dialog input'), 0, '不提供修改');
     const original = await readState();
     await open(false);
-    assert.match(await text('#chart-point-dialog'), /750 kg[^]*推估 PR/);
+    assert.match(await text('#chart-point-dialog'), /750 kg/);
     await click('[data-action=ask-delete-point]');
     assert.match(await text('#chart-point-dialog'), /槓鈴臥推，共 \d 組[^]*同一天的其他紀錄會保留/);
     assert.deepEqual((await readState()).sessions, original.sessions, '確認前不動資料');
@@ -237,22 +237,20 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.deepEqual((await readState()).sessions, original.sessions);
   }));
 
-  await check('紀錄頁只有圖表；從圖表的點打開那場訓練，可改可刪；三語與 320 寬不溢出', () => fresh(async () => {
-    const state = trainedState(0, 12);
-    await load(state);
+  await check('紀錄頁只有圖表；點開只列當天的組和刪除，大字跟著圖表內容換；三語與 320 寬不溢出', () => fresh(async () => {
+    await load(trainedState(0, 12));
     await tab('history');
     assert.equal(await evaluate("document.querySelector('main details, main [data-action=open-session]')"), null, '沒有過去的訓練清單');
-    const point = "document.querySelector('.history-chart .chart-point')", date = await evaluate(`${point}.getAttribute('aria-label')`);
-    const openPoint = async () => { await evaluate(`${point}.dispatchEvent(new MouseEvent('click', { bubbles: true }))`); await waitFor("document.querySelector('#chart-point-dialog').open"); };
+    const openPoint = async () => { await evaluate("document.querySelector('.history-chart .chart-point').dispatchEvent(new MouseEvent('click', { bubbles: true }))"); await waitFor("document.querySelector('#chart-point-dialog').open"); };
     await narrow(async lang => { await pageFits(lang); await openPoint(); assert.equal(await fits('#chart-point-dialog'), true, lang); await click('#chart-point-dialog [data-action=close-chart]'); });
-    await openPoint();
-    await screenshot('chart-point-open.png');
-    const id = await evaluate("document.querySelector('[data-action=open-point-session]').dataset.id");
-    assert.ok(date && state.sessions.some(session => session.id === id));
-    await click('[data-action=open-point-session]');
-    await waitFor("document.querySelector('.session-toolbar')");
-    assert.equal(await count('#chart-point-dialog[open]'), 0);
-    assert.equal(await count('[data-action=delete-session]'), 1);
-    await click('[data-action=leave-session]');
+    for (const [metric, result] of [['highest', /^[\d.]+ kg × \d+ 下/], ['estimate', /^推估 PR [\d.]+ kg$/], ['volume', /^總訓練量 [\d.]+ kg·次$/]]) {
+      await pick('[data-chart-metric]', metric); await openPoint();
+      assert.match(await text('#chart-point-dialog .chart-result'), result);
+      assert.ok(await count('#chart-point-dialog .point-rows li') > 1);
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('#chart-point-dialog button')].map(button => button.innerText)"), ['刪除這筆紀錄', '關閉']);
+      assert.doesNotMatch(await text('#chart-point-dialog'), /比上次|\d+ 組 ·/);
+      await screenshot(`chart-point-${metric}.png`);
+      await click('#chart-point-dialog [data-action=close-chart]');
+    }
   }));
 }

@@ -70,7 +70,7 @@ export async function checkPlanTemplates({ check, fresh, evaluate, send, click, 
       await evaluate("localStorage.removeItem('training-notebook-plan-choice')"); await reload();
     });
     await evaluate("import('./src/theme.mjs').then(theme => theme.setDark(true))");
-    await click('[data-action=go-plan]'); await asked(); await screenshot('plan-choice-dark.png');
+    await tab('plan'); await asked(); await screenshot('plan-choice-dark.png');
     await evaluate("import('./src/theme.mjs').then(theme => theme.setDark(false))");
   }));
 

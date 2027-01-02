@@ -248,7 +248,14 @@ try {
     await expandParent(selector);
     return evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   };
-  const fill = async (selector, value) => { await expandParent(selector); return evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`); };
+  // 畫面上不能選日期，一律用今天；要造出別天的訓練時，只讓按下開始訓練後第一次讀到的「今天」是那一天。
+  const startOn = date => evaluate(`window.startOn = '${date}'; window.startOnReady ??= window.addEventListener('submit', () => {
+    if (!window.startOn) return;
+    const Real = Date, [year, month, day] = window.startOn.split('-').map(Number);
+    window.startOn = null;
+    window.Date = class extends Real { constructor(...args) { super(...args); if (!args.length) { window.Date = Real; this.setFullYear(year, month - 1, day); } } };
+  }, true) ?? true`);
+  const fill = async (selector, value) => { if (selector === '#start-form [name=date]') return startOn(value); await expandParent(selector); return evaluate(`(() => { const input=document.querySelector(${JSON.stringify(selector)}); input.value=${JSON.stringify(String(value))}; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); })()`); };
   const readState = () => evaluate("(async()=>{const s=await (await import('./src/storage.mjs')).openStore();const state=await s.load();s.close();return state;})()");
   const saved = () => waitFor("document.querySelector('#save-status').textContent === '本機已存'");
   const openSetting = async section => {

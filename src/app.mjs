@@ -28,7 +28,7 @@ import { bestText, cardTargets, reachedTargets, removeTarget, repsOnly, setTarge
 import { strengthModel } from './strength.mjs';
 import { achievementModel, completion, earnedBy, needsNewFormat, sessionGains } from './achievements.mjs';
 import { achievementDialog, achievementTitle, achievementsPage, createClaims, finishScreen } from './achievements-ui.mjs';
-import { bodyDialog, createGrowthMoments, finishGrowth, growthCards, liftsDialog, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
+import { bodyDialog, createGrowthMoments, finishGrowth, growthCards, modeDialog, ranksDialog, unlockDialog } from './home-growth.mjs';
 import { createHistoryChartEditor } from './history-editor.mjs';
 import { openStore, exportJSON, storagePersistence, MAX_BACKUPS } from './storage.mjs';
 import { sameData } from './merge.mjs';
@@ -903,13 +903,10 @@ function trainingDateCaption(date) {
   const caption = `${shortDate(date)} (${new Intl.DateTimeFormat(getLanguage(), { weekday: getLanguage() === 'en' ? 'short' : 'narrow' }).format(new Date(`${date}T12:00:00`))})`;
   return date === localDate() ? t('今天 {date}', { date: caption }) : caption;
 }
-function dayExercises(day) {
-  return day.items.map(item => displayExerciseName(exercise(item.exerciseId))).join(' · ') || t('先在課表加入動作');
-}
 function homeOverview(day) {
-  if (!day.items.length) return esc(dayExercises(day));
-  const names = day.items.slice(0,2).map(item => displayExerciseName(exercise(item.exerciseId)));
-  return esc(t('{names} 等 {count} 個動作',{ names:names.join('、'), count:day.items.length }));
+  if (!day.items.length) return t('先在課表加入動作');
+  const names = day.items.slice(0, 2).map(item => displayExerciseName(exercise(item.exerciseId)));
+  return day.items.length > 2 ? t('{names} 等 {count} 個動作', { names: names.join(t('、')), count: day.items.length }) : names.join(t('、'));
 }
 function sessionExercises(session) {
   const items = new Map((session.plannedItems || []).map(item => [item.id, item.exercise]));
@@ -926,11 +923,11 @@ function loggedSets(session) {
 function resumeHeading(session) {
   return `${shortDate(session.date)} · ${sessionPlanLabel(session)}${sessionDayTitle(session)}`;
 }
-function resumeHero(session) {
+function resumeHero(session, guide) {
   const names = Array.from(sessionExercises(session).values(), move => displayExerciseName(move));
   return `<p class="eyebrow">${t('尚未結束')}</p><h2>${esc(resumeHeading(session))}</h2>
     <p class="muted resume-description">${esc([loggedSets(session), ...names].join(' · '))}</p>
-    <button type="button" class="primary start-training" data-action="open-session" data-id="${esc(session.id)}">${t('繼續訓練')}</button>`;
+    <div class="home-go">${guide}<button type="button" class="primary start-training" data-action="open-session" data-id="${esc(session.id)}">${t('繼續訓練')}</button></div>`;
 }
 function renderTraining() {
   if (activeSession) return renderSession();
@@ -940,21 +937,19 @@ function renderTraining() {
   const [latest, ...older] = state.sessions.filter(session => !session.ended).reverse().sort((a, b) => b.date.localeCompare(a.date));
   const homeDay = days[next - 1];
   const planName = planList(state).length > 1 ? `<p class="eyebrow plan-name">${esc(planLabel())}</p>` : '';
-  const start = `<form id="start-form"><div class="home-when">${datePill(t('訓練日期'), trainingDateCaption(today), today, `name="date" max="${today}"`)}${planName}</div>
-    <div class="home-choices"><h2>${esc(dayTitle(next, homeDay.name))}</h2><label class="picker-pill change-training"><span class="pill-face">⇄ ${t('換訓練日')}</span>
-      <select name="day" aria-label="${t('換訓練日')}">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${esc(dayTitle(day.day, day.name))}</option>`).join('')}</select></label></div>
-    <details class="home-preview"><summary>${homeOverview(homeDay)}</summary><p class="muted home-exercises">${esc(dayExercises(homeDay))}</p></details>
-    <button class="primary start-training" type="submit"><span aria-hidden="true">▷</span> ${t('開始訓練')}</button></form>`;
-  const growth = growthCards(strengthModel(state), today), guide = homeGuide.entry();
-  return `<section class="card hero home-hero">${latest ? resumeHero(latest) : start}</section>
+  const guide = homeGuide.entry();
+  const start = `<form id="start-form">${planName}
+    <div class="home-choices"><label class="picker-pill home-day"><h2>${esc(dayTitle(next, homeDay.name))}</h2>
+      <select name="day" aria-label="${t('換訓練日')}">${days.map(day => `<option value="${day.day}" ${day.day === next ? 'selected' : ''}>${esc(dayTitle(day.day, day.name))}</option>`).join('')}</select></label><span class="home-date">${esc(trainingDateCaption(today))}</span></div>
+    <p class="home-overview">${esc(homeOverview(homeDay))}</p>
+    <div class="home-go">${latest ? '' : guide}<button class="primary start-training" type="submit"><span aria-hidden="true">▷</span> ${t('開始訓練')}</button></div></form>`;
+  return `<section class="card hero home-hero">${latest ? resumeHero(latest, guide) : start}</section>
     ${latest ? `<details class="new-training"><summary>${t('改開新的訓練（{day}）', {day:esc(dayTitle(next, homeDay.name))})}</summary><div class="card hero">${start}</div></details>` : ''}
-    <div class="home-edit">${growth && guide}<button type="button" data-action="go-plan">✎ ${t('編輯這天課表')}</button></div>
     ${older.length ? `<section class="unfinished-sessions"><h2>${t('尚未結束的訓練')}</h2>${older.map(session =>
       `<button type="button" class="card day-card resume-card" data-action="open-session" data-id="${esc(session.id)}">
         <strong>${esc(resumeHeading(session))}</strong><small>${loggedSets(session)}</small><span aria-hidden="true">›</span></button>`
     ).join('')}</section>` : ''}
-    ${growth}
-    ${growth ? '' : guide}`;
+    ${growthCards(strengthModel(state), today)}`;
 }
 const sessionUnits = { reps: '次', steps: '步', seconds: '秒', time: '秒', distance: '公尺' };
 const invalidSessionFields = '[data-actual]:invalid, [data-bodyweight-reference]:invalid, [data-session-field]:invalid';
@@ -2016,25 +2011,13 @@ function showChartPoint(element) {
   const popup = document.querySelector('#chart-point-dialog');
   const kinds = new Set(chart.series.map(line => JSON.stringify([line.mode, line.weightBasis, line.equipmentId])));
   const detail = kinds.size > 1 ? `<p>${esc(t(MODES[series.mode]))} · ${esc(t(weightBasisLabel(point.row.exercise)))}</p>` : '';
-  let metrics = '';
-  if (series.volume) {
-    const points = fullLine(chart, series).points, last = points[points.findIndex(entry => entry.sessionId === point.sessionId) - 1];
-    const change = (key,unit) => {
-      const value = point[key], before = last?.[key];
-      const delta = value != null && before != null ? Number((value-before).toFixed(2)) : null;
-      const pct = delta != null && before !== 0 ? ' ('+Number((100*delta/before).toFixed(2))+'%)' : '';
-      return delta ? (delta>0?'+':'')+delta+' '+unit+pct : '';
-    };
-    const volumeUnit = series.unit+'·'+t('次'), heavier = change('highest',series.unit), more = change('volume',volumeUnit);
-    // 重量已在上方大字，只補和上次的差別。
-    metrics = (point.highest == null ? `<p><b>${t('訓練重量')}</b> ${t('資料不完整')}</p>` : heavier ? `<p>${esc(t('重量比上次 {change}',{change:heavier}))}</p>` : '')
-      +(point.estimate == null ? '' : `<p><b>${t('推估 PR')}</b> ${point.estimate} ${series.unit} <small class="muted">${esc(t('依 {record}', { record: core.formatRow(point.estimateRow, false, t) }))}${point.estimateRow.actual.rpe == null ? ` · ${t('沒填 RPE，當作做到力竭')}` : ''}</small></p>`)
-      +`<p><b>${t('總訓練量')}</b> ${point.volume == null ? t('資料不完整') : point.volume+' '+volumeUnit}${more ? ' · '+more : ''}</p>`
-      +`<p>${t('{count} 組',{count:point.sets ?? point.rows.length})} · ${point.reps} ${t('次')}</p>${point.archived ? `<p class="muted">${t('一年前的紀錄只保留每週摘要')}</p>` : ''}${pointRows(point)}`;
-  }
-  if (!series.volume && point.rows?.length > 1) metrics = pointRows(point);
+  // 只列圖上選的那一種數字和當天每一組，其他數字換圖表內容就看得到。
+  const metric = series.volume ? chartMetrics.get(chart.exerciseId) ?? 'highest' : 'highest', rows = point.rows?.length ? point.rows : [point.row];
+  const result = metric === 'estimate' && point.estimate != null ? `${t('推估 PR')} ${point.estimate} ${t(series.unit)}`
+    : metric === 'volume' ? `${t('總訓練量')} ${point.volume == null ? t('資料不完整') : `${point.volume} ${series.unit}·${t('次')}`}` : core.formatRow(point.row, false, t, point.row.actual.rpe != null);
+  let metrics = point.archived ? `<p class="muted">${t('一年前的紀錄只保留每週摘要')}</p>` : rows.length > 1 || others.length || metric !== 'highest' ? pointRows({ ...point, rows }) : '';
   for (const other of others) metrics += `<p class="hint">${esc(t(weightBasisLabel(other.row.exercise)))}</p>${pointRows({ ...other, rows: other.rows?.length ? other.rows : [other.row] })}`;
-  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(core.formatRow(point.row, false, t))}</p>${metrics}${state.sessions.some(session => session.id === point.sessionId) ? `<button type="button" class="open-point-session" data-action="open-point-session" data-id="${esc(point.sessionId)}">${t('打開這場訓練')}</button>` : ''}<div class="actions between">${point.archived ? '<span></span>' : `<button type="button" class="danger" data-action="ask-delete-point">${t('刪除這筆紀錄')}</button>`}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
+  popup.innerHTML = `<h2 id="chart-point-title">${esc(displayExerciseName(point.row.exercise))}</h2><p class="muted">${esc(formatDate(point.date))}${series.side ? ` · ${series.side === 'left' ? t('左側') : t('右側')}` : ''}${point.isPR ? ' '+prBadge() : ''}</p>${detail}<p class="chart-result">${esc(result)}</p>${metrics}<div class="actions between">${point.archived ? '<span></span>' : `<button type="button" class="danger" data-action="ask-delete-point">${t('刪除這筆紀錄')}</button>`}<button type="button" data-action="close-chart">${t('關閉')}</button></div>`;
   chartPoint = point.archived ? null : { sessionId: point.sessionId, rowIds: [point, ...others].flatMap(entry => entry.rows?.length ? entry.rows : [entry.row]).map(row => row.id), date: point.date, name: displayExerciseName(point.row.exercise) };
   showDialog(popup);
 }
@@ -3658,8 +3641,6 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'achievement') { showGrowthDialog(action, achievementDialog(achievements(), id)); return; }
-    if (action === 'growth-history') { tab = 'history'; render(); scroller.scrollTo(0, 0); return; }
-    if (action === 'growth-lifts') { showGrowthDialog(action, liftsDialog(strengthModel(state))); return; }
     if (action === 'growth-mode') { showGrowthDialog(action, modeDialog()); return; }
     if (action === 'growth-body') { showGrowthDialog(action, bodyDialog(state.profile.sex, strengthModel(state).bodyweight)); return; }
     if (action === 'growth-ranks') { showGrowthDialog(action, ranksDialog(strengthModel(state))); return; }
@@ -3761,7 +3742,6 @@ document.addEventListener('click', async event => {
     if (action === 'ask-delete-point') { askDeletePoint(); return; }
     if (action === 'delete-point') { await deletePoint(); return; }
     if (action === 'close-chart') { document.querySelector('#chart-point-dialog').close(); return; }
-    if (action === 'go-plan') { selectedPlanDay = Number(main.querySelector('#start-form [name=day]')?.value) || core.nextDay(state); tab = 'plan'; render(); askPlanChoice(); }
     if (action === 'choose-plan-exercise') {
       startExerciseList(true);
       render(); scroller.scrollTo(0, 0);
@@ -4036,7 +4016,6 @@ document.addEventListener('click', async event => {
       dialog.querySelector('[name=rack]').select();
     }
     if (action === 'close-dialog' && !dialogBusy()) dialog.close();
-    if (action === 'open-point-session') { document.querySelector('#chart-point-dialog').close(); openSavedSession(id); return; }
     if (action === 'open-session') openSavedSession(id);
     if (action === 'use-previous-all') {
       if (!valid(main, invalidSessionFields)) return;
@@ -4240,10 +4219,8 @@ document.addEventListener('submit', async event => {
       return;
     }
     if (form.id === 'start-form') {
-      // P318：訓練日期最晚是實際今天，直接塞值也擋下。
-      if (String(values.get('date')) > localDate()) throw new Error('訓練日期不能晚於今天。');
       if (askPlanChoice()) return;
-      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), String(values.get('date')), uid('session')); activeSession.rows = fillDropsFromPrevious(activeSession); startedAs = JSON.stringify(activeSession); render(); }
+      weightColumns.clear(); activeSession = core.startSession(state, Number(values.get('day')), localDate(), uid('session')); activeSession.rows = fillDropsFromPrevious(activeSession); startedAs = JSON.stringify(activeSession); render(); }
     if (form.id === 'rack-form') {
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
@@ -4626,17 +4603,10 @@ document.addEventListener('change', async event => {
       selectedPlanDay = Math.min(selectedPlanDay, count); render();
     }
     if (input.form?.id === 'start-form') {
-      const caption = input.closest('.picker-pill')?.querySelector('.pill-caption');
-      if (input.name === 'date' && input.value > localDate()) {
-        input.value = localDate();
-        notify('訓練日期不能晚於今天。', true);
-      }
-      if (input.name === 'date') caption.textContent = trainingDateCaption(input.value);
       if (input.name === 'day') {
         const day = Number(input.value), data = program().days[day - 1];
         input.form.querySelector('h2').textContent = dayTitle(day, data.name);
-        input.form.querySelector('.home-exercises').textContent = dayExercises(data);
-        input.form.querySelector('.home-preview summary').innerHTML = homeOverview(data);
+        input.form.querySelector('.home-overview').textContent = homeOverview(data);
         const newTraining = input.closest('.new-training');
         if (newTraining) newTraining.querySelector('summary').textContent = t('改開新的訓練（{day}）',{day:dayTitle(day, data.name)});
       }

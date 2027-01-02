@@ -33,20 +33,19 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const selected = () => evaluate("Number(document.querySelector('#start-form [name=day]').value)");
     assert.equal(await selected(),3);
     assert.deepEqual(await evaluate("Array.from(document.querySelector('#start-form [name=day]').options, el=>Number(el.value))"),[1,2,3,4]);
-    assert.equal(await evaluate("document.querySelector('.home-preview').open"),false);
-    await click('.home-preview > summary');
-    assert.match(await evaluate("document.querySelector('.home-exercises').textContent"),/硬舉/);
-    await click('.home-preview > summary');
+    assert.equal(await evaluate("document.querySelector('.home-preview, .home-edit, [data-action=go-plan]')"), null);
+    assert.match(await evaluate("document.querySelector('.home-overview').textContent"), /硬舉.* 等 \d 個動作/);
     assert.equal(await evaluate("document.querySelector('.unfinished-sessions')"), null);
     for (const width of [320,390]) {
       await viewport(width);
       const layout = await evaluate(`(() => {
         const form=document.querySelector('#start-form'), card=form.closest('.card').getBoundingClientRect();
-        const items=Array.from(form.querySelectorAll('select,input[type=date],[data-action=go-plan]'), el=>el.getBoundingClientRect());
-        return {fit:scroller.scrollWidth <= innerWidth && items.every(r=>r.left>=card.left && r.right<=card.right+1), top:items.map(r=>r.top+r.height/2)};
+        const items=Array.from(form.querySelectorAll('select,.home-date,[data-action=open-home-guide],.start-training'), el=>el.getBoundingClientRect());
+        return {fit:scroller.scrollWidth <= innerWidth && items.every(r=>r.left>=card.left && r.right<=card.right+1), mid:items.map(r=>Math.round(r.top+r.height/2)), apart:items[0].right<=items[1].left && items[2].right<items[3].left};
       })()`);
       assert.ok(layout.fit, String(width));
-      assert.ok(layout.top[0] !== layout.top[1], '日期在換訓練日上方');
+      const [day, date, guide, go] = layout.mid;
+      assert.ok(layout.apart && Math.abs(day - date) <= 1 && Math.abs(guide - go) <= 1 && day < go, '上列訓練日與日期，下列使用導覽與開始訓練 ' + JSON.stringify(layout));
     }
     await screenshot('v73-home.png');
     await viewport(1365,950); await screenshot('v73-desktop.png'); await viewport(390);
@@ -120,7 +119,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     await click(toggle);
     assert.equal(await evaluate("document.querySelector('.new-training').open"), true);
     assert.equal(await evaluate("Number(document.querySelector('#start-form [name=day]').value)"), nextDay(data));
-    assert.equal(await evaluate("document.querySelector('#start-form [name=date]').value"), await evaluate("new Date().toLocaleDateString('sv-SE')"));
+    assert.equal(await evaluate("document.querySelector('#start-form input')"), null);
     await fill('#start-form [name=day]', '2');
     await fill('#start-form [name=date]', '2026-12-07');
     assert.equal(await textOf(toggle), '改開新的訓練（訓練二）');
@@ -230,49 +229,29 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
         if (pointer === 'touch') await screenshot('p250-save-375.png');
       }
       await click('[data-tab=training]');
-      await evaluate("document.querySelector('#start-form [name=date]').focus()");
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.picker-pill .pill-face')).outlineStyle"), 'none');
+      await evaluate("document.querySelector('#start-form [name=day]').focus()");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.home-day h2')).outlineStyle"), 'none');
       await tabKey();
-      assert.ok(await evaluate("getComputedStyle(document.activeElement.closest('.picker-pill').querySelector('.pill-face')).outlineWidth === '3px'"));
+      await evaluate("document.querySelector('#start-form [name=day]').focus()");
+      assert.ok(await evaluate("getComputedStyle(document.activeElement.closest('.home-day').querySelector('h2')).outlineWidth === '3px'"));
     } finally {
       await send('Emulation.setTouchEmulationEnabled', { enabled:false });
       await viewport(390);
       await reload(original);
     }
   });
-  // 有成長卡時，使用導覽排在「編輯這天課表」同一列。
-  async function checkEntryInRow() {
+  // 使用導覽固定在首頁最上面的面板，和開始訓練（或繼續訓練）同一列。
+  async function checkEntryLayout() {
     await bottom(); await bottom(); // 換語言時導覽列高度晚一格更新，第二次才是真的底。
-    assert.ok(await evaluate("document.querySelector('.growth-card:last-child').getBoundingClientRect().bottom <= document.querySelector('.bottom-nav').getBoundingClientRect().top"), '捲到底看得到最後一張卡');
+    assert.ok(await evaluate("document.querySelector('#main > :last-child').getBoundingClientRect().bottom <= document.querySelector('.bottom-nav').getBoundingClientRect().top"), '捲到底看得到最後一張卡');
     const row = await evaluate(`(async () => {
-      const entry = document.querySelector('.home-edit [data-action=open-home-guide]'), edit = document.querySelector('.home-edit [data-action=go-plan]');
+      const entry = document.querySelector('.home-hero [data-action=open-home-guide]'), go = document.querySelector('.home-hero .start-training');
       entry.scrollIntoView({ block:'center' }); await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const hit = el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)); };
-      const a = entry.getBoundingClientRect(), b = edit.getBoundingClientRect(), hero = document.querySelector('.home-hero').getBoundingClientRect();
-      return { height:a.height, inset:a.left-hero.left, apart:b.left-a.right, level:Math.abs(a.top+a.height/2-b.top-b.height/2), singleLine:entry.scrollWidth===entry.clientWidth, reachable:[entry,edit].every(hit), fits:scroller.scrollWidth===innerWidth };
+      const a = entry.getBoundingClientRect(), b = go.getBoundingClientRect();
+      return { only:document.querySelectorAll('[data-action=open-home-guide]').length, height:a.height, apart:b.left-a.right, level:Math.abs(a.top+a.height/2-b.top-b.height/2), singleLine:entry.scrollWidth<=entry.clientWidth, reachable:[entry,go].every(hit), fits:scroller.scrollWidth===innerWidth };
     })()`);
-    assert.ok(row.height === 40 && Math.abs(row.inset)<1 && row.apart>=0 && row.level<=1 && row.singleLine && row.reachable && row.fits, JSON.stringify(row));
-  }
-  async function checkEntryLayout() {
-    if (await evaluate("!!document.querySelector('.home-growth')")) return checkEntryInRow();
-    await bottom();
-    const geometry = await evaluate(`(() => {
-      const entry = document.querySelector('[data-action=open-home-guide]'), nav = document.querySelector('.bottom-nav');
-      const last = [...document.querySelectorAll('#main .home-hero, #main .day-card')].at(-1);
-      const card = last.getBoundingClientRect(), b = entry.getBoundingClientRect();
-      const hit = el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)); };
-      const css = getComputedStyle(entry);
-      return { height:b.height, above:b.top-card.bottom, below:nav.getBoundingClientRect().top-b.bottom,
-        inset:b.left-document.querySelector('.home-hero').getBoundingClientRect().left,
-        font:css.fontSize, background:css.backgroundColor, singleLine:entry.scrollWidth===entry.clientWidth && css.whiteSpace==='nowrap',
-        reachable:[last,entry,...nav.querySelectorAll('button')].every(hit), fits:scroller.scrollWidth===innerWidth };
-    })()`);
-    assert.equal(geometry.height, 40);
-    assert.equal(geometry.font, '16px');
-    assert.equal(geometry.background, 'rgb(255, 255, 255)');
-    assert.ok(geometry.above >= 0 && Math.abs(geometry.below-10)<1 && Math.abs(geometry.inset)<1 &&
-      geometry.reachable && geometry.fits && geometry.singleLine, JSON.stringify(geometry));
-    return geometry;
+    assert.ok(row.only === 1 && row.height >= 44 && row.apart >= 8 && row.level <= 1 && row.singleLine && row.reachable && row.fits, JSON.stringify(row));
   }
   function unfinishedHome() {
     let data = createState('2026-12-01');
@@ -293,15 +272,14 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     }
     await evaluate("import('./src/i18n.mjs').then(m=>m.setLanguage('zh-Hant'))");
   }
-  await check('使用導覽：還沒有成長卡時固定在導覽列上方 10 px，有成長卡時和編輯課表同一列，都不擋其他按鈕', async () => {
+  await check('使用導覽在最上面的面板，和開始訓練或繼續訓練同一列', async () => {
     const original = await readState();
     for (const [hasSessions, data] of [[false,createState('2026-12-01')],[true,unfinishedHome()]]) {
       await reload(data);
       for (const [w,h] of [[320,568],[375,667],[390,844]]) {
         await viewport(w,h);
         assert.equal(await textOf(entry), '使用導覽');
-        const layout = await checkEntryLayout();
-        assert.equal(Boolean(layout), !hasSessions, '有成長卡才換位置');
+        await checkEntryLayout();
         if (hasSessions) await screenshot('guide-entry-'+w+'.png');
       }
     }
@@ -388,7 +366,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     assert.equal(await rest(), originalRest);
     await send('Emulation.setTouchEmulationEnabled', { enabled:false });
     await viewport(1365,950); await click(entry); await stepIs(1); await guideSettled();
-    assert.ok(await evaluate("Math.abs(document.querySelector('#home-guide').getBoundingClientRect().left-document.querySelector('.home-guide-entry').getBoundingClientRect().left)<1"));
+    assert.ok(await evaluate("Math.abs(document.querySelector('#home-guide').getBoundingClientRect().left-document.querySelector('.home-hero').getBoundingClientRect().left)<1"));
     for (const [key,code] of [['ArrowRight',39],['ArrowLeft',37],['Escape',27]]) {
       await send('Input.dispatchKeyEvent', {type:'keyDown',key,windowsVirtualKeyCode:code});
       await send('Input.dispatchKeyEvent', {type:'keyUp',key,windowsVirtualKeyCode:code});
@@ -403,7 +381,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const original = await readState();
     await reload(createState('2026-12-01'));
     const pages = [
-      ['training', ['.home-hero', '.home-edit']],
+      ['training', ['.home-hero']],
       ['plan', ['.plan-page', '.plan-item']],
       ['history', ['.history-chart-tools', '.history-charts']],
       ['achievements', ['.achievements', '.achievement-list']],
@@ -424,8 +402,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
           await expectEdges(selector, [contentInset, available - contentInset], label);
         }
         const guide = await edges(entry);
-        if (tab === 'training') assert.equal(guide[0][0], contentInset, label);
-        else assert.equal(guide.length, 0, label);
+        assert.equal(guide.length, tab === 'training' ? 1 : 0, label);
         await expectEdges('.bottom-nav', [navInset, available - navInset], label);
         assert.deepEqual(await edges('.bottom-nav button'), tabs, label);
         if (tab === 'history' || tab === 'profile') await screenshot(`${tab}-aligned-${width}.png`);
@@ -524,7 +501,7 @@ export async function checkRedesignedHome({ check, evaluate, send, waitFor, clic
     const setLanguage = code => evaluate(`import('./src/i18n.mjs').then(m=>m.setLanguage(${JSON.stringify(code)}))`);
     for (const [language, finish] of [['en','Get started'], ['ja','使ってみる']]) {
       await setLanguage(language); await bottom();
-      assert.ok(await evaluate("document.querySelector('#rest-bar').getBoundingClientRect().bottom <= document.querySelector('[data-action=open-home-guide]').getBoundingClientRect().top"));
+      assert.ok(await evaluate("document.querySelector('[data-action=open-home-guide]').getBoundingClientRect().bottom <= document.querySelector('#rest-bar').getBoundingClientRect().top"));
       await click(entry); await stepIs(1);
       for (let number = 1; number <= 8; number++) {
         await stepIs(number); await expectGuidePage(number, language);

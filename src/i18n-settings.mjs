@@ -125,6 +125,5 @@ export const settingsStrings = {
   '{count} 次訓練': ['Workouts: {count}', 'トレーニング {count} 回'],
   '用「{name}」取代目前的資料？目前的資料會先自動備份。': ['Replace your current data with “{name}”? Your current data is backed up first.', '現在のデータを「{name}」で置き換えますか？現在のデータは先に自動で保存されます。'],
   '瀏覽器空間不足時可能清除這台的資料，建議登入雲端同步或定期下載備份檔。': ['The browser may clear this device’s data when space runs low. Turn on cloud sync or download backups regularly.', '空き容量が足りないと、ブラウザーがこの端末のデータを消すことがあります。クラウド同期か、定期的なバックアップをおすすめします。'],
-  '打開這場訓練': ['Open this workout', 'このトレーニングを開く'],
   '放棄修改': ['Discard', '変更を破棄'],
 };

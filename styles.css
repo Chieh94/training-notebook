@@ -442,7 +442,7 @@ html, body { height: 100%; overflow: hidden; }
 input[type=date], select { min-width: 0; max-width: 100%; }
 .home-hero { overflow-wrap: anywhere; }
 #main .home-hero h2 { margin: 0; font-size: var(--page-title-size); font-weight: 800; }
-.home-exercises, .resume-description { margin: 3px 0 11px; }
+.resume-description { margin: 3px 0 11px; }
 .new-training { margin-top: 8px; }
 .new-training > summary {
   display: grid; place-items: center; min-height: 44px; padding: 8px 12px;
@@ -450,7 +450,6 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 }
 .new-training > summary::-webkit-details-marker { display: none; }
 .new-training[open] > summary { margin-bottom: 10px; }
-.home-choices { flex-wrap: wrap; gap: 0 6px; }
 .picker-pill, .edit-day-pill {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   min-height: 44px; min-width: 44px; max-width: 100%; font-size: var(--secondary-size);
@@ -468,9 +467,8 @@ input[type=date], select { min-width: 0; max-width: 100%; }
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; appearance: none; cursor: pointer;
 }
 .picker-pill input[type=date]::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
-:where(.keyboard-focus) .picker-pill:has(:focus-visible) .pill-face { outline: 3px solid #9f6a24; outline-offset: 2px; }
+:where(.keyboard-focus) .picker-pill:has(:focus-visible) :is(.pill-face, h2) { outline: 3px solid #9f6a24; outline-offset: 2px; }
 .home-hero .pill-face { border-color: transparent; background: #ffffff1c; color: white; }
-:lang(ja) .home-choices :is(.pill-face, .edit-day-pill span) { gap: 4px; padding-inline: 7px; }
 .edit-day-pill, .edit-day-pill:hover { margin-inline-start: auto; padding: 0; border: 0; background: transparent; }
 .edit-day-pill span { color: var(--green); }
 .start-training { width: 100%; margin-top: 4px; }
@@ -499,30 +497,10 @@ input[type=date], select { min-width: 0; max-width: 100%; }
 .google-button svg { flex: none; width: 20px; height: 20px; }
 @media (max-width: 359px) { .google-button .wide-label { display: none; } .google-button .short-label { display: inline; } }
 @media (max-width: 480px) { :is(:lang(en), :lang(ja)) .google-button .wide-label { display: none; } :is(:lang(en), :lang(ja)) .google-button .short-label { display: inline; } }
-.home-guide-entry {
-  position: sticky; z-index: 5; width: fit-content; margin-bottom: -12px; padding-top: 30px; pointer-events: none;
-  bottom: calc(var(--nav-height, 70px) + 10px);
-}
-.app-shell:has(#main > .home-guide-entry) #rest-bar {
-  bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 70px) + 56px);
-}
-/* 倒數疊在圖解膠囊上方，最後一張卡要捲得到倒數之上。 */
-html:not(.training-keyboard) body:has(#rest-bar:not([hidden])) .app-page:has(#main > .home-guide-entry) { padding-bottom: calc(var(--nav-height, 70px) + 16px); }
-body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
-  padding-top: calc(var(--rest-height, 128px) + 30px);
-  bottom: calc(var(--viewport-bottom, 0px) + var(--nav-height, 70px) + 10px);
-}
-.home-guide-entry button {
-  pointer-events: auto;
-  min-height: 40px; padding: 6px 14px; border: 1px solid #728b79; border-radius: 999px;
-  font-size: 16px; line-height: 20px; white-space: nowrap; color: var(--green); background: #fff;
-  box-shadow: 0 2px 8px #183b2c24;
-}
-.home-guide-entry button:hover { background: var(--pale); }
-/* 有成長卡時，使用導覽排在「編輯這天課表」同一列，不浮在卡片上。 */
-.home-edit .home-guide-entry { position: static; margin: 0 auto 0 0; padding: 0; }
-#main .home-edit .home-guide-entry button { padding-inline: 15px; border: 1px solid #b9c8bb; background: var(--card); font-size: inherit; box-shadow: 0 1px 3px #183b2c1f; font-weight: 650; }
-#main .home-edit .home-guide-entry button:hover { background: var(--pale); }
+.home-go { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.home-go .start-training { flex: 1; width: auto; margin: 0; }
+#main .home-guide-entry { flex: none; border: 1px solid #ffffff55; background: transparent; color: #fff; white-space: nowrap; }
+#main .home-guide-entry:hover { background: #ffffff1c; }
 /* 使用導覽：手機滿版，電腦是左下角的視窗。畫面示範只用 guide-* 樣式，不受真正頁面的版面影響。 */
 #home-guide {
   --guide-surface: var(--pale); --guide-ink: var(--ink); --guide-soft: var(--muted);
@@ -740,7 +718,6 @@ body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
 .file-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 :where(.keyboard-focus) .file-button:has(:focus-visible) { outline: 3px solid #9f6a24; outline-offset: 3px; }
 #backup-list { margin-top: 12px; }
-.open-point-session { width: 100%; margin-top: 12px; }
 .setting-row.update-check > span:first-child { color: var(--ink); font-size: inherit; }
 .setting-row.update-check > .setting-detail { font-size: inherit; }
 
@@ -752,7 +729,7 @@ body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
 .app-page:has(.home-hero, .plan-page) { min-height: 100%; display: flex; flex-direction: column; }
 #main:has(> .home-hero, > .plan-page), #main > .plan-page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 #main > .plan-page { width: 100%; }
-#main > .plan-page > .plan-save, #main > .home-guide-entry { margin-top: auto; }
+#main > .plan-page > .plan-save { margin-top: auto; }
 .app-shell:has(.plan-page) .bottom-nav { background-color: var(--card); }
 .plan-page { margin: 0 auto; max-width: var(--workout-content-width); padding-bottom: 112px; }
 .plan-day-row, .plan-item-heading, .plan-set-actions {
@@ -948,19 +925,18 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .compact-page-heading #page-title { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); }
 .compact-page-heading { justify-content:flex-end; }
 #start-form { display:grid; gap:0; }
-.home-when { display:flex; align-items:center; gap:0 12px; margin-block:-8px -4px; }
-.home-when .plan-name { min-width:0; margin:0 0 0 auto; text-align:end; letter-spacing:.04em; }
-.home-when .picker-pill { flex:none; }
-#start-form .home-when .pill-face { background:transparent; padding-inline:0; }
-.home-choices { display:flex; justify-content:space-between; align-items:center; margin:0; }
-.home-choices .change-training .pill-face { background:#ffffff22; color:#fff; }
-.home-preview { color:#dfebde; }
-.home-preview summary { display:flex; justify-content:space-between; gap:12px; align-items:center; min-height:40px; cursor:pointer; }
-.home-preview summary::after { content:'⌄'; }
-.home-preview p { margin:0 0 8px; }
-.home-edit { display:flex; align-items:center; justify-content:flex-end; }
-.home-edit:has(.home-guide-entry) { margin-block:2px 3px; }
-.home-edit button,.new-training summary { color:var(--green); background:transparent; border:0; }
+.home-choices { display:flex; justify-content:space-between; align-items:center; gap:0 12px; margin:-8px 0 0; }
+.home-choices .home-day { flex:0 1 auto; max-width:none; min-width:44px; gap:10px; }
+.home-day::after { content:''; flex:none; width:8px; height:8px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-3px) rotate(45deg); }
+#start-form .plan-name { margin:0 0 4px; letter-spacing:.04em; }
+.home-overview { margin:0; color:#dfebde; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.home-date { flex:none; color:#dfebde; font-size:var(--secondary-size); }
+/* 日文最長，窄螢幕縮小字級與按鈕左右留白，仍維持一列。 */
+@media (max-width: 359px) {
+  :lang(ja) #main .home-choices h2 { font-size: 1.1rem; }
+  :lang(ja) .home-go button { padding-inline: 8px; font-size: .82rem; white-space: nowrap; }
+}
+.new-training summary { color:var(--green); background:transparent; border:0; }
 .home-hero { margin-bottom:0; }
 .new-training summary { text-align:end; cursor:pointer; padding:.6em 0; }
 .plan-day-row { display:grid; grid-template-columns:minmax(0,1fr); justify-content:stretch; justify-items:stretch; gap:5px; }
@@ -1087,9 +1063,9 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 
 /* R12：只放大點得到的範圍，外觀與版面不變；相鄰控制項的範圍不重疊。 */
 .session-tools button, .rest-pills .rest-setting, .set-columns button, .session-row .set-number, .session-row .field, .session-row .remove-extra,
-.plan-menu > summary, .plan-grid [data-action=remove-set], .plan-grid .field, .home-preview summary, [data-action=open-home-guide] { position: relative; }
+.plan-menu > summary, .plan-grid [data-action=remove-set], .plan-grid .field { position: relative; }
 .session-tools button::before, .session-title .rest-setting::before, .set-columns button::before, .session-row .set-number::before, .session-row .field::before, .session-row .remove-extra::before,
-.plan-menu > summary::before, .plan-grid [data-action=remove-set]::before, .plan-grid .field::before, .home-preview summary::before, [data-action=open-home-guide]::before { content: ""; position: absolute; }
+.plan-menu > summary::before, .plan-grid [data-action=remove-set]::before, .plan-grid .field::before { content: ""; position: absolute; }
 .session-tools button::before { inset: -5px; }
 .session-title .rest-setting { overflow: visible; }
 .session-title .rest-setting::before { inset: -8px -1px; }
@@ -1101,7 +1077,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .plan-menu > summary::before { inset: -4px -12px -4px -4px; }
 .plan-grid [data-action=remove-set]::before { inset: -2px -8px -2px -2px; }
 .plan-grid .field::before { inset: -2px 0; }
-.home-preview summary::before, [data-action=open-home-guide]::before { inset: -3px 0; }
 
 .difference-list { list-style: none; margin: 0 0 12px; padding: 0; }
 .difference-list li { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 25%, transparent); }
@@ -1263,14 +1238,10 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-pill::after { content: ''; position: absolute; inset: -8px 0; }
 .growth-value { margin-left: auto; font-size: 1.5rem; font-weight: 800; line-height: 1.2; white-space: nowrap; }
 .growth-value small { margin-left: 3px; font-size: .85rem; font-weight: 600; }
-.growth-chart, .growth-rank { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
-.growth-chart:hover, .growth-rank:hover { background: transparent; }
-.growth-chart svg, .growth-grid, .barbell { display: block; width: 100%; }
+.growth-rank { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
 .home-growth text { font-size: 12px; fill: var(--muted); }
-.growth-area { fill: var(--accent); opacity: .45; }
-.growth-line { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; }
-.growth-axis { stroke: var(--line); }
-.growth-dot { fill: var(--green); stroke: var(--card); stroke-width: 2; }
+.growth-rank:hover { background: transparent; }
+.growth-grid, .barbell { display: block; width: 100%; }
 .growth-part { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .growth-row { justify-content: space-between; align-items: baseline; }
 .growth-row > span { color: var(--muted); font-size: .88rem; }
@@ -1285,14 +1256,14 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-quests strong { display: block; margin-bottom: 4px; font-size: .86rem; font-weight: 600; line-height: 1.2; }
 .growth-quests span { color: var(--muted); font-size: .86rem; white-space: nowrap; }
 .growth-quests b { color: var(--ink); }
-.growth-part > .wide-button { width: 100%; margin-top: 12px; }
+.growth-part .wide-button { width: 100%; margin-top: 12px; }
 .growth-own { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
 .growth-badge { display: grid; place-items: center; min-width: 50px; height: 50px; padding: 0 6px; border-radius: 25px; background: var(--gold); color: #2b2208; box-shadow: inset 0 0 0 4px #ffffff55; }
 .growth-lifts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
 .growth-lifts span { color: var(--muted); font-size: .8rem; text-align: center; }
 .growth-lifts .done { color: var(--ink); font-weight: 700; }
 .growth-lifts .growth-bar { margin-bottom: 4px; }
-.growth-rank { display: grid; grid-template-columns: minmax(80px, 34%) minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; border-top: 1px solid var(--line); padding-top: 8px; }
+.growth-rank { display: grid; grid-template-columns: minmax(80px, 34%) minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; margin-top: 6px; }
 .growth-rank-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
 .growth-rank-name strong { font-size: 1.2rem; }
 .growth-rank-name small { flex-basis: 100%; color: var(--muted); font-size: .86rem; }
@@ -1304,12 +1275,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .growth-next rect { fill: var(--step); }
 .growth-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: .82rem; }
 .growth-ends i { color: #d9a520; font-style: normal; }
-.growth-lift-records { margin: 0; padding: 0; list-style: none; }
-.growth-lift-records li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.growth-lift-records li:last-child { padding-bottom: 0; border: 0; }
-.growth-lift-records li > small { color: var(--muted); }
-.growth-lift-records b { grid-column: 3; font-size: 1.35rem; white-space: nowrap; }
-.growth-lift-records b small { margin-left: 3px; font-size: .82rem; font-weight: 600; }
 .barbell .bar { fill: #9aa59d; }
 .barbell .collar { fill: #7f8b83; }
 .barbell .plate { stroke: #00000030; }
@@ -1426,8 +1391,7 @@ html[data-theme=dark] { color-scheme: dark; --ink: #eef2ee; --muted: #a3ada6; --
 :where(html[data-theme=dark]) .hero .muted, :where(html[data-theme=dark]) .hero .eyebrow {color:#b4c8ba}
 :where(html[data-theme=dark]) .home-hero .pill-face {background:#ffffff1a;color:#f1f6f1}
 :where(html[data-theme=dark]) .new-training>summary {border-color:#3b473f}
-:where(html[data-theme=dark]) .session-toolbar, :where(html[data-theme=dark]) .home-guide-entry button, :where(html[data-theme=dark]) .exercise-button, :where(html[data-theme=dark]) .field input, :where(html[data-theme=dark]) .field select, :where(html[data-theme=dark]) .field textarea, :where(html[data-theme=dark]) textarea.export, :where(html[data-theme=dark]) .setting-field input, :where(html[data-theme=dark]) .setting-field select, :where(html[data-theme=dark]) .plate-line input, :where(html[data-theme=dark]) #plan-reply, :where(html[data-theme=dark]) .skip-link {background:#141715;border-color:var(--line);color:var(--ink)}
-:where(html[data-theme=dark]) .home-guide-entry button {color:var(--green);border-color:#3b473f;box-shadow:none}
+:where(html[data-theme=dark]) .session-toolbar, :where(html[data-theme=dark]) .exercise-button, :where(html[data-theme=dark]) .field input, :where(html[data-theme=dark]) .field select, :where(html[data-theme=dark]) .field textarea, :where(html[data-theme=dark]) textarea.export, :where(html[data-theme=dark]) .setting-field input, :where(html[data-theme=dark]) .setting-field select, :where(html[data-theme=dark]) .plate-line input, :where(html[data-theme=dark]) #plan-reply, :where(html[data-theme=dark]) .skip-link {background:#141715;border-color:var(--line);color:var(--ink)}
 :where(html[data-theme=dark]) .bottom-nav {background:#0b0d0cf5;box-shadow:none}
 :where(html[data-theme=dark]) .app-shell:has(.plan-page) .bottom-nav {background-color:#0b0d0c}
 :where(html[data-theme=dark]) .session-tools button, :where(html[data-theme=dark]) .plate-toggle, :where(html[data-theme=dark]) .rest-setting {background:#1c211e}
@@ -1473,7 +1437,6 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 :where(html[data-theme=dark]) .growth-legend i.trained {background:#4f8a61}
 :where(html[data-theme=dark]) .growth-grid .pr {fill:#c4f2cb}
 :where(html[data-theme=dark]) .growth-legend i.pr {background:#c4f2cb}
-:where(html[data-theme=dark]) #main .home-edit .home-guide-entry button {background:var(--pale);border-color:#4a5a4f;box-shadow:none}
 :where(html[data-theme=dark]) .chart-right .chart-point:hover .chart-dot, :where(html[data-theme=dark]) .chart-right .chart-point:focus-visible .chart-dot {fill:#e0a876}
 :where(html[data-theme=dark]) .google-button, :where(html[data-theme=dark]) .google-button:hover {background:#131314;border-color:#8e918f;color:#e3e3e3}
 

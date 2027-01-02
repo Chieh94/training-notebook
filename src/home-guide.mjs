@@ -130,8 +130,8 @@ export function createHomeGuide(dialog, onFinish = () => {}) {
   let step = 0, shown = cards, platform = 'iphone', swipe;
 
   function entry() {
-    return `<div class="home-guide-entry"><button type="button" data-action="open-home-guide" data-completed="${completed}"
-      aria-haspopup="dialog" aria-controls="home-guide">${t('使用導覽')}</button></div>`;
+    return `<button type="button" class="home-guide-entry" data-action="open-home-guide" data-completed="${completed}"
+      aria-haspopup="dialog" aria-controls="home-guide">${t('使用導覽')}</button>`;
   }
   function updateEntry() {
     const button = document.querySelector('[data-action="open-home-guide"]');

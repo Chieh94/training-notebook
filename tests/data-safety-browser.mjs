@@ -43,17 +43,10 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
     await evaluate("import('./src/app.mjs').then(app => app.whenIdle())");
   };
 
-  await check('P318 訓練日期選不到未來，直接塞值也擋下且資料不變；過去日期仍可補登', () => fresh(async () => {
-    const state = trainedState(20, 20);
-    await load(state);
-    const future = addDays(today, 365);
-    assert.equal(await evaluate("document.querySelector('#start-form [name=date]').max"), today);
-    await fill('#start-form [name=date]', future);
-    assert.equal(await evaluate("document.querySelector('#start-form [name=date]').value"), today, '選未來日期會回到今天');
-    assert.equal(await notice(), '訓練日期不能晚於今天。');
-    await evaluate(`(()=>{const input=document.querySelector('#start-form [name=date]');input.removeAttribute('max');input.value='${future}';document.querySelector('#start-form').requestSubmit()})()`);
-    await waitFor("!document.querySelector('.session-toolbar')");
-    assert.deepEqual((await readState()).sessions, state.sessions);
+  await check('訓練日期一律是今天，畫面上不能選；放到隔天才按開始也用當天', () => fresh(async () => {
+    await load(trainedState(20, 20));
+    assert.equal(await evaluate("document.querySelector('#start-form input')"), null);
+    assert.match(await evaluate("document.querySelector('.home-date').textContent"), /^今天 \d+\/\d+ \([日一二三四五六]\)$/);
     await evaluate("window.answer=false");
     await startAndConfirm(addDays(today, -3));
     assert.equal((await readState()).sessions.at(-1).date, addDays(today, -3));
@@ -136,7 +129,7 @@ export async function checkArchiveSafety({ check, fresh, evaluate, send, click, 
     await send('Page.reload');
     await waitFor("document.querySelector('#start-form')");
     await evaluate("window.asked=[];window.confirm=message=>{window.asked.push(message);return false}");
-    await startAndConfirm(await evaluate("document.querySelector('#start-form [name=date]').value"));
+    await startAndConfirm(await evaluate("new Date().toLocaleDateString('sv-SE')"));
     await waitFor('window.asked.length === 1');
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     const after = await readState();
