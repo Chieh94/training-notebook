@@ -107,7 +107,9 @@ function upgradePath({ view, rank, level, levelPart, value }) {
     const art = !own && (state === 'now' || state === 'next');
     return `<li class="${state}"${state === 'now' ? ' aria-current="step"' : ''}>${line}<i${art ? ' class="art"' : ''}>${locked ? LOCK : state === 'passed' ? CHECK : art ? rankIcon(style, place) : ''}</i><span${locked || own ? '' : chinese(style)}>${name}</span>${gap}</li>`;
   }).join('');
-  return `<ol class="growth-path" aria-label="${t('升級路線')}">${nodes}</ol>`;
+  // 有段位時整條路線也點得開段位表。
+  const open = rank ? `<button type="button" class="growth-open" data-action="growth-ranks" aria-label="${t('升級路線')}"></button>` : '';
+  return `<div class="growth-route">${open}<ol class="growth-path" aria-label="${t('升級路線')}">${nodes}</ol></div>`;
 }
 
 const sexLabel = ({ rank }) => rank ? t('{sex}・{weight} kg', { sex: t(SEXES[rank.sex]), weight: rank.bodyweight }) : t('性別與體重');

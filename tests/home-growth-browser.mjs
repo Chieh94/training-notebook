@@ -21,7 +21,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
   const machines = async load => liftState(await ago([9, 7, 5, 3].map((days, index) => [days, { 機械坐姿推胸: [load + index, 9], 滑輪下拉: [load + index, 9], 高腳杯深蹲: [45 + load + index, 9, 'lb'] }])));
   const barbell = async (squat, extra = {}) => ({ ...liftState(await ago([[9, { 低背槓深蹲: [140, 1], 槓鈴臥推: [90, 1], 硬舉: [190, 1] }], [2, { 低背槓深蹲: [squat, 1], 槓鈴臥推: [90, 1], 硬舉: [190, 1] }]])), ...extra });
 
-  const clipped = root => evaluate(`[...document.querySelectorAll('${root} :is(h2, button, span, strong, div, li, p)')].filter(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth && !node.matches('.growth-path li') && getComputedStyle(node).display !== 'inline').map(node => node.className || node.innerText)`);
+  const clipped = root => evaluate(`[...document.querySelectorAll('${root} :is(h2, button, span, strong, div, li, p)')].filter(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth && !node.matches('.growth-route, .growth-path li') && getComputedStyle(node).display !== 'inline').map(node => node.className || node.innerText)`);
 
   // 升級路線的連線與公斤數本來就會超出自己那一格，改查字有沒有互相蓋住或超出卡片。
   const pathOverlaps = () => evaluate(`(() => { const names = [...document.querySelectorAll('.growth-path :is(span, small)')].filter(node => node.offsetWidth).map(node => { const range = document.createRange(); range.selectNodeContents(node); return [node.textContent, range.getBoundingClientRect()]; });
@@ -91,6 +91,10 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     assert.equal(await count('.growth-stats > div'), 3);
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.growth-path li')].map(node => node.className)"), ['passed', 'passed', 'now', 'next', 'locked']);
     assert.doesNotMatch(await text('.home-growth'), /三大項總和/);
+    // 名稱那一塊與最下面的路線都點得開；路線實際點在目前位置的圖示上。
+    assert.equal(await evaluate("(() => { const box = document.querySelector('.growth-path .now i').getBoundingClientRect(); return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2).dataset.action; })()"), 'growth-ranks');
+    await click('.growth-route .growth-open'); assert.equal(await count('.growth-ranks li'), 5);
+    await click('[data-action=close-dialog]'); await closed();
     await click('.growth-open');
     assert.equal(await count('.growth-ranks li'), 5);
     assert.match(await text('.growth-ranks .current'), /高階/);
@@ -289,7 +293,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
     await click('.growth-open'); await choose('standard'); await click('[data-action=close-dialog]'); await closed();
     assert.equal(await count('.growth-rank .barbell'), 1); assert.equal(await count('.growth-stars .lit'), 4);
     await open(await at(800, 'cultivation'));
-    assert.match(await text('.growth-rank'), /苦修不輟[^]*EXP MAX[^]*學無止境$/); await screenshot('style-full.png');
+    assert.match(await text('.growth-rank'), /逆天改命[^]*EXP MAX[^]*學無止境$/); await screenshot('style-full.png');
     await click('.growth-open'); assert.equal((await text('.growth-ranks')).match(/圓滿大成/g).length, 8, '全部練滿'); await screenshot('style-full-table.png'); await click('[data-action=close-dialog]'); await closed();
     for (const style of ['cultivation', 'body']) {
       const mark = { owner: null, ladder: { place: 30, sex: 'male', value: 505 } };
@@ -300,7 +304,7 @@ export async function checkHomeGrowth({ check, fresh, evaluate, send, click, fil
       await narrow(async lang => {
         await pageFits(`${style} ${lang}`); assert.deepEqual(await clipped('.home-growth'), [], `${style} ${lang}`);
         assert.deepEqual(await pathOverlaps(), [], `${style} ${lang}`);
-        assert.match(await text('.growth-rank'), style === 'body' ? /淬骨鍛肌[^]*叩闕\s*抱樸$/ : /苦修不輟[^]*玉璞\s*渡劫$/, `${lang} 名稱維持中文`);
+        assert.match(await text('.growth-rank'), style === 'body' ? /淬骨鍛肌[^]*叩闕\s*抱樸$/ : /逆天改命[^]*玉璞\s*渡劫$/, `${lang} 名稱維持中文`);
         await screenshot(`style-${style}-home-${lang}.png`);
         await click('.growth-open'); await click('.growth-ranks .current summary'); assert.deepEqual(await clipped('#exercise-dialog'), [], `${style} ${lang}`);
         assert.ok(await evaluate("[...document.querySelectorAll('.growth-ranks details[open] b, .growth-ranks .current small')].every(node => node.getBoundingClientRect().right <= (node.closest('strong') ?? node).nextElementSibling.getBoundingClientRect().left)"), `小境界不蓋到重量 ${style} ${lang}`);

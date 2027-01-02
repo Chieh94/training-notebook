@@ -1246,6 +1246,9 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .home-growth text { font-size: 12px; fill: var(--muted); }
 .barbell { display: block; width: 100%; }
 .growth-part { display: flex; flex: .5 0 auto; flex-direction: column; justify-content: space-between; gap: var(--home-gap); margin-bottom: var(--home-gap); }
+/* 點擊範圍往外多一點，貼到卡片左右兩側。 */
+.growth-route { position: relative; }
+.growth-route .growth-open { inset: -8px -12px; }
 /* 升級路線：--node 是目前位置的直徑，其他節點較小；連線畫在節點下面。 */
 .growth-path { --node: clamp(40px, calc(13 * var(--vw)), 56px); --done: #4f8a5d; isolation: isolate; display: flex; margin: 0; padding: 0; list-style: none; text-align: center; }
 .growth-path li { position: relative; display: grid; flex: 1 1 0; grid-template-rows: var(--node) auto auto; row-gap: 3px; place-items: center; align-content: start; min-width: 0; color: var(--muted); font-size: .84rem; line-height: 1.25; }
