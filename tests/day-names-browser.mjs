@@ -13,7 +13,7 @@ export async function checkDayNames({ check, fresh, evaluate, send, click, fill,
     await load(trainedState(0, 3));
     await tab('plan'); await click('.day-tabs [data-day="1"]');
     assert.deepEqual((await evaluate("[...document.querySelectorAll('.plan-tools > div button')].map(button => button.textContent)")).filter(name => name !== '歷史紀錄'),
-      ['變更訓練日名稱', '複製本週課表', '全域升降重規則', '放棄未儲存的修改']);
+      ['變更訓練日名稱', '全域升降重規則', '匯出與匯入 ›', '放棄未儲存的修改']);
     await openEditor();
     assert.equal(await count('dialog[open]'), 0);
     assert.equal(await evaluate("document.activeElement.matches('#day-name-form input')"), true);

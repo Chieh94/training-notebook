@@ -4,7 +4,7 @@ import { pageHelpers, reportHelpers, featureFormat } from './browser-helpers.mjs
 import { trainedState } from './data-safety-browser.mjs';
 
 export async function checkFiveFeatures({ check, fresh, evaluate, send, click, fill, waitFor, readState, screenshot }) {
-  const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
+  const { openExports, copyPlan, exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const page = pageHelpers({ evaluate, send, click, waitFor });
   const { reload, load, tab, idle, text, width, moved, pick } = page;
   const start = async () => {
@@ -117,8 +117,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await load(state);
     const [card, removed] = plan(state)[0].items, name = item => state.exercises.find(move => move.id === item.exerciseId).name;
     assert.match(await exportReport(), /## 回覆方式[^]*【課表修改】[^]*【結束】\n$/);
-    await click('[data-action=copy-plan]');
-    await waitFor("/【結束】\\n$/.test(document.querySelector('#plan-markdown').value)");
+    assert.match(await copyPlan(), /【結束】\n$/);
     await pasteReply('沒有要改的內容');
     assert.match(await text('#plan-reply-input [data-dialog-error]'), /找不到課表修改/, '錯誤寫在彈窗裡');
     await pasteReply('這週不用修改。');
@@ -130,7 +129,7 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     assert.match(await text('.reply-change.failed'), /這天沒有這個動作/);
     await screenshot('plan-reply.png');
     await click('#plan-reply-form [data-action=close-dialog]');
-    await click('[data-action=import-plan-reply]');
+    await openExports(); await click('[data-action=import-plan-reply]');
     assert.equal(await evaluate("document.querySelector('#plan-reply').value.includes('繩索下壓')"), true, '取消後貼過的內容還在');
     await click('#plan-reply-input [type=submit]');
     await evaluate("document.querySelectorAll('.reply-change input')[1].click()");
@@ -160,23 +159,27 @@ export async function checkFiveFeatures({ check, fresh, evaluate, send, click, f
     await tab('history');
     const pressed = () => evaluate("document.querySelector('#review-weeks').value");
     assert.equal(await pressed(), '8');
-    await pick('#review-weeks', '12');
-    assert.equal(await pressed(), '12');
-    assert.equal(await text('.history-chart-tools .pill-caption'), '12 週');
-    assert.deepEqual(await evaluate("[...document.querySelector('#review-weeks').options].map(option => option.textContent)"), ['4 週', '8 週', '12 週', '24 週', '52 週']);
+    await pick('#review-weeks', '16');
+    assert.equal(await pressed(), '16');
+    assert.equal(await text('.history-chart-tools .pill-caption'), '16 週');
+    assert.deepEqual(await evaluate("[...document.querySelector('#review-weeks').options].map(option => option.textContent)"), ['4 週', '8 週', '16 週', '24 週']);
     // 選的週數整段塞進畫面，只畫範圍內的點。
     assert.equal(await evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth <= box.clientWidth)"), true);
     const drawn = () => evaluate("document.querySelector('.history-chart').querySelectorAll('.chart-point').length");
     assert.equal(await drawn(), 3);
     await pick('#review-weeks', '8');
     assert.equal(await drawn(), 2);
-    await pick('#review-weeks', '12');
+    await pick('#review-weeks', '16');
     await evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedReview = value; } } })");
-    assert.equal(await text('[data-action=copy-review]'), '匯出長期訓練紀錄');
+    assert.equal(await evaluate("document.querySelector('[data-action=copy-review]')"), null, '紀錄頁不再有匯出按鈕');
+    await tab('plan'); await openExports();
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#export-weeks option')].map(option => option.value)"), ['4', '8', '16', '24']);
+    assert.equal(await evaluate("document.querySelector('#export-weeks').value"), '8', '和圖表期間分開，預設 8 週');
+    await pick('#export-weeks', '16');
     await click('[data-action=copy-review]');
     await waitFor('window.copiedReview');
     const copied = await evaluate('window.copiedReview');
-    assert.match(copied, /^# 訓練回顧：最近 12 週[^]*共 3 次訓練/);
+    assert.match(copied, /^# 訓練回顧：最近 16 週[^]*共 3 次訓練/);
     assert.match(copied, /\| 推估 PR 期初 \| 推估 PR 期末 \|/);
     assert.match(copied, /## 各肌群平均每週組數/);
     try {

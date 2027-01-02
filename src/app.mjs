@@ -605,16 +605,15 @@ function updatePlanSaveNote() {
   const dirty = planHasEdits();
   note.hidden = !dirty;
   note.closest('.plan-save').hidden = !dirty;
-  const preview = main.querySelector('#plan-export[open] #plan-markdown');
-  if (preview) preview.value = visiblePlanMarkdown();
 }
 function valid(element, selector = 'input:invalid, textarea:invalid, select:invalid') {
   const invalid = element.querySelector(selector);
   if (invalid) { invalid.reportValidity(); return false; }
   return true;
 }
+const PLAN_INVALID = '.set-editor input:invalid, [data-load-step]:invalid, #day-count:invalid';
 function validPlan() {
-  const invalid = main.querySelector('.set-editor input:invalid, [data-load-step]:invalid, #day-count:invalid');
+  const invalid = main.querySelector(PLAN_INVALID);
   if (invalid) { invalid.reportValidity(); return false; }
   return true;
 }
@@ -1432,7 +1431,7 @@ async function changePlans(change, message) {
   } finally { dialog.inert = false; }
 }
 // 沒選過週期時自動帶：這週練過就用這週，還沒練就用上週。
-let reportDate = null, replyText = '';
+let reportDate = null, exportWeeks = 8, replyText = '';
 const currentReportDate = () => reportDate ?? defaultReportDate(localDate());
 function defaultReportDate(today) {
   const start = core.weekStart(today);
@@ -1440,15 +1439,23 @@ function defaultReportDate(today) {
     ? today : core.addDays(today, -7);
 }
 function reportWeekRange(date) {
-  const start = core.weekStart(date);
-  return `${shortDate(start)}–${shortDate(core.addDays(start, 6))}`;
+  const start = core.weekStart(date), end = core.addDays(start, 6);
+  return `${shortDate(start)}–${start.slice(0, 4) === end.slice(0, 4) ? formatDate(end, { short: true, year: false }) : shortDate(end)}`;
 }
-function renderPlanReport() {
-  const date = currentReportDate();
-  return `<section class="card plan-report"><div class="row between"><h2 class="no-margin">${t('訓練報告')}</h2>${datePill(t('選擇週內任一天'), reportWeekRange(date), date, 'id="report-date"')}</div>
-    <div class="plan-report-actions"><button type="button" data-action="copy-week">${t('匯出訓練報告')}</button>
-      <button type="button" data-action="import-plan-reply" aria-haspopup="dialog">${t('匯入課表修改')}</button></div>
-    ${exportPreview('week', '')}</section>`;
+// 所有匯出和貼回 AI 修改都在這裡，從「課表工具」打開。
+function showExports() {
+  reportDate = null; exportWeeks = 8;
+  modalContext = { type: 'exports' };
+  const date = currentReportDate(), exportButton = (action, label) => `<button type="button" data-action="${action}">${t(label)}</button>`;
+  dialog.innerHTML = `${closeButton()}<h2 id="exercise-dialog-title">${t('匯出與匯入')}</h2>
+    <section class="export-section"><div class="row between"><h3>${t('訓練報告（一週）')}</h3>${datePill(t('選擇週內任一天'), reportWeekRange(date), date, 'id="report-date"')}</div>
+      ${exportButton('copy-week', '匯出訓練報告')}</section>
+    ${state.sessions.some(session => session.counted) ? `<section class="export-section"><div class="row between"><h3>${t('長期訓練紀錄')}</h3>${selectPill(t('長期訓練紀錄期間'), weekChoices(), exportWeeks, 'id="export-weeks"')}</div>
+      ${exportButton('copy-review', '匯出長期訓練紀錄')}</section>` : ''}
+    <section class="export-section"><h3>${t('課表')}</h3>
+      <div class="export-pair">${exportButton('copy-plan', '複製本週課表')}${exportButton('import-plan-reply', '匯入課表修改')}</div></section>
+    ${exportPreview()}`;
+  showDialog(dialog);
 }
 const dayTabLabel = ({ day, name }) => `${dayName(day)}${name ? `<small>${esc(name)}</small>` : ''}`;
 function renderPlan() {
@@ -1466,18 +1473,16 @@ function renderPlan() {
     `<option value="${n}" ${n === planDraft.length ? 'selected' : ''}>${dayCount(n)}</option>`).join('');
   return `<div class="plan-page"><div class="plan-top"><button type="button" class="card plan-choice" data-action="choose-plan" aria-haspopup="dialog"><strong>${t('課表')}</strong><span><span class="plan-choice-name">${esc(planLabel())}</span> ⌄</span></button>
     <label class="week-days-control"><strong>${t('每週')}</strong><select id="day-count" aria-label="${t('每週訓練天數')}">${counts}</select></label></div>
-    ${renderPlanReport()}
     <div class="plan-day-row">
     <div class="day-tabs" aria-label="${t('選擇課表天數')}">${tabs}</div>${renamingDay === day.day ? dayNameForm(day) : ''}</div>
     <div class="plan-edit-actions"><button type="button" class="new-plan-item" data-action="choose-plan-exercise">${t('＋ 新增動作')}</button>
       <details class="plan-tools"><summary><span><svg aria-hidden="true"><use href="#icon-wrench"/></svg>${t('課表工具')}</span></summary><div><button type="button" data-action="edit-day">${t('變更訓練日名稱')}</button>
       ${state.programs.length > 1 ? `<button type="button" data-action="plan-versions" aria-haspopup="dialog">${t('plan.history')}</button>` : ''}
-      <button type="button" data-action="copy-plan">${t('複製本週課表')}</button>
       <button type="button" data-action="progression-defaults" aria-haspopup="dialog">${t('全域升降重規則')}</button>
+      <button type="button" data-action="exports" aria-haspopup="dialog">${t('匯出與匯入')} ›</button>
       <button type="button" data-action="discard-plan">${t('放棄未儲存的修改')}</button></div></details></div>
     ${day.items.map((item, index) => renderPlanItem(item, index, day.items, membership.get(item.id))).join('')}
     ${renderPlanOverview()}
-    ${exportPreview('plan', '')}
     <div class="plan-save" hidden><span class="unsaved-note" hidden>${t('有未儲存的修改')}</span>
       <button type="button" class="primary" data-action="save-plan"><span aria-hidden="true">✓ </span>${t('儲存課表')}</button></div></div>`;
 }
@@ -1730,8 +1735,7 @@ function renderHistory() {
   const sessions = historyOrder();
   chartCandidates = historyChartCandidates(state, displayExerciseName);
   const counted = state.sessions.some(session => session.counted);
-  return `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2>${counted ? selectPill(t('圖表期間'), REVIEW_WEEKS.map(weeks => [weeks, t('{count} 週', { count: weeks })]), reviewWeeks, 'id="review-weeks"') : ''}<button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
-    ${counted ? `<button type="button" class="copy-review" data-action="copy-review">${t('匯出長期訓練紀錄')}</button>` : ''}
+  return `<div class="history-chart-tools"><h2>${t('動作圖表')}</h2>${counted ? selectPill(t('圖表期間'), weekChoices(), reviewWeeks, 'id="review-weeks"') : ''}<button type="button" class="small" data-action="edit-history-charts" aria-haspopup="dialog" aria-controls="history-chart-dialog" aria-label="${t('編輯紀錄圖表')}">${t('編輯圖表')}</button></div>
     <div class="history-charts">${historyChartCards()}</div><details id="history-list" class="card disclosure"${historyListOpen() ? ' open' : ''}><summary>${t('過去的訓練 · {count} 次',{count:sessions.length})}</summary><div class="disclosure-content">${sessions.length ? renderHistoryFilter(sessions) : ''}<div id="history-results">${renderHistoryResults(sessions)}</div></div></details>`;
 }
 
@@ -2114,8 +2118,10 @@ async function deletePoint() {
   } finally { popup.inert = false; }
 }
 let reviewWeeks = 8;
+const weekChoices = () => REVIEW_WEEKS.map(weeks => [weeks, t('{count} 週', { count: weeks })]);
 function currentReview() {
-  return longReview(state, { weeks: reviewWeeks, today: localDate(), featured: featuredHistoryCharts(state, chartCandidates).map(chart => chart.exerciseId) });
+  const candidates = historyChartCandidates(state, displayExerciseName);
+  return longReview(state, { weeks: exportWeeks, today: localDate(), featured: featuredHistoryCharts(state, candidates).map(chart => chart.exerciseId) });
 }
 function renderShortcutActions(profile) {
   if (restPush.status().enabled) profile = { ...profile, shortcutEnabled: false };
@@ -3393,9 +3399,6 @@ main.addEventListener('toggle', event => {
   if (event.target.matches(FLOATING_MENUS_OPEN)) openMenu(event.target);
   if (event.target.id === 'plan-overview') planOverviewOpen = event.target.open;
   if (event.target.id === 'history-list') { try { timerSourceStorage?.setItem('training-notebook-history-list-open', event.target.open ? '1' : '0'); } catch {} }
-  if (tab === 'plan' && event.target.id === 'plan-export' && event.target.open) {
-    main.querySelector('#plan-markdown').value = visiblePlanMarkdown();
-  }
 }, true);
 
 // 貼回 AI 的課表修改：先列出每一項的前後差異，勾選後只改課表草稿，按「儲存課表」才生效。
@@ -3586,17 +3589,16 @@ function applyPlanReply(form) {
   claims.claim('reply', state.profile);
 }
 
-async function copyText(text, message, achievement = 'ai') {
-  try { await navigator.clipboard.writeText(text); notify(message); claims.claim(achievement, state.profile); }
-  catch { notify('無法自動複製，請再按一次。', true); }
-}
-async function copyExport(plan) {
-  const output = main.querySelector(plan ? '#plan-markdown' : '#weekly-markdown');
-  output.value = plan ? visiblePlanMarkdown() : weeklyMarkdown();
+const exportKinds = {
+  'copy-week': { text: () => weeklyMarkdown(), message: '已複製目前完成的訓練資料', achievement: 'ai' },
+  'copy-review': { text: () => reviewMarkdown(currentReview()), message: '長期訓練紀錄已複製。', achievement: 'review' },
+  'copy-plan': { text: () => visiblePlanMarkdown(), message: '課表已複製', achievement: 'ai' },
+};
+async function copyExport(action) {
+  const { text, message, achievement } = exportKinds[action], output = dialog.querySelector('#export-markdown');
+  output.value = text();
   try {
     await navigator.clipboard.writeText(output.value);
-    notify(plan ? '課表已複製' : '已複製目前完成的訓練資料');
-    claims.claim('ai', state.profile);
   } catch {
     const preview = output.closest('details');
     preview.hidden = false; preview.open = true;
@@ -3604,7 +3606,11 @@ async function copyExport(plan) {
     output.select();
     output.setSelectionRange(0, output.value.length);
     notify('無法自動複製，已選取下方純文字，請長按或使用複製快捷鍵。');
+    return;
   }
+  if (dialog.contains(output)) dialog.close();
+  notify(message);
+  claims.claim(achievement, state.profile);
 }
 
 document.addEventListener('click', async event => {
@@ -3618,7 +3624,7 @@ document.addEventListener('click', async event => {
     }
     if (button.dataset.action === 'cloud-google') rememberLoginPage(Boolean(button.closest('#home-login')));
     if (button.dataset.action?.startsWith('cloud-')) { await cloudUI.handleClick(button); return; }
-    if (button.dataset.tab) { if (!mayLeaveSettings()) return; reportDate = null; replyText = ''; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); if (tab === 'plan') askPlanChoice(); return; }
+    if (button.dataset.tab) { if (!mayLeaveSettings()) return; replyText = ''; settingsPage = null; tab = button.dataset.tab; exerciseList = null; render(); if (tab === 'plan') askPlanChoice(); return; }
     const action = button.dataset.action, id = button.dataset.id;
     if (button.dataset.progressionPath) {
       if (button.getAttribute('aria-pressed') !== 'true') selectProgressionPath(button.form, button.dataset.progressionPath);
@@ -4165,10 +4171,15 @@ document.addEventListener('click', async event => {
     }
     if (action === 'edit-day') { startDayRename(); return; }
     if (action === 'restore-plan-version') { restorePlanVersion(); return; }
-    if (action === 'import-plan-reply') { if (validPlan()) showReplyInput(); return; }
-    if (action === 'copy-review') { await copyText(reviewMarkdown(currentReview()), '長期訓練紀錄已複製。', 'review'); return; }
+    if (action === 'exports') { showExports(); return; }
+    // 課表有格子填錯時要先關掉彈窗，提示才看得到。
+    if (action === 'import-plan-reply') {
+      if (main.querySelector(PLAN_INVALID)) dialog.close();
+      if (validPlan()) showReplyInput();
+      return;
+    }
     if (action === 'edit-history-charts') historyEditor.open(state, chartCandidates, button);
-    if (action === 'copy-week' || action === 'copy-plan') await copyExport(action === 'copy-plan');
+    if (Object.hasOwn(exportKinds, action)) await copyExport(action);
     if (action === 'export-json') {
       download(exportJSON(state, { compact: true }), t('健身紀錄備份-{date}.json', {date:localDate()}), 'application/json');
       claims.claim('backup', state.profile);
@@ -4679,10 +4690,15 @@ document.addEventListener('change', async event => {
         if (newTraining) newTraining.querySelector('summary').textContent = t('改開新的訓練（{day}）',{day:dayTitle(day, data.name)});
       }
     }
+    if (input.id === 'export-weeks') {
+      exportWeeks = Number(input.value);
+      input.closest('.picker-pill').querySelector('.pill-caption').textContent = input.selectedOptions[0].textContent;
+      dialog.querySelector('#export-preview').hidden = true;
+    }
     if (input.id === 'report-date' && input.reportValidity()) {
       reportDate = input.value;
       input.closest('label').querySelector('.pill-caption').textContent = reportWeekRange(input.value);
-      main.querySelector('#week-export').hidden = true;
+      dialog.querySelector('#export-preview').hidden = true;
     }
     if (input.dataset.actual && !input.validity.valid) input.reportValidity();
   } catch (error) { notify(error.message, true); }

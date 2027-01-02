@@ -258,7 +258,7 @@ try {
     await click(row);
     await waitFor("document.querySelector('#settings-back').hidden === false");
   };
-  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
+  const { openExports, closeExports, exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const finishCountedSession = async () => {
     await click('[data-action=end-session]'); await saved();
     await waitFor("document.querySelector('#session-summary')?.open");
@@ -571,11 +571,12 @@ try {
     assert.match(markdown, /低背槓深蹲/); assert.match(markdown, /尚未設定組數/);
     assert.match(markdown, /訓練一/); assert.doesNotMatch(markdown, /第\s*[1-7]\s*天/);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async()=>{throw new Error('acceptance denied')}}})");
-    await click('[data-action="copy-week"]');
+    await openExports(); await click('[data-action="copy-week"]');
     await waitFor("document.querySelector('#flash').textContent.includes('已選取')");
-    assert.equal(await evaluate("document.querySelector('#weekly-markdown').selectionEnd"), markdown.length);
-    assert.equal(await evaluate("document.querySelector('#week-export').open"), true);
+    assert.equal(await evaluate("document.querySelector('#export-markdown').selectionEnd"), markdown.length);
+    assert.equal(await evaluate("document.querySelector('#export-preview').open"), true);
     await screenshot('mobile-week.png');
+    await closeExports();
   });
   await check('透過畫面 JSON 匯入、錯誤拒絕與找回備份', async () => {
     await openSetting('backups');
@@ -823,9 +824,9 @@ try {
     })()`);
     await send('Page.reload'); await waitFor("document.querySelector('#start-form') !== null");
     await click('[data-tab="history"]');
-    assert.equal(await evaluate("document.querySelector('#week-export')"), null);
+    assert.equal(await evaluate("document.querySelector('#export-preview')"), null);
     const choose = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = '${value}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await choose('#review-weeks', 52);
+    await choose('#review-weeks', 24);
     const weightedCharts = await evaluate("Array.from(document.querySelectorAll('[data-chart-metric]'), select => [select.dataset.chartMetric, select.value, Array.from(select.options, option => option.value)])");
     assert.ok(weightedCharts.length);
     for (const [id, selected, metrics] of weightedCharts) {

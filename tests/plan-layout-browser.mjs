@@ -8,7 +8,7 @@ import { legacyState } from './fixtures.mjs';
 import { abortNextDocumentWrite } from './shortcut-settings-browser.mjs';
 
 export async function checkPlanLayout({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
-  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
+  const { copyPlan, exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   const controls=cardControls({click,fill,waitFor,evaluate});
   const stored = await readState();
   const fixture = legacyState('2026-11-23');
@@ -690,8 +690,7 @@ export async function checkPlanLayout({ check, evaluate, send, waitFor, click, f
     assert.equal(await value(), '25 lb ⌄');
     assert.match(await evaluate(`document.querySelector('${picker}').getAttribute('aria-label')`), /lb/);
     await controls.manual(card,27.01);
-    await click('[data-action=copy-plan]');
-    await waitFor("document.querySelector('#plan-markdown').value.includes('27.01 lb')");
+    assert.match(await copyPlan(), /27\.01 lb/);
     await click('[data-action=save-plan]'); await saved();
     const savedSets = currentProgram(await readState()).days[0].items[0].sets;
     assert.equal(savedSets[0].weight, 12.25);

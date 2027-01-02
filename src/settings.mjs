@@ -128,11 +128,10 @@ function equipmentFields(profile) {
 }
 
 // 平常不顯示；瀏覽器不讓自動複製時才展開，讓使用者自己選取。
-export function exportPreview(kind, markdown) {
-  const week = kind === 'week', label = week ? '訓練報告內容' : '課表匯出內容';
-  return `<details id="${week ? 'week-export' : 'plan-export'}" class="disclosure" hidden>
-    <summary>${t(label)}</summary><textarea id="${week ? 'weekly-markdown' : 'plan-markdown'}" class="export"
-    aria-label="${t(label)}" readonly spellcheck="false">${esc(markdown)}</textarea></details>`;
+export function exportPreview() {
+  return `<details id="export-preview" class="disclosure" hidden>
+    <summary>${t('匯出內容')}</summary><textarea id="export-markdown" class="export"
+    aria-label="${t('匯出內容')}" readonly spellcheck="false"></textarea></details>`;
 }
 
 export function renderSettingForm(page, profile, extra = '') {

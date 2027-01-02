@@ -3,7 +3,7 @@ import { reportHelpers } from './browser-helpers.mjs';
 import { createState, saveSession, startSession, updateRow } from '../src/core.mjs';
 
 export async function checkLanguages({check, evaluate, send, waitFor, click, fill, readState, screenshot}) {
-  const { exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
+  const { openExports, closeExports, exportReport } = reportHelpers({ evaluate, click, fill, waitFor });
   await check('英日首頁、訓練確認和摘要、課表及週報可操作，重新整理保留語言與中文匯出', async () => {
     const original = await readState();
     let state = createState('2026-11-02');
@@ -80,7 +80,9 @@ export async function checkLanguages({check, evaluate, send, waitFor, click, fil
       assert.equal((await readState()).exercises.find(move => move.id === 'exercise-1').name, '低背槓深蹲');
       await click('[data-action=back-to-exercises]');
       assert.equal(await weekly(),chinese);
-      await visible(language === 'en' ? /Export report/i : /書き出す/, /匯出訓練報告|匯入課表修改|訓練量總覽/);
+      await openExports();
+      await visible(language === 'en' ? /Export report/i : /書き出す/, /匯出|匯入|長期訓練|訓練報告|本週課表|訓練量總覽/);
+      await closeExports();
       await click('[data-tab=training]');
       await evaluate("document.querySelector('#start-form').requestSubmit()");
       await visible(language === 'en' ? /Finish/i : /終了/, /上次|臨時加做|本次備註/);

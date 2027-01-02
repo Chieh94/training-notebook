@@ -6,7 +6,7 @@ import { linkNext } from '../src/training-groups.mjs';
 import { cardControls } from './beginner-controls-browser.mjs';
 
 export async function checkTrainingGroups({ check, evaluate, send, click, fill, waitFor, saved, readState, screenshot }) {
-  const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
+  const { copyPlan, exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const original = await readState();
   const load = async data => {
     await evaluate(`(async () => {
@@ -89,9 +89,7 @@ export async function checkTrainingGroups({ check, evaluate, send, click, fill, 
       await click('#plan-rest-form [type=submit]');
     }
     assert.equal(await label(plan(2) + ' [data-action=plan-side-edit]'), '換邊 0:30');
-    await click('[data-action=copy-plan]');
-    await waitFor("document.querySelector('#plan-markdown').value.includes('超級組 A')");
-    const text = await evaluate("document.querySelector('#plan-markdown').value");
+    const text = await copyPlan();
     assert.match(text, /超級組 A（組內 15 秒、輪間 120 秒）/);
     assert.match(text, /A2 胸靠划船/); assert.match(text, /左右 30 秒/); assert.match(text, /第 3 組接遞減 2 段/);
     await click('[data-action=save-plan]'); await saved();

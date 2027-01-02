@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { reportHelpers } from './browser-helpers.mjs';
 import { createState, currentProgram } from '../src/core.mjs';
 
 export async function checkPlanDrag({ check, evaluate, send, waitFor, click, saved, readState, screenshot }) {
@@ -94,7 +95,7 @@ export async function checkPlanDrag({ check, evaluate, send, waitFor, click, sav
     assert.equal(await evaluate("document.querySelector('.unsaved-note').hidden"), false);
     assert.deepEqual(currentProgram(await readState()).days, days);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text => { window.copiedPlan = text; }}})");
-    await click('[data-action=copy-plan]');
+    await reportHelpers({ evaluate, click, waitFor }).copyPlan();
     const copied = await evaluate('window.copiedPlan');
     const names = days[0].items.map(item => fixture.exercises.find(move => move.id === item.exerciseId).name);
     assert.match(copied, /^# 課表草稿（尚未儲存）/);

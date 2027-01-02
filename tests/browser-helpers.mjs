@@ -36,21 +36,48 @@ export function pageHelpers({ evaluate, send, click, waitFor }) {
 
 // 訓練報告在課表頁：選週、匯出，以及把 AI 回覆貼回來。
 export function reportHelpers({ evaluate, click, fill, waitFor }) {
+  const exportsOpen = "document.querySelector('#exercise-dialog').open && !!document.querySelector('#exercise-dialog .export-section')";
+  // 課表頁「課表工具 › 匯出與匯入」；已經開著就不再開。
+  const openExports = async () => {
+    if (await evaluate(exportsOpen)) return;
+    await click('.plan-tools > summary');
+    await click('.plan-tools [data-action=exports]');
+    await waitFor(exportsOpen);
+  };
+  const closeExports = async () => {
+    if (await evaluate(exportsOpen)) await click('#exercise-dialog [data-action=close-dialog]');
+  };
+  const copyPlan = async () => {
+    await openExports();
+    await click('[data-action=copy-plan]');
+    await waitFor("document.querySelector('#export-markdown').value");
+    const copied = await evaluate("document.querySelector('#export-markdown').value");
+    await waitFor("document.querySelector('#export-preview').open || !document.querySelector('#exercise-dialog').open");
+    await closeExports();
+    return copied;
+  };
   const exportReport = async date => {
     await click('[data-tab=plan]');
-    await waitFor("document.querySelector('.plan-report')");
+    await waitFor("document.querySelector('.plan-tools')");
+    await openExports();
     if (date) await fill('#report-date', date);
     await click('[data-action=copy-week]');
-    await waitFor("document.querySelector('#weekly-markdown').value");
-    return evaluate("document.querySelector('#weekly-markdown').value");
+    await waitFor("document.querySelector('#export-markdown').value");
+    const report = await evaluate("document.querySelector('#export-markdown').value");
+    await waitFor("document.querySelector('#export-preview').open || !document.querySelector('#exercise-dialog').open");
+    await closeExports();
+    return report;
   };
   const pasteReply = async reply => {
-    if (!await evaluate("document.querySelector('#exercise-dialog').open")) await click('[data-action=import-plan-reply]');
+    if (!await evaluate("document.querySelector('#exercise-dialog').open && !!document.querySelector('#plan-reply')")) {
+      await openExports();
+      await click('[data-action=import-plan-reply]');
+    }
     await waitFor("document.querySelector('#exercise-dialog').open && document.querySelector('#plan-reply')");
     await fill('#plan-reply', reply);
     await click('#plan-reply-input [type=submit]');
   };
-  return { exportReport, pasteReply };
+  return { openExports, closeExports, copyPlan, exportReport, pasteReply };
 }
 
 // 訓練頁「＋ 新增動作」：搜尋後點選；名稱不只對到一個動作時傳 id。

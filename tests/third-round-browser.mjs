@@ -159,19 +159,19 @@ export async function checkThirdRound({ check, fresh, evaluate, send, click, fil
     assert.deepEqual(saved.moveNotes, { [target]: '左肩有點緊，改窄握' });
   }));
 
-  await check('動作圖表：52 週整段塞進畫面，日期下方列 RPE，點開每一組都有 RPE', () => fresh(async () => {
+  await check('動作圖表：24 週整段塞進畫面，日期下方列 RPE，點開每一組都有 RPE', () => fresh(async () => {
     const state = trainedState(0, 40), bench = state.exercises.find(move => move.name === '槓鈴臥推'), pull = state.exercises.find(move => move.name === '引體向上');
     for (const session of state.sessions) for (const [i, row] of session.rows.entries()) row.actual.rpe = 7 + i % 3 / 2;
     state.profile.historyChartIds = [bench.id, pull.id];
     await load(state);
     await tab('history');
     const fitted = () => evaluate("[...document.querySelectorAll('.chart-scroll')].every(box => box.scrollWidth <= box.clientWidth)");
-    await pick('#review-weeks', '52');
+    await pick('#review-weeks', '24');
     assert.equal(await fitted(), true);
     await pick('[data-chart-metric]', 'volume');
     assert.equal(await text('.history-chart .pill-caption'), '總訓練量');
     await pick('[data-chart-metric]', 'highest');
-    await show('.history-chart', 'chart-year.png');
+    await show('.history-chart', 'chart-24-weeks.png');
     await pick('#review-weeks', '4');
     assert.equal(await evaluate("[...document.querySelectorAll('.history-chart')].every(chart => chart.querySelectorAll('.chart-rpe').length > 0 && chart.querySelectorAll('.chart-rpe').length === chart.querySelectorAll('.chart-date').length)"), true);
     // 文字彼此不重疊。

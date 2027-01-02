@@ -254,7 +254,7 @@ export async function checkHistoryCharts({ check, fresh, send, evaluate, click, 
     assert.ok(state.sessions.every(session => session.date >= before || session.id === state.progress.lastSessionId));
     assert.ok(state.sessions.length < 121 && state.archive.points.length > 0);
     await history();
-    await evaluate("(() => { const select = document.querySelector('#review-weeks'); select.value = '52'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    assert.equal(await evaluate("Array.from(document.querySelectorAll('.history-chart .chart-point')).some(point => /2025/.test(point.getAttribute('aria-label')))"), false, '52 週內不含已封存的每週摘要');
+    await evaluate("(() => { const select = document.querySelector('#review-weeks'); select.value = '24'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.history-chart .chart-point')).some(point => /2025/.test(point.getAttribute('aria-label')))"), false, '24 週內不含已封存的每週摘要');
   }));
 }

@@ -3,7 +3,7 @@ import { reportHelpers } from './browser-helpers.mjs';
 import { addDays, createState, currentProgram, saveSession, startSession, updateRow, weekStart } from '../src/core.mjs';
 
 export async function checkAiExport({ check, evaluate, send, waitFor, click, fill, saved, readState, screenshot, openSetting }) {
-  const { exportReport, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
+  const { openExports, closeExports, pasteReply } = reportHelpers({ evaluate, click, fill, waitFor });
   const original = await readState();
   const today = await evaluate("new Date().toLocaleDateString('sv-SE')");
   const thisWeek = weekStart(today), lastWeek = addDays(thisWeek, -7), older = addDays(lastWeek, -7);
@@ -24,7 +24,7 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   const value = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
   const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
   const copyWeek = '[data-action=copy-week]', copyPlan = '[data-action=copy-plan]';
-  const weekOutput = '#weekly-markdown', planOutput = '#plan-markdown';
+  const output = '#export-markdown';
   const clipboard = async (denied = false) => evaluate(`Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: {writeText: async text => {
       if (${denied}) throw new Error('Clipboard permission denied');
@@ -32,9 +32,10 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     }}
   }); window.lastCopy = null;`);
   const copy = async selector => {
+    await openExports();
     await evaluate('window.lastCopy = null');
     await click(selector);
-    await waitFor("typeof window.lastCopy === 'string'");
+    await waitFor("typeof window.lastCopy === 'string' && !document.querySelector('#exercise-dialog').open");
     return evaluate('window.lastCopy');
   };
   const selected = async (selector, expected) => {
@@ -83,18 +84,21 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.deepEqual((await readState()).programs, fixture.programs);
     await click('[data-tab=profile]');
   });
-  await check('訓練報告在課表頁：可選週，匯出後提示兩秒消失、不展開文字；紀錄頁不再有報告入口', async () => {
+  await check('訓練報告在「匯出與匯入」：可選週，匯出後關閉視窗、提示兩秒消失；課表頁與紀錄頁沒有其他匯出按鈕', async () => {
     await waitFor("document.querySelector('.settings-list [data-section=equipment]')");
     await click('[data-section=equipment]');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#profile-form .card h2'), h => h.textContent)"),
       ['空槓', '槓片', '特殊槓空槓重', '啞鈴（單顆）', '壺鈴庫存（單顆）']);
     await click('#settings-back');
     await click('[data-tab=history]');
-    assert.equal(await evaluate("document.querySelector('[data-action=open-history-ai], [data-action=copy-week], #weekly-markdown')"), null);
+    assert.equal(await evaluate("document.querySelector('main :is([data-action^=copy-], #export-markdown)')"), null);
     assert.equal(await evaluate("document.querySelector('.week-card, #week-muscles, #week-date')"), null, '紀錄頁不再有本週次數與各肌群組數');
     await clipboard();
     await click('[data-tab=plan]');
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-report-actions button')].map(button => button.textContent)"), ['匯出訓練報告', '匯入課表修改']);
+    assert.equal(await evaluate("document.querySelector('main [data-action^=copy-]')"), null, '課表頁不再有訓練報告卡片');
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.plan-tools > div button')].map(button => button.textContent)"), ['變更訓練日名稱', '全域升降重規則', '匯出與匯入 ›', '放棄未儲存的修改']);
+    await openExports();
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.export-section button')].map(button => button.textContent)"), ['匯出訓練報告', '複製本週課表', '匯入課表修改'], '還沒有訓練時不列長期紀錄');
     await fill('#report-date', lastWeek);
     const started = Date.now();
     const report = await copy(copyWeek);
@@ -103,38 +107,43 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     assert.doesNotMatch(report, /舊背景原文|舊提問原文|175|訓練背景|希望得到的回饋/, '個人資料不再匯出');
     assert.equal(await text('#flash'), '已複製目前完成的訓練資料');
     assert.equal(await evaluate("document.querySelector('#flash').hidden"), false);
-    assert.equal(await evaluate("document.querySelector('#week-export').hidden"), true, '複製成功不必展開文字');
+    assert.equal(await evaluate("document.querySelector('#exercise-dialog').open"), false, '複製成功就關閉視窗');
     await screenshot('report-flash.png');
     await waitFor("document.querySelector('#flash').hidden");
     const shown = Date.now() - started;
     assert.ok(shown >= 1200 && shown < 3500, `提示約 1.5 秒後消失：${shown}`);
-    await fill('#report-date', older);
+    await openExports(); await fill('#report-date', older);
     assert.equal(weekStart(await value('#report-date')), older);
     assert.doesNotMatch(await copy(copyWeek), /## 身體資料/, '那週沒有體重就不列');
     assert.deepEqual((await readState()).profile, fixture.profile, '舊的個人資料仍保留在資料裡');
-    await clipboard(true); await fill('#report-date', lastWeek); await click(copyWeek);
-    await selected(weekOutput, report);
+    await clipboard(true); await openExports(); await fill('#report-date', lastWeek); await click(copyWeek);
+    await selected(output, report);
+    await screenshot('export-manual-copy.png');
+    await closeExports();
     const counted = startSession(fixture, 1, today);
     counted.rows[0] = updateRow(counted.rows[0], { value: 5 }, true);
     await load(saveSession(fixture, counted));
     await click('[data-tab=plan]');
+    await openExports();
     assert.equal(weekStart(await value('#report-date')), thisWeek, '本週已計次時預設本週');
+    assert.ok(await evaluate("document.querySelector('[data-action=copy-review]')"));
+    await closeExports();
   });
-  await check('課表頁順序：課表／每週、訓練報告、訓練日、新增與工具在卡片上方，總覽在最下面；三語 320 寬不溢出', async () => {
+  await check('課表頁順序：課表／每週、訓練日、新增與工具在卡片上方，總覽在最下面；三語 320 寬不溢出', async () => {
     await load(fixture);
     await click('[data-tab=plan]');
     const layout = () => evaluate(`(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
-      const order = ['.plan-top', '.plan-report', '.day-tabs', '.plan-edit-actions', '.plan-item', '#plan-overview'].map(box);
+      const order = ['.plan-top', '.day-tabs', '.plan-edit-actions', '.plan-item', '#plan-overview'].map(box);
       const items = [...document.querySelectorAll('.plan-item')];
       return {
         ordered: order.slice(1).every((rect, i) => rect.top >= order[i].bottom - 1),
         last: items.every(item => item.getBoundingClientRect().bottom <= box('#plan-overview').top),
         heights: ['.plan-choice', '.week-days-control', '.new-plan-item', '.plan-tools > summary'].map(selector => Math.round(box(selector).height)),
         toolsBottom: Math.round(box('.plan-edit-actions').bottom),
-        rows: ['.plan-top', '.plan-report-actions', '.plan-edit-actions'].every(selector => new Set([...document.querySelector(selector).children].map(child => Math.round(child.getBoundingClientRect().top))).size === 1),
-        fits: scroller.scrollWidth <= innerWidth && [...document.querySelectorAll('.plan-top *, .plan-report *, .plan-edit-actions > *')].filter(el => el.offsetWidth).every(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }),
-        clipped: [...document.querySelectorAll('.plan-report-actions button, .plan-edit-actions > button, .plan-tools > summary')].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
+        rows: ['.plan-top', '.plan-edit-actions'].every(selector => new Set([...document.querySelector(selector).children].map(child => Math.round(child.getBoundingClientRect().top))).size === 1),
+        fits: scroller.scrollWidth <= innerWidth && [...document.querySelectorAll('.plan-top *, .plan-edit-actions > *')].filter(el => el.offsetWidth).every(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }),
+        clipped: [...document.querySelectorAll('.plan-edit-actions > button, .plan-tools > summary')].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
       };
     })()`);
     for (const width of [390, 320]) for (const lang of ['zh-Hant', 'en', 'ja']) {
@@ -144,8 +153,13 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
       const now = await layout(), label = `${width} ${lang} ${JSON.stringify(now)}`;
       assert.ok(now.ordered && now.last && now.rows && now.fits, label);
       assert.deepEqual(now.clipped, [], label);
-      if (lang === 'zh-Hant') assert.ok(now.heights.every(height => height <= 44) && now.toolsBottom < 420, label);
+      if (lang === 'zh-Hant') assert.ok(now.heights.every(height => height <= 44) && now.toolsBottom < 320, label);
       await screenshot(`plan-top-${width}-${lang}.png`);
+      await openExports();
+      assert.deepEqual(await evaluate(`(() => { const box = document.querySelector('#exercise-dialog'), edge = box.getBoundingClientRect();
+        return [box.scrollWidth <= box.clientWidth, [...box.querySelectorAll('button, h3, .pill-face')].filter(el => { const r = el.getBoundingClientRect(); return el.scrollWidth > el.clientWidth + 1 || r.left < edge.left || r.right > edge.right; }).map(el => el.textContent)]; })()`), [true, []], label);
+      await screenshot(`exports-${width}-${lang}.png`);
+      await closeExports();
     }
     await evaluate("import('./src/i18n.mjs').then(i18n => i18n.setLanguage('zh-Hant'))");
     await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
@@ -162,8 +176,8 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
   await check('匯入課表修改：方塊有灰字提示，貼錯在彈窗內說明，不用修改時直接收起，套用後要按儲存課表', async () => {
     await load(fixture);
     await click('[data-tab=plan]');
-    await click('[data-action=import-plan-reply]');
-    await waitFor("document.querySelector('#exercise-dialog').open");
+    await openExports(); await click('[data-action=import-plan-reply]');
+    await waitFor("document.querySelector('#plan-reply')");
     assert.equal(await evaluate("document.querySelector('#plan-reply').placeholder"), '貼上 AI 回覆的課表修改');
     assert.equal(await value('#plan-reply'), '');
     await screenshot('import-reply-dialog.png');
@@ -181,21 +195,19 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('[data-action=save-plan]'); await saved();
     await waitFor("document.querySelector('.plan-save').hidden");
     assert.deepEqual(currentProgram(await readState()).days[0].items[0].sets.map(set => [set.value, set.weight]), Array(3).fill([6, 90]));
-    await click('[data-action=import-plan-reply]');
+    await openExports(); await click('[data-action=import-plan-reply]');
     assert.equal(await value('#plan-reply'), '', '套用後方塊清空');
     await click('#exercise-dialog [data-action=close-dialog]');
   });
   await check('課表草稿與已存版本完整匯出，各自計算肌群組數並在複製失敗時全選課表', async () => {
     await load(fixture);
     await click('[data-tab=plan]');
+    await openExports();
     assert.equal(await text(copyPlan), '複製本週課表');
-    assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), true, '課表頁平常不顯示匯出文字');
-    await evaluate("document.querySelector('[data-action=copy-plan]').scrollIntoView({block:'center', behavior:'instant'})");
-    await screenshot('ai-export-plan.png');
+    assert.equal(await evaluate("document.querySelector('#export-preview').hidden"), true, '平常不顯示匯出文字');
     await clipboard();
     const stored = await copy(copyPlan);
     assert.ok(stored.startsWith('# 目前課表'));
-    assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), true, '複製成功不必展開文字');
     assert.ok(stored.includes('自 ' + older + ' 起'));
     assert.match(stored, /\| 股四頭 \| 8 \|/);
     const order = ['訓練一', '訓練二', '訓練三', '訓練四'];
@@ -208,12 +220,16 @@ export async function checkAiExport({ check, evaluate, send, waitFor, click, fil
     await click('[data-action=add-set]');
     const draft = await copy(copyPlan);
     assert.match(draft, /\| 股四頭 \| 9 \|/);
-    assert.equal(draft, await value(planOutput));
     assert.deepEqual((await readState()).programs, fixture.programs);
-    await clipboard(true); await click(copyPlan);
-    await selected(planOutput, draft);
-    assert.equal(await evaluate("document.querySelector('#plan-export').hidden"), false, '複製失敗時顯示文字，可以手動複製');
+    await clipboard(true); await openExports(); await click(copyPlan);
+    await selected(output, draft);
+    assert.equal(await evaluate("document.querySelector('#export-preview').hidden"), false, '複製失敗時顯示文字，可以手動複製');
     assert.deepEqual((await readState()).programs, fixture.programs);
+    await closeExports();
+    await fill('[data-plan-field=value]', '-1');
+    await openExports(); await click('[data-action=import-plan-reply]');
+    await waitFor("!document.querySelector('#exercise-dialog').open");
+    assert.equal(await evaluate("document.activeElement.matches('[data-plan-field=value]:invalid')"), true, '課表有格子填錯時先回到那一格');
     await load(original);
   });
 }

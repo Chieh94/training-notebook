@@ -653,8 +653,8 @@ body:has(#rest-bar:not([hidden])) #main > .home-guide-entry {
   @keyframes guide-open { from { transform: translateY(12px); } }
 }
 /* Scale the original two-line fields, including their padding and border. */
-#weekly-markdown { min-height: calc(7lh + 77px); }
-.plan-page > details > summary, .plan-report > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
+#export-markdown { min-height: 160px; }
+.plan-page > details > summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
 .plan-page > details { margin-top: 8px; }
 .progression-fields { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
 .progression-fields legend { padding: 0 5px; font-weight: 650; }
@@ -1147,7 +1147,6 @@ body:has(#rest-bar:not([hidden])) :is(.setting-save, .plan-save) {
 .version-row b, .version-row small { display: block; }
 .version-row small { color: var(--muted); font-weight: 450; }
 .reply-change.plain { grid-template-columns: minmax(0, 1fr); }
-.copy-review { width: 100%; margin-bottom: 14px; }
 .chart-scroll svg { display: block; width: 100%; height: auto; }
 #chart-point-dialog .actions { justify-content: space-between; }
 .swap-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin: 6px 0; padding: 0 4px 0 12px; border-radius: 10px; background: var(--pale); font-size: .9rem; }
@@ -1477,19 +1476,20 @@ html[data-theme=dark] :is(.guide-share, .guide-os-link) {stroke:#7db8f0;color:#7
 :where(html[data-theme=dark]) .chart-right .chart-point:hover .chart-dot, :where(html[data-theme=dark]) .chart-right .chart-point:focus-visible .chart-dot {fill:#e0a876}
 :where(html[data-theme=dark]) .google-button, :where(html[data-theme=dark]) .google-button:hover {background:#131314;border-color:#8e918f;color:#e3e3e3}
 
-/* 課表頁上方：訓練報告、訓練日與兩顆常用按鈕。 */
+/* 課表頁上方：課表、訓練日與兩顆常用按鈕。 */
 #main .plan-top > * { min-height: 40px; height: 40px; padding-block: 0; }
 #main .plan-top select { min-height: 36px; padding-block: 0; }
-#main .plan-report { margin: 0 0 5px; padding: 6px 12px 10px; border-radius: 10px; }
-.plan-report h2 { font-size: 1rem; }
-.plan-report > details { margin-top: 8px; }
-.plan-report-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
-.plan-report-actions button { min-width: 0; min-height: 40px; padding: 4px; line-height: 1.25; font-size: .95rem; font-weight: 650; color: var(--green); }
 .plan-page .plan-edit-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0 0 var(--card-gap); align-items: stretch; }
 .plan-page :is(.plan-edit-actions > button, .plan-tools > summary) { display: grid; place-items: center; width: 100%; height: 38px; min-height: 38px; padding: 0 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: center; }
-.plan-choice, .week-days-control, .plan-report-actions button, .plan-edit-actions > button, .plan-tools > summary { position: relative; }
-:is(.plan-choice, .week-days-control, .plan-report-actions button)::before { content: ""; position: absolute; inset: -2px 0; }
+.plan-choice, .week-days-control, .plan-edit-actions > button, .plan-tools > summary { position: relative; }
+:is(.plan-choice, .week-days-control)::before { content: ""; position: absolute; inset: -2px 0; }
 :is(.plan-edit-actions > button, .plan-tools > summary)::before { content: ""; position: absolute; inset: -3px 0; }
+.export-section { display: grid; gap: 10px; padding-block: 14px; border-top: 1px solid var(--line); }
+#exercise-dialog-title + .export-section { padding-top: 0; border-top: 0; }
+.export-section h3 { margin: 0; }
+.export-section > button, .export-pair button { min-width: 0; color: var(--green); }
+.export-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.export-pair button { padding-inline: 6px; line-height: 1.25; }
 .week-days-control::before { pointer-events: none; }
 #flash { position: fixed; inset: 0; z-index: 30; width: max-content; max-width: calc(100% - 48px); height: max-content; margin: auto; padding: 16px 22px; border: 0; border-radius: 14px; background: var(--ink); color: var(--card); font-weight: 650; text-align: center; box-shadow: 0 8px 30px #0003; pointer-events: none; }
 #flash[hidden] { display: none; }

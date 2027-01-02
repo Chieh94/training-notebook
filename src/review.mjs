@@ -6,7 +6,7 @@ import { clockText, setTimes } from './set-times.mjs';
 import { targetSummary, targetText } from './lift-targets.mjs';
 import { weightBasisLabel } from './plan-equipment.mjs';
 
-export const REVIEW_WEEKS = [4, 8, 12, 24, 52];
+export const REVIEW_WEEKS = [4, 8, 16, 24];
 export const reviewStart = (weeks, today) => addDays(weekStart(today), -7 * (weeks - 1));
 
 // 同一動作換了記錄方式、器材或單位就分開列；左右側合併，取較好的一側。

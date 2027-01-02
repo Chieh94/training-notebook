@@ -64,7 +64,6 @@ export const settingsStrings = {
   '希望得到的回饋': ['Feedback requested', '希望するフィードバック'],
   'iPhone 捷徑': ['iPhone shortcut', 'iPhoneショートカット'],
   '登入有問題？': ['Trouble signing in?', 'ログインでお困りですか？'],
-  '課表匯出內容': ['Plan export preview', 'プランの出力内容'],
   '槓鈴・槓片・啞鈴・壺鈴': ['Barbells, plates, dumbbells & kettlebells', 'バーベル・プレート・ダンベル・ケトルベル'],
   '啞鈴（單顆）': ['Dumbbells (per dumbbell)', 'ダンベル（片手分）'],
   '器材分區': ['Equipment zone', '器具エリア'],
